@@ -1,0 +1,84 @@
+use crate::{EdgeKind, NodeKind};
+
+/// How a graph was constructed. Travels inside the snapshot: a graph that
+/// cannot explain its own construction has no standing to explain anything
+/// else.
+///
+/// Deliberately carries no wall-clock time and no host identity — either would
+/// make two builds over identical input differ, breaking the byte-identical
+/// snapshot guarantee.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IngestReport {
+    pub source_name: String,
+    pub adapter_version: String,
+    pub events_seen: u64,
+    pub events_mapped: u64,
+    pub events_dropped: u64,
+    pub events_malformed: u64,
+    pub nodes_by_kind: [u64; NodeKind::COUNT],
+    pub edges_by_kind: [u64; EdgeKind::COUNT],
+    pub attr_conflicts: u64,
+    pub duplicate_edges: u64,
+    pub limit_applied: Option<u64>,
+}
+
+impl IngestReport {
+    fn node_slot(kind: NodeKind) -> usize {
+        kind as usize - 1
+    }
+
+    fn edge_slot(kind: EdgeKind) -> usize {
+        kind as usize - 1
+    }
+
+    pub fn record_node(&mut self, kind: NodeKind) {
+        self.nodes_by_kind[Self::node_slot(kind)] += 1;
+    }
+
+    pub fn record_edge(&mut self, kind: EdgeKind) {
+        self.edges_by_kind[Self::edge_slot(kind)] += 1;
+    }
+
+    pub fn node_count_of(&self, kind: NodeKind) -> u64 {
+        self.nodes_by_kind[Self::node_slot(kind)]
+    }
+
+    pub fn edge_count_of(&self, kind: EdgeKind) -> u64 {
+        self.edges_by_kind[Self::edge_slot(kind)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{EdgeKind, NodeKind};
+
+    #[test]
+    fn report_counts_per_kind() {
+        let mut r = IngestReport::default();
+        r.record_node(NodeKind::Process);
+        r.record_node(NodeKind::Process);
+        r.record_node(NodeKind::File);
+        r.record_edge(EdgeKind::Write);
+
+        assert_eq!(r.node_count_of(NodeKind::Process), 2);
+        assert_eq!(r.node_count_of(NodeKind::File), 1);
+        assert_eq!(r.node_count_of(NodeKind::Pipe), 0);
+        assert_eq!(r.edge_count_of(EdgeKind::Write), 1);
+        assert_eq!(r.edge_count_of(EdgeKind::Read), 0);
+    }
+
+    #[test]
+    fn default_report_is_all_zero_and_carries_no_wall_clock() {
+        let r = IngestReport::default();
+        assert_eq!(r.events_seen, 0);
+        assert_eq!(r.events_mapped, 0);
+        assert_eq!(r.events_dropped, 0);
+        assert_eq!(r.events_malformed, 0);
+        assert_eq!(r.attr_conflicts, 0);
+        assert_eq!(r.duplicate_edges, 0);
+        assert_eq!(r.limit_applied, None);
+        assert_eq!(r.nodes_by_kind, [0; NodeKind::COUNT]);
+        assert_eq!(r.edges_by_kind, [0; EdgeKind::COUNT]);
+    }
+}
