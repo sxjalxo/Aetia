@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/aetia-model"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/sxjalxo/Aetia"
+
+[workspace.dependencies]
+aetia-model = { path = "crates/aetia-model" }
+thiserror = "2"
+bytemuck = { version = "1", features = ["derive"] }
+memmap2 = "0.9"
+crc32fast = "1"
+proptest = "1"
