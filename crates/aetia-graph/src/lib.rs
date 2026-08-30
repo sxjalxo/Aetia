@@ -3,6 +3,7 @@
 mod builder;
 mod freeze;
 mod graph;
+mod index;
 mod strings;
 
 pub use builder::{EdgeIndex, GraphBuilder, PushOutcome, RejectReason};

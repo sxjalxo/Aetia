@@ -42,6 +42,13 @@ pub(crate) struct Columns {
 
     pub(crate) string_blob: String,
     pub(crate) string_offsets: Vec<u32>,
+
+    pub(crate) path_index_key: Vec<u32>,
+    pub(crate) path_index_node: Vec<u32>,
+    pub(crate) pid_index_key: Vec<u32>,
+    pub(crate) pid_index_node: Vec<u32>,
+    pub(crate) entity_index_key: Vec<u128>,
+    pub(crate) entity_index_node: Vec<u32>,
 }
 
 /// Immutable provenance graph.
@@ -116,6 +123,29 @@ impl Graph {
 
     fn opt_u32(v: u32) -> Option<u32> {
         (v != NONE_U32).then_some(v)
+    }
+
+    /// Every node that carried this filesystem path. A path may map to several
+    /// nodes: node identity is the source's object id, and a re-created path
+    /// gets a new one.
+    pub fn nodes_by_path(&self, path: &str) -> &[NodeId] {
+        let keys = &self.cols.path_index_key;
+        let start = keys.partition_point(|&sid| crate::index::string_at(&self.cols, sid) < path);
+        let end = keys.partition_point(|&sid| crate::index::string_at(&self.cols, sid) <= path);
+        bytemuck::cast_slice(&self.cols.path_index_node[start..end])
+    }
+
+    pub fn nodes_by_pid(&self, pid: u32) -> &[NodeId] {
+        let keys = &self.cols.pid_index_key;
+        let start = keys.partition_point(|&p| p < pid);
+        let end = keys.partition_point(|&p| p <= pid);
+        bytemuck::cast_slice(&self.cols.pid_index_node[start..end])
+    }
+
+    pub fn node_by_entity(&self, id: EntityId) -> Option<NodeId> {
+        let keys = &self.cols.entity_index_key;
+        let i = keys.partition_point(|&e| e < id.0);
+        (keys.get(i) == Some(&id.0)).then(|| NodeId(self.cols.entity_index_node[i]))
     }
 }
 

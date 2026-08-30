@@ -78,6 +78,8 @@ impl GraphBuilder {
         cols.string_blob = strings.blob().to_string();
         cols.string_offsets = if strings.is_empty() { vec![0] } else { strings.offsets().to_vec() };
 
+        crate::index::build_indexes(&mut cols);
+
         // out_edges is keyed (src, ts, dst, kind, i), so duplicate (src, dst,
         // kind) triples are not adjacent in it; count_duplicates re-sorts by
         // (src, dst, kind) internally to find them.
