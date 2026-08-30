@@ -19,7 +19,6 @@ pub enum PushOutcome {
     Rejected(RejectReason),
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) struct BuilderNode {
     pub(crate) entity: EntityId,
@@ -29,7 +28,6 @@ pub(crate) struct BuilderNode {
     pub(crate) last_ts: Timestamp,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BuilderEdge {
     pub(crate) src: NodeId,
