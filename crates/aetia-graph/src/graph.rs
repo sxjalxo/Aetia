@@ -84,20 +84,34 @@ impl Graph {
         Some(&self.cols.string_blob[start..end])
     }
 
-    /// Test-only adjacency access. Time-bounded public accessors arrive in the
-    /// next task; this exists so freeze can be tested on its own.
-    #[doc(hidden)]
-    pub fn debug_outgoing(&self, n: NodeId) -> &[u32] {
+    fn out_slice(&self, n: NodeId) -> &[u32] {
         let i = n.0 as usize;
         let (a, b) = (self.cols.out_offsets[i] as usize, self.cols.out_offsets[i + 1] as usize);
         &self.cols.out_edges[a..b]
     }
 
-    #[doc(hidden)]
-    pub fn debug_incoming(&self, n: NodeId) -> &[u32] {
+    fn in_slice(&self, n: NodeId) -> &[u32] {
         let i = n.0 as usize;
         let (a, b) = (self.cols.in_offsets[i] as usize, self.cols.in_offsets[i + 1] as usize);
         &self.cols.in_edges[a..b]
+    }
+
+    /// Edges that influenced `id` at or before `at_or_before`, oldest first.
+    ///
+    /// The bound is a parameter of the accessor, not a filter applied
+    /// afterwards: adjacency is timestamp-sorted, so this is a binary search.
+    pub fn incoming(&self, id: NodeId, at_or_before: Timestamp) -> impl Iterator<Item = EdgeView<'_>> {
+        let slice = self.in_slice(id);
+        let end = slice.partition_point(|&e| self.cols.edge_ts[e as usize] <= at_or_before.0);
+        slice[..end].iter().map(|&e| self.edge(EdgeId(e)))
+    }
+
+    /// Edges through which `id` influenced others at or after `at_or_after`,
+    /// oldest first. Binary search, as above.
+    pub fn outgoing(&self, id: NodeId, at_or_after: Timestamp) -> impl Iterator<Item = EdgeView<'_>> {
+        let slice = self.out_slice(id);
+        let start = slice.partition_point(|&e| self.cols.edge_ts[e as usize] < at_or_after.0);
+        slice[start..].iter().map(|&e| self.edge(EdgeId(e)))
     }
 
     fn opt_u32(v: u32) -> Option<u32> {

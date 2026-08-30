@@ -78,23 +78,19 @@ impl GraphBuilder {
         cols.string_blob = strings.blob().to_string();
         cols.string_offsets = if strings.is_empty() { vec![0] } else { strings.offsets().to_vec() };
 
-        // Duplicates are adjacent in the outgoing permutation, which is
-        // already grouped by (src, ..., dst, kind).
+        // out_edges is keyed (src, ts, dst, kind, i), so duplicate (src, dst,
+        // kind) triples are not adjacent in it; count_duplicates re-sorts by
+        // (src, dst, kind) internally to find them.
         let mut report: IngestReport = self.report().clone();
-        report.duplicate_edges = count_duplicates(edges, &cols.out_edges);
+        report.duplicate_edges = count_duplicates(edges);
 
         Graph { cols, report }
     }
 }
 
-fn count_duplicates(edges: &[BuilderEdge], perm_out: &[u32]) -> u64 {
-    let mut seen: Vec<(u32, u32, u8)> = perm_out
-        .iter()
-        .map(|&i| {
-            let e = &edges[i as usize];
-            (e.src.0, e.dst.0, e.kind as u8)
-        })
-        .collect();
+fn count_duplicates(edges: &[BuilderEdge]) -> u64 {
+    let mut seen: Vec<(u32, u32, u8)> =
+        edges.iter().map(|e| (e.src.0, e.dst.0, e.kind as u8)).collect();
     seen.sort_unstable();
     let total = seen.len();
     seen.dedup();
@@ -155,25 +151,28 @@ mod tests {
     #[test]
     fn outgoing_adjacency_is_grouped_by_node_and_sorted_by_timestamp() {
         let g = sample().freeze();
-        // Node 0 (the process) has three outgoing edges: t=10, t=20, t=30.
-        let ts: Vec<i64> = g.debug_outgoing(NodeId(0)).iter().map(|e| g.edge(EdgeId(*e)).ts().0).collect();
+        let ts: Vec<i64> = g.outgoing(NodeId(0), Timestamp(i64::MIN)).map(|e| e.ts().0).collect();
         assert_eq!(ts, vec![10, 20, 30]);
-        assert!(g.debug_outgoing(NodeId(1)).is_empty(), "the file has no outgoing edges");
+        assert_eq!(g.outgoing(NodeId(1), Timestamp(i64::MIN)).count(), 0);
     }
 
     #[test]
     fn incoming_adjacency_is_grouped_by_node_and_sorted_by_timestamp() {
         let g = sample().freeze();
-        let ts: Vec<i64> = g.debug_incoming(NodeId(1)).iter().map(|e| g.edge(EdgeId(*e)).ts().0).collect();
+        let ts: Vec<i64> = g.incoming(NodeId(1), Timestamp(i64::MAX)).map(|e| e.ts().0).collect();
         assert_eq!(ts, vec![10, 30]);
-        assert!(g.debug_incoming(NodeId(0)).is_empty(), "the root process has no incoming edges");
+        assert_eq!(g.incoming(NodeId(0), Timestamp(i64::MAX)).count(), 0);
     }
 
     #[test]
     fn every_edge_appears_exactly_once_in_each_direction() {
         let g = sample().freeze();
-        let mut out: Vec<u32> = (0..3).flat_map(|n| g.debug_outgoing(NodeId(n)).to_vec()).collect();
-        let mut inc: Vec<u32> = (0..3).flat_map(|n| g.debug_incoming(NodeId(n)).to_vec()).collect();
+        let mut out: Vec<u32> = (0..3)
+            .flat_map(|n| g.outgoing(NodeId(n), Timestamp(i64::MIN)).map(|e| e.id().0).collect::<Vec<_>>())
+            .collect();
+        let mut inc: Vec<u32> = (0..3)
+            .flat_map(|n| g.incoming(NodeId(n), Timestamp(i64::MAX)).map(|e| e.id().0).collect::<Vec<_>>())
+            .collect();
         out.sort_unstable();
         inc.sort_unstable();
         assert_eq!(out, vec![0, 1, 2]);
