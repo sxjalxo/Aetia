@@ -1,0 +1,111 @@
+use bytemuck::{Pod, Zeroable};
+
+pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+pub const FORMAT_VERSION: u32 = 1;
+pub const FLAG_LITTLE_ENDIAN: u32 = 1;
+pub const SECTION_ALIGN: usize = 64;
+pub const HEADER_LEN: usize = 40;
+pub const ENTRY_LEN: usize = 40;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct Header {
+    pub magic: [u8; 8],
+    pub format_version: u32,
+    pub flags: u32,
+    pub node_count: u64,
+    pub edge_count: u64,
+    pub section_count: u32,
+    pub table_crc32: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SectionEntry {
+    pub id: u16,
+    pub elem_size: u16,
+    pub _pad: u32,
+    pub offset: u64,
+    pub len: u64,
+    pub elem_count: u64,
+    pub crc32: u32,
+    pub _pad2: u32,
+}
+
+/// Numeric ingest-report fields, stored as a fixed binary block rather than
+/// JSON: text serialization would put key ordering and escaping on the
+/// critical path of byte-identical reproducibility.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct ReportBlock {
+    pub source_name: u32,
+    pub adapter_version: u32,
+    pub events_seen: u64,
+    pub events_mapped: u64,
+    pub events_dropped: u64,
+    pub events_malformed: u64,
+    pub attr_conflicts: u64,
+    pub duplicate_edges: u64,
+    pub limit_applied: u64,
+    pub limit_present: u64,
+    pub nodes_by_kind: [u64; 5],
+    pub edges_by_kind: [u64; 12],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+pub enum SectionId {
+    NodeKind = 1,
+    NodeFirstTs = 2,
+    NodeLastTs = 3,
+    NodeEntity = 4,
+    NodePid = 5,
+    NodePpid = 6,
+    NodeUid = 7,
+    NodeLocalPort = 8,
+    NodeRemotePort = 9,
+    NodePath = 10,
+    NodeCmdline = 11,
+    NodeExe = 12,
+    NodeUsername = 13,
+    NodeLocalAddr = 14,
+    NodeRemoteAddr = 15,
+    EdgeSrc = 20,
+    EdgeDst = 21,
+    EdgeKind = 22,
+    EdgeTs = 23,
+    EdgeOffset = 24,
+    OutOffsets = 30,
+    OutEdges = 31,
+    InOffsets = 32,
+    InEdges = 33,
+    StringBlob = 40,
+    StringOffsets = 41,
+    PathIndexKey = 50,
+    PathIndexNode = 51,
+    PidIndexKey = 52,
+    PidIndexNode = 53,
+    EntityIndexKey = 54,
+    EntityIndexNode = 55,
+    Report = 60,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SnapshotError {
+    #[error("io error: {0}")]
+    Io(String),
+    #[error("not an Aetia snapshot: bad magic")]
+    BadMagic,
+    #[error("unsupported snapshot format version {found}, expected {expected}")]
+    UnsupportedVersion { found: u32, expected: u32 },
+    #[error("snapshot was written on a big-endian platform")]
+    NotLittleEndian,
+    #[error("section table failed its checksum")]
+    CorruptTable,
+    #[error("section {id} failed its checksum")]
+    CorruptSection { id: u16 },
+    #[error("section {id} is not 64-byte aligned")]
+    Misaligned { id: u16 },
+    #[error("snapshot file is truncated")]
+    Truncated,
+}

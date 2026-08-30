@@ -42,6 +42,10 @@ impl GraphBuilder {
         let node_count = nodes.len();
 
         let mut strings = StringInterner::default();
+        // Interned first, in a fixed order, so the report block can reference
+        // them by id and the blob stays deterministic.
+        strings.intern(&self.report().source_name);
+        strings.intern(&self.report().adapter_version);
         let mut cols = Columns::default();
 
         for n in nodes {
