@@ -26,47 +26,46 @@ impl Graph {
     /// Serialize into the Aetia snapshot format. Deterministic: identical
     /// graphs produce identical bytes.
     pub fn write_snapshot(&self, path: &Path) -> Result<(), SnapshotError> {
-        let c = &self.cols;
         let report = self.report_block();
 
         let sections = vec![
-            section(SectionId::NodeKind, &c.node_kind),
-            section(SectionId::NodeFirstTs, &c.node_first_ts),
-            section(SectionId::NodeLastTs, &c.node_last_ts),
-            section(SectionId::NodeEntity, &c.node_entity),
-            section(SectionId::NodePid, &c.node_pid),
-            section(SectionId::NodePpid, &c.node_ppid),
-            section(SectionId::NodeUid, &c.node_uid),
-            section(SectionId::NodeLocalPort, &c.node_local_port),
-            section(SectionId::NodeRemotePort, &c.node_remote_port),
-            section(SectionId::NodePath, &c.node_path),
-            section(SectionId::NodeCmdline, &c.node_cmdline),
-            section(SectionId::NodeExe, &c.node_exe),
-            section(SectionId::NodeUsername, &c.node_username),
-            section(SectionId::NodeLocalAddr, &c.node_local_addr),
-            section(SectionId::NodeRemoteAddr, &c.node_remote_addr),
-            section(SectionId::EdgeSrc, &c.edge_src),
-            section(SectionId::EdgeDst, &c.edge_dst),
-            section(SectionId::EdgeKind, &c.edge_kind),
-            section(SectionId::EdgeTs, &c.edge_ts),
-            section(SectionId::EdgeOffset, &c.edge_offset),
-            section(SectionId::OutOffsets, &c.out_offsets),
-            section(SectionId::OutEdges, &c.out_edges),
-            section(SectionId::InOffsets, &c.in_offsets),
-            section(SectionId::InEdges, &c.in_edges),
+            section(SectionId::NodeKind, self.node_kind_col()),
+            section(SectionId::NodeFirstTs, self.node_first_ts_col()),
+            section(SectionId::NodeLastTs, self.node_last_ts_col()),
+            section(SectionId::NodeEntity, self.node_entity_col()),
+            section(SectionId::NodePid, self.node_pid_col()),
+            section(SectionId::NodePpid, self.node_ppid_col()),
+            section(SectionId::NodeUid, self.node_uid_col()),
+            section(SectionId::NodeLocalPort, self.node_local_port_col()),
+            section(SectionId::NodeRemotePort, self.node_remote_port_col()),
+            section(SectionId::NodePath, self.node_path_col()),
+            section(SectionId::NodeCmdline, self.node_cmdline_col()),
+            section(SectionId::NodeExe, self.node_exe_col()),
+            section(SectionId::NodeUsername, self.node_username_col()),
+            section(SectionId::NodeLocalAddr, self.node_local_addr_col()),
+            section(SectionId::NodeRemoteAddr, self.node_remote_addr_col()),
+            section(SectionId::EdgeSrc, self.edge_src_col()),
+            section(SectionId::EdgeDst, self.edge_dst_col()),
+            section(SectionId::EdgeKind, self.edge_kind_col()),
+            section(SectionId::EdgeTs, self.edge_ts_col()),
+            section(SectionId::EdgeOffset, self.edge_offset_col()),
+            section(SectionId::OutOffsets, self.out_offsets_col()),
+            section(SectionId::OutEdges, self.out_edges_col()),
+            section(SectionId::InOffsets, self.in_offsets_col()),
+            section(SectionId::InEdges, self.in_edges_col()),
             Pending {
                 id: SectionId::StringBlob,
                 elem_size: 1,
-                elem_count: c.string_blob.len() as u64,
-                bytes: c.string_blob.as_bytes().to_vec(),
+                elem_count: self.text().len() as u64,
+                bytes: self.text().as_bytes().to_vec(),
             },
-            section(SectionId::StringOffsets, &c.string_offsets),
-            section(SectionId::PathIndexKey, &c.path_index_key),
-            section(SectionId::PathIndexNode, &c.path_index_node),
-            section(SectionId::PidIndexKey, &c.pid_index_key),
-            section(SectionId::PidIndexNode, &c.pid_index_node),
-            section(SectionId::EntityIndexKey, &c.entity_index_key),
-            section(SectionId::EntityIndexNode, &c.entity_index_node),
+            section(SectionId::StringOffsets, self.string_offsets_col()),
+            section(SectionId::PathIndexKey, self.path_index_key_col()),
+            section(SectionId::PathIndexNode, self.path_index_node_col()),
+            section(SectionId::PidIndexKey, self.pid_index_key_col()),
+            section(SectionId::PidIndexNode, self.pid_index_node_col()),
+            section(SectionId::EntityIndexKey, self.entity_index_key_col()),
+            section(SectionId::EntityIndexNode, self.entity_index_node_col()),
             Pending {
                 id: SectionId::Report,
                 elem_size: std::mem::size_of::<ReportBlock>() as u16,
@@ -125,12 +124,13 @@ impl Graph {
         // `freeze()`; look them up rather than appending, so the blob stays
         // identical between runs.
         let find = |needle: &str| -> u32 {
-            let n = self.cols.string_offsets.len().saturating_sub(1);
+            let offsets = self.string_offsets_col();
+            let n = offsets.len().saturating_sub(1);
             (0..n)
                 .find(|&i| {
-                    let start = self.cols.string_offsets[i] as usize;
-                    let end = self.cols.string_offsets[i + 1] as usize;
-                    &self.cols.string_blob[start..end] == needle
+                    let start = offsets[i] as usize;
+                    let end = offsets[i + 1] as usize;
+                    &self.text()[start..end] == needle
                 })
                 .map_or(u32::MAX, |i| i as u32)
         };

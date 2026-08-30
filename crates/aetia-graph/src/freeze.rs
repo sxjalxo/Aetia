@@ -1,7 +1,7 @@
 use aetia_model::IngestReport;
 
 use crate::builder::{BuilderEdge, GraphBuilder};
-use crate::graph::{Columns, Graph, NONE_U32};
+use crate::graph::{Columns, Graph, Store, NONE_U32};
 use crate::StringInterner;
 
 /// Deterministic ordering of edge indices. The trailing index makes the key
@@ -90,7 +90,7 @@ impl GraphBuilder {
         let mut report: IngestReport = self.report().clone();
         report.duplicate_edges = count_duplicates(edges);
 
-        Graph { cols, report }
+        Graph { store: Store::Owned(Box::new(cols)), report }
     }
 }
 

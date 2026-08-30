@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+
 use aetia_model::{EdgeId, EdgeKind, EntityId, IngestReport, NodeId, NodeKind, Timestamp};
 
+use crate::snapshot::format::SectionId;
 use crate::StringId;
 
 pub(crate) const NONE_U32: u32 = u32::MAX;
@@ -51,21 +54,135 @@ pub(crate) struct Columns {
     pub(crate) entity_index_node: Vec<u32>,
 }
 
+/// A snapshot mapped into the address space, plus its parsed section table.
+#[derive(Debug)]
+pub(crate) struct Mapped {
+    pub(crate) mmap: memmap2::Mmap,
+    /// section id -> (offset, len)
+    pub(crate) sections: HashMap<u16, (usize, usize)>,
+}
+
+/// Where a graph's columns physically live. Every accessor reads through this,
+/// so a freshly built graph and a mapped snapshot behave identically.
+#[derive(Debug)]
+pub(crate) enum Store {
+    Owned(Box<Columns>),
+    Mapped(Box<Mapped>),
+}
+
 /// Immutable provenance graph.
 ///
 /// The physical layout is private. Consumers ask for meaningful operations;
 /// they never receive offset arrays or raw bytes.
 #[derive(Debug)]
 pub struct Graph {
-    pub(crate) cols: Columns,
+    pub(crate) store: Store,
     pub(crate) report: IngestReport,
 }
 
 impl Graph {
+    pub(crate) fn raw(&self, id: SectionId) -> &[u8] {
+        match &self.store {
+            Store::Owned(_) => unreachable!("raw section access is mapped-only"),
+            Store::Mapped(m) => {
+                let (off, len) = m.sections[&(id as u16)];
+                &m.mmap[off..off + len]
+            }
+        }
+    }
+
+    pub(crate) fn u8s(&self, id: SectionId, owned: fn(&Columns) -> &[u8]) -> &[u8] {
+        match &self.store {
+            Store::Owned(c) => owned(c),
+            Store::Mapped(_) => self.raw(id),
+        }
+    }
+
+    pub(crate) fn u32s(&self, id: SectionId, owned: fn(&Columns) -> &[u32]) -> &[u32] {
+        match &self.store {
+            Store::Owned(c) => owned(c),
+            Store::Mapped(_) => bytemuck::cast_slice(self.raw(id)),
+        }
+    }
+
+    pub(crate) fn i64s(&self, id: SectionId, owned: fn(&Columns) -> &[i64]) -> &[i64] {
+        match &self.store {
+            Store::Owned(c) => owned(c),
+            Store::Mapped(_) => bytemuck::cast_slice(self.raw(id)),
+        }
+    }
+
+    pub(crate) fn u64s(&self, id: SectionId, owned: fn(&Columns) -> &[u64]) -> &[u64] {
+        match &self.store {
+            Store::Owned(c) => owned(c),
+            Store::Mapped(_) => bytemuck::cast_slice(self.raw(id)),
+        }
+    }
+
+    pub(crate) fn u128s(&self, id: SectionId, owned: fn(&Columns) -> &[u128]) -> &[u128] {
+        match &self.store {
+            Store::Owned(c) => owned(c),
+            Store::Mapped(_) => bytemuck::cast_slice(self.raw(id)),
+        }
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        match &self.store {
+            Store::Owned(c) => &c.string_blob,
+            Store::Mapped(_) => {
+                std::str::from_utf8(self.raw(SectionId::StringBlob)).unwrap_or("")
+            }
+        }
+    }
+}
+
+macro_rules! col {
+    ($name:ident, $helper:ident, $elem:ty, $section:ident, $field:ident) => {
+        impl Graph {
+            pub(crate) fn $name(&self) -> &[$elem] {
+                self.$helper(SectionId::$section, |c| &c.$field)
+            }
+        }
+    };
+}
+
+col!(node_kind_col, u8s, u8, NodeKind, node_kind);
+col!(node_first_ts_col, i64s, i64, NodeFirstTs, node_first_ts);
+col!(node_last_ts_col, i64s, i64, NodeLastTs, node_last_ts);
+col!(node_entity_col, u128s, u128, NodeEntity, node_entity);
+col!(node_pid_col, u32s, u32, NodePid, node_pid);
+col!(node_ppid_col, u32s, u32, NodePpid, node_ppid);
+col!(node_uid_col, u32s, u32, NodeUid, node_uid);
+col!(node_local_port_col, u32s, u32, NodeLocalPort, node_local_port);
+col!(node_remote_port_col, u32s, u32, NodeRemotePort, node_remote_port);
+col!(node_path_col, u32s, u32, NodePath, node_path);
+col!(node_cmdline_col, u32s, u32, NodeCmdline, node_cmdline);
+col!(node_exe_col, u32s, u32, NodeExe, node_exe);
+col!(node_username_col, u32s, u32, NodeUsername, node_username);
+col!(node_local_addr_col, u32s, u32, NodeLocalAddr, node_local_addr);
+col!(node_remote_addr_col, u32s, u32, NodeRemoteAddr, node_remote_addr);
+col!(edge_src_col, u32s, u32, EdgeSrc, edge_src);
+col!(edge_dst_col, u32s, u32, EdgeDst, edge_dst);
+col!(edge_kind_col, u8s, u8, EdgeKind, edge_kind);
+col!(edge_ts_col, i64s, i64, EdgeTs, edge_ts);
+col!(edge_offset_col, u64s, u64, EdgeOffset, edge_offset);
+col!(out_offsets_col, u32s, u32, OutOffsets, out_offsets);
+col!(out_edges_col, u32s, u32, OutEdges, out_edges);
+col!(in_offsets_col, u32s, u32, InOffsets, in_offsets);
+col!(in_edges_col, u32s, u32, InEdges, in_edges);
+col!(string_offsets_col, u32s, u32, StringOffsets, string_offsets);
+col!(path_index_key_col, u32s, u32, PathIndexKey, path_index_key);
+col!(path_index_node_col, u32s, u32, PathIndexNode, path_index_node);
+col!(pid_index_key_col, u32s, u32, PidIndexKey, pid_index_key);
+col!(pid_index_node_col, u32s, u32, PidIndexNode, pid_index_node);
+col!(entity_index_key_col, u128s, u128, EntityIndexKey, entity_index_key);
+col!(entity_index_node_col, u32s, u32, EntityIndexNode, entity_index_node);
+
+impl Graph {
     pub fn counts(&self) -> Counts {
         Counts {
-            nodes: self.cols.node_kind.len() as u64,
-            edges: self.cols.edge_kind.len() as u64,
+            nodes: self.node_kind_col().len() as u64,
+            edges: self.edge_kind_col().len() as u64,
         }
     }
 
@@ -82,25 +199,26 @@ impl Graph {
     }
 
     pub fn string(&self, id: StringId) -> Option<&str> {
+        let offsets = self.string_offsets_col();
         let i = id.0 as usize;
-        if id.is_none() || i + 1 >= self.cols.string_offsets.len() {
+        if id.is_none() || i + 1 >= offsets.len() {
             return None;
         }
-        let start = self.cols.string_offsets[i] as usize;
-        let end = self.cols.string_offsets[i + 1] as usize;
-        Some(&self.cols.string_blob[start..end])
+        Some(&self.text()[offsets[i] as usize..offsets[i + 1] as usize])
     }
 
     fn out_slice(&self, n: NodeId) -> &[u32] {
         let i = n.0 as usize;
-        let (a, b) = (self.cols.out_offsets[i] as usize, self.cols.out_offsets[i + 1] as usize);
-        &self.cols.out_edges[a..b]
+        let offsets = self.out_offsets_col();
+        let (a, b) = (offsets[i] as usize, offsets[i + 1] as usize);
+        &self.out_edges_col()[a..b]
     }
 
     fn in_slice(&self, n: NodeId) -> &[u32] {
         let i = n.0 as usize;
-        let (a, b) = (self.cols.in_offsets[i] as usize, self.cols.in_offsets[i + 1] as usize);
-        &self.cols.in_edges[a..b]
+        let offsets = self.in_offsets_col();
+        let (a, b) = (offsets[i] as usize, offsets[i + 1] as usize);
+        &self.in_edges_col()[a..b]
     }
 
     /// Edges that influenced `id` at or before `at_or_before`, oldest first.
@@ -109,7 +227,8 @@ impl Graph {
     /// afterwards: adjacency is timestamp-sorted, so this is a binary search.
     pub fn incoming(&self, id: NodeId, at_or_before: Timestamp) -> impl Iterator<Item = EdgeView<'_>> {
         let slice = self.in_slice(id);
-        let end = slice.partition_point(|&e| self.cols.edge_ts[e as usize] <= at_or_before.0);
+        let ts = self.edge_ts_col();
+        let end = slice.partition_point(|&e| ts[e as usize] <= at_or_before.0);
         slice[..end].iter().map(|&e| self.edge(EdgeId(e)))
     }
 
@@ -117,7 +236,8 @@ impl Graph {
     /// oldest first. Binary search, as above.
     pub fn outgoing(&self, id: NodeId, at_or_after: Timestamp) -> impl Iterator<Item = EdgeView<'_>> {
         let slice = self.out_slice(id);
-        let start = slice.partition_point(|&e| self.cols.edge_ts[e as usize] < at_or_after.0);
+        let ts = self.edge_ts_col();
+        let start = slice.partition_point(|&e| ts[e as usize] < at_or_after.0);
         slice[start..].iter().map(|&e| self.edge(EdgeId(e)))
     }
 
@@ -129,23 +249,24 @@ impl Graph {
     /// nodes: node identity is the source's object id, and a re-created path
     /// gets a new one.
     pub fn nodes_by_path(&self, path: &str) -> &[NodeId] {
-        let keys = &self.cols.path_index_key;
-        let start = keys.partition_point(|&sid| crate::index::string_at(&self.cols, sid) < path);
-        let end = keys.partition_point(|&sid| crate::index::string_at(&self.cols, sid) <= path);
-        bytemuck::cast_slice(&self.cols.path_index_node[start..end])
+        let keys = self.path_index_key_col();
+        let text = |sid: u32| self.string(StringId(sid)).unwrap_or_default();
+        let start = keys.partition_point(|&sid| text(sid) < path);
+        let end = keys.partition_point(|&sid| text(sid) <= path);
+        bytemuck::cast_slice(&self.path_index_node_col()[start..end])
     }
 
     pub fn nodes_by_pid(&self, pid: u32) -> &[NodeId] {
-        let keys = &self.cols.pid_index_key;
+        let keys = self.pid_index_key_col();
         let start = keys.partition_point(|&p| p < pid);
         let end = keys.partition_point(|&p| p <= pid);
-        bytemuck::cast_slice(&self.cols.pid_index_node[start..end])
+        bytemuck::cast_slice(&self.pid_index_node_col()[start..end])
     }
 
     pub fn node_by_entity(&self, id: EntityId) -> Option<NodeId> {
-        let keys = &self.cols.entity_index_key;
+        let keys = self.entity_index_key_col();
         let i = keys.partition_point(|&e| e < id.0);
-        (keys.get(i) == Some(&id.0)).then(|| NodeId(self.cols.entity_index_node[i]))
+        (keys.get(i) == Some(&id.0)).then(|| NodeId(self.entity_index_node_col()[i]))
     }
 }
 
@@ -169,63 +290,63 @@ impl<'g> NodeView<'g> {
     }
 
     pub fn kind(&self) -> NodeKind {
-        NodeKind::from_u8(self.graph.cols.node_kind[self.i()]).expect("validated node kind")
+        NodeKind::from_u8(self.graph.node_kind_col()[self.i()]).expect("validated node kind")
     }
 
     pub fn entity(&self) -> EntityId {
-        EntityId(self.graph.cols.node_entity[self.i()])
+        EntityId(self.graph.node_entity_col()[self.i()])
     }
 
     pub fn first_ts(&self) -> Timestamp {
-        Timestamp(self.graph.cols.node_first_ts[self.i()])
+        Timestamp(self.graph.node_first_ts_col()[self.i()])
     }
 
     pub fn last_ts(&self) -> Timestamp {
-        Timestamp(self.graph.cols.node_last_ts[self.i()])
+        Timestamp(self.graph.node_last_ts_col()[self.i()])
     }
 
     pub fn pid(&self) -> Option<u32> {
-        Graph::opt_u32(self.graph.cols.node_pid[self.i()])
+        Graph::opt_u32(self.graph.node_pid_col()[self.i()])
     }
 
     pub fn ppid(&self) -> Option<u32> {
-        Graph::opt_u32(self.graph.cols.node_ppid[self.i()])
+        Graph::opt_u32(self.graph.node_ppid_col()[self.i()])
     }
 
     pub fn uid(&self) -> Option<u32> {
-        Graph::opt_u32(self.graph.cols.node_uid[self.i()])
+        Graph::opt_u32(self.graph.node_uid_col()[self.i()])
     }
 
     pub fn local_port(&self) -> Option<u16> {
-        Graph::opt_u32(self.graph.cols.node_local_port[self.i()]).map(|v| v as u16)
+        Graph::opt_u32(self.graph.node_local_port_col()[self.i()]).map(|v| v as u16)
     }
 
     pub fn remote_port(&self) -> Option<u16> {
-        Graph::opt_u32(self.graph.cols.node_remote_port[self.i()]).map(|v| v as u16)
+        Graph::opt_u32(self.graph.node_remote_port_col()[self.i()]).map(|v| v as u16)
     }
 
     pub fn path(&self) -> Option<&'g str> {
-        self.s(&self.graph.cols.node_path)
+        self.s(self.graph.node_path_col())
     }
 
     pub fn cmdline(&self) -> Option<&'g str> {
-        self.s(&self.graph.cols.node_cmdline)
+        self.s(self.graph.node_cmdline_col())
     }
 
     pub fn exe_path(&self) -> Option<&'g str> {
-        self.s(&self.graph.cols.node_exe)
+        self.s(self.graph.node_exe_col())
     }
 
     pub fn username(&self) -> Option<&'g str> {
-        self.s(&self.graph.cols.node_username)
+        self.s(self.graph.node_username_col())
     }
 
     pub fn local_addr(&self) -> Option<&'g str> {
-        self.s(&self.graph.cols.node_local_addr)
+        self.s(self.graph.node_local_addr_col())
     }
 
     pub fn remote_addr(&self) -> Option<&'g str> {
-        self.s(&self.graph.cols.node_remote_addr)
+        self.s(self.graph.node_remote_addr_col())
     }
 }
 
@@ -245,22 +366,22 @@ impl EdgeView<'_> {
     }
 
     pub fn src(&self) -> NodeId {
-        NodeId(self.graph.cols.edge_src[self.i()])
+        NodeId(self.graph.edge_src_col()[self.i()])
     }
 
     pub fn dst(&self) -> NodeId {
-        NodeId(self.graph.cols.edge_dst[self.i()])
+        NodeId(self.graph.edge_dst_col()[self.i()])
     }
 
     pub fn kind(&self) -> EdgeKind {
-        EdgeKind::from_u8(self.graph.cols.edge_kind[self.i()]).expect("validated edge kind")
+        EdgeKind::from_u8(self.graph.edge_kind_col()[self.i()]).expect("validated edge kind")
     }
 
     pub fn ts(&self) -> Timestamp {
-        Timestamp(self.graph.cols.edge_ts[self.i()])
+        Timestamp(self.graph.edge_ts_col()[self.i()])
     }
 
     pub fn source_offset(&self) -> u64 {
-        self.graph.cols.edge_offset[self.i()]
+        self.graph.edge_offset_col()[self.i()]
     }
 }
