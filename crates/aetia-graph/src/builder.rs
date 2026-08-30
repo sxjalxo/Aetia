@@ -1,0 +1,263 @@
+use std::collections::HashMap;
+
+use aetia_model::{
+    EdgeKind, EntityId, EntityRef, Event, EventInvalid, IngestReport, NodeAttrs, NodeId, NodeKind,
+    Timestamp,
+};
+
+pub type EdgeIndex = u32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RejectReason {
+    InvalidEndpoints(EventInvalid),
+    LimitReached,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PushOutcome {
+    Accepted(EdgeIndex),
+    Rejected(RejectReason),
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub(crate) struct BuilderNode {
+    pub(crate) entity: EntityId,
+    pub(crate) kind: NodeKind,
+    pub(crate) attrs: NodeAttrs,
+    pub(crate) first_ts: Timestamp,
+    pub(crate) last_ts: Timestamp,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BuilderEdge {
+    pub(crate) src: NodeId,
+    pub(crate) dst: NodeId,
+    pub(crate) kind: EdgeKind,
+    pub(crate) ts: Timestamp,
+    pub(crate) source_offset: u64,
+}
+
+/// Construction-optimized, append-only, and deliberately not queryable.
+/// The builder builds; the frozen graph answers questions.
+#[derive(Debug)]
+pub struct GraphBuilder {
+    ids: HashMap<EntityId, NodeId>,
+    pub(crate) nodes: Vec<BuilderNode>,
+    pub(crate) edges: Vec<BuilderEdge>,
+    report: IngestReport,
+    limit: Option<u64>,
+}
+
+impl GraphBuilder {
+    pub fn new(source_name: &str, adapter_version: &str) -> Self {
+        Self {
+            ids: HashMap::new(),
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            report: IngestReport {
+                source_name: source_name.to_string(),
+                adapter_version: adapter_version.to_string(),
+                ..IngestReport::default()
+            },
+            limit: None,
+        }
+    }
+
+    /// Stop accepting events after `limit` have been mapped. Recorded in the
+    /// report so a truncated build can never be mistaken for a full one.
+    pub fn with_limit(mut self, limit: u64) -> Self {
+        self.limit = Some(limit);
+        self.report.limit_applied = Some(limit);
+        self
+    }
+
+    pub fn report(&self) -> &IngestReport {
+        &self.report
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn edge_count(&self) -> usize {
+        self.edges.len()
+    }
+
+    /// A record the adapter could not parse at all. Counted, never fatal here;
+    /// strict mode is the caller's decision.
+    pub fn record_malformed(&mut self) {
+        self.report.events_seen += 1;
+        self.report.events_malformed += 1;
+    }
+
+    pub fn push(&mut self, ev: Event) -> PushOutcome {
+        self.report.events_seen += 1;
+
+        if let Some(limit) = self.limit {
+            if self.report.events_mapped >= limit {
+                return PushOutcome::Rejected(RejectReason::LimitReached);
+            }
+        }
+
+        if let Err(invalid) = ev.validate() {
+            self.report.events_dropped += 1;
+            return PushOutcome::Rejected(RejectReason::InvalidEndpoints(invalid));
+        }
+
+        let src = self.intern_node(&ev.src, ev.ts);
+        let dst = self.intern_node(&ev.dst, ev.ts);
+
+        let index = self.edges.len() as EdgeIndex;
+        self.edges.push(BuilderEdge {
+            src,
+            dst,
+            kind: ev.kind,
+            ts: ev.ts,
+            source_offset: ev.source_offset,
+        });
+        self.report.record_edge(ev.kind);
+        self.report.events_mapped += 1;
+
+        PushOutcome::Accepted(index)
+    }
+
+    fn intern_node(&mut self, r: &EntityRef, ts: Timestamp) -> NodeId {
+        match self.ids.get(&r.id) {
+            Some(&id) => {
+                let node = &mut self.nodes[id.0 as usize];
+                self.report.attr_conflicts += u64::from(node.attrs.merge_from(&r.attrs));
+                node.first_ts = node.first_ts.min(ts);
+                node.last_ts = node.last_ts.max(ts);
+                id
+            }
+            None => {
+                let id = NodeId(self.nodes.len() as u32);
+                self.nodes.push(BuilderNode {
+                    entity: r.id,
+                    kind: r.kind,
+                    attrs: r.attrs.clone(),
+                    first_ts: ts,
+                    last_ts: ts,
+                });
+                self.ids.insert(r.id, id);
+                self.report.record_node(r.kind);
+                id
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
+
+    fn wget_writes_file(ts: i64, offset: u64) -> Event {
+        let mut src = EntityRef::new(EntityId(1), NodeKind::Process);
+        src.attrs = NodeAttrs { pid: Some(4991), ..NodeAttrs::default() };
+        let mut dst = EntityRef::new(EntityId(2), NodeKind::File);
+        dst.attrs = NodeAttrs { path: Some("/tmp/vUgefal".into()), ..NodeAttrs::default() };
+        Event { ts: Timestamp(ts), kind: EdgeKind::Write, src, dst, source_offset: offset }
+    }
+
+    #[test]
+    fn first_push_creates_both_nodes_and_one_edge() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        let outcome = b.push(wget_writes_file(10, 100));
+
+        assert_eq!(outcome, PushOutcome::Accepted(0));
+        assert_eq!(b.node_count(), 2);
+        assert_eq!(b.edge_count(), 1);
+        assert_eq!(b.report().events_seen, 1);
+        assert_eq!(b.report().events_mapped, 1);
+        assert_eq!(b.report().node_count_of(NodeKind::Process), 1);
+        assert_eq!(b.report().node_count_of(NodeKind::File), 1);
+        assert_eq!(b.report().edge_count_of(EdgeKind::Write), 1);
+    }
+
+    #[test]
+    fn repeated_entities_are_interned_to_the_same_node_id() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 100));
+        b.push(wget_writes_file(20, 200));
+
+        assert_eq!(b.node_count(), 2, "same entities must not create new nodes");
+        assert_eq!(b.edge_count(), 2, "each event is its own edge");
+        assert_eq!(b.report().node_count_of(NodeKind::Process), 1);
+    }
+
+    #[test]
+    fn node_ids_are_assigned_in_first_seen_order() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 100));
+        assert_eq!(b.nodes[0].entity, EntityId(1));
+        assert_eq!(b.nodes[1].entity, EntityId(2));
+    }
+
+    #[test]
+    fn first_and_last_activity_track_the_event_timestamps() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(30, 1));
+        b.push(wget_writes_file(10, 2));
+        b.push(wget_writes_file(20, 3));
+
+        assert_eq!(b.nodes[0].first_ts, Timestamp(10));
+        assert_eq!(b.nodes[0].last_ts, Timestamp(30));
+    }
+
+    #[test]
+    fn conflicting_attributes_keep_the_first_value_and_are_counted() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 1));
+
+        let mut later = wget_writes_file(20, 2);
+        later.src.attrs.pid = Some(9999);
+        b.push(later);
+
+        assert_eq!(b.nodes[0].attrs.pid, Some(4991));
+        assert_eq!(b.report().attr_conflicts, 1);
+    }
+
+    #[test]
+    fn events_with_illegal_endpoints_are_rejected_and_counted() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        let bad = Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(1), NodeKind::File),
+            dst: EntityRef::new(EntityId(2), NodeKind::Process),
+            source_offset: 0,
+        };
+        let outcome = b.push(bad);
+
+        assert!(matches!(outcome, PushOutcome::Rejected(RejectReason::InvalidEndpoints(_))));
+        assert_eq!(b.node_count(), 0, "a rejected event must not create nodes");
+        assert_eq!(b.edge_count(), 0);
+        assert_eq!(b.report().events_seen, 1);
+        assert_eq!(b.report().events_mapped, 0);
+        assert_eq!(b.report().events_dropped, 1);
+    }
+
+    #[test]
+    fn malformed_records_are_counted_separately_from_drops() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.record_malformed();
+        assert_eq!(b.report().events_seen, 1);
+        assert_eq!(b.report().events_malformed, 1);
+        assert_eq!(b.report().events_dropped, 0);
+    }
+
+    #[test]
+    fn limit_stops_ingestion_and_is_recorded() {
+        let mut b = GraphBuilder::new("test", "0.1.0").with_limit(1);
+        assert_eq!(b.push(wget_writes_file(10, 1)), PushOutcome::Accepted(0));
+        assert_eq!(
+            b.push(wget_writes_file(20, 2)),
+            PushOutcome::Rejected(RejectReason::LimitReached)
+        );
+        assert_eq!(b.edge_count(), 1);
+        assert_eq!(b.report().limit_applied, Some(1));
+    }
+}
