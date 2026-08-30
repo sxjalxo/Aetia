@@ -1,0 +1,17 @@
+[package]
+name = "aetia-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Immutable provenance graph, CSR representation, and snapshot format"
+
+[dependencies]
+aetia-model = { workspace = true }
+bytemuck = { workspace = true }
+crc32fast = { workspace = true }
+memmap2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
