@@ -32,6 +32,9 @@ pub struct SectionEntry {
     pub _pad2: u32,
 }
 
+const _: () = assert!(std::mem::size_of::<Header>() == HEADER_LEN);
+const _: () = assert!(std::mem::size_of::<SectionEntry>() == ENTRY_LEN);
+
 /// Numeric ingest-report fields, stored as a fixed binary block rather than
 /// JSON: text serialization would put key ordering and escaping on the
 /// critical path of byte-identical reproducibility.
