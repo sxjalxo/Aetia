@@ -156,7 +156,7 @@ mod tests {
     fn outgoing_adjacency_is_grouped_by_node_and_sorted_by_timestamp() {
         let g = sample().freeze();
         // Node 0 (the process) has three outgoing edges: t=10, t=20, t=30.
-        let ts: Vec<i64> = g.debug_outgoing(NodeId(0)).iter().map(|e| g.edge(*e).ts().0).collect();
+        let ts: Vec<i64> = g.debug_outgoing(NodeId(0)).iter().map(|e| g.edge(EdgeId(*e)).ts().0).collect();
         assert_eq!(ts, vec![10, 20, 30]);
         assert!(g.debug_outgoing(NodeId(1)).is_empty(), "the file has no outgoing edges");
     }
@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn incoming_adjacency_is_grouped_by_node_and_sorted_by_timestamp() {
         let g = sample().freeze();
-        let ts: Vec<i64> = g.debug_incoming(NodeId(1)).iter().map(|e| g.edge(*e).ts().0).collect();
+        let ts: Vec<i64> = g.debug_incoming(NodeId(1)).iter().map(|e| g.edge(EdgeId(*e)).ts().0).collect();
         assert_eq!(ts, vec![10, 30]);
         assert!(g.debug_incoming(NodeId(0)).is_empty(), "the root process has no incoming edges");
     }

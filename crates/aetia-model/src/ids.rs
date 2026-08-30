@@ -14,12 +14,6 @@ pub struct NodeId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Pod, Zeroable)]
 pub struct EdgeId(pub u32);
 
-impl From<u32> for EdgeId {
-    fn from(v: u32) -> Self {
-        EdgeId(v)
-    }
-}
-
 /// Nanoseconds since the Unix epoch. Input monotonicity is not assumed.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Pod, Zeroable)]

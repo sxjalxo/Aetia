@@ -70,10 +70,8 @@ impl Graph {
         NodeView { graph: self, id }
     }
 
-    /// Accepts a typed `EdgeId` or a raw `u32` index (the latter is what the
-    /// debug adjacency accessors yield, ahead of Task 7's typed accessors).
-    pub fn edge(&self, id: impl Into<EdgeId>) -> EdgeView<'_> {
-        EdgeView { graph: self, id: id.into() }
+    pub fn edge(&self, id: EdgeId) -> EdgeView<'_> {
+        EdgeView { graph: self, id }
     }
 
     pub fn string(&self, id: StringId) -> Option<&str> {
