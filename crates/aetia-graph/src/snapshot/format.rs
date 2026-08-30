@@ -93,6 +93,47 @@ pub enum SectionId {
     Report = 60,
 }
 
+impl SectionId {
+    /// Every section a snapshot must contain, in the order the writer
+    /// emits them. The loader uses this to reject a file that is missing
+    /// a section, so no accessor can fault on a hole later.
+    pub(crate) const ALL: [SectionId; 33] = [
+        SectionId::NodeKind,
+        SectionId::NodeFirstTs,
+        SectionId::NodeLastTs,
+        SectionId::NodeEntity,
+        SectionId::NodePid,
+        SectionId::NodePpid,
+        SectionId::NodeUid,
+        SectionId::NodeLocalPort,
+        SectionId::NodeRemotePort,
+        SectionId::NodePath,
+        SectionId::NodeCmdline,
+        SectionId::NodeExe,
+        SectionId::NodeUsername,
+        SectionId::NodeLocalAddr,
+        SectionId::NodeRemoteAddr,
+        SectionId::EdgeSrc,
+        SectionId::EdgeDst,
+        SectionId::EdgeKind,
+        SectionId::EdgeTs,
+        SectionId::EdgeOffset,
+        SectionId::OutOffsets,
+        SectionId::OutEdges,
+        SectionId::InOffsets,
+        SectionId::InEdges,
+        SectionId::StringBlob,
+        SectionId::StringOffsets,
+        SectionId::PathIndexKey,
+        SectionId::PathIndexNode,
+        SectionId::PidIndexKey,
+        SectionId::PidIndexNode,
+        SectionId::EntityIndexKey,
+        SectionId::EntityIndexNode,
+        SectionId::Report,
+    ];
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SnapshotError {
     #[error("io error: {0}")]

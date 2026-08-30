@@ -124,3 +124,72 @@ fn verify_all_detects_a_corrupted_section() {
     let g = Graph::open(&path).expect("header is still intact, so open succeeds");
     assert!(matches!(g.verify_all(), Err(SnapshotError::CorruptSection { .. })));
 }
+
+const HEADER_LEN: usize = 40;
+const ENTRY_LEN: usize = 40;
+
+fn u16_at(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes(b[at..at + 2].try_into().unwrap())
+}
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+}
+
+fn u64_at(b: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
+}
+
+/// Re-stamp the header section count and table checksum after editing the
+/// table in place, so the forged file passes every check up to the one the
+/// test is actually aiming at.
+fn reseal(bytes: &mut [u8], entries: usize) {
+    let table = bytes[HEADER_LEN..HEADER_LEN + entries * ENTRY_LEN].to_vec();
+    bytes[32..36].copy_from_slice(&(entries as u32).to_le_bytes());
+    bytes[36..40].copy_from_slice(&crc32fast::hash(&table).to_le_bytes());
+}
+
+#[test]
+fn a_snapshot_whose_table_omits_a_section_is_rejected() {
+    let path = tmp("missing-section.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    // Drop the last table entry and re-seal the table. Section bodies stay
+    // where they are, since entry offsets are absolute, so every surviving
+    // entry still validates: only the hole is detectable.
+    let entries = u32_at(&bytes, 32) as usize;
+    let last = HEADER_LEN + (entries - 1) * ENTRY_LEN;
+    let dropped = u16_at(&bytes, last);
+    bytes[last..last + ENTRY_LEN].fill(0);
+    reseal(&mut bytes, entries - 1);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection { id: dropped }
+    );
+}
+
+#[test]
+fn a_section_length_that_is_not_a_whole_number_of_elements_is_rejected() {
+    let path = tmp("ragged-section.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    // Entry 1 is the node_first_ts column: 8 bytes per element. One extra
+    // byte leaves a trailing partial element, which a cast would fault on.
+    let entries = u32_at(&bytes, 32) as usize;
+    let entry = HEADER_LEN + ENTRY_LEN;
+    let id = u16_at(&bytes, entry);
+    assert_eq!(u16_at(&bytes, entry + 2), 8, "node_first_ts is an i64 column");
+    let len = u64_at(&bytes, entry + 16);
+    bytes[entry + 16..entry + 24].copy_from_slice(&(len + 1).to_le_bytes());
+    reseal(&mut bytes, entries);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection { id }
+    );
+}

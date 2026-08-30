@@ -59,10 +59,23 @@ impl Graph {
             if off % SECTION_ALIGN != 0 {
                 return Err(SnapshotError::Misaligned { id: entry.id });
             }
+            // A section whose byte length is not a whole number of elements is
+            // structurally broken: casting it would fault rather than fail.
+            if entry.elem_size == 0 || len % entry.elem_size as usize != 0 {
+                return Err(SnapshotError::CorruptSection { id: entry.id });
+            }
             if off.checked_add(len).is_none_or(|end| end > mmap.len()) {
                 return Err(SnapshotError::Truncated);
             }
             sections.insert(entry.id, (off, len));
+        }
+
+        // Every accessor indexes `sections` directly, so a missing section has
+        // to be caught once, here, rather than at each of the 31 call sites.
+        for id in SectionId::ALL {
+            if !sections.contains_key(&(id as u16)) {
+                return Err(SnapshotError::CorruptSection { id: id as u16 });
+            }
         }
 
         let mut graph = Graph {
