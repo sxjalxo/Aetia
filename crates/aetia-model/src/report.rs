@@ -15,6 +15,10 @@ pub struct IngestReport {
     pub events_mapped: u64,
     pub events_dropped: u64,
     pub events_malformed: u64,
+    /// Records the adapter recognised but could not map onto the closed node
+    /// and edge kinds. Dropped and counted, never silently absorbed:
+    /// unexplained gaps in a provenance graph are worse than absent features.
+    pub events_unsupported: u64,
     pub nodes_by_kind: [u64; NodeKind::COUNT],
     pub edges_by_kind: [u64; EdgeKind::COUNT],
     pub attr_conflicts: u64,
@@ -75,6 +79,7 @@ mod tests {
         assert_eq!(r.events_mapped, 0);
         assert_eq!(r.events_dropped, 0);
         assert_eq!(r.events_malformed, 0);
+        assert_eq!(r.events_unsupported, 0);
         assert_eq!(r.attr_conflicts, 0);
         assert_eq!(r.duplicate_edges, 0);
         assert_eq!(r.limit_applied, None);

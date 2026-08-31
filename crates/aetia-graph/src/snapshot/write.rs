@@ -141,6 +141,7 @@ impl Graph {
             events_mapped: r.events_mapped,
             events_dropped: r.events_dropped,
             events_malformed: r.events_malformed,
+            events_unsupported: r.events_unsupported,
             attr_conflicts: r.attr_conflicts,
             duplicate_edges: r.duplicate_edges,
             limit_applied: r.limit_applied.unwrap_or(0),

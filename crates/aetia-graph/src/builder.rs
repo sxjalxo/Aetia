@@ -90,6 +90,14 @@ impl GraphBuilder {
         self.report.events_malformed += 1;
     }
 
+    /// A record the adapter parsed but cannot express in the canonical model —
+    /// the counterpart to `SourceError::UnsupportedRecord`. Counted, never
+    /// silently absorbed.
+    pub fn record_unsupported(&mut self) {
+        self.report.events_seen += 1;
+        self.report.events_unsupported += 1;
+    }
+
     pub fn push(&mut self, ev: Event) -> PushOutcome {
         self.report.events_seen += 1;
 
@@ -245,6 +253,21 @@ mod tests {
         assert_eq!(b.report().events_seen, 1);
         assert_eq!(b.report().events_malformed, 1);
         assert_eq!(b.report().events_dropped, 0);
+    }
+
+    /// A record the adapter recognised but could not map. The CADETS adapter
+    /// meets one immediately, and a drop it cannot count is exactly the
+    /// unexplained gap the model's closed enums exist to prevent.
+    #[test]
+    fn unsupported_records_are_counted_separately_from_drops_and_malformed() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.record_unsupported();
+        assert_eq!(b.report().events_seen, 1);
+        assert_eq!(b.report().events_unsupported, 1);
+        assert_eq!(b.report().events_malformed, 0);
+        assert_eq!(b.report().events_dropped, 0);
+        assert_eq!(b.node_count(), 0);
+        assert_eq!(b.edge_count(), 0);
     }
 
     #[test]

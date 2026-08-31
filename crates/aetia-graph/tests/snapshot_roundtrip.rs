@@ -423,3 +423,29 @@ fn bit_rot_inside_the_out_edge_body_does_not_panic_a_query() {
         Err(SnapshotError::CorruptSection { id: SECTION_OUT_EDGES })
     );
 }
+
+/// The unsupported-record counter is part of the report's binary block, so it
+/// has to survive serialization like every other counter.
+#[test]
+fn the_unsupported_record_count_travels_inside_the_snapshot() {
+    let path = tmp("rt-unsupported.aetia");
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    b.record_unsupported();
+    b.record_unsupported();
+    b.record_malformed();
+    b.push(Event {
+        ts: Timestamp(1),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(1), NodeKind::Process),
+        dst: EntityRef::new(EntityId(2), NodeKind::File),
+        source_offset: 7,
+    });
+    let built = b.freeze();
+    assert_eq!(built.report().events_unsupported, 2);
+
+    built.write_snapshot(&path).expect("write");
+    let g = Graph::open(&path).expect("open");
+    assert_eq!(g.report().events_unsupported, 2);
+    assert_eq!(g.report().events_malformed, 1);
+    assert_eq!(g.report().events_seen, 4);
+}

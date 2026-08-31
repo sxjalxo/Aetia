@@ -47,6 +47,7 @@ pub struct ReportBlock {
     pub events_mapped: u64,
     pub events_dropped: u64,
     pub events_malformed: u64,
+    pub events_unsupported: u64,
     pub attr_conflicts: u64,
     pub duplicate_edges: u64,
     pub limit_applied: u64,

@@ -170,6 +170,7 @@ impl Graph {
             events_mapped: b.events_mapped,
             events_dropped: b.events_dropped,
             events_malformed: b.events_malformed,
+            events_unsupported: b.events_unsupported,
             attr_conflicts: b.attr_conflicts,
             duplicate_edges: b.duplicate_edges,
             limit_applied: (b.limit_present != 0).then_some(b.limit_applied),
