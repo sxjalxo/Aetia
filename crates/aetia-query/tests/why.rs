@@ -98,3 +98,55 @@ fn roots_and_truncated_frontiers_never_overlap() {
         assert!(!sg.truncated_at.contains(n));
     }
 }
+
+/// Root classification must use the tightened bound, not the query's original at.
+/// If at and best[n] differ, a node reached with a tighter bound can still have
+/// earlier influences that the raw at would hide. Using raw at would silently
+/// disqualify genuine roots.
+#[test]
+fn the_tightened_bound_is_used_to_decide_root_status() {
+    let g = aetia_fixtures::false_dependency();
+    let target = node(&g, DROPPED);
+    // Write(wget -> dropped) at t=4000, Read(shadow -> wget) at t=5000.
+    // Query with at=6000, but the traversal reaches wget with tightened bound 4000.
+    let sg = why(&g, target, Timestamp(6000), Budgets::unlimited());
+
+    // At the tightened bound of 4000, shadow's read at 5000 is in the future
+    // and cannot have influenced wget, so shadow is not in the closure.
+    assert!(!sg.contains_node(node(&g, SHADOW)));
+
+    // At its tightened bound (4000), wget has no incoming edge, so it is a root.
+    // If the implementation wrongly used the raw at=6000, it would find the
+    // read at 5000 and classify wget as non-root.
+    assert_eq!(sg.roots, vec![node(&g, WGET)]);
+}
+
+/// Both roots and truncated frontier can be non-empty. They must be disjoint.
+#[test]
+fn roots_and_frontiers_are_both_present_when_budgets_truncate_one_branch() {
+    let g = aetia_fixtures::multi_root();
+    let target = g.nodes_by_path("/tmp/staged")[0];
+    // Two independent paths converge on one artifact.
+    // NET -> WGET -> SHARED_FILE
+    // SECOND_NET -> SECOND_PROC -> SHARED_FILE
+    // With max_nodes=4: include target + 3 others. One branch exhausts to root,
+    // the other hits the budget.
+    let budgets = Budgets {
+        max_nodes: Some(4),
+        ..Budgets::default()
+    };
+    let sg = why(&g, target, Timestamp(i64::MAX), budgets);
+
+    // Both lists must be populated to demonstrate the disjointness invariant.
+    assert!(
+        !sg.roots.is_empty() && !sg.truncated_at.is_empty(),
+        "roots: {:?}, truncated_at: {:?}",
+        sg.roots,
+        sg.truncated_at
+    );
+
+    // No node can appear in both.
+    for n in &sg.roots {
+        assert!(!sg.truncated_at.contains(n));
+    }
+}
