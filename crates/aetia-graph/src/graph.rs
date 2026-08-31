@@ -58,6 +58,9 @@ pub(crate) struct Columns {
 #[derive(Debug)]
 pub(crate) struct Mapped {
     pub(crate) mmap: memmap2::Mmap,
+    /// Number of entries in the section table. Not the same as
+    /// `sections.len()`, which dedupes by id.
+    pub(crate) section_count: usize,
     /// section id -> (offset, len)
     pub(crate) sections: HashMap<u16, (usize, usize)>,
 }
@@ -204,7 +207,11 @@ impl Graph {
         if id.is_none() || i + 1 >= offsets.len() {
             return None;
         }
-        Some(&self.text()[offsets[i] as usize..offsets[i + 1] as usize])
+        // `get` rather than an index: a corrupt blob can leave these offsets
+        // out of range or off a char boundary, and open does not hash bodies,
+        // so this is reachable by ordinary corruption. Fail closed.
+        let (start, end) = (offsets[i] as usize, offsets[i + 1] as usize);
+        self.text().get(start..end)
     }
 
     fn out_slice(&self, n: NodeId) -> &[u32] {

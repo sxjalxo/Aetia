@@ -1,5 +1,5 @@
 use aetia_graph::{Graph, GraphBuilder, SnapshotError, FORMAT_VERSION};
-use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
+use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
 fn sample() -> Graph {
     let mut b = GraphBuilder::new("test", "0.1.0");
@@ -22,36 +22,140 @@ fn tmp(name: &str) -> std::path::PathBuf {
     dir.join(name)
 }
 
+/// Populates every node column and exercises several edge kinds, so the
+/// round-trip comparison below is not comparing None against None. Kept
+/// separate from `sample`, whose event count other tests assert on.
+fn rich_sample() -> Graph {
+    let mut b = GraphBuilder::new("test", "0.1.0");
+
+    let mut p = EntityRef::new(EntityId(1), NodeKind::Process);
+    p.attrs.pid = Some(4991);
+    p.attrs.ppid = Some(1);
+    p.attrs.uid = Some(1000);
+    p.attrs.cmdline = Some("wget http://host/x".into());
+    p.attrs.exe_path = Some("/usr/bin/wget".into());
+    p.attrs.username = Some("analyst".into());
+
+    let mut f = EntityRef::new(EntityId(2), NodeKind::File);
+    f.attrs.path = Some("/tmp/vUgefal".into());
+
+    let net = || {
+        let mut n = EntityRef::new(EntityId(3), NodeKind::NetworkEndpoint);
+        n.attrs.local_addr = Some("10.0.0.2".into());
+        n.attrs.local_port = Some(51344);
+        n.attrs.remote_addr = Some("203.0.113.9".into());
+        n.attrs.remote_port = Some(80);
+        n
+    };
+
+    let mut user = EntityRef::new(EntityId(4), NodeKind::User);
+    user.attrs.uid = Some(1000);
+    user.attrs.username = Some("analyst".into());
+
+    let mut child = EntityRef::new(EntityId(5), NodeKind::Process);
+    child.attrs.pid = Some(5007);
+    child.attrs.ppid = Some(4991);
+    child.attrs.exe_path = Some("/bin/sh".into());
+
+    b.push(Event { ts: Timestamp(5), kind: EdgeKind::Recv, src: net(), dst: p.clone(), source_offset: 1 });
+    b.push(Event { ts: Timestamp(10), kind: EdgeKind::Write, src: p.clone(), dst: f.clone(), source_offset: 2 });
+    b.push(Event { ts: Timestamp(20), kind: EdgeKind::Write, src: p.clone(), dst: f.clone(), source_offset: 3 });
+    b.push(Event { ts: Timestamp(25), kind: EdgeKind::RunsAs, src: user, dst: p.clone(), source_offset: 4 });
+    b.push(Event { ts: Timestamp(30), kind: EdgeKind::Spawn, src: p, dst: child.clone(), source_offset: 5 });
+    // The child writes the same file the parent did. This is what makes the
+    // out and in permutations differ, so a mix-up between the two CSR arrays
+    // is observable rather than masked by a symmetric fixture.
+    b.push(Event { ts: Timestamp(35), kind: EdgeKind::Write, src: child, dst: f, source_offset: 6 });
+    b.freeze()
+}
+
 #[test]
 fn a_reopened_graph_is_indistinguishable_through_the_public_api() {
     let path = tmp("rt.aetia");
-    let built = sample();
+    let built = rich_sample();
     built.write_snapshot(&path).expect("write");
     let opened = Graph::open(&path).expect("open");
 
     assert_eq!(opened.counts(), built.counts());
 
+    // Both adjacency directions, compared as full edge identity rather than a
+    // projection, so a swap confined to one CSR array cannot hide either.
+    type Adj = Vec<(u32, u32, u32, EdgeKind, i64, u64)>;
+    let inc = |g: &Graph, n: u32| -> Adj {
+        g.incoming(NodeId(n), Timestamp(i64::MAX))
+            .map(|e| (e.id().0, e.src().0, e.dst().0, e.kind(), e.ts().0, e.source_offset()))
+            .collect()
+    };
+    let out = |g: &Graph, n: u32| -> Adj {
+        g.outgoing(NodeId(n), Timestamp(i64::MIN))
+            .map(|e| (e.id().0, e.src().0, e.dst().0, e.kind(), e.ts().0, e.source_offset()))
+            .collect()
+    };
+
+    // Comparing built against opened runs both sides through the same
+    // accessor, so it cannot see an accessor wired to the wrong column on
+    // BOTH paths. Pin the concrete values as well.
+    let proc = built.node(NodeId(1));
+    assert_eq!(proc.kind(), NodeKind::Process);
+    assert_eq!(proc.pid(), Some(4991));
+    assert_eq!(proc.ppid(), Some(1));
+    assert_eq!(proc.uid(), Some(1000));
+    assert_eq!(proc.cmdline(), Some("wget http://host/x"));
+    assert_eq!(proc.exe_path(), Some("/usr/bin/wget"));
+    assert_eq!(proc.username(), Some("analyst"));
+    assert_eq!(proc.path(), None);
+
+    let ep = built.node(NodeId(0));
+    assert_eq!(ep.kind(), NodeKind::NetworkEndpoint);
+    assert_eq!(ep.local_addr(), Some("10.0.0.2"));
+    assert_eq!(ep.local_port(), Some(51344));
+    assert_eq!(ep.remote_addr(), Some("203.0.113.9"));
+    assert_eq!(ep.remote_port(), Some(80));
+    assert_eq!(built.node(NodeId(2)).path(), Some("/tmp/vUgefal"));
+    assert_eq!(built.node(NodeId(3)).kind(), NodeKind::User);
+
+    // Direction is not symmetric, so this pins outgoing against incoming.
+    let out_kinds: Vec<EdgeKind> = out(&built, 1).iter().map(|e| e.3).collect();
+    assert_eq!(out_kinds, vec![EdgeKind::Write, EdgeKind::Write, EdgeKind::Spawn]);
+    let in_kinds: Vec<EdgeKind> = inc(&built, 1).iter().map(|e| e.3).collect();
+    assert_eq!(in_kinds, vec![EdgeKind::Recv, EdgeKind::RunsAs]);
+    assert!(out(&built, 0).len() == 1 && inc(&built, 0).is_empty());
+
+    // Every NodeView accessor, so a swap between two node columns cannot hide.
     for n in 0..built.counts().nodes as u32 {
         let (a, b) = (built.node(NodeId(n)), opened.node(NodeId(n)));
+        assert_eq!(a.id(), b.id());
         assert_eq!(a.kind(), b.kind());
         assert_eq!(a.entity(), b.entity());
         assert_eq!(a.first_ts(), b.first_ts());
         assert_eq!(a.last_ts(), b.last_ts());
         assert_eq!(a.pid(), b.pid());
+        assert_eq!(a.ppid(), b.ppid());
+        assert_eq!(a.uid(), b.uid());
+        assert_eq!(a.local_port(), b.local_port());
+        assert_eq!(a.remote_port(), b.remote_port());
         assert_eq!(a.path(), b.path());
         assert_eq!(a.cmdline(), b.cmdline());
+        assert_eq!(a.exe_path(), b.exe_path());
+        assert_eq!(a.username(), b.username());
+        assert_eq!(a.local_addr(), b.local_addr());
+        assert_eq!(a.remote_addr(), b.remote_addr());
+    }
+
+    // Every EdgeView accessor, likewise.
+    for e in 0..built.counts().edges as u32 {
+        let (a, b) = (built.edge(EdgeId(e)), opened.edge(EdgeId(e)));
+        assert_eq!(a.id(), b.id());
+        assert_eq!(a.src(), b.src());
+        assert_eq!(a.dst(), b.dst());
+        assert_eq!(a.kind(), b.kind());
+        assert_eq!(a.ts(), b.ts());
+        assert_eq!(a.source_offset(), b.source_offset());
     }
 
     for n in 0..built.counts().nodes as u32 {
-        let a: Vec<(u32, i64, u64)> = built
-            .incoming(NodeId(n), Timestamp(i64::MAX))
-            .map(|e| (e.src().0, e.ts().0, e.source_offset()))
-            .collect();
-        let b: Vec<(u32, i64, u64)> = opened
-            .incoming(NodeId(n), Timestamp(i64::MAX))
-            .map(|e| (e.src().0, e.ts().0, e.source_offset()))
-            .collect();
-        assert_eq!(a, b);
+        assert_eq!(inc(&built, n), inc(&opened, n));
+        assert_eq!(out(&built, n), out(&opened, n));
     }
 }
 
@@ -192,4 +296,71 @@ fn a_section_length_that_is_not_a_whole_number_of_elements_is_rejected() {
         Graph::open(&path).unwrap_err(),
         SnapshotError::CorruptSection { id }
     );
+}
+
+/// Byte offset of the table entry for a section id.
+fn entry_of(bytes: &[u8], id: u16) -> usize {
+    let entries = u32_at(bytes, 32) as usize;
+    (0..entries)
+        .map(|i| HEADER_LEN + i * ENTRY_LEN)
+        .find(|&at| u16_at(bytes, at) == id)
+        .expect("section is present in the table")
+}
+
+#[test]
+fn a_corrupted_string_blob_is_rejected_rather_than_panicking() {
+    let path = tmp("bad-blob.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    // Flip one blob byte to something that is not valid UTF-8. The section
+    // table still checksums, because open deliberately does not hash bodies.
+    let e = entry_of(&bytes, 40);
+    let off = u64_at(&bytes, e + 8) as usize;
+    bytes[off] = 0xFF;
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection { id: 40 }
+    );
+}
+
+#[test]
+fn a_section_whose_declared_element_size_is_wrong_is_rejected() {
+    let path = tmp("bad-elem-size.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    // node_first_ts is an i64 column. Declaring 4-byte elements keeps the
+    // length divisible, so only a check against the real element type of the
+    // section catches it before an accessor casts the bytes.
+    let entries = u32_at(&bytes, 32) as usize;
+    let e = entry_of(&bytes, 2);
+    bytes[e + 2..e + 4].copy_from_slice(&4u16.to_le_bytes());
+    let len = u64_at(&bytes, e + 16);
+    bytes[e + 16..e + 24].copy_from_slice(&(len - 4).to_le_bytes());
+    reseal(&mut bytes, entries);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection { id: 2 }
+    );
+}
+
+#[test]
+fn verify_all_accepts_an_intact_snapshot() {
+    let path = tmp("verify-ok.aetia");
+    sample().write_snapshot(&path).expect("write");
+    // Covers the widened loop bound: it must walk every table entry without
+    // running off the end or reporting a false positive.
+    assert_eq!(Graph::open(&path).expect("open").verify_all(), Ok(()));
+}
+
+#[test]
+fn verify_all_on_a_built_graph_is_a_deliberate_no_op() {
+    // An owned graph has never been serialized, so there is nothing to check.
+    // This is documented behaviour, not a silent pass.
+    assert_eq!(sample().verify_all(), Ok(()));
 }

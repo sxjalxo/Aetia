@@ -64,6 +64,15 @@ impl Graph {
             if entry.elem_size == 0 || len % entry.elem_size as usize != 0 {
                 return Err(SnapshotError::CorruptSection { id: entry.id });
             }
+            // Divisibility alone only checks the file against itself. Pin the
+            // declared width to the width the accessor will actually cast to;
+            // an unknown id is left alone, since nothing ever reads it.
+            let known = SectionId::ALL.iter().copied().find(|s| *s as u16 == entry.id);
+            if let Some(known) = known {
+                if entry.elem_size != known.elem_size() || len % known.elem_size() as usize != 0 {
+                    return Err(SnapshotError::CorruptSection { id: entry.id });
+                }
+            }
             if off.checked_add(len).is_none_or(|end| end > mmap.len()) {
                 return Err(SnapshotError::Truncated);
             }
@@ -79,24 +88,44 @@ impl Graph {
         }
 
         let mut graph = Graph {
-            store: Store::Mapped(Box::new(Mapped { mmap, sections })),
+            store: Store::Mapped(Box::new(Mapped {
+                mmap,
+                section_count: header.section_count as usize,
+                sections,
+            })),
             report: IngestReport::default(),
         };
         graph.report = graph.read_report()?;
         Ok(graph)
     }
 
-    /// Full per-section checksum verification. Deliberately not on the open
-    /// path: hashing gigabytes per query would destroy the fast-open property.
+    /// Full checksum verification: the section table, then every section
+    /// body. Deliberately not on the open path, since hashing gigabytes per
+    /// query would destroy the fast-open property.
+    ///
+    /// Returns `Ok(())` for a graph that was built rather than opened. That is
+    /// a deliberate no-op, not a passing check: an owned graph has never been
+    /// serialized, so there are no checksums to verify.
     pub fn verify_all(&self) -> Result<(), SnapshotError> {
         let Store::Mapped(m) = &self.store else {
             return Ok(());
         };
-        for i in 0..(m.sections.len()) {
+
+        let header: Header = read_pod(&m.mmap, 0).ok_or(SnapshotError::Truncated)?;
+        let table_end = HEADER_LEN + m.section_count * ENTRY_LEN;
+        let table_bytes = m.mmap.get(HEADER_LEN..table_end).ok_or(SnapshotError::Truncated)?;
+        if crc32fast::hash(table_bytes) != header.table_crc32 {
+            return Err(SnapshotError::CorruptTable);
+        }
+
+        // Bounded by the table entry count, not by `sections.len()`: the map
+        // dedupes by id, so a duplicate id would hide the trailing entries.
+        for i in 0..m.section_count {
             let entry: SectionEntry = read_pod(&m.mmap, HEADER_LEN + i * ENTRY_LEN)
                 .ok_or(SnapshotError::Truncated)?;
             let (off, len) = (entry.offset as usize, entry.len as usize);
-            if crc32fast::hash(&m.mmap[off..off + len]) != entry.crc32 {
+            let body = m.mmap.get(off..off + len).ok_or(SnapshotError::Truncated)?;
+            if crc32fast::hash(body) != entry.crc32 {
                 return Err(SnapshotError::CorruptSection { id: entry.id });
             }
         }
@@ -106,12 +135,22 @@ impl Graph {
     fn read_report(&self) -> Result<IngestReport, SnapshotError> {
         let bytes = self.raw(SectionId::Report);
         let b: ReportBlock = read_pod(bytes, 0).ok_or(SnapshotError::Truncated)?;
-        let name = |sid: u32| {
-            self.string(crate::StringId(sid)).unwrap_or_default().to_string()
+        // A stored id of NONE means the name was absent, which is legitimate
+        // and yields an empty String. An id that is present but does not
+        // resolve means the blob no longer matches its offsets.
+        let name = |sid: u32| -> Result<String, SnapshotError> {
+            let id = crate::StringId(sid);
+            match self.string(id) {
+                Some(s) => Ok(s.to_string()),
+                None if id.is_none() => Ok(String::new()),
+                None => Err(SnapshotError::CorruptSection {
+                    id: SectionId::StringBlob as u16,
+                }),
+            }
         };
         let mut report = IngestReport {
-            source_name: name(b.source_name),
-            adapter_version: name(b.adapter_version),
+            source_name: name(b.source_name)?,
+            adapter_version: name(b.adapter_version)?,
             events_seen: b.events_seen,
             events_mapped: b.events_mapped,
             events_dropped: b.events_dropped,

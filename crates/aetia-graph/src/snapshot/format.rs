@@ -132,6 +132,48 @@ impl SectionId {
         SectionId::EntityIndexNode,
         SectionId::Report,
     ];
+
+    /// The element width each section is cast to when it is read. The
+    /// writer derives this from the column type; the loader compares it
+    /// against what the file declares, so a forged `elem_size` cannot
+    /// steer an accessor into a ragged cast later.
+    pub(crate) fn elem_size(self) -> u16 {
+        match self {
+            SectionId::NodeKind
+            | SectionId::EdgeKind
+            | SectionId::StringBlob => 1,
+            SectionId::NodePid
+            | SectionId::NodePpid
+            | SectionId::NodeUid
+            | SectionId::NodeLocalPort
+            | SectionId::NodeRemotePort
+            | SectionId::NodePath
+            | SectionId::NodeCmdline
+            | SectionId::NodeExe
+            | SectionId::NodeUsername
+            | SectionId::NodeLocalAddr
+            | SectionId::NodeRemoteAddr
+            | SectionId::EdgeSrc
+            | SectionId::EdgeDst
+            | SectionId::OutOffsets
+            | SectionId::OutEdges
+            | SectionId::InOffsets
+            | SectionId::InEdges
+            | SectionId::StringOffsets
+            | SectionId::PathIndexKey
+            | SectionId::PathIndexNode
+            | SectionId::PidIndexKey
+            | SectionId::PidIndexNode
+            | SectionId::EntityIndexNode => 4,
+            SectionId::NodeFirstTs
+            | SectionId::NodeLastTs
+            | SectionId::EdgeTs
+            | SectionId::EdgeOffset => 8,
+            SectionId::NodeEntity
+            | SectionId::EntityIndexKey => 16,
+            SectionId::Report => std::mem::size_of::<ReportBlock>() as u16,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
