@@ -10,11 +10,6 @@ pub(crate) enum Direction {
     /// Follow incoming edges: what influenced this.
     Backward,
     /// Follow outgoing edges: what this influenced.
-    ///
-    /// Unused until Tasks 4-6 (`descendants`, `why`, `impact`) land and
-    /// construct it; `#[expect(dead_code)]` covers the gap and will itself
-    /// warn — forcing removal — the moment that construction lands.
-    #[expect(dead_code)]
     Forward,
 }
 
@@ -184,6 +179,13 @@ pub(crate) fn closure(
 /// Everything that influenced `target` at or before `at`.
 pub fn ancestors(g: &Graph, target: NodeId, at: Timestamp, budgets: Budgets) -> Subgraph {
     closure(g, target, at, Direction::Backward, budgets, false)
+}
+
+/// Everything `source` influenced at or after `at`. The exact mirror of
+/// `ancestors`: one traversal implementation, two directions, so the two can
+/// never drift apart in semantics.
+pub fn descendants(g: &Graph, source: NodeId, at: Timestamp, budgets: Budgets) -> Subgraph {
+    closure(g, source, at, Direction::Forward, budgets, false)
 }
 
 #[cfg(test)]

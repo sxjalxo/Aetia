@@ -8,5 +8,5 @@
 mod closure;
 mod result;
 
-pub use closure::{ancestors, default_observation_time};
+pub use closure::{ancestors, default_observation_time, descendants};
 pub use result::{Budgets, Path, QueryStats, Subgraph, TruncationReason};
