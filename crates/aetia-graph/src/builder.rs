@@ -115,6 +115,14 @@ impl GraphBuilder {
         let src = self.intern_node(&ev.src, ev.ts);
         let dst = self.intern_node(&ev.dst, ev.ts);
 
+        // Format ceiling: edge indices are u32 everywhere — the edge table,
+        // both CSR arrays, and EdgeId itself. Past 4.29G edges this cast
+        // wraps and two distinct edges share an index.
+        debug_assert!(
+            self.edges.len() < EdgeIndex::MAX as usize,
+            "edge count exceeds the u32 edge-index ceiling ({})",
+            self.edges.len()
+        );
         let index = self.edges.len() as EdgeIndex;
         self.edges.push(BuilderEdge {
             src,

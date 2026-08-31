@@ -35,6 +35,14 @@ impl StringInterner {
         }
         let id = StringId(self.len() as u32);
         self.blob.push_str(s);
+        // Format ceiling: string offsets are u32 on disk, so a blob past
+        // 4 GiB would truncate silently and every offset after it would point
+        // into the wrong bytes. Stated here rather than discovered later.
+        debug_assert!(
+            self.blob.len() <= u32::MAX as usize,
+            "string blob exceeds the u32 offset ceiling ({} bytes)",
+            self.blob.len()
+        );
         self.offsets.push(self.blob.len() as u32);
         self.map.insert(s.to_string(), id);
         id

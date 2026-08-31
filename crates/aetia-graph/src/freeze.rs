@@ -23,6 +23,14 @@ fn permutation(edges: &[BuilderEdge], by_source: bool) -> Vec<u32> {
 
 /// Counting-sort offsets: `offsets[n]..offsets[n + 1]` bounds node `n`'s slice.
 fn offsets_from(edges: &[BuilderEdge], node_count: usize, by_source: bool) -> Vec<u32> {
+    // Format ceiling: the offsets are u32, so both the per-node counting pass
+    // below and the prefix sum that follows it wrap silently past 4.29G edges,
+    // producing adjacency slices that overlap rather than partition.
+    debug_assert!(
+        edges.len() <= u32::MAX as usize,
+        "edge count exceeds the u32 CSR offset ceiling ({})",
+        edges.len()
+    );
     let mut offsets = vec![0u32; node_count + 1];
     for e in edges {
         let n = if by_source { e.src.0 } else { e.dst.0 } as usize;
