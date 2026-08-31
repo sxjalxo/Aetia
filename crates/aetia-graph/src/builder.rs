@@ -319,6 +319,77 @@ mod tests {
         assert_eq!(b.report().kind_collisions, 0);
     }
 
+    /// Every record offered to the builder lands in exactly one bucket.
+    #[test]
+    fn the_accounting_identity_holds_with_no_limit() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 1));
+        b.push(wget_writes_file(20, 2));
+        b.push(Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(9), NodeKind::File),
+            dst: EntityRef::new(EntityId(8), NodeKind::Process),
+            source_offset: 3,
+        });
+        b.record_malformed();
+        b.record_unsupported();
+
+        let r = b.report();
+        assert_eq!((r.events_mapped, r.events_dropped), (2, 1));
+        assert_eq!((r.events_malformed, r.events_unsupported), (1, 1));
+        assert_eq!(
+            r.events_seen,
+            r.events_mapped + r.events_dropped + r.events_malformed + r.events_unsupported,
+            "with no limit the four defect buckets must account for every record seen"
+        );
+    }
+
+    /// Under a limit the identity needs its fifth term. An over-limit event is
+    /// seen but is not a data defect, so it belongs to none of the four defect
+    /// counters — documented on IngestReport and pinned here.
+    #[test]
+    fn the_accounting_identity_needs_the_over_limit_term() {
+        let mut b = GraphBuilder::new("test", "0.1.0").with_limit(1);
+        // Invalid first: the limit check precedes endpoint validation, so an
+        // event that is both would be reported as over-limit.
+        b.push(Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(9), NodeKind::File),
+            dst: EntityRef::new(EntityId(8), NodeKind::Process),
+            source_offset: 0,
+        });
+        let mut over_limit = 0u64;
+        for (ts, offset) in [(10, 1), (20, 2), (30, 3)] {
+            if b.push(wget_writes_file(ts, offset))
+                == PushOutcome::Rejected(RejectReason::LimitReached)
+            {
+                over_limit += 1;
+            }
+        }
+        b.record_malformed();
+        b.record_unsupported();
+
+        let r = b.report();
+        assert_eq!(over_limit, 2);
+        assert_eq!((r.events_mapped, r.events_dropped), (1, 1));
+        assert_eq!((r.events_malformed, r.events_unsupported), (1, 1));
+        assert_ne!(
+            r.events_seen,
+            r.events_mapped + r.events_dropped + r.events_malformed + r.events_unsupported,
+            "the four defect buckets alone must NOT balance under a limit"
+        );
+        assert_eq!(
+            r.events_seen,
+            r.events_mapped
+                + r.events_dropped
+                + r.events_malformed
+                + r.events_unsupported
+                + over_limit
+        );
+    }
+
     #[test]
     fn limit_stops_ingestion_and_is_recorded() {
         let mut b = GraphBuilder::new("test", "0.1.0").with_limit(1);

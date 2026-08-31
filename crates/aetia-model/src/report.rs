@@ -7,6 +7,27 @@ use crate::{EdgeKind, NodeKind};
 /// Deliberately carries no wall-clock time and no host identity — either would
 /// make two builds over identical input differ, breaking the byte-identical
 /// snapshot guarantee.
+///
+/// # Accounting identity
+///
+/// ```text
+/// events_seen = events_mapped
+///             + events_dropped
+///             + events_malformed
+///             + events_unsupported
+///             + over-limit rejections
+/// ```
+///
+/// Every record the builder is offered lands in exactly one of those buckets.
+/// The last term has no field of its own, and deliberately so: an event
+/// refused because `--limit` was already reached is not a data defect, and
+/// counting it as one would make a truncated build look like a damaged trace.
+/// It is recoverable from `limit_applied` together with the count of
+/// `RejectReason::LimitReached` outcomes the caller observed.
+///
+/// The consequence worth stating plainly: whenever `limit_applied` is `Some`,
+/// `events_seen` may exceed the sum of the four defect counters, and that is
+/// correct rather than a lost record.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IngestReport {
     pub source_name: String,
