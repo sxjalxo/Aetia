@@ -143,6 +143,7 @@ impl Graph {
             events_malformed: r.events_malformed,
             events_unsupported: r.events_unsupported,
             attr_conflicts: r.attr_conflicts,
+            kind_collisions: r.kind_collisions,
             duplicate_edges: r.duplicate_edges,
             limit_applied: r.limit_applied.unwrap_or(0),
             limit_present: u64::from(r.limit_applied.is_some()),

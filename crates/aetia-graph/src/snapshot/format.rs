@@ -49,6 +49,7 @@ pub struct ReportBlock {
     pub events_malformed: u64,
     pub events_unsupported: u64,
     pub attr_conflicts: u64,
+    pub kind_collisions: u64,
     pub duplicate_edges: u64,
     pub limit_applied: u64,
     pub limit_present: u64,

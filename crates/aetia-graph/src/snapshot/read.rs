@@ -172,6 +172,7 @@ impl Graph {
             events_malformed: b.events_malformed,
             events_unsupported: b.events_unsupported,
             attr_conflicts: b.attr_conflicts,
+            kind_collisions: b.kind_collisions,
             duplicate_edges: b.duplicate_edges,
             limit_applied: (b.limit_present != 0).then_some(b.limit_applied),
             ..IngestReport::default()

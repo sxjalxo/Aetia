@@ -22,6 +22,13 @@ pub struct IngestReport {
     pub nodes_by_kind: [u64; NodeKind::COUNT],
     pub edges_by_kind: [u64; EdgeKind::COUNT],
     pub attr_conflicts: u64,
+    /// Times an entity id was seen carrying a node kind different from the one
+    /// it was first interned with. Node identity is the entity id alone, so
+    /// the first kind wins and the two entities collapse into one node. Whether
+    /// the right response is a drop or a merge is a question for the adapter
+    /// that first meets a source with cross-kind id reuse; until then this
+    /// counter is the evidence that it happened at all.
+    pub kind_collisions: u64,
     pub duplicate_edges: u64,
     pub limit_applied: Option<u64>,
 }
@@ -81,6 +88,7 @@ mod tests {
         assert_eq!(r.events_malformed, 0);
         assert_eq!(r.events_unsupported, 0);
         assert_eq!(r.attr_conflicts, 0);
+        assert_eq!(r.kind_collisions, 0);
         assert_eq!(r.duplicate_edges, 0);
         assert_eq!(r.limit_applied, None);
         assert_eq!(r.nodes_by_kind, [0; NodeKind::COUNT]);

@@ -133,6 +133,13 @@ impl GraphBuilder {
         match self.ids.get(&r.id) {
             Some(&id) => {
                 let node = &mut self.nodes[id.0 as usize];
+                // Identity is the entity id alone, so an id reused under a
+                // second kind collapses into the node that claimed it first.
+                // Counted, not resolved: changing node identity needs an
+                // adapter that can say whether real sources do this.
+                if node.kind != r.kind {
+                    self.report.kind_collisions += 1;
+                }
                 self.report.attr_conflicts += u64::from(node.attrs.merge_from(&r.attrs));
                 node.first_ts = node.first_ts.min(ts);
                 node.last_ts = node.last_ts.max(ts);
@@ -268,6 +275,48 @@ mod tests {
         assert_eq!(b.report().events_dropped, 0);
         assert_eq!(b.node_count(), 0);
         assert_eq!(b.edge_count(), 0);
+    }
+
+    /// Node identity is the entity id, not (entity id, kind). Two entities of
+    /// different kinds sharing one id therefore collapse into a single node,
+    /// first kind winning. That behaviour is unchanged and deliberate; what is
+    /// new is that it can no longer happen unobserved.
+    #[test]
+    fn an_id_reused_under_a_second_kind_is_counted_not_split() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(1), NodeKind::Process),
+            dst: EntityRef::new(EntityId(2), NodeKind::File),
+            source_offset: 1,
+        });
+        // Entity 1 again, this time as a File.
+        b.push(Event {
+            ts: Timestamp(2),
+            kind: EdgeKind::Read,
+            src: EntityRef::new(EntityId(1), NodeKind::File),
+            dst: EntityRef::new(EntityId(3), NodeKind::Process),
+            source_offset: 2,
+        });
+
+        assert_eq!(b.report().kind_collisions, 1);
+        assert_eq!(
+            b.nodes.iter().filter(|n| n.entity == EntityId(1)).count(),
+            1,
+            "the colliding id must still resolve to exactly one node"
+        );
+        assert_eq!(b.node_count(), 3, "no node was split and none was dropped");
+        assert_eq!(b.nodes[0].kind, NodeKind::Process, "first kind still wins");
+        assert_eq!(b.edge_count(), 2, "nothing was rejected");
+    }
+
+    #[test]
+    fn a_consistent_id_never_counts_as_a_collision() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 1));
+        b.push(wget_writes_file(20, 2));
+        assert_eq!(b.report().kind_collisions, 0);
     }
 
     #[test]

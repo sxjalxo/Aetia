@@ -449,3 +449,30 @@ fn the_unsupported_record_count_travels_inside_the_snapshot() {
     assert_eq!(g.report().events_malformed, 1);
     assert_eq!(g.report().events_seen, 4);
 }
+
+/// Likewise for the kind-collision counter.
+#[test]
+fn the_kind_collision_count_travels_inside_the_snapshot() {
+    let path = tmp("rt-collisions.aetia");
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    b.push(Event {
+        ts: Timestamp(1),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(1), NodeKind::Process),
+        dst: EntityRef::new(EntityId(2), NodeKind::File),
+        source_offset: 1,
+    });
+    b.push(Event {
+        ts: Timestamp(2),
+        kind: EdgeKind::Read,
+        src: EntityRef::new(EntityId(1), NodeKind::File),
+        dst: EntityRef::new(EntityId(3), NodeKind::Process),
+        source_offset: 2,
+    });
+    let built = b.freeze();
+    assert_eq!(built.report().kind_collisions, 1);
+    assert_eq!(built.counts().nodes, 3);
+
+    built.write_snapshot(&path).expect("write");
+    assert_eq!(Graph::open(&path).expect("open").report().kind_collisions, 1);
+}
