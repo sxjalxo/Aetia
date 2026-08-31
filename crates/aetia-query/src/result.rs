@@ -43,6 +43,15 @@ pub struct Subgraph {
     /// Sorted ascending, so output is deterministic.
     pub nodes: Vec<NodeId>,
     /// Sorted ascending.
+    ///
+    /// Not the traversal tree and not the full induced subgraph on `nodes`.
+    /// It is the traversal tree PLUS every time-valid edge the walk crossed
+    /// between two nodes that both ended up included, even one that did not
+    /// relax either endpoint's bound — omitting a real causal link between
+    /// two nodes already in the explanation would misrepresent it. But an
+    /// edge between two included nodes that the walk never crossed (because
+    /// the source's own, narrower bound never reached it) is still absent:
+    /// this is not exhaustive edge discovery, only what the traversal saw.
     pub edges: Vec<EdgeId>,
     pub target: NodeId,
     /// The observation time the traversal actually used, echoed so a reader

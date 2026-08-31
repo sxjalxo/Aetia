@@ -12,8 +12,9 @@ pub(crate) enum Direction {
     /// Follow outgoing edges: what this influenced.
     ///
     /// Unused until Tasks 4-6 (`descendants`, `why`, `impact`) land and
-    /// construct it; `#[allow(dead_code)]` covers the gap.
-    #[allow(dead_code)]
+    /// construct it; `#[expect(dead_code)]` covers the gap and will itself
+    /// warn — forcing removal — the moment that construction lands.
+    #[expect(dead_code)]
     Forward,
 }
 
@@ -56,8 +57,19 @@ pub(crate) fn closure(
         stats.depth_reached = stats.depth_reached.max(depth);
 
         if budgets.max_depth.is_some_and(|d| depth >= d) {
-            reason.get_or_insert(TruncationReason::MaxDepth);
-            truncated_at.push(n);
+            // Peek before blaming the budget: a node with nothing left to
+            // expand in this direction is a genuine terminal, not a
+            // truncated frontier, even though the cap technically applies.
+            // Reporting it as truncated would mark an exhaustive answer
+            // incomplete and, once `classify` is used, drop a real root.
+            let has_more = match dir {
+                Direction::Backward => g.incoming(n, bound).next().is_some(),
+                Direction::Forward => g.outgoing(n, bound).next().is_some(),
+            };
+            if has_more {
+                reason.get_or_insert(TruncationReason::MaxDepth);
+                truncated_at.push(n);
+            }
             continue;
         }
 
@@ -81,30 +93,45 @@ pub(crate) fn closure(
                 hit_budget = true;
                 break;
             }
-            edges.push(edge);
 
-            // Relaxation, not a visited set. Backward: a later arrival admits
-            // strictly more history. Forward: an earlier arrival admits
-            // strictly more future.
-            let improves = match (dir, best.get(&other)) {
-                (_, None) => true,
-                (Direction::Backward, Some(&seen)) => ts > seen,
-                (Direction::Forward, Some(&seen)) => ts < seen,
-            };
-            if !improves {
-                continue;
-            }
+            match best.get(&other) {
+                Some(&seen) => {
+                    // `other` is already included. The edge to it is kept
+                    // regardless of whether it relaxes the bound further:
+                    // an edge between two nodes that are both in the result
+                    // is a time-valid causal link, and dropping it would
+                    // misrepresent the explanation (see `Subgraph::edges`).
+                    edges.push(edge);
 
-            if !best.contains_key(&other) {
-                if budgets.max_nodes.is_some_and(|m| nodes.len() as u32 >= m) {
-                    reason.get_or_insert(TruncationReason::MaxNodes);
-                    hit_budget = true;
-                    break;
+                    // Relaxation, not a visited set. Backward: a later
+                    // arrival admits strictly more history. Forward: an
+                    // earlier arrival admits strictly more future.
+                    let improves = match dir {
+                        Direction::Backward => ts > seen,
+                        Direction::Forward => ts < seen,
+                    };
+                    if improves {
+                        best.insert(other, ts);
+                        frontier.push_back((other, ts, depth + 1));
+                    }
                 }
-                nodes.push(other);
+                None => {
+                    // Not yet included: gate on the node budget BEFORE
+                    // committing the edge. If the budget rejects `other`,
+                    // the edge must not be added either — an edge whose
+                    // endpoint is absent from `nodes` is a dangling
+                    // reference every consumer of `Subgraph` would trip on.
+                    if budgets.max_nodes.is_some_and(|m| nodes.len() as u32 >= m) {
+                        reason.get_or_insert(TruncationReason::MaxNodes);
+                        hit_budget = true;
+                        break;
+                    }
+                    nodes.push(other);
+                    edges.push(edge);
+                    best.insert(other, ts);
+                    frontier.push_back((other, ts, depth + 1));
+                }
             }
-            best.insert(other, ts);
-            frontier.push_back((other, ts, depth + 1));
         }
 
         if hit_budget {
@@ -157,4 +184,46 @@ pub(crate) fn closure(
 /// Everything that influenced `target` at or before `at`.
 pub fn ancestors(g: &Graph, target: NodeId, at: Timestamp, budgets: Budgets) -> Subgraph {
     closure(g, target, at, Direction::Backward, budgets, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ancestors` always calls `closure` with `classify: false`, so the
+    /// public integration tests in `tests/ancestors.rs` cannot see `roots`.
+    /// This exercises `classify: true` directly (available to Tasks 4-6 via
+    /// `pub(crate)`) to pin the fix for the depth-budget-peek bug: a depth
+    /// cap equal to the graph's actual depth must not evict a true
+    /// structural root from `roots` just because the cap technically fired.
+    #[test]
+    fn a_depth_budget_matching_the_graphs_depth_still_classifies_the_real_root() {
+        let g = aetia_fixtures::wget_drop();
+        let target = g
+            .node_by_entity(aetia_model::EntityId(aetia_fixtures::DROPPED))
+            .expect("entity is in the fixture");
+        let net = g
+            .node_by_entity(aetia_model::EntityId(aetia_fixtures::NET))
+            .expect("entity is in the fixture");
+
+        let budgets = Budgets {
+            max_depth: Some(4),
+            ..Budgets::default()
+        };
+        let sg = closure(
+            &g,
+            target,
+            Timestamp(i64::MAX),
+            Direction::Backward,
+            budgets,
+            true,
+        );
+
+        assert!(sg.complete, "the depth cap is never actually reached");
+        assert_eq!(sg.truncation_reason, None);
+        assert!(
+            sg.roots.contains(&net),
+            "the true structural root must still be classified as a root"
+        );
+    }
 }

@@ -123,6 +123,29 @@ fn a_node_budget_truncates_and_says_so() {
 }
 
 #[test]
+fn a_node_budget_never_leaves_a_dangling_edge() {
+    let g = aetia_fixtures::wget_drop();
+    let target = node(&g, DROPPED);
+    let budgets = Budgets {
+        max_nodes: Some(3),
+        ..Budgets::default()
+    };
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), budgets);
+
+    for &edge in &sg.edges {
+        let e = g.edge(edge);
+        assert!(
+            sg.contains_node(e.src()),
+            "edge {edge:?} has a source not present in the truncated result"
+        );
+        assert!(
+            sg.contains_node(e.dst()),
+            "edge {edge:?} has a destination not present in the truncated result"
+        );
+    }
+}
+
+#[test]
 fn an_edge_budget_truncates_where_a_node_budget_would_not() {
     let g = aetia_fixtures::read_storm();
     let target = g.nodes_by_pid(700)[0];
@@ -159,6 +182,32 @@ fn a_depth_budget_stops_at_the_named_hop_count() {
     assert!(
         !sg.contains_node(node(&g, SH)),
         "two hops back is beyond the budget"
+    );
+}
+
+#[test]
+fn a_depth_budget_matching_the_graphs_depth_is_still_complete() {
+    let g = aetia_fixtures::wget_drop();
+    let target = node(&g, DROPPED);
+    // The full chain (DROPPED <- WGET <- SH <- NGINX <- NET) is 4 hops deep,
+    // per `stats_report_the_work_actually_done` below. A depth budget equal
+    // to the graph's actual depth must not report truncation: NET has no
+    // further incoming edge to explore, so the cap never actually binds.
+    let budgets = Budgets {
+        max_depth: Some(4),
+        ..Budgets::default()
+    };
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), budgets);
+
+    assert!(
+        sg.complete,
+        "a depth budget that is never actually reached must not mark the result incomplete"
+    );
+    assert_eq!(sg.truncation_reason, None);
+    assert!(sg.truncated_at.is_empty());
+    assert!(
+        sg.contains_node(node(&g, NET)),
+        "the true structural root is still reached within the budget"
     );
 }
 
