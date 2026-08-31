@@ -29,7 +29,7 @@ pub enum TruncationReason {
 /// Work performed. `elapsed` exists for the benchmark harness; it must never
 /// reach machine-readable output, comparisons, or output hashing, because a
 /// duration makes otherwise identical results differ between runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct QueryStats {
     pub nodes_visited: u64,
     pub edges_examined: u64,
@@ -51,7 +51,8 @@ pub struct Subgraph {
     /// Terminals with no time-valid edge in the traversal direction.
     pub roots: Vec<NodeId>,
     /// Terminals reached when a budget ran out. Never reported as roots:
-    /// an incomplete answer presented as a complete one is a lie.
+    /// an incomplete answer presented as a complete one is a lie. This list
+    /// is disjoint from `roots` by construction.
     pub truncated_at: Vec<NodeId>,
     pub truncation_reason: Option<TruncationReason>,
     pub complete: bool,
@@ -59,11 +60,29 @@ pub struct Subgraph {
 }
 
 impl Subgraph {
+    /// Check if a node is in this subgraph.
+    ///
+    /// This method uses binary search and requires `self.nodes` to be sorted
+    /// ascending. Violating this invariant gives silent wrong answers: a binary
+    /// search on an unsorted vector can report a present element as absent.
     pub fn contains_node(&self, id: NodeId) -> bool {
+        debug_assert!(
+            self.nodes.is_sorted(),
+            "Subgraph::nodes must be sorted ascending"
+        );
         self.nodes.binary_search(&id).is_ok()
     }
 
+    /// Check if an edge is in this subgraph.
+    ///
+    /// This method uses binary search and requires `self.edges` to be sorted
+    /// ascending. Violating this invariant gives silent wrong answers: a binary
+    /// search on an unsorted vector can report a present element as absent.
     pub fn contains_edge(&self, id: EdgeId) -> bool {
+        debug_assert!(
+            self.edges.is_sorted(),
+            "Subgraph::edges must be sorted ascending"
+        );
         self.edges.binary_search(&id).is_ok()
     }
 }
