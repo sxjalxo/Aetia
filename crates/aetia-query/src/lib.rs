@@ -6,9 +6,11 @@
 //! accessor rather than the query reaching inside.
 
 mod closure;
+mod impact;
 mod result;
 mod why;
 
 pub use closure::{ancestors, default_observation_time, descendants};
+pub use impact::impact;
 pub use result::{Budgets, Path, QueryStats, Subgraph, TruncationReason};
 pub use why::why;
