@@ -132,12 +132,20 @@ impl Graph {
     pub(crate) fn text(&self) -> &str {
         match &self.store {
             Store::Owned(c) => &c.string_blob,
-            // `open` validates this blob once, so the error arm is
-            // unreachable for a graph that exists. Kept as a total function
-            // rather than an unwrap: an empty blob yields no strings, which
-            // every caller already handles, while a panic here would be a
-            // fault in the middle of a query.
-            Store::Mapped(_) => std::str::from_utf8(self.raw(SectionId::StringBlob)).unwrap_or(""),
+            // SAFETY: `Store::Mapped` is constructed only by `Graph::open`,
+            // which validates this section's UTF-8 once and returns
+            // `CorruptSection` rather than a graph if it fails. The mapping is
+            // read-only and lives as long as the graph, so the bytes cannot
+            // change underneath this borrow. Any future constructor of
+            // `Store::Mapped` must uphold that same validation.
+            //
+            // Checked conversion here would be correct but quadratic in
+            // practice: `text()` is called per string access, including inside
+            // both binary searches of `nodes_by_path`, so validating the whole
+            // blob each time makes a path lookup O(blob * log n).
+            Store::Mapped(_) => unsafe {
+                std::str::from_utf8_unchecked(self.raw(SectionId::StringBlob))
+            },
         }
     }
 }
@@ -339,20 +347,32 @@ impl Graph {
         let text = |sid: u32| self.string(StringId(sid)).unwrap_or_default();
         let start = keys.partition_point(|&sid| text(sid) < path);
         let end = keys.partition_point(|&sid| text(sid) <= path);
-        bytemuck::cast_slice(&self.path_index_node_col()[start..end])
+        // `open` pins the two arrays to the same length, so this range is in
+        // bounds. Sliced through `get` anyway: a lookup answering "no match"
+        // beats a panic in the middle of an investigation.
+        match self.path_index_node_col().get(start..end) {
+            Some(nodes) => bytemuck::cast_slice(nodes),
+            None => &[],
+        }
     }
 
     pub fn nodes_by_pid(&self, pid: u32) -> &[NodeId] {
         let keys = self.pid_index_key_col();
         let start = keys.partition_point(|&p| p < pid);
         let end = keys.partition_point(|&p| p <= pid);
-        bytemuck::cast_slice(&self.pid_index_node_col()[start..end])
+        match self.pid_index_node_col().get(start..end) {
+            Some(nodes) => bytemuck::cast_slice(nodes),
+            None => &[],
+        }
     }
 
     pub fn node_by_entity(&self, id: EntityId) -> Option<NodeId> {
         let keys = self.entity_index_key_col();
         let i = keys.partition_point(|&e| e < id.0);
-        (keys.get(i) == Some(&id.0)).then(|| NodeId(self.entity_index_node_col()[i]))
+        if keys.get(i) != Some(&id.0) {
+            return None;
+        }
+        self.entity_index_node_col().get(i).copied().map(NodeId)
     }
 }
 

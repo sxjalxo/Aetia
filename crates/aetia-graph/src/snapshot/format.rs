@@ -213,14 +213,18 @@ impl SectionId {
             // comparison must reject it rather than wrap to zero.
             SectionId::OutOffsets | SectionId::InOffsets => node_count.saturating_add(1),
             SectionId::Report => 1,
+            // Every node enters the entity index, unfiltered, so the header
+            // determines this pair exactly.
+            SectionId::EntityIndexKey | SectionId::EntityIndexNode => node_count,
+            // The path and pid indexes skip nodes carrying the absent
+            // sentinel, so their length is a property of the data rather than
+            // of the header. `open` bounds them pairwise instead.
             SectionId::StringBlob
             | SectionId::StringOffsets
             | SectionId::PathIndexKey
             | SectionId::PathIndexNode
             | SectionId::PidIndexKey
-            | SectionId::PidIndexNode
-            | SectionId::EntityIndexKey
-            | SectionId::EntityIndexNode => return None,
+            | SectionId::PidIndexNode => return None,
         })
     }
 }

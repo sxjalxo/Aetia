@@ -619,3 +619,129 @@ fn an_invalid_utf8_blob_is_rejected_even_when_the_report_still_resolves() {
         }
     );
 }
+
+/// The three index pairs, forged by number because the enum is crate-private.
+const SECTION_PATH_INDEX_KEY: u16 = 50;
+const SECTION_PATH_INDEX_NODE: u16 = 51;
+const SECTION_PID_INDEX_KEY: u16 = 52;
+const SECTION_PID_INDEX_NODE: u16 = 53;
+const SECTION_ENTITY_INDEX_NODE: u16 = 55;
+
+/// Shrink a section's declared length by one element, leaving its body intact.
+/// Section bodies are not checksummed on the open path, so this forges a file
+/// whose table is internally consistent and whose declared sizes lie.
+fn shrink_by_one_element(bytes: &mut [u8], id: u16) {
+    let entry = entry_of(bytes, id);
+    let elem_size = u16_at(bytes, entry + 2) as u64;
+    let len = u64_at(bytes, entry + 16);
+    let count = u64_at(bytes, entry + 24);
+    assert!(count > 0, "section {id} must be non-empty for this test");
+    bytes[entry + 16..entry + 24].copy_from_slice(&(len - elem_size).to_le_bytes());
+    bytes[entry + 24..entry + 32].copy_from_slice(&(count - 1).to_le_bytes());
+    let entries = u32_at(bytes, 32) as usize;
+    reseal(bytes, entries);
+}
+
+/// The entity index maps every node without filtering, so the header's node
+/// count determines its length exactly. Before this was enforced, `open`
+/// accepted the short file and `node_by_entity` indexed past the end.
+#[test]
+fn a_short_entity_index_is_rejected_rather_than_panicking() {
+    let path = tmp("short-entity-index.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    shrink_by_one_element(&mut bytes, SECTION_ENTITY_INDEX_NODE);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection {
+            id: SECTION_ENTITY_INDEX_NODE
+        }
+    );
+}
+
+/// The path index filters out pathless nodes, so its length is not derivable
+/// from the header — but its two arrays are indexed as one, so they must agree.
+#[test]
+fn a_path_index_whose_arrays_disagree_is_rejected() {
+    let path = tmp("ragged-path-index.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    shrink_by_one_element(&mut bytes, SECTION_PATH_INDEX_NODE);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection {
+            id: SECTION_PATH_INDEX_NODE
+        }
+    );
+}
+
+#[test]
+fn a_pid_index_whose_arrays_disagree_is_rejected() {
+    let path = tmp("ragged-pid-index.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    shrink_by_one_element(&mut bytes, SECTION_PID_INDEX_NODE);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection {
+            id: SECTION_PID_INDEX_NODE
+        }
+    );
+}
+
+/// An index key array longer than its node array is the same disagreement seen
+/// from the other side, and must be rejected with the node array's id too.
+#[test]
+fn an_index_key_array_longer_than_its_node_array_is_rejected() {
+    let path = tmp("long-path-key.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    // Shrink the KEY side instead; the pair still disagrees.
+    shrink_by_one_element(&mut bytes, SECTION_PATH_INDEX_KEY);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection {
+            id: SECTION_PATH_INDEX_NODE
+        }
+    );
+}
+
+/// A pid index longer than the node count cannot be honest: every entry names
+/// a node, and no node appears twice.
+#[test]
+fn an_index_longer_than_the_node_count_is_rejected() {
+    let path = tmp("overlong-pid-index.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    let node_count = u64_at(&bytes, 16);
+    for id in [SECTION_PID_INDEX_KEY, SECTION_PID_INDEX_NODE] {
+        let entry = entry_of(&bytes, id);
+        let elem_size = u16_at(&bytes, entry + 2) as u64;
+        let count = node_count + 1;
+        bytes[entry + 16..entry + 24].copy_from_slice(&(count * elem_size).to_le_bytes());
+        bytes[entry + 24..entry + 32].copy_from_slice(&count.to_le_bytes());
+    }
+    let entries = u32_at(&bytes, 32) as usize;
+    reseal(&mut bytes, entries);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection {
+            id: SECTION_PID_INDEX_NODE
+        }
+    );
+}

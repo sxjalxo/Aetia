@@ -105,6 +105,27 @@ impl Graph {
             }
         }
 
+        // The three index pairs are read as one array indexed by a range
+        // computed on the other, so a disagreement between them is an
+        // out-of-range slice inside a lookup. Two of the pairs filter on the
+        // absent sentinel, so the header cannot pin their length — but it does
+        // bound it: every entry names a node, and no node appears twice.
+        // Reported against the node array, which is the one a lookup indexes.
+        for (key, node) in [
+            (SectionId::PathIndexKey, SectionId::PathIndexNode),
+            (SectionId::PidIndexKey, SectionId::PidIndexNode),
+            (SectionId::EntityIndexKey, SectionId::EntityIndexNode),
+        ] {
+            let count = |id: SectionId| {
+                let (_, len) = sections[&(id as u16)];
+                len as u64 / id.elem_size() as u64
+            };
+            let (keys, nodes) = (count(key), count(node));
+            if keys != nodes || nodes > header.node_count {
+                return Err(SnapshotError::CorruptSection { id: node as u16 });
+            }
+        }
+
         // The one check on the open path that is linear rather than constant,
         // and it is bounded by the string blob, not by the file: everything
         // large lives in the columns. It earns that cost because the mapped
