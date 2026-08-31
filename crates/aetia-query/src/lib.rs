@@ -5,6 +5,8 @@
 //! needs something the graph does not expose, the graph gains a meaningful
 //! accessor rather than the query reaching inside.
 
+mod closure;
 mod result;
 
+pub use closure::{ancestors, default_observation_time};
 pub use result::{Budgets, Path, QueryStats, Subgraph, TruncationReason};

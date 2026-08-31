@@ -1,0 +1,184 @@
+use aetia_fixtures::{DROPPED, NET, NGINX, SH, SHADOW, WGET};
+use aetia_model::{EntityId, NodeId, Timestamp};
+use aetia_query::{ancestors, default_observation_time, Budgets, TruncationReason};
+
+fn node(g: &aetia_graph::Graph, entity: u128) -> NodeId {
+    g.node_by_entity(EntityId(entity))
+        .expect("entity is in the fixture")
+}
+
+#[test]
+fn the_full_chain_is_an_ancestor_of_the_dropped_file() {
+    let g = aetia_fixtures::wget_drop();
+    let target = node(&g, DROPPED);
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
+
+    for entity in [NET, NGINX, SH, WGET] {
+        assert!(
+            sg.contains_node(node(&g, entity)),
+            "entity {entity:#x} must be an ancestor"
+        );
+    }
+    assert!(
+        sg.contains_node(target),
+        "the target is part of its own explanation"
+    );
+    assert_eq!(sg.nodes.len(), 5);
+    assert_eq!(sg.edges.len(), 4);
+    assert!(sg.complete);
+    assert_eq!(sg.truncation_reason, None);
+}
+
+/// The property the whole time model exists for.
+#[test]
+fn a_read_after_the_write_is_not_an_ancestor_of_what_was_written() {
+    let g = aetia_fixtures::false_dependency();
+    let target = node(&g, DROPPED);
+    let at = default_observation_time(&g, target);
+    let sg = ancestors(&g, target, at, Budgets::unlimited());
+
+    assert!(
+        sg.contains_node(node(&g, WGET)),
+        "the writer is an ancestor"
+    );
+    assert!(
+        !sg.contains_node(node(&g, SHADOW)),
+        "/etc/shadow was read AFTER the write and cannot have influenced it"
+    );
+}
+
+/// The same graph, traversed without the time filter, does contain the secret.
+/// This is what proves the previous test is testing something.
+#[test]
+fn the_secret_is_reachable_when_the_bound_is_moved_past_the_read() {
+    let g = aetia_fixtures::false_dependency();
+    let writer = node(&g, WGET);
+    let sg = ancestors(&g, writer, Timestamp(i64::MAX), Budgets::unlimited());
+    assert!(
+        sg.contains_node(node(&g, SHADOW)),
+        "with the bound after the read, the secret IS an ancestor of the process"
+    );
+}
+
+#[test]
+fn results_are_sorted_and_deterministic() {
+    let g = aetia_fixtures::multi_root();
+    let target = g.nodes_by_path("/tmp/staged")[0];
+    let first = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
+    let second = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
+
+    assert_eq!(first.nodes, second.nodes);
+    assert_eq!(first.edges, second.edges);
+    let mut sorted = first.nodes.clone();
+    sorted.sort_unstable();
+    assert_eq!(first.nodes, sorted);
+    let mut sorted_edges = first.edges.clone();
+    sorted_edges.sort_unstable();
+    assert_eq!(first.edges, sorted_edges);
+}
+
+#[test]
+fn mutual_influence_terminates_without_repeating_nodes() {
+    let g = aetia_fixtures::cycle();
+    let target = g.nodes_by_path("/var/cache/state")[0];
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
+
+    assert_eq!(sg.nodes.len(), 2);
+    let mut deduped = sg.nodes.clone();
+    deduped.dedup();
+    assert_eq!(deduped.len(), sg.nodes.len(), "no node appears twice");
+}
+
+#[test]
+fn every_duplicate_edge_is_retained_in_the_result() {
+    let g = aetia_fixtures::read_storm();
+    let target = g.nodes_by_pid(700)[0];
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
+
+    assert_eq!(sg.nodes.len(), 2);
+    assert_eq!(
+        sg.edges.len(),
+        40_000,
+        "the query layer never collapses parallel edges; only the display layer may"
+    );
+}
+
+#[test]
+fn a_node_budget_truncates_and_says_so() {
+    let g = aetia_fixtures::wget_drop();
+    let target = node(&g, DROPPED);
+    let budgets = Budgets {
+        max_nodes: Some(3),
+        ..Budgets::default()
+    };
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), budgets);
+
+    assert!(!sg.complete);
+    assert_eq!(sg.truncation_reason, Some(TruncationReason::MaxNodes));
+    assert!(sg.nodes.len() <= 3);
+    assert!(
+        !sg.truncated_at.is_empty(),
+        "a truncated frontier must be reported"
+    );
+}
+
+#[test]
+fn an_edge_budget_truncates_where_a_node_budget_would_not() {
+    let g = aetia_fixtures::read_storm();
+    let target = g.nodes_by_pid(700)[0];
+    let budgets = Budgets {
+        max_edges: Some(100),
+        ..Budgets::default()
+    };
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), budgets);
+
+    assert!(!sg.complete);
+    assert_eq!(sg.truncation_reason, Some(TruncationReason::MaxEdges));
+    assert!(
+        sg.edges.len() <= 100,
+        "two nodes, forty thousand edges: the node budget cannot protect against this"
+    );
+}
+
+#[test]
+fn a_depth_budget_stops_at_the_named_hop_count() {
+    let g = aetia_fixtures::wget_drop();
+    let target = node(&g, DROPPED);
+    let budgets = Budgets {
+        max_depth: Some(1),
+        ..Budgets::default()
+    };
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), budgets);
+
+    assert!(!sg.complete);
+    assert_eq!(sg.truncation_reason, Some(TruncationReason::MaxDepth));
+    assert!(
+        sg.contains_node(node(&g, WGET)),
+        "one hop back is still explored"
+    );
+    assert!(
+        !sg.contains_node(node(&g, SH)),
+        "two hops back is beyond the budget"
+    );
+}
+
+#[test]
+fn the_default_observation_time_is_the_targets_last_activity() {
+    let g = aetia_fixtures::wget_drop();
+    let target = node(&g, DROPPED);
+    assert_eq!(
+        default_observation_time(&g, target),
+        g.node(target).last_ts()
+    );
+}
+
+#[test]
+fn stats_report_the_work_actually_done() {
+    let g = aetia_fixtures::wget_drop();
+    let target = node(&g, DROPPED);
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
+
+    assert_eq!(sg.stats.nodes_visited, 5);
+    assert!(sg.stats.edges_examined >= 4);
+    assert_eq!(sg.stats.depth_reached, 4);
+}
