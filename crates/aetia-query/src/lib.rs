@@ -1,0 +1,10 @@
+//! Causal queries over a frozen provenance graph.
+//!
+//! This crate uses `aetia-graph`'s public API only. That restriction is the
+//! continuous check that the query API is sufficient and stable: if a query
+//! needs something the graph does not expose, the graph gains a meaningful
+//! accessor rather than the query reaching inside.
+
+mod result;
+
+pub use result::{Budgets, Path, QueryStats, Subgraph, TruncationReason};

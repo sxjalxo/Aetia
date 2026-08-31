@@ -1,0 +1,146 @@
+use aetia_model::{EdgeId, NodeId, Timestamp};
+
+/// Deterministic traversal limits. There is deliberately no wall-clock budget:
+/// a query whose result depends on machine load is not reproducible, and
+/// reproducibility is the property this substrate sells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Budgets {
+    pub max_nodes: Option<u32>,
+    pub max_edges: Option<u32>,
+    pub max_depth: Option<u32>,
+}
+
+impl Budgets {
+    pub fn unlimited() -> Self {
+        Self::default()
+    }
+}
+
+/// Which budget stopped the traversal. A node budget alone does not protect
+/// against a two-node subgraph carrying forty thousand edges, which is why
+/// these are three separate limits rather than one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TruncationReason {
+    MaxNodes,
+    MaxEdges,
+    MaxDepth,
+}
+
+/// Work performed. `elapsed` exists for the benchmark harness; it must never
+/// reach machine-readable output, comparisons, or output hashing, because a
+/// duration makes otherwise identical results differ between runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QueryStats {
+    pub nodes_visited: u64,
+    pub edges_examined: u64,
+    pub depth_reached: u32,
+    pub elapsed: std::time::Duration,
+}
+
+/// The result of a closure query: `ancestors`, `descendants`, `why`, `impact`.
+#[derive(Clone, Debug)]
+pub struct Subgraph {
+    /// Sorted ascending, so output is deterministic.
+    pub nodes: Vec<NodeId>,
+    /// Sorted ascending.
+    pub edges: Vec<EdgeId>,
+    pub target: NodeId,
+    /// The observation time the traversal actually used, echoed so a reader
+    /// never has to guess which instant the answer describes.
+    pub at: Timestamp,
+    /// Terminals with no time-valid edge in the traversal direction.
+    pub roots: Vec<NodeId>,
+    /// Terminals reached when a budget ran out. Never reported as roots:
+    /// an incomplete answer presented as a complete one is a lie.
+    pub truncated_at: Vec<NodeId>,
+    pub truncation_reason: Option<TruncationReason>,
+    pub complete: bool,
+    pub stats: QueryStats,
+}
+
+impl Subgraph {
+    pub fn contains_node(&self, id: NodeId) -> bool {
+        self.nodes.binary_search(&id).is_ok()
+    }
+
+    pub fn contains_edge(&self, id: EdgeId) -> bool {
+        self.edges.binary_search(&id).is_ok()
+    }
+}
+
+/// The result of `path`. A path is not a subgraph and is not forced into one:
+/// they are different concepts, and uniformity here would cost clarity.
+#[derive(Clone, Debug)]
+pub struct Path {
+    /// Source first, target last.
+    pub nodes: Vec<NodeId>,
+    /// `edges[i]` connects `nodes[i]` to `nodes[i + 1]`.
+    pub edges: Vec<EdgeId>,
+    pub start_ts: Timestamp,
+    pub end_ts: Timestamp,
+    pub stats: QueryStats,
+}
+
+impl Path {
+    pub fn hops(&self) -> usize {
+        self.nodes.len().saturating_sub(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aetia_model::{EdgeId, NodeId, Timestamp};
+
+    #[test]
+    fn budgets_default_to_unlimited() {
+        let b = Budgets::default();
+        assert_eq!(b.max_nodes, None);
+        assert_eq!(b.max_edges, None);
+        assert_eq!(b.max_depth, None);
+        assert_eq!(b, Budgets::unlimited());
+    }
+
+    #[test]
+    fn membership_is_answered_without_scanning_callers() {
+        let sg = Subgraph {
+            nodes: vec![NodeId(1), NodeId(4), NodeId(9)],
+            edges: vec![EdgeId(2), EdgeId(7)],
+            target: NodeId(9),
+            at: Timestamp(500),
+            roots: vec![NodeId(1)],
+            truncated_at: Vec::new(),
+            truncation_reason: None,
+            complete: true,
+            stats: QueryStats::default(),
+        };
+        assert!(sg.contains_node(NodeId(4)));
+        assert!(!sg.contains_node(NodeId(5)));
+        assert!(sg.contains_edge(EdgeId(7)));
+        assert!(!sg.contains_edge(EdgeId(8)));
+    }
+
+    #[test]
+    fn a_path_reports_hops_as_one_less_than_its_nodes() {
+        let p = Path {
+            nodes: vec![NodeId(0), NodeId(1), NodeId(2)],
+            edges: vec![EdgeId(0), EdgeId(1)],
+            start_ts: Timestamp(10),
+            end_ts: Timestamp(30),
+            stats: QueryStats::default(),
+        };
+        assert_eq!(p.hops(), 2);
+    }
+
+    #[test]
+    fn an_empty_path_reports_zero_hops() {
+        let p = Path {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            start_ts: Timestamp(0),
+            end_ts: Timestamp(0),
+            stats: QueryStats::default(),
+        };
+        assert_eq!(p.hops(), 0);
+    }
+}
