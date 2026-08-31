@@ -234,6 +234,8 @@ const ENTRY_LEN: usize = 40;
 /// `SectionId::OutEdges`, which the tests below forge by number because the
 /// enum itself is crate-private.
 const SECTION_OUT_EDGES: u16 = 31;
+/// `SectionId::StringBlob`, likewise.
+const SECTION_STRING_BLOB: u16 = 40;
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(b[at..at + 2].try_into().unwrap())
@@ -475,4 +477,39 @@ fn the_kind_collision_count_travels_inside_the_snapshot() {
 
     built.write_snapshot(&path).expect("write");
     assert_eq!(Graph::open(&path).expect("open").report().kind_collisions, 1);
+}
+
+/// `a_corrupted_string_blob_is_rejected_rather_than_panicking` above catches
+/// its corruption only indirectly: reading the report resolves the source name
+/// out of the blob, and that lookup fails. A graph whose source and adapter
+/// names are empty resolves them without touching the damaged bytes, so before
+/// the blob was validated in `open` this file loaded cleanly and then answered
+/// every path lookup wrongly — `nodes_by_path("")` returning every path-bearing
+/// node, and the real path returning none.
+#[test]
+fn an_invalid_utf8_blob_is_rejected_even_when_the_report_still_resolves() {
+    let path = tmp("bad-blob-silent.aetia");
+    let mut b = GraphBuilder::new("", "");
+    let mut f = EntityRef::new(EntityId(2), NodeKind::File);
+    f.attrs.path = Some("/tmp/vUgefal".into());
+    b.push(Event {
+        ts: Timestamp(1),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(1), NodeKind::Process),
+        dst: f,
+        source_offset: 1,
+    });
+    b.freeze().write_snapshot(&path).expect("write");
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    let e = entry_of(&bytes, SECTION_STRING_BLOB);
+    let off = u64_at(&bytes, e + 8) as usize;
+    assert!(u64_at(&bytes, e + 16) > 0, "the fixture must have a non-empty blob");
+    bytes[off] = 0xFF; // a lone 0xFF is not valid UTF-8 in any position
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection { id: SECTION_STRING_BLOB }
+    );
 }

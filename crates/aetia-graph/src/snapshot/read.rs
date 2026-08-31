@@ -102,6 +102,20 @@ impl Graph {
             }
         }
 
+        // The one check on the open path that is linear rather than constant,
+        // and it is bounded by the string blob, not by the file: everything
+        // large lives in the columns. It earns that cost because the mapped
+        // `text()` accessor has no other place to fail. Without it, a blob
+        // that fails UTF-8 validation makes every string read as empty, so
+        // `nodes_by_path("")` answers with every path-bearing node and every
+        // other lookup answers with none — silently, which is worse than an
+        // error on a substrate whose product is defensible provenance.
+        let blob_id = SectionId::StringBlob as u16;
+        let (off, len) = sections[&blob_id];
+        if std::str::from_utf8(&mmap[off..off + len]).is_err() {
+            return Err(SnapshotError::CorruptSection { id: blob_id });
+        }
+
         let mut graph = Graph {
             store: Store::Mapped(Box::new(Mapped {
                 mmap,

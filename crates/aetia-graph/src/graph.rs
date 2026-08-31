@@ -132,6 +132,11 @@ impl Graph {
     pub(crate) fn text(&self) -> &str {
         match &self.store {
             Store::Owned(c) => &c.string_blob,
+            // `open` validates this blob once, so the error arm is
+            // unreachable for a graph that exists. Kept as a total function
+            // rather than an unwrap: an empty blob yields no strings, which
+            // every caller already handles, while a panic here would be a
+            // fault in the middle of a query.
             Store::Mapped(_) => {
                 std::str::from_utf8(self.raw(SectionId::StringBlob)).unwrap_or("")
             }
