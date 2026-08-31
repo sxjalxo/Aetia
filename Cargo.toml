@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aetia-model", "crates/aetia-graph"]
+members = ["crates/aetia-model", "crates/aetia-graph", "crates/aetia-fixtures"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,8 @@ repository = "https://github.com/sxjalxo/Aetia"
 
 [workspace.dependencies]
 aetia-model = { path = "crates/aetia-model" }
+aetia-graph = { path = "crates/aetia-graph" }
+aetia-fixtures = { path = "crates/aetia-fixtures" }
 thiserror = "2"
 bytemuck = { version = "1", features = ["derive"] }
 memmap2 = "0.9"
