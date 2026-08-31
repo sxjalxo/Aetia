@@ -206,7 +206,9 @@ impl Graph {
         EdgeView { graph: self, id }
     }
 
-    pub fn string(&self, id: StringId) -> Option<&str> {
+    /// Crate-private: `StringId` is a physical offset into the string blob,
+    /// and the mapped layout is never public.
+    pub(crate) fn string(&self, id: StringId) -> Option<&str> {
         let offsets = self.string_offsets_col();
         let i = id.0 as usize;
         if id.is_none() || i + 1 >= offsets.len() {

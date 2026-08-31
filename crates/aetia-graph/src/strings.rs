@@ -47,6 +47,11 @@ impl StringInterner {
         }
     }
 
+    /// Read-back over the interner's own offsets. No production caller: the
+    /// frozen graph reads strings from its columns through `Graph::string`,
+    /// not from the interner. Kept for the tests below, which use it to pin
+    /// the offset bookkeeping that snapshot determinism rests on.
+    #[cfg(test)]
     pub fn get(&self, id: StringId) -> Option<&str> {
         let i = id.0 as usize;
         if id.is_none() || i + 1 >= self.offsets.len() {
