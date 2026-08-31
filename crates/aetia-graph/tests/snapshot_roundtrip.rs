@@ -231,6 +231,9 @@ fn verify_all_detects_a_corrupted_section() {
 
 const HEADER_LEN: usize = 40;
 const ENTRY_LEN: usize = 40;
+/// `SectionId::OutEdges`, which the tests below forge by number because the
+/// enum itself is crate-private.
+const SECTION_OUT_EDGES: u16 = 31;
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(b[at..at + 2].try_into().unwrap())
@@ -363,4 +366,60 @@ fn verify_all_on_a_built_graph_is_a_deliberate_no_op() {
     // An owned graph has never been serialized, so there is nothing to check.
     // This is documented behaviour, not a silent pass.
     assert_eq!(sample().verify_all(), Ok(()));
+}
+
+/// (a) The header's node/edge counts are cross-checked against every section
+/// whose length they determine. Here the out-edge array claims fewer elements
+/// than the header says there are edges, which without the check opens
+/// successfully and then panics inside `outgoing` on a slice range.
+#[test]
+fn a_section_shorter_than_the_header_declares_is_rejected() {
+    let path = tmp("short-section.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    let entries = u32_at(&bytes, 32) as usize;
+    let e = entry_of(&bytes, SECTION_OUT_EDGES);
+    let len = u64_at(&bytes, e + 16);
+    let count = u64_at(&bytes, e + 24);
+    assert!(count >= 2, "fixture must have enough edges to shorten");
+    bytes[e + 16..e + 24].copy_from_slice(&(len - 4).to_le_bytes());
+    bytes[e + 24..e + 32].copy_from_slice(&(count - 1).to_le_bytes());
+    reseal(&mut bytes, entries);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection { id: SECTION_OUT_EDGES }
+    );
+}
+
+/// (b) Bit-rot inside the out-edge body leaves every declared size intact, so
+/// no open-path check can see it — section bodies are deliberately not hashed
+/// there. The accessors must therefore fail closed on the value itself: the
+/// out-of-range entry is dropped, and no query panics.
+#[test]
+fn bit_rot_inside_the_out_edge_body_does_not_panic_a_query() {
+    let path = tmp("rotted-out-edges.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    let e = entry_of(&bytes, SECTION_OUT_EDGES);
+    let off = u64_at(&bytes, e + 8) as usize;
+    bytes[off] = 0x7f; // edge index 127 in a 3-edge graph
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("declared sizes are untouched, so open succeeds");
+    for n in 0..g.counts().nodes as u32 {
+        let out: Vec<EdgeId> = g.outgoing(NodeId(n), Timestamp(i64::MIN)).map(|e| e.id()).collect();
+        let inc: Vec<EdgeId> = g.incoming(NodeId(n), Timestamp(i64::MAX)).map(|e| e.id()).collect();
+        for id in out.iter().chain(&inc) {
+            assert!((id.0 as u64) < g.counts().edges, "an out-of-range edge index was followed");
+        }
+    }
+    // The rot is real, and verify_all is where it is meant to be reported.
+    assert_eq!(
+        g.verify_all(),
+        Err(SnapshotError::CorruptSection { id: SECTION_OUT_EDGES })
+    );
 }

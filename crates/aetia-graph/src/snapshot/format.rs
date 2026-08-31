@@ -174,6 +174,56 @@ impl SectionId {
             SectionId::Report => std::mem::size_of::<ReportBlock>() as u16,
         }
     }
+
+    /// How many elements this section must hold, given the counts the header
+    /// declares. `None` for the sections whose length the header does not
+    /// determine: the string blob and its offsets (string count is not a
+    /// header field) and the three lookup indexes (each filters out nodes
+    /// that lack the indexed attribute).
+    ///
+    /// This is what ties a section body to the header. `open` deliberately
+    /// does not hash bodies, so a declared length that disagrees with the
+    /// header is the only cheap evidence of bit-rot available on the fast
+    /// path — and an adjacency array shorter or longer than it claims is
+    /// exactly what turns into an out-of-range edge index at query time.
+    pub(crate) fn expected_elem_count(self, node_count: u64, edge_count: u64) -> Option<u64> {
+        Some(match self {
+            SectionId::NodeKind
+            | SectionId::NodeFirstTs
+            | SectionId::NodeLastTs
+            | SectionId::NodeEntity
+            | SectionId::NodePid
+            | SectionId::NodePpid
+            | SectionId::NodeUid
+            | SectionId::NodeLocalPort
+            | SectionId::NodeRemotePort
+            | SectionId::NodePath
+            | SectionId::NodeCmdline
+            | SectionId::NodeExe
+            | SectionId::NodeUsername
+            | SectionId::NodeLocalAddr
+            | SectionId::NodeRemoteAddr => node_count,
+            SectionId::EdgeSrc
+            | SectionId::EdgeDst
+            | SectionId::EdgeKind
+            | SectionId::EdgeTs
+            | SectionId::EdgeOffset
+            | SectionId::OutEdges
+            | SectionId::InEdges => edge_count,
+            // saturating: a forged header may declare u64::MAX nodes, and the
+            // comparison must reject it rather than wrap to zero.
+            SectionId::OutOffsets | SectionId::InOffsets => node_count.saturating_add(1),
+            SectionId::Report => 1,
+            SectionId::StringBlob
+            | SectionId::StringOffsets
+            | SectionId::PathIndexKey
+            | SectionId::PathIndexNode
+            | SectionId::PidIndexKey
+            | SectionId::PidIndexNode
+            | SectionId::EntityIndexKey
+            | SectionId::EntityIndexNode => return None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

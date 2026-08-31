@@ -214,18 +214,31 @@ impl Graph {
         self.text().get(start..end)
     }
 
-    fn out_slice(&self, n: NodeId) -> &[u32] {
+    /// One node's CSR slice, read defensively.
+    ///
+    /// `open` validates the sizes a snapshot *declares*; it deliberately does
+    /// not hash section bodies, so the *values* inside an offsets array are
+    /// only as trustworthy as the medium. Everything here is unreachable for a
+    /// snapshot this crate wrote and did not rot, and returning an empty slice
+    /// is the fail-closed answer if one of them did.
+    fn csr_slice<'a>(offsets: &[u32], edges: &'a [u32], n: NodeId) -> &'a [u32] {
         let i = n.0 as usize;
-        let offsets = self.out_offsets_col();
-        let (a, b) = (offsets[i] as usize, offsets[i + 1] as usize);
-        &self.out_edges_col()[a..b]
+        let (Some(&a), Some(&b)) = (offsets.get(i), offsets.get(i + 1)) else {
+            return &[];
+        };
+        let (a, b) = (a as usize, b as usize);
+        if a > b || b > edges.len() {
+            return &[];
+        }
+        &edges[a..b]
+    }
+
+    fn out_slice(&self, n: NodeId) -> &[u32] {
+        Self::csr_slice(self.out_offsets_col(), self.out_edges_col(), n)
     }
 
     fn in_slice(&self, n: NodeId) -> &[u32] {
-        let i = n.0 as usize;
-        let offsets = self.in_offsets_col();
-        let (a, b) = (offsets[i] as usize, offsets[i + 1] as usize);
-        &self.in_edges_col()[a..b]
+        Self::csr_slice(self.in_offsets_col(), self.in_edges_col(), n)
     }
 
     /// Edges that influenced `id` at or before `at_or_before`, oldest first.
@@ -235,8 +248,14 @@ impl Graph {
     pub fn incoming(&self, id: NodeId, at_or_before: Timestamp) -> impl Iterator<Item = EdgeView<'_>> {
         let slice = self.in_slice(id);
         let ts = self.edge_ts_col();
-        let end = slice.partition_point(|&e| ts[e as usize] <= at_or_before.0);
-        slice[..end].iter().map(|&e| self.edge(EdgeId(e)))
+        // `get` rather than an index throughout: a corrupt adjacency entry is
+        // reachable by ordinary bit-rot, since section bodies are not hashed
+        // on the open path. An out-of-range entry is dropped, never followed.
+        let end = slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t <= at_or_before.0));
+        slice[..end]
+            .iter()
+            .filter(move |&&e| (e as usize) < ts.len())
+            .map(|&e| self.edge(EdgeId(e)))
     }
 
     /// Edges through which `id` influenced others at or after `at_or_after`,
@@ -244,8 +263,11 @@ impl Graph {
     pub fn outgoing(&self, id: NodeId, at_or_after: Timestamp) -> impl Iterator<Item = EdgeView<'_>> {
         let slice = self.out_slice(id);
         let ts = self.edge_ts_col();
-        let start = slice.partition_point(|&e| ts[e as usize] < at_or_after.0);
-        slice[start..].iter().map(|&e| self.edge(EdgeId(e)))
+        let start = slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t < at_or_after.0));
+        slice[start..]
+            .iter()
+            .filter(move |&&e| (e as usize) < ts.len())
+            .map(|&e| self.edge(EdgeId(e)))
     }
 
     fn opt_u32(v: u32) -> Option<u32> {

@@ -72,6 +72,21 @@ impl Graph {
                 if entry.elem_size != known.elem_size() || len % known.elem_size() as usize != 0 {
                     return Err(SnapshotError::CorruptSection { id: entry.id });
                 }
+                // The header's node_count and edge_count are the only global
+                // statement a snapshot makes about its own shape. Cross-check
+                // every section whose length they determine, so a body that
+                // lost or gained elements is rejected here rather than
+                // surfacing as an out-of-range index inside a query. This is a
+                // fixed number of integer comparisons; the fast-open property
+                // is untouched.
+                let elems = len as u64 / known.elem_size() as u64;
+                if entry.elem_count != elems {
+                    return Err(SnapshotError::CorruptSection { id: entry.id });
+                }
+                let want = known.expected_elem_count(header.node_count, header.edge_count);
+                if want.is_some_and(|want| want != elems) {
+                    return Err(SnapshotError::CorruptSection { id: entry.id });
+                }
             }
             if off.checked_add(len).is_none_or(|end| end > mmap.len()) {
                 return Err(SnapshotError::Truncated);
