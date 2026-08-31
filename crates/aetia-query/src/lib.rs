@@ -7,6 +7,8 @@
 
 mod closure;
 mod result;
+mod why;
 
 pub use closure::{ancestors, default_observation_time, descendants};
 pub use result::{Budgets, Path, QueryStats, Subgraph, TruncationReason};
+pub use why::why;
