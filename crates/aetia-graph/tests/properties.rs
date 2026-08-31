@@ -31,7 +31,10 @@ fn to_event(raw: RawEvent, offset: u64) -> Event {
 fn build(raws: &[RawEvent]) -> Graph {
     let mut b = GraphBuilder::new("proptest", "0.1.0");
     for (i, raw) in raws.iter().enumerate() {
-        assert!(matches!(b.push(to_event(*raw, i as u64)), PushOutcome::Accepted(_)));
+        assert!(matches!(
+            b.push(to_event(*raw, i as u64)),
+            PushOutcome::Accepted(_)
+        ));
     }
     b.freeze()
 }

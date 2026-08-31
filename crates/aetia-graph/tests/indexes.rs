@@ -18,9 +18,27 @@ fn graph() -> aetia_graph::Graph {
     let mut other = EntityRef::new(EntityId(5), NodeKind::File);
     other.attrs.path = Some("/etc/passwd".into());
 
-    b.push(Event { ts: Timestamp(10), kind: EdgeKind::Write, src: p.clone(), dst: f1, source_offset: 1 });
-    b.push(Event { ts: Timestamp(20), kind: EdgeKind::Write, src: p.clone(), dst: f2, source_offset: 2 });
-    b.push(Event { ts: Timestamp(30), kind: EdgeKind::Write, src: p2, dst: other, source_offset: 3 });
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: p.clone(),
+        dst: f1,
+        source_offset: 1,
+    });
+    b.push(Event {
+        ts: Timestamp(20),
+        kind: EdgeKind::Write,
+        src: p.clone(),
+        dst: f2,
+        source_offset: 2,
+    });
+    b.push(Event {
+        ts: Timestamp(30),
+        kind: EdgeKind::Write,
+        src: p2,
+        dst: other,
+        source_offset: 3,
+    });
     b.freeze()
 }
 
@@ -28,7 +46,11 @@ fn graph() -> aetia_graph::Graph {
 fn one_path_resolves_to_every_node_that_carried_it() {
     let g = graph();
     let hits = g.nodes_by_path("/tmp/vUgefal");
-    assert_eq!(hits.len(), 2, "a re-created path must not be collapsed into one node");
+    assert_eq!(
+        hits.len(),
+        2,
+        "a re-created path must not be collapsed into one node"
+    );
     let entities: Vec<u128> = hits.iter().map(|n| g.node(*n).entity().0).collect();
     assert_eq!(entities, vec![2, 3]);
 }

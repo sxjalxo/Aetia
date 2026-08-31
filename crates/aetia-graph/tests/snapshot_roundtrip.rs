@@ -10,9 +10,27 @@ fn sample() -> Graph {
     f.attrs.path = Some("/tmp/vUgefal".into());
     let net = || EntityRef::new(EntityId(3), NodeKind::NetworkEndpoint);
 
-    b.push(Event { ts: Timestamp(5), kind: EdgeKind::Recv, src: net(), dst: p.clone(), source_offset: 1 });
-    b.push(Event { ts: Timestamp(10), kind: EdgeKind::Write, src: p.clone(), dst: f.clone(), source_offset: 2 });
-    b.push(Event { ts: Timestamp(20), kind: EdgeKind::Write, src: p, dst: f, source_offset: 3 });
+    b.push(Event {
+        ts: Timestamp(5),
+        kind: EdgeKind::Recv,
+        src: net(),
+        dst: p.clone(),
+        source_offset: 1,
+    });
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: p.clone(),
+        dst: f.clone(),
+        source_offset: 2,
+    });
+    b.push(Event {
+        ts: Timestamp(20),
+        kind: EdgeKind::Write,
+        src: p,
+        dst: f,
+        source_offset: 3,
+    });
     b.freeze()
 }
 
@@ -57,15 +75,51 @@ fn rich_sample() -> Graph {
     child.attrs.ppid = Some(4991);
     child.attrs.exe_path = Some("/bin/sh".into());
 
-    b.push(Event { ts: Timestamp(5), kind: EdgeKind::Recv, src: net(), dst: p.clone(), source_offset: 1 });
-    b.push(Event { ts: Timestamp(10), kind: EdgeKind::Write, src: p.clone(), dst: f.clone(), source_offset: 2 });
-    b.push(Event { ts: Timestamp(20), kind: EdgeKind::Write, src: p.clone(), dst: f.clone(), source_offset: 3 });
-    b.push(Event { ts: Timestamp(25), kind: EdgeKind::RunsAs, src: user, dst: p.clone(), source_offset: 4 });
-    b.push(Event { ts: Timestamp(30), kind: EdgeKind::Spawn, src: p, dst: child.clone(), source_offset: 5 });
+    b.push(Event {
+        ts: Timestamp(5),
+        kind: EdgeKind::Recv,
+        src: net(),
+        dst: p.clone(),
+        source_offset: 1,
+    });
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: p.clone(),
+        dst: f.clone(),
+        source_offset: 2,
+    });
+    b.push(Event {
+        ts: Timestamp(20),
+        kind: EdgeKind::Write,
+        src: p.clone(),
+        dst: f.clone(),
+        source_offset: 3,
+    });
+    b.push(Event {
+        ts: Timestamp(25),
+        kind: EdgeKind::RunsAs,
+        src: user,
+        dst: p.clone(),
+        source_offset: 4,
+    });
+    b.push(Event {
+        ts: Timestamp(30),
+        kind: EdgeKind::Spawn,
+        src: p,
+        dst: child.clone(),
+        source_offset: 5,
+    });
     // The child writes the same file the parent did. This is what makes the
     // out and in permutations differ, so a mix-up between the two CSR arrays
     // is observable rather than masked by a symmetric fixture.
-    b.push(Event { ts: Timestamp(35), kind: EdgeKind::Write, src: child, dst: f, source_offset: 6 });
+    b.push(Event {
+        ts: Timestamp(35),
+        kind: EdgeKind::Write,
+        src: child,
+        dst: f,
+        source_offset: 6,
+    });
     b.freeze()
 }
 
@@ -83,12 +137,30 @@ fn a_reopened_graph_is_indistinguishable_through_the_public_api() {
     type Adj = Vec<(u32, u32, u32, EdgeKind, i64, u64)>;
     let inc = |g: &Graph, n: u32| -> Adj {
         g.incoming(NodeId(n), Timestamp(i64::MAX))
-            .map(|e| (e.id().0, e.src().0, e.dst().0, e.kind(), e.ts().0, e.source_offset()))
+            .map(|e| {
+                (
+                    e.id().0,
+                    e.src().0,
+                    e.dst().0,
+                    e.kind(),
+                    e.ts().0,
+                    e.source_offset(),
+                )
+            })
             .collect()
     };
     let out = |g: &Graph, n: u32| -> Adj {
         g.outgoing(NodeId(n), Timestamp(i64::MIN))
-            .map(|e| (e.id().0, e.src().0, e.dst().0, e.kind(), e.ts().0, e.source_offset()))
+            .map(|e| {
+                (
+                    e.id().0,
+                    e.src().0,
+                    e.dst().0,
+                    e.kind(),
+                    e.ts().0,
+                    e.source_offset(),
+                )
+            })
             .collect()
     };
 
@@ -116,7 +188,10 @@ fn a_reopened_graph_is_indistinguishable_through_the_public_api() {
 
     // Direction is not symmetric, so this pins outgoing against incoming.
     let out_kinds: Vec<EdgeKind> = out(&built, 1).iter().map(|e| e.3).collect();
-    assert_eq!(out_kinds, vec![EdgeKind::Write, EdgeKind::Write, EdgeKind::Spawn]);
+    assert_eq!(
+        out_kinds,
+        vec![EdgeKind::Write, EdgeKind::Write, EdgeKind::Spawn]
+    );
     let in_kinds: Vec<EdgeKind> = inc(&built, 1).iter().map(|e| e.3).collect();
     assert_eq!(in_kinds, vec![EdgeKind::Recv, EdgeKind::RunsAs]);
     assert!(out(&built, 0).len() == 1 && inc(&built, 0).is_empty());
@@ -202,7 +277,10 @@ fn a_wrong_format_version_is_a_hard_error() {
 
     assert_eq!(
         Graph::open(&path).unwrap_err(),
-        SnapshotError::UnsupportedVersion { found: FORMAT_VERSION + 1, expected: FORMAT_VERSION }
+        SnapshotError::UnsupportedVersion {
+            found: FORMAT_VERSION + 1,
+            expected: FORMAT_VERSION
+        }
     );
 }
 
@@ -226,7 +304,10 @@ fn verify_all_detects_a_corrupted_section() {
     std::fs::write(&path, &bytes).unwrap();
 
     let g = Graph::open(&path).expect("header is still intact, so open succeeds");
-    assert!(matches!(g.verify_all(), Err(SnapshotError::CorruptSection { .. })));
+    assert!(matches!(
+        g.verify_all(),
+        Err(SnapshotError::CorruptSection { .. })
+    ));
 }
 
 const HEADER_LEN: usize = 40;
@@ -291,7 +372,11 @@ fn a_section_length_that_is_not_a_whole_number_of_elements_is_rejected() {
     let entries = u32_at(&bytes, 32) as usize;
     let entry = HEADER_LEN + ENTRY_LEN;
     let id = u16_at(&bytes, entry);
-    assert_eq!(u16_at(&bytes, entry + 2), 8, "node_first_ts is an i64 column");
+    assert_eq!(
+        u16_at(&bytes, entry + 2),
+        8,
+        "node_first_ts is an i64 column"
+    );
     let len = u64_at(&bytes, entry + 16);
     bytes[entry + 16..entry + 24].copy_from_slice(&(len + 1).to_le_bytes());
     reseal(&mut bytes, entries);
@@ -392,7 +477,9 @@ fn a_section_shorter_than_the_header_declares_is_rejected() {
 
     assert_eq!(
         Graph::open(&path).unwrap_err(),
-        SnapshotError::CorruptSection { id: SECTION_OUT_EDGES }
+        SnapshotError::CorruptSection {
+            id: SECTION_OUT_EDGES
+        }
     );
 }
 
@@ -413,16 +500,27 @@ fn bit_rot_inside_the_out_edge_body_does_not_panic_a_query() {
 
     let g = Graph::open(&path).expect("declared sizes are untouched, so open succeeds");
     for n in 0..g.counts().nodes as u32 {
-        let out: Vec<EdgeId> = g.outgoing(NodeId(n), Timestamp(i64::MIN)).map(|e| e.id()).collect();
-        let inc: Vec<EdgeId> = g.incoming(NodeId(n), Timestamp(i64::MAX)).map(|e| e.id()).collect();
+        let out: Vec<EdgeId> = g
+            .outgoing(NodeId(n), Timestamp(i64::MIN))
+            .map(|e| e.id())
+            .collect();
+        let inc: Vec<EdgeId> = g
+            .incoming(NodeId(n), Timestamp(i64::MAX))
+            .map(|e| e.id())
+            .collect();
         for id in out.iter().chain(&inc) {
-            assert!((id.0 as u64) < g.counts().edges, "an out-of-range edge index was followed");
+            assert!(
+                (id.0 as u64) < g.counts().edges,
+                "an out-of-range edge index was followed"
+            );
         }
     }
     // The rot is real, and verify_all is where it is meant to be reported.
     assert_eq!(
         g.verify_all(),
-        Err(SnapshotError::CorruptSection { id: SECTION_OUT_EDGES })
+        Err(SnapshotError::CorruptSection {
+            id: SECTION_OUT_EDGES
+        })
     );
 }
 
@@ -476,7 +574,10 @@ fn the_kind_collision_count_travels_inside_the_snapshot() {
     assert_eq!(built.counts().nodes, 3);
 
     built.write_snapshot(&path).expect("write");
-    assert_eq!(Graph::open(&path).expect("open").report().kind_collisions, 1);
+    assert_eq!(
+        Graph::open(&path).expect("open").report().kind_collisions,
+        1
+    );
 }
 
 /// `a_corrupted_string_blob_is_rejected_rather_than_panicking` above catches
@@ -504,12 +605,17 @@ fn an_invalid_utf8_blob_is_rejected_even_when_the_report_still_resolves() {
     let mut bytes = std::fs::read(&path).unwrap();
     let e = entry_of(&bytes, SECTION_STRING_BLOB);
     let off = u64_at(&bytes, e + 8) as usize;
-    assert!(u64_at(&bytes, e + 16) > 0, "the fixture must have a non-empty blob");
+    assert!(
+        u64_at(&bytes, e + 16) > 0,
+        "the fixture must have a non-empty blob"
+    );
     bytes[off] = 0xFF; // a lone 0xFF is not valid UTF-8 in any position
     std::fs::write(&path, &bytes).unwrap();
 
     assert_eq!(
         Graph::open(&path).unwrap_err(),
-        SnapshotError::CorruptSection { id: SECTION_STRING_BLOB }
+        SnapshotError::CorruptSection {
+            id: SECTION_STRING_BLOB
+        }
     );
 }

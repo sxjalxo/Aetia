@@ -61,7 +61,11 @@ pub struct EntityRef {
 
 impl EntityRef {
     pub fn new(id: EntityId, kind: NodeKind) -> Self {
-        Self { id, kind, attrs: NodeAttrs::default() }
+        Self {
+            id,
+            kind,
+            attrs: NodeAttrs::default(),
+        }
     }
 }
 
@@ -87,10 +91,16 @@ impl Event {
     pub fn validate(&self) -> Result<(), EventInvalid> {
         let (want_src, want_dst) = self.kind.endpoints();
         if self.src.kind != want_src {
-            return Err(EventInvalid::SrcKind { expected: want_src, found: self.src.kind });
+            return Err(EventInvalid::SrcKind {
+                expected: want_src,
+                found: self.src.kind,
+            });
         }
         if self.dst.kind != want_dst {
-            return Err(EventInvalid::DstKind { expected: want_dst, found: self.dst.kind });
+            return Err(EventInvalid::DstKind {
+                expected: want_dst,
+                found: self.dst.kind,
+            });
         }
         Ok(())
     }
@@ -147,7 +157,7 @@ mod tests {
             ..NodeAttrs::default()
         };
         let later = NodeAttrs {
-            pid: Some(42),                            // agrees, not a conflict
+            pid: Some(42),                               // agrees, not a conflict
             cmdline: Some("something else".to_string()), // conflicts
             exe_path: Some("/usr/bin/wget".to_string()), // fills a gap
             ..NodeAttrs::default()

@@ -111,10 +111,11 @@ impl Graph {
             out.extend_from_slice(&s.bytes);
         }
 
-        let mut file =
-            std::fs::File::create(path).map_err(|e| SnapshotError::Io(e.to_string()))?;
-        file.write_all(&out).map_err(|e| SnapshotError::Io(e.to_string()))?;
-        file.sync_all().map_err(|e| SnapshotError::Io(e.to_string()))?;
+        let mut file = std::fs::File::create(path).map_err(|e| SnapshotError::Io(e.to_string()))?;
+        file.write_all(&out)
+            .map_err(|e| SnapshotError::Io(e.to_string()))?;
+        file.sync_all()
+            .map_err(|e| SnapshotError::Io(e.to_string()))?;
         Ok(())
     }
 

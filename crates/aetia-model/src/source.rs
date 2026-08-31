@@ -33,7 +33,10 @@ mod tests {
     }
 
     impl Source for TwoEvents {
-        type Events<'a> = std::vec::Drain<'a, Result<Event, SourceError>> where Self: 'a;
+        type Events<'a>
+            = std::vec::Drain<'a, Result<Event, SourceError>>
+        where
+            Self: 'a;
 
         fn name(&self) -> &'static str {
             "two-events"
@@ -56,7 +59,10 @@ mod tests {
         let mut src = TwoEvents {
             events: vec![
                 Ok(ev.clone()),
-                Err(SourceError::Malformed { offset: 7, reason: "truncated".into() }),
+                Err(SourceError::Malformed {
+                    offset: 7,
+                    reason: "truncated".into(),
+                }),
             ],
         };
         assert_eq!(src.name(), "two-events");

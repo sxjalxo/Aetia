@@ -24,8 +24,8 @@ impl Graph {
         // SAFETY: the file is opened read-only; concurrent truncation by another
         // process would be observable, which is the documented limitation of
         // every mmap-based reader.
-        let mmap = unsafe { memmap2::Mmap::map(&file) }
-            .map_err(|e| SnapshotError::Io(e.to_string()))?;
+        let mmap =
+            unsafe { memmap2::Mmap::map(&file) }.map_err(|e| SnapshotError::Io(e.to_string()))?;
 
         let header: Header = read_pod(&mmap, 0).ok_or(SnapshotError::Truncated)?;
         if header.magic != MAGIC {
@@ -67,7 +67,10 @@ impl Graph {
             // Divisibility alone only checks the file against itself. Pin the
             // declared width to the width the accessor will actually cast to;
             // an unknown id is left alone, since nothing ever reads it.
-            let known = SectionId::ALL.iter().copied().find(|s| *s as u16 == entry.id);
+            let known = SectionId::ALL
+                .iter()
+                .copied()
+                .find(|s| *s as u16 == entry.id);
             if let Some(known) = known {
                 if entry.elem_size != known.elem_size() || len % known.elem_size() as usize != 0 {
                     return Err(SnapshotError::CorruptSection { id: entry.id });
@@ -142,7 +145,10 @@ impl Graph {
 
         let header: Header = read_pod(&m.mmap, 0).ok_or(SnapshotError::Truncated)?;
         let table_end = HEADER_LEN + m.section_count * ENTRY_LEN;
-        let table_bytes = m.mmap.get(HEADER_LEN..table_end).ok_or(SnapshotError::Truncated)?;
+        let table_bytes = m
+            .mmap
+            .get(HEADER_LEN..table_end)
+            .ok_or(SnapshotError::Truncated)?;
         if crc32fast::hash(table_bytes) != header.table_crc32 {
             return Err(SnapshotError::CorruptTable);
         }
@@ -150,8 +156,8 @@ impl Graph {
         // Bounded by the table entry count, not by `sections.len()`: the map
         // dedupes by id, so a duplicate id would hide the trailing entries.
         for i in 0..m.section_count {
-            let entry: SectionEntry = read_pod(&m.mmap, HEADER_LEN + i * ENTRY_LEN)
-                .ok_or(SnapshotError::Truncated)?;
+            let entry: SectionEntry =
+                read_pod(&m.mmap, HEADER_LEN + i * ENTRY_LEN).ok_or(SnapshotError::Truncated)?;
             let (off, len) = (entry.offset as usize, entry.len as usize);
             let body = m.mmap.get(off..off + len).ok_or(SnapshotError::Truncated)?;
             if crc32fast::hash(body) != entry.crc32 {

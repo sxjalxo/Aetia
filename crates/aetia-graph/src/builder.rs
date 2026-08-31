@@ -177,10 +177,22 @@ mod tests {
 
     fn wget_writes_file(ts: i64, offset: u64) -> Event {
         let mut src = EntityRef::new(EntityId(1), NodeKind::Process);
-        src.attrs = NodeAttrs { pid: Some(4991), ..NodeAttrs::default() };
+        src.attrs = NodeAttrs {
+            pid: Some(4991),
+            ..NodeAttrs::default()
+        };
         let mut dst = EntityRef::new(EntityId(2), NodeKind::File);
-        dst.attrs = NodeAttrs { path: Some("/tmp/vUgefal".into()), ..NodeAttrs::default() };
-        Event { ts: Timestamp(ts), kind: EdgeKind::Write, src, dst, source_offset: offset }
+        dst.attrs = NodeAttrs {
+            path: Some("/tmp/vUgefal".into()),
+            ..NodeAttrs::default()
+        };
+        Event {
+            ts: Timestamp(ts),
+            kind: EdgeKind::Write,
+            src,
+            dst,
+            source_offset: offset,
+        }
     }
 
     #[test]
@@ -253,7 +265,10 @@ mod tests {
         };
         let outcome = b.push(bad);
 
-        assert!(matches!(outcome, PushOutcome::Rejected(RejectReason::InvalidEndpoints(_))));
+        assert!(matches!(
+            outcome,
+            PushOutcome::Rejected(RejectReason::InvalidEndpoints(_))
+        ));
         assert_eq!(b.node_count(), 0, "a rejected event must not create nodes");
         assert_eq!(b.edge_count(), 0);
         assert_eq!(b.report().events_seen, 1);

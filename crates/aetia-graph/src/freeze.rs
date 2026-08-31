@@ -64,14 +64,22 @@ impl GraphBuilder {
             cols.node_pid.push(n.attrs.pid.unwrap_or(NONE_U32));
             cols.node_ppid.push(n.attrs.ppid.unwrap_or(NONE_U32));
             cols.node_uid.push(n.attrs.uid.unwrap_or(NONE_U32));
-            cols.node_local_port.push(n.attrs.local_port.map_or(NONE_U32, u32::from));
-            cols.node_remote_port.push(n.attrs.remote_port.map_or(NONE_U32, u32::from));
-            cols.node_path.push(strings.intern_opt(n.attrs.path.as_deref()).0);
-            cols.node_cmdline.push(strings.intern_opt(n.attrs.cmdline.as_deref()).0);
-            cols.node_exe.push(strings.intern_opt(n.attrs.exe_path.as_deref()).0);
-            cols.node_username.push(strings.intern_opt(n.attrs.username.as_deref()).0);
-            cols.node_local_addr.push(strings.intern_opt(n.attrs.local_addr.as_deref()).0);
-            cols.node_remote_addr.push(strings.intern_opt(n.attrs.remote_addr.as_deref()).0);
+            cols.node_local_port
+                .push(n.attrs.local_port.map_or(NONE_U32, u32::from));
+            cols.node_remote_port
+                .push(n.attrs.remote_port.map_or(NONE_U32, u32::from));
+            cols.node_path
+                .push(strings.intern_opt(n.attrs.path.as_deref()).0);
+            cols.node_cmdline
+                .push(strings.intern_opt(n.attrs.cmdline.as_deref()).0);
+            cols.node_exe
+                .push(strings.intern_opt(n.attrs.exe_path.as_deref()).0);
+            cols.node_username
+                .push(strings.intern_opt(n.attrs.username.as_deref()).0);
+            cols.node_local_addr
+                .push(strings.intern_opt(n.attrs.local_addr.as_deref()).0);
+            cols.node_remote_addr
+                .push(strings.intern_opt(n.attrs.remote_addr.as_deref()).0);
         }
 
         for e in edges {
@@ -88,7 +96,11 @@ impl GraphBuilder {
         cols.in_offsets = offsets_from(edges, node_count, false);
 
         cols.string_blob = strings.blob().to_string();
-        cols.string_offsets = if strings.is_empty() { vec![0] } else { strings.offsets().to_vec() };
+        cols.string_offsets = if strings.is_empty() {
+            vec![0]
+        } else {
+            strings.offsets().to_vec()
+        };
 
         crate::index::build_indexes(&mut cols);
 
@@ -98,13 +110,18 @@ impl GraphBuilder {
         let mut report: IngestReport = self.report().clone();
         report.duplicate_edges = count_duplicates(edges);
 
-        Graph { store: Store::Owned(Box::new(cols)), report }
+        Graph {
+            store: Store::Owned(Box::new(cols)),
+            report,
+        }
     }
 }
 
 fn count_duplicates(edges: &[BuilderEdge]) -> u64 {
-    let mut seen: Vec<(u32, u32, u8)> =
-        edges.iter().map(|e| (e.src.0, e.dst.0, e.kind as u8)).collect();
+    let mut seen: Vec<(u32, u32, u8)> = edges
+        .iter()
+        .map(|e| (e.src.0, e.dst.0, e.kind as u8))
+        .collect();
     seen.sort_unstable();
     let total = seen.len();
     seen.dedup();
@@ -124,15 +141,33 @@ mod tests {
         let p3 = || EntityRef::new(EntityId(3), NodeKind::Process);
 
         assert!(matches!(
-            b.push(Event { ts: Timestamp(30), kind: EdgeKind::Write, src: p1(), dst: f2(), source_offset: 300 }),
+            b.push(Event {
+                ts: Timestamp(30),
+                kind: EdgeKind::Write,
+                src: p1(),
+                dst: f2(),
+                source_offset: 300
+            }),
             PushOutcome::Accepted(_)
         ));
         assert!(matches!(
-            b.push(Event { ts: Timestamp(10), kind: EdgeKind::Write, src: p1(), dst: f2(), source_offset: 100 }),
+            b.push(Event {
+                ts: Timestamp(10),
+                kind: EdgeKind::Write,
+                src: p1(),
+                dst: f2(),
+                source_offset: 100
+            }),
             PushOutcome::Accepted(_)
         ));
         assert!(matches!(
-            b.push(Event { ts: Timestamp(20), kind: EdgeKind::Spawn, src: p1(), dst: p3(), source_offset: 200 }),
+            b.push(Event {
+                ts: Timestamp(20),
+                kind: EdgeKind::Spawn,
+                src: p1(),
+                dst: p3(),
+                source_offset: 200
+            }),
             PushOutcome::Accepted(_)
         ));
         b
@@ -159,13 +194,20 @@ mod tests {
     fn edge_table_keeps_source_offsets_intact() {
         let g = sample().freeze();
         let offsets: Vec<u64> = (0..3).map(|i| g.edge(EdgeId(i)).source_offset()).collect();
-        assert_eq!(offsets, vec![300, 100, 200], "edge table keeps insertion order");
+        assert_eq!(
+            offsets,
+            vec![300, 100, 200],
+            "edge table keeps insertion order"
+        );
     }
 
     #[test]
     fn outgoing_adjacency_is_grouped_by_node_and_sorted_by_timestamp() {
         let g = sample().freeze();
-        let ts: Vec<i64> = g.outgoing(NodeId(0), Timestamp(i64::MIN)).map(|e| e.ts().0).collect();
+        let ts: Vec<i64> = g
+            .outgoing(NodeId(0), Timestamp(i64::MIN))
+            .map(|e| e.ts().0)
+            .collect();
         assert_eq!(ts, vec![10, 20, 30]);
         assert_eq!(g.outgoing(NodeId(1), Timestamp(i64::MIN)).count(), 0);
     }
@@ -173,7 +215,10 @@ mod tests {
     #[test]
     fn incoming_adjacency_is_grouped_by_node_and_sorted_by_timestamp() {
         let g = sample().freeze();
-        let ts: Vec<i64> = g.incoming(NodeId(1), Timestamp(i64::MAX)).map(|e| e.ts().0).collect();
+        let ts: Vec<i64> = g
+            .incoming(NodeId(1), Timestamp(i64::MAX))
+            .map(|e| e.ts().0)
+            .collect();
         assert_eq!(ts, vec![10, 30]);
         assert_eq!(g.incoming(NodeId(0), Timestamp(i64::MAX)).count(), 0);
     }
@@ -182,10 +227,18 @@ mod tests {
     fn every_edge_appears_exactly_once_in_each_direction() {
         let g = sample().freeze();
         let mut out: Vec<u32> = (0..3)
-            .flat_map(|n| g.outgoing(NodeId(n), Timestamp(i64::MIN)).map(|e| e.id().0).collect::<Vec<_>>())
+            .flat_map(|n| {
+                g.outgoing(NodeId(n), Timestamp(i64::MIN))
+                    .map(|e| e.id().0)
+                    .collect::<Vec<_>>()
+            })
             .collect();
         let mut inc: Vec<u32> = (0..3)
-            .flat_map(|n| g.incoming(NodeId(n), Timestamp(i64::MAX)).map(|e| e.id().0).collect::<Vec<_>>())
+            .flat_map(|n| {
+                g.incoming(NodeId(n), Timestamp(i64::MAX))
+                    .map(|e| e.id().0)
+                    .collect::<Vec<_>>()
+            })
             .collect();
         out.sort_unstable();
         inc.sort_unstable();
@@ -209,7 +262,13 @@ mod tests {
         p.attrs.cmdline = Some("wget http://host/x".into());
         let mut f = EntityRef::new(EntityId(2), NodeKind::File);
         f.attrs.path = Some("/tmp/vUgefal".into());
-        b.push(Event { ts: Timestamp(1), kind: EdgeKind::Write, src: p, dst: f, source_offset: 0 });
+        b.push(Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: p,
+            dst: f,
+            source_offset: 0,
+        });
 
         let g = b.freeze();
         assert_eq!(g.node(NodeId(0)).pid(), Some(4991));

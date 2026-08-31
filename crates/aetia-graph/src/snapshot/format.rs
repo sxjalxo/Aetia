@@ -141,9 +141,7 @@ impl SectionId {
     /// steer an accessor into a ragged cast later.
     pub(crate) fn elem_size(self) -> u16 {
         match self {
-            SectionId::NodeKind
-            | SectionId::EdgeKind
-            | SectionId::StringBlob => 1,
+            SectionId::NodeKind | SectionId::EdgeKind | SectionId::StringBlob => 1,
             SectionId::NodePid
             | SectionId::NodePpid
             | SectionId::NodeUid
@@ -171,8 +169,7 @@ impl SectionId {
             | SectionId::NodeLastTs
             | SectionId::EdgeTs
             | SectionId::EdgeOffset => 8,
-            SectionId::NodeEntity
-            | SectionId::EntityIndexKey => 16,
+            SectionId::NodeEntity | SectionId::EntityIndexKey => 16,
             SectionId::Report => std::mem::size_of::<ReportBlock>() as u16,
         }
     }

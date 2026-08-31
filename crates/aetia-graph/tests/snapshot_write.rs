@@ -7,7 +7,13 @@ fn sample() -> aetia_graph::Graph {
     p.attrs.pid = Some(4991);
     let mut f = EntityRef::new(EntityId(2), NodeKind::File);
     f.attrs.path = Some("/tmp/vUgefal".into());
-    b.push(Event { ts: Timestamp(10), kind: EdgeKind::Write, src: p, dst: f, source_offset: 42 });
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: p,
+        dst: f,
+        source_offset: 42,
+    });
     b.freeze()
 }
 
@@ -55,6 +61,10 @@ fn every_section_starts_on_a_64_byte_boundary() {
     for i in 0..section_count {
         let base = 40 + i * 40;
         let offset = u64::from_le_bytes(bytes[base + 8..base + 16].try_into().unwrap());
-        assert_eq!(offset % 64, 0, "section {i} is misaligned at offset {offset}");
+        assert_eq!(
+            offset % 64,
+            0,
+            "section {i} is misaligned at offset {offset}"
+        );
     }
 }

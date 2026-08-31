@@ -137,9 +137,7 @@ impl Graph {
             // rather than an unwrap: an empty blob yields no strings, which
             // every caller already handles, while a panic here would be a
             // fault in the middle of a query.
-            Store::Mapped(_) => {
-                std::str::from_utf8(self.raw(SectionId::StringBlob)).unwrap_or("")
-            }
+            Store::Mapped(_) => std::str::from_utf8(self.raw(SectionId::StringBlob)).unwrap_or(""),
         }
     }
 }
@@ -161,14 +159,38 @@ col!(node_entity_col, u128s, u128, NodeEntity, node_entity);
 col!(node_pid_col, u32s, u32, NodePid, node_pid);
 col!(node_ppid_col, u32s, u32, NodePpid, node_ppid);
 col!(node_uid_col, u32s, u32, NodeUid, node_uid);
-col!(node_local_port_col, u32s, u32, NodeLocalPort, node_local_port);
-col!(node_remote_port_col, u32s, u32, NodeRemotePort, node_remote_port);
+col!(
+    node_local_port_col,
+    u32s,
+    u32,
+    NodeLocalPort,
+    node_local_port
+);
+col!(
+    node_remote_port_col,
+    u32s,
+    u32,
+    NodeRemotePort,
+    node_remote_port
+);
 col!(node_path_col, u32s, u32, NodePath, node_path);
 col!(node_cmdline_col, u32s, u32, NodeCmdline, node_cmdline);
 col!(node_exe_col, u32s, u32, NodeExe, node_exe);
 col!(node_username_col, u32s, u32, NodeUsername, node_username);
-col!(node_local_addr_col, u32s, u32, NodeLocalAddr, node_local_addr);
-col!(node_remote_addr_col, u32s, u32, NodeRemoteAddr, node_remote_addr);
+col!(
+    node_local_addr_col,
+    u32s,
+    u32,
+    NodeLocalAddr,
+    node_local_addr
+);
+col!(
+    node_remote_addr_col,
+    u32s,
+    u32,
+    NodeRemoteAddr,
+    node_remote_addr
+);
 col!(edge_src_col, u32s, u32, EdgeSrc, edge_src);
 col!(edge_dst_col, u32s, u32, EdgeDst, edge_dst);
 col!(edge_kind_col, u8s, u8, EdgeKind, edge_kind);
@@ -180,11 +202,29 @@ col!(in_offsets_col, u32s, u32, InOffsets, in_offsets);
 col!(in_edges_col, u32s, u32, InEdges, in_edges);
 col!(string_offsets_col, u32s, u32, StringOffsets, string_offsets);
 col!(path_index_key_col, u32s, u32, PathIndexKey, path_index_key);
-col!(path_index_node_col, u32s, u32, PathIndexNode, path_index_node);
+col!(
+    path_index_node_col,
+    u32s,
+    u32,
+    PathIndexNode,
+    path_index_node
+);
 col!(pid_index_key_col, u32s, u32, PidIndexKey, pid_index_key);
 col!(pid_index_node_col, u32s, u32, PidIndexNode, pid_index_node);
-col!(entity_index_key_col, u128s, u128, EntityIndexKey, entity_index_key);
-col!(entity_index_node_col, u32s, u32, EntityIndexNode, entity_index_node);
+col!(
+    entity_index_key_col,
+    u128s,
+    u128,
+    EntityIndexKey,
+    entity_index_key
+);
+col!(
+    entity_index_node_col,
+    u32s,
+    u32,
+    EntityIndexNode,
+    entity_index_node
+);
 
 impl Graph {
     pub fn counts(&self) -> Counts {
@@ -252,13 +292,18 @@ impl Graph {
     ///
     /// The bound is a parameter of the accessor, not a filter applied
     /// afterwards: adjacency is timestamp-sorted, so this is a binary search.
-    pub fn incoming(&self, id: NodeId, at_or_before: Timestamp) -> impl Iterator<Item = EdgeView<'_>> {
+    pub fn incoming(
+        &self,
+        id: NodeId,
+        at_or_before: Timestamp,
+    ) -> impl Iterator<Item = EdgeView<'_>> {
         let slice = self.in_slice(id);
         let ts = self.edge_ts_col();
         // `get` rather than an index throughout: a corrupt adjacency entry is
         // reachable by ordinary bit-rot, since section bodies are not hashed
         // on the open path. An out-of-range entry is dropped, never followed.
-        let end = slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t <= at_or_before.0));
+        let end =
+            slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t <= at_or_before.0));
         slice[..end]
             .iter()
             .filter(move |&&e| (e as usize) < ts.len())
@@ -267,10 +312,15 @@ impl Graph {
 
     /// Edges through which `id` influenced others at or after `at_or_after`,
     /// oldest first. Binary search, as above.
-    pub fn outgoing(&self, id: NodeId, at_or_after: Timestamp) -> impl Iterator<Item = EdgeView<'_>> {
+    pub fn outgoing(
+        &self,
+        id: NodeId,
+        at_or_after: Timestamp,
+    ) -> impl Iterator<Item = EdgeView<'_>> {
         let slice = self.out_slice(id);
         let ts = self.edge_ts_col();
-        let start = slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t < at_or_after.0));
+        let start =
+            slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t < at_or_after.0));
         slice[start..]
             .iter()
             .filter(move |&&e| (e as usize) < ts.len())
