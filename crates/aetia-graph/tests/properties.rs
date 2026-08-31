@@ -1,5 +1,5 @@
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
-use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
+use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 use proptest::prelude::*;
 
 /// A generated event: (edge kind index, src entity, dst entity, timestamp).
@@ -8,7 +8,7 @@ type RawEvent = (usize, u8, u8, i64);
 fn events_strategy() -> impl Strategy<Value = Vec<RawEvent>> {
     proptest::collection::vec(
         (0usize..EdgeKind::COUNT, 0u8..8, 0u8..8, -1000i64..1000),
-        1..60,
+        0..60,
     )
 }
 
@@ -68,6 +68,15 @@ proptest! {
             prop_assert_eq!(x.entity(), y.entity());
             prop_assert_eq!(x.first_ts(), y.first_ts());
             prop_assert_eq!(x.last_ts(), y.last_ts());
+        }
+        for e in 0..built.counts().edges as u32 {
+            let (x, y) = (built.edge(EdgeId(e)), opened.edge(EdgeId(e)));
+            prop_assert_eq!(x.id(), y.id());
+            prop_assert_eq!(x.kind(), y.kind());
+            prop_assert_eq!(x.src(), y.src());
+            prop_assert_eq!(x.dst(), y.dst());
+            prop_assert_eq!(x.ts(), y.ts());
+            prop_assert_eq!(x.source_offset(), y.source_offset());
         }
     }
 
