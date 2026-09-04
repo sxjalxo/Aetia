@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 description = "The aetia command-line interface"
 
+[lib]
+name = "aetia_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "aetia"
 path = "src/main.rs"
