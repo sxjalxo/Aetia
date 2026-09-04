@@ -12,6 +12,16 @@ pub enum Format {
     Dot,
 }
 
+/// `inspect` reports counts and provenance of construction, which has no
+/// graph structure to draw — so it accepts only the two formats it can
+/// actually produce, and refuses `dot` at parse time rather than aliasing it
+/// to text or failing at runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum InspectFormat {
+    Text,
+    Json,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExitCode {
     Ok,
@@ -87,7 +97,7 @@ pub enum Command {
         /// and hashing gigabytes per query would destroy that.
         #[arg(long)]
         verify: bool,
-        #[arg(long, value_enum, default_value_t = Format::Text)]
-        format: Format,
+        #[arg(long, value_enum, default_value_t = InspectFormat::Text)]
+        format: InspectFormat,
     },
 }

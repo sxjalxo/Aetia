@@ -2,19 +2,17 @@ use std::path::Path;
 
 use aetia_graph::{Graph, FORMAT_VERSION};
 
-use crate::cli::{CliError, Format};
+use crate::cli::{CliError, InspectFormat};
 
 /// Report a snapshot's shape and the record of how it was built.
-pub fn inspect(path: &Path, verify: bool, format: Format) -> Result<String, CliError> {
+pub fn inspect(path: &Path, verify: bool, format: InspectFormat) -> Result<String, CliError> {
     let g = Graph::open(path)?;
     if verify {
         g.verify_all()?;
     }
     Ok(match format {
-        Format::Json => json(&g),
-        // A graph is a picture; DOT of the whole graph is not what `inspect`
-        // is for, so it renders the same summary as text.
-        Format::Text | Format::Dot => text(&g, verify),
+        InspectFormat::Json => json(&g),
+        InspectFormat::Text => text(&g, verify),
     })
 }
 

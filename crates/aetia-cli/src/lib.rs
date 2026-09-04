@@ -5,5 +5,5 @@ pub mod inspect;
 pub mod selector;
 pub mod time;
 
-pub use cli::{BudgetArgs, Cli, CliError, Command, ExitCode, Format};
+pub use cli::{BudgetArgs, Cli, CliError, Command, ExitCode, Format, InspectFormat};
 pub use inspect::inspect;

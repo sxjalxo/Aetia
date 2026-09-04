@@ -1,4 +1,5 @@
-use aetia_cli::{inspect, Format};
+use aetia_cli::{inspect, Cli, InspectFormat};
+use clap::Parser;
 
 fn snapshot(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join("aetia-cli-inspect");
@@ -8,7 +9,7 @@ fn snapshot(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn text_output_reports_shape_and_provenance_of_the_graph() {
-    let out = inspect(&snapshot("wget-drop"), false, Format::Text).unwrap();
+    let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
     assert!(out.contains("format version: 1"), "{out}");
     assert!(out.contains("nodes: 5"), "{out}");
     assert!(out.contains("edges: 4"), "{out}");
@@ -18,7 +19,7 @@ fn text_output_reports_shape_and_provenance_of_the_graph() {
 
 #[test]
 fn text_output_reports_every_drop_counter() {
-    let out = inspect(&snapshot("wget-drop"), false, Format::Text).unwrap();
+    let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
     for counter in [
         "mapped",
         "dropped",
@@ -32,15 +33,15 @@ fn text_output_reports_every_drop_counter() {
 
 #[test]
 fn duplicate_edges_are_reported_not_hidden() {
-    let out = inspect(&snapshot("read-storm"), false, Format::Text).unwrap();
+    let out = inspect(&snapshot("read-storm"), false, InspectFormat::Text).unwrap();
     assert!(out.contains("edges: 40000"), "{out}");
     assert!(out.contains("duplicate edges: 39999"), "{out}");
 }
 
 #[test]
 fn json_output_is_stable_and_parses() {
-    let a = inspect(&snapshot("wget-drop"), false, Format::Json).unwrap();
-    let b = inspect(&snapshot("wget-drop"), false, Format::Json).unwrap();
+    let a = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();
+    let b = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();
     assert_eq!(a, b, "machine output must be byte-stable across runs");
 
     let v: serde_json::Value = serde_json::from_str(&a).unwrap();
@@ -56,7 +57,7 @@ fn json_output_is_stable_and_parses() {
 
 #[test]
 fn verify_succeeds_on_an_intact_snapshot() {
-    let out = inspect(&snapshot("wget-drop"), true, Format::Text).unwrap();
+    let out = inspect(&snapshot("wget-drop"), true, InspectFormat::Text).unwrap();
     assert!(out.contains("verified"), "{out}");
 }
 
@@ -67,6 +68,15 @@ fn opening_a_file_that_is_not_a_snapshot_is_an_error() {
     let junk = dir.join("junk.aetia");
     std::fs::write(&junk, b"not a snapshot").unwrap();
 
-    let err = inspect(&junk, false, Format::Text).unwrap_err();
+    let err = inspect(&junk, false, InspectFormat::Text).unwrap_err();
     assert_eq!(err.exit_code().code(), 1);
+}
+
+#[test]
+fn dot_format_is_refused_at_parse_time_not_silently_rendered_as_text() {
+    let result = Cli::try_parse_from(["aetia", "inspect", "snap.aetia", "--format", "dot"]);
+    assert!(
+        result.is_err(),
+        "inspect cannot produce dot, so --format dot must be rejected by the parser"
+    );
 }
