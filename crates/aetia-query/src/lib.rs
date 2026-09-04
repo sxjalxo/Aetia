@@ -7,10 +7,12 @@
 
 mod closure;
 mod impact;
+mod path;
 mod result;
 mod why;
 
 pub use closure::{ancestors, default_observation_time, descendants};
 pub use impact::impact;
+pub use path::path;
 pub use result::{Budgets, Path, QueryStats, Subgraph, TruncationReason};
 pub use why::why;
