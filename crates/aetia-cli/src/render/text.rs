@@ -1,0 +1,194 @@
+use std::collections::BTreeMap;
+
+use aetia_graph::Graph;
+use aetia_model::{NodeId, NodeKind};
+use aetia_query::{Path, Subgraph, TruncationReason};
+
+use crate::query_cmd::QueryKind;
+use crate::render::collapse;
+use crate::time::{format_rfc3339, format_time_of_day};
+
+/// One line describing a node, dense enough to identify it without a lookup.
+pub fn describe_node(g: &Graph, id: NodeId) -> String {
+    let n = g.node(id);
+    match n.kind() {
+        NodeKind::Process => format!(
+            "Process {} {}",
+            n.pid().map(|p| p.to_string()).unwrap_or_else(|| "?".into()),
+            n.cmdline().or_else(|| n.exe_path()).unwrap_or("(unknown)")
+        ),
+        NodeKind::File => format!("File {}", n.path().unwrap_or("(unnamed)")),
+        NodeKind::NetworkEndpoint => format!(
+            "NetworkEndpoint {}:{}",
+            n.remote_addr().unwrap_or("?"),
+            n.remote_port()
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "?".into())
+        ),
+        NodeKind::Pipe => "Pipe".to_string(),
+        NodeKind::User => format!("User {}", n.username().unwrap_or("(unnamed)")),
+    }
+}
+
+fn label(sg: &Subgraph, id: NodeId) -> &'static str {
+    if id == sg.target {
+        " [target]"
+    } else if sg.truncated_at.contains(&id) {
+        " [truncated frontier]"
+    } else if sg.roots.contains(&id) {
+        " [root]"
+    } else {
+        ""
+    }
+}
+
+/// Render a closure result as an indented tree with evidence on every edge.
+///
+/// Every rendered relation carries its timestamp and the offset of the
+/// telemetry record that produced it. That chain — result to edge to canonical
+/// event to original record — is the defensibility claim made visible; without
+/// it the tool is merely asserting that the graph is right.
+pub fn render_text_subgraph(
+    g: &Graph,
+    sg: &Subgraph,
+    kind: QueryKind,
+    selector: &str,
+    matched: usize,
+) -> String {
+    let mut out = String::new();
+    let noun = if matched == 1 { "match" } else { "matches" };
+    out.push_str(&format!(
+        "{} {}   ({} {}: {:032x}, at {})\n\n",
+        kind.name(),
+        selector,
+        matched,
+        noun,
+        g.node(sg.target).entity().0,
+        format_rfc3339(sg.at)
+    ));
+
+    // Children keyed by parent, so the tree can be walked from the roots down
+    // towards the target for a backward query, and outward for a forward one.
+    let collapsed = collapse(g, &sg.edges);
+    let mut children: BTreeMap<NodeId, Vec<&crate::render::CollapsedEdge>> = BTreeMap::new();
+    for e in &collapsed {
+        children.entry(e.src).or_default().push(e);
+    }
+
+    let mut starts: Vec<NodeId> = if !sg.roots.is_empty() {
+        sg.roots.clone()
+    } else {
+        sg.truncated_at.clone()
+    };
+    if starts.is_empty() {
+        starts = vec![sg.target];
+    }
+
+    let mut seen: Vec<NodeId> = Vec::new();
+    for start in starts {
+        walk(g, sg, &children, start, 0, &mut seen, &mut out);
+    }
+
+    out.push('\n');
+    out.push_str(&format!(
+        "complete: {}   roots: {}   truncated: {}   nodes: {}   edges: {}",
+        sg.complete,
+        sg.roots.len(),
+        sg.truncated_at.len(),
+        sg.nodes.len(),
+        sg.edges.len()
+    ));
+    if collapsed.len() != sg.edges.len() {
+        out.push_str(&format!(" ({} shown after collapse)", collapsed.len()));
+    }
+    if let Some(reason) = sg.truncation_reason {
+        out.push_str(&format!(
+            "   truncation: {}",
+            match reason {
+                TruncationReason::MaxNodes => "max-nodes",
+                TruncationReason::MaxEdges => "max-edges",
+                TruncationReason::MaxDepth => "max-depth",
+            }
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+fn walk(
+    g: &Graph,
+    sg: &Subgraph,
+    children: &BTreeMap<NodeId, Vec<&crate::render::CollapsedEdge>>,
+    node: NodeId,
+    depth: usize,
+    seen: &mut Vec<NodeId>,
+    out: &mut String,
+) {
+    let pad = "   ".repeat(depth);
+    out.push_str(&format!(
+        "{pad}{}{}\n",
+        describe_node(g, node),
+        label(sg, node)
+    ));
+
+    if seen.contains(&node) {
+        out.push_str(&format!("{pad}   (already shown above)\n"));
+        return;
+    }
+    seen.push(node);
+
+    let Some(edges) = children.get(&node) else {
+        return;
+    };
+    for e in edges {
+        let times = if e.count == 1 {
+            format_time_of_day(e.first_ts)
+        } else {
+            format!(
+                "{}->{}",
+                format_time_of_day(e.first_ts),
+                format_time_of_day(e.last_ts)
+            )
+        };
+        let count = if e.count == 1 {
+            String::new()
+        } else {
+            format!(" x{}", e.count)
+        };
+        let extra = if e.count > 1 {
+            format!(" (+{})", e.count - 1)
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "{pad}   +- {:?}{count}  {times}  rec#{}{extra}\n",
+            e.kind,
+            g.edge(e.representative).source_offset(),
+        ));
+        walk(g, sg, children, e.dst, depth + 2, seen, out);
+    }
+}
+
+pub fn render_text_path(g: &Graph, p: &Path) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "path   hops: {}   from {} to {}\n\n",
+        p.hops(),
+        format_rfc3339(p.start_ts),
+        format_rfc3339(p.end_ts)
+    ));
+    for (i, node) in p.nodes.iter().enumerate() {
+        out.push_str(&format!("{}{}\n", "   ".repeat(i), describe_node(g, *node)));
+        if let Some(edge) = p.edges.get(i) {
+            let e = g.edge(*edge);
+            out.push_str(&format!(
+                "{}+- {:?}  {}  rec#{}\n",
+                "   ".repeat(i),
+                e.kind(),
+                format_time_of_day(e.ts()),
+                e.source_offset()
+            ));
+        }
+    }
+    out
+}

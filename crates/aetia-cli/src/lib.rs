@@ -2,8 +2,11 @@
 
 pub mod cli;
 pub mod inspect;
+pub mod query_cmd;
+pub mod render;
 pub mod selector;
 pub mod time;
 
 pub use cli::{BudgetArgs, Cli, CliError, Command, ExitCode, Format, InspectFormat};
 pub use inspect::inspect;
+pub use query_cmd::{run_closure_query, run_path_query, QueryKind};

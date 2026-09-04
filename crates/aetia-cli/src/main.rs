@@ -1,6 +1,6 @@
 use clap::Parser;
 
-use aetia_cli::{inspect, Cli, Command, ExitCode};
+use aetia_cli::{inspect, run_closure_query, run_path_query, Cli, Command, ExitCode, QueryKind};
 
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
@@ -9,12 +9,91 @@ fn main() -> std::process::ExitCode {
             snapshot,
             verify,
             format,
-        } => inspect(&snapshot, verify, format),
+        } => inspect(&snapshot, verify, format).map(|rendered| (rendered, ExitCode::Ok)),
+        Command::Why {
+            snapshot,
+            selector,
+            node,
+            at,
+            budgets,
+            format,
+            fail_on_truncated: _,
+            stats: _,
+        } => run_closure_query(
+            &snapshot,
+            QueryKind::Why,
+            &selector,
+            node,
+            at.as_deref(),
+            budgets,
+            format,
+        ),
+        Command::Ancestors {
+            snapshot,
+            selector,
+            node,
+            at,
+            budgets,
+            format,
+            fail_on_truncated: _,
+            stats: _,
+        } => run_closure_query(
+            &snapshot,
+            QueryKind::Ancestors,
+            &selector,
+            node,
+            at.as_deref(),
+            budgets,
+            format,
+        ),
+        Command::Descendants {
+            snapshot,
+            selector,
+            node,
+            after,
+            budgets,
+            format,
+            fail_on_truncated: _,
+            stats: _,
+        } => run_closure_query(
+            &snapshot,
+            QueryKind::Descendants,
+            &selector,
+            node,
+            after.as_deref(),
+            budgets,
+            format,
+        ),
+        Command::Impact {
+            snapshot,
+            selector,
+            node,
+            after,
+            budgets,
+            format,
+            fail_on_truncated: _,
+            stats: _,
+        } => run_closure_query(
+            &snapshot,
+            QueryKind::Impact,
+            &selector,
+            node,
+            after.as_deref(),
+            budgets,
+            format,
+        ),
+        Command::Path {
+            snapshot,
+            from,
+            to,
+            after,
+            format,
+        } => run_path_query(&snapshot, &from, &to, &after, format),
     };
     match result {
-        Ok(rendered) => {
+        Ok((rendered, code)) => {
             print!("{rendered}");
-            std::process::ExitCode::from(ExitCode::Ok.code() as u8)
+            std::process::ExitCode::from(code.code() as u8)
         }
         Err(e) => {
             eprintln!("aetia: {e}");

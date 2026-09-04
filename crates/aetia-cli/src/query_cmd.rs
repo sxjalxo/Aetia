@@ -1,0 +1,124 @@
+use std::path::Path as FsPath;
+
+use aetia_graph::Graph;
+use aetia_model::Timestamp;
+use aetia_query::{
+    ancestors, default_observation_time, descendants, impact, path as path_query, why, Budgets,
+};
+
+use crate::cli::{BudgetArgs, CliError, ExitCode, Format};
+use crate::render::text::{render_text_path, render_text_subgraph};
+use crate::selector::{resolve, Selector};
+use crate::time::parse_time;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryKind {
+    Why,
+    Ancestors,
+    Descendants,
+    Impact,
+}
+
+impl QueryKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            QueryKind::Why => "why",
+            QueryKind::Ancestors => "ancestors",
+            QueryKind::Descendants => "descendants",
+            QueryKind::Impact => "impact",
+        }
+    }
+
+    fn is_forward(&self) -> bool {
+        matches!(self, QueryKind::Descendants | QueryKind::Impact)
+    }
+}
+
+impl From<BudgetArgs> for Budgets {
+    fn from(a: BudgetArgs) -> Self {
+        Budgets {
+            max_nodes: a.max_nodes,
+            max_edges: a.max_edges,
+            max_depth: a.max_depth,
+        }
+    }
+}
+
+/// Run one of the four closure queries and render it.
+///
+/// A selector may name several nodes — a re-created path is two entities — and
+/// every one of them is explained. Silently picking one would be convenient
+/// and false.
+pub fn run_closure_query(
+    snapshot: &FsPath,
+    kind: QueryKind,
+    selector: &str,
+    node: Option<u32>,
+    at: Option<&str>,
+    budgets: BudgetArgs,
+    format: Format,
+) -> Result<(String, ExitCode), CliError> {
+    let g = Graph::open(snapshot)?;
+    let sel = Selector::parse(selector)?;
+    let targets = resolve(&g, &sel, node)?;
+    let matched = targets.len();
+
+    let mut rendered = String::new();
+    let mut complete = true;
+
+    for target in targets {
+        let when = match at {
+            Some(text) => parse_time(text)?,
+            None if kind.is_forward() => g.node(target).first_ts(),
+            None => default_observation_time(&g, target),
+        };
+        let sg = match kind {
+            QueryKind::Why => why(&g, target, when, budgets.into()),
+            QueryKind::Ancestors => ancestors(&g, target, when, budgets.into()),
+            QueryKind::Descendants => descendants(&g, target, when, budgets.into()),
+            QueryKind::Impact => impact(&g, target, when, budgets.into()),
+        };
+        complete &= sg.complete;
+
+        rendered.push_str(&match format {
+            Format::Text | Format::Dot | Format::Json => {
+                render_text_subgraph(&g, &sg, kind, selector, matched)
+            }
+        });
+        rendered.push('\n');
+    }
+
+    // Truncation alone is a real answer, honestly labelled, so it exits 0.
+    // Task 12 adds `--fail-on-truncated`, which is what turns it into exit 3.
+    let _ = complete;
+    Ok((rendered, ExitCode::Ok))
+}
+
+/// `path` needs an explicit start: it has two endpoints and no natural
+/// observation time, and inferring `now()` over a recorded trace would mean
+/// nothing.
+pub fn run_path_query(
+    snapshot: &FsPath,
+    from: &str,
+    to: &str,
+    after: &str,
+    _format: Format,
+) -> Result<(String, ExitCode), CliError> {
+    let g = Graph::open(snapshot)?;
+    let start_at: Timestamp = parse_time(after)?;
+
+    let from_nodes = resolve(&g, &Selector::parse(from)?, None)?;
+    let to_nodes = resolve(&g, &Selector::parse(to)?, None)?;
+
+    for a in &from_nodes {
+        for b in &to_nodes {
+            if let Some(p) = path_query(&g, *a, *b, start_at) {
+                return Ok((render_text_path(&g, &p), ExitCode::Ok));
+            }
+        }
+    }
+    Ok((
+        format!("no path from {from} to {to} at or after {after}\n"),
+        ExitCode::Ok,
+    ))
+}

@@ -100,4 +100,89 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = InspectFormat::Text)]
         format: InspectFormat,
     },
+    /// Explain why an artifact exists: a backward closure with its terminals
+    /// classified as roots or as a truncated frontier.
+    Why {
+        snapshot: PathBuf,
+        selector: String,
+        /// Narrow a selector that matches several nodes. Must name one of them.
+        #[arg(long)]
+        node: Option<u32>,
+        /// Observation time; defaults to the target's last observed activity.
+        #[arg(long)]
+        at: Option<String>,
+        #[command(flatten)]
+        budgets: BudgetArgs,
+        #[arg(long, value_enum, default_value_t = Format::Text)]
+        format: Format,
+        /// Exit 3 when the result is incomplete.
+        #[arg(long)]
+        fail_on_truncated: bool,
+        /// Write timings to stderr. They never enter the output itself.
+        #[arg(long)]
+        stats: bool,
+    },
+    /// Everything that influenced an entity, terminals unlabelled.
+    Ancestors {
+        snapshot: PathBuf,
+        selector: String,
+        #[arg(long)]
+        node: Option<u32>,
+        #[arg(long)]
+        at: Option<String>,
+        #[command(flatten)]
+        budgets: BudgetArgs,
+        #[arg(long, value_enum, default_value_t = Format::Text)]
+        format: Format,
+        #[arg(long)]
+        fail_on_truncated: bool,
+        #[arg(long)]
+        stats: bool,
+    },
+    /// Everything an entity influenced, terminals unlabelled.
+    Descendants {
+        snapshot: PathBuf,
+        selector: String,
+        #[arg(long)]
+        node: Option<u32>,
+        /// Observation time; defaults to the source's first observed activity.
+        #[arg(long)]
+        after: Option<String>,
+        #[command(flatten)]
+        budgets: BudgetArgs,
+        #[arg(long, value_enum, default_value_t = Format::Text)]
+        format: Format,
+        #[arg(long)]
+        fail_on_truncated: bool,
+        #[arg(long)]
+        stats: bool,
+    },
+    /// Everything an entity influenced, with terminals classified.
+    Impact {
+        snapshot: PathBuf,
+        selector: String,
+        #[arg(long)]
+        node: Option<u32>,
+        #[arg(long)]
+        after: Option<String>,
+        #[command(flatten)]
+        budgets: BudgetArgs,
+        #[arg(long, value_enum, default_value_t = Format::Text)]
+        format: Format,
+        #[arg(long)]
+        fail_on_truncated: bool,
+        #[arg(long)]
+        stats: bool,
+    },
+    /// One fewest-hop time-respecting route between two entities.
+    Path {
+        snapshot: PathBuf,
+        from: String,
+        to: String,
+        /// Required: a path has two endpoints and no natural observation time.
+        #[arg(long)]
+        after: String,
+        #[arg(long, value_enum, default_value_t = Format::Text)]
+        format: Format,
+    },
 }
