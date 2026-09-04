@@ -5,6 +5,19 @@ use aetia_model::{EdgeId, NodeId, Timestamp};
 
 use crate::{Path, QueryStats};
 
+/// A node's arrival and predecessor edge, specific to one BFS hop level.
+///
+/// Levels are kept separate rather than folded into one global map: a node
+/// can be re-relaxed at a later level with an earlier arrival, and if that
+/// later, cheaper relaxation overwrote a single global predecessor pointer,
+/// reconstruction would stitch together predecessors recorded at different
+/// hop levels, producing a path longer than the level at which the target
+/// was actually first found. See `came_from` invariants below.
+struct LevelEntry {
+    arrival: Timestamp,
+    pred: Option<(NodeId, EdgeId)>,
+}
+
 /// One fewest-hop, time-respecting path from `from` to `to`.
 ///
 /// Constraint: edge timestamps are non-decreasing along the path and the first
@@ -12,11 +25,27 @@ use crate::{Path, QueryStats};
 /// defaulted: a path has two endpoints and no natural observation time, and
 /// inferring `now()` over a recorded trace would be meaningless.
 ///
-/// The search state is `(node, arrival)`, not `node`. Given `A -10:00-> X`,
-/// `A -10:10-> X` and `X -10:05-> B`, marking `X` visited on the 10:10 arrival
-/// would wrongly declare `B` unreachable. Earliest arrival dominates, because
-/// it admits a superset of onward edges, so a node is re-expanded whenever it
-/// is reached strictly earlier than before.
+/// The search is organized into hop levels, level `k` holding every node
+/// reached in exactly `k` hops along some improving arrival chain, each with
+/// the arrival time and predecessor edge used to reach it AT THAT LEVEL.
+/// Predecessor pointers are level-local by construction: level `k + 1` is
+/// built by expanding level `k`'s entries, so a predecessor recorded for a
+/// level-`(k + 1)` entry always names a node present in level `k`.
+/// Reconstruction exploits this directly — it looks a node up in the specific
+/// level its predecessor pointer names, walking level `k`, then `k - 1`, and
+/// so on to level 0, rather than at whatever level currently holds that
+/// node's best-ever arrival. A node can therefore appear in more than one
+/// level, each occurrence with its own predecessor, and only the occurrence
+/// on the path actually taken to `to` is ever read back.
+///
+/// A single global earliest-arrival map exists purely to decide whether a
+/// newly discovered arrival is worth keeping at all: a candidate arrival that
+/// is not strictly earlier than the best ever seen for that node, at any
+/// level, is pruned outright. That pruning is sound — a later, non-improving
+/// arrival admits a subset of the onward edges an earlier one already
+/// admitted, so continuing from it can never yield a shorter path — but it is
+/// a pruning decision only, never a source of predecessor pointers used in
+/// reconstruction.
 ///
 /// v0.1 returns one path and makes no claim about how many exist. With
 /// duplicate telemetry edges preserved, "distinct path" has several defensible
@@ -37,70 +66,114 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
         });
     }
 
-    // Earliest arrival seen at each node, and how we got there.
-    let mut earliest: HashMap<NodeId, Timestamp> = HashMap::from([(from, start_at)]);
-    let mut came_from: HashMap<NodeId, (NodeId, EdgeId)> = HashMap::new();
+    let mut levels: Vec<HashMap<NodeId, LevelEntry>> = vec![HashMap::from([(
+        from,
+        LevelEntry {
+            arrival: start_at,
+            pred: None,
+        },
+    )])];
+    let mut global_best: HashMap<NodeId, Timestamp> = HashMap::from([(from, start_at)]);
 
-    // Level-synchronous by hop count, so the first level at which `to` appears
-    // is a fewest-hop answer.
-    let mut level: Vec<NodeId> = vec![from];
-    let mut hops = 0u32;
+    let found_level = loop {
+        let current = levels.len() - 1;
+        if levels[current].contains_key(&to) {
+            break current;
+        }
 
-    while !level.is_empty() {
-        let mut next: Vec<NodeId> = Vec::new();
+        // `levels[current]` is a `HashMap`, whose iteration order is not
+        // guaranteed stable across runs. Expanding it in an arbitrary order
+        // would let which of several same-timestamp candidates wins a
+        // within-level tie depend on that order, breaking determinism. Sort
+        // the node set once per level instead.
+        let mut order: Vec<NodeId> = levels[current].keys().copied().collect();
+        order.sort_unstable();
 
-        for n in &level {
-            let bound = earliest[n];
-            for e in g.outgoing(*n, bound) {
+        let mut next: HashMap<NodeId, LevelEntry> = HashMap::new();
+        for node in order {
+            let entry = &levels[current][&node];
+            for e in g.outgoing(node, entry.arrival) {
                 stats.edges_examined += 1;
                 let (dst, ts) = (e.dst(), e.ts());
 
-                // Strict improvement only. Equal arrivals change nothing about
-                // what is reachable onward, and accepting them would make the
-                // chosen predecessor depend on iteration order.
-                let improves = earliest.get(&dst).is_none_or(|seen| ts < *seen);
-                if !improves {
+                // Global pruning only: a candidate that does not strictly
+                // improve on the best arrival ever seen for `dst`, at any
+                // level, admits no more than an earlier occurrence already
+                // did, so it is dropped before it can affect any predecessor
+                // pointer.
+                let dominated = global_best.get(&dst).is_some_and(|best| ts >= *best);
+                if dominated {
                     continue;
                 }
-                earliest.insert(dst, ts);
-                came_from.insert(dst, (*n, e.id()));
-                next.push(dst);
+                global_best.insert(dst, ts);
+
+                // Within-level dedup: keep the earliest arrival recorded for
+                // `dst` at this level specifically, so which of several
+                // sources at this level wins is deterministic.
+                let improves_level = next.get(&dst).is_none_or(|e| ts < e.arrival);
+                if improves_level {
+                    next.insert(
+                        dst,
+                        LevelEntry {
+                            arrival: ts,
+                            pred: Some((node, e.id())),
+                        },
+                    );
+                }
             }
         }
 
-        hops += 1;
-        stats.depth_reached = hops;
-
-        if came_from.contains_key(&to) {
-            let mut nodes = vec![to];
-            let mut edges: Vec<EdgeId> = Vec::new();
-            let mut cursor = to;
-            while cursor != from {
-                let (prev, edge) = came_from[&cursor];
-                nodes.push(prev);
-                edges.push(edge);
-                cursor = prev;
-            }
-            nodes.reverse();
-            edges.reverse();
-
-            let start_ts = edges.first().map_or(start_at, |e| g.edge(*e).ts());
-            let end_ts = edges.last().map_or(start_at, |e| g.edge(*e).ts());
-            stats.nodes_visited = nodes.len() as u64;
-            stats.elapsed = began.elapsed();
-            return Some(Path {
-                nodes,
-                edges,
-                start_ts,
-                end_ts,
-                stats,
-            });
+        if next.is_empty() {
+            return None;
         }
 
-        next.sort_unstable();
-        next.dedup();
-        level = next;
+        levels.push(next);
+        stats.depth_reached = levels.len() as u32 - 1;
+    };
+
+    // Reconstruct by walking predecessor pointers backwards, level by level.
+    // The walk takes exactly `found_level` steps by construction; bounding it
+    // by the graph's node count is a defensive guard against an unstated
+    // invariant ever being violated elsewhere, so a bug there fails closed
+    // (returns `None`) rather than looping or panicking on a missing entry.
+    let guard = g.counts().nodes as usize;
+    let mut nodes = vec![to];
+    let mut edges: Vec<EdgeId> = Vec::new();
+    let mut cursor = to;
+    let mut level_idx = found_level;
+    let mut steps = 0usize;
+
+    while level_idx > 0 {
+        if steps >= guard {
+            return None;
+        }
+        steps += 1;
+
+        let entry = levels[level_idx].get(&cursor)?;
+        let (prev, edge) = entry.pred?;
+
+        nodes.push(prev);
+        edges.push(edge);
+        cursor = prev;
+        level_idx -= 1;
     }
 
-    None
+    if cursor != from {
+        return None;
+    }
+
+    nodes.reverse();
+    edges.reverse();
+
+    let start_ts = edges.first().map_or(start_at, |e| g.edge(*e).ts());
+    let end_ts = edges.last().map_or(start_at, |e| g.edge(*e).ts());
+    stats.nodes_visited = nodes.len() as u64;
+    stats.elapsed = began.elapsed();
+    Some(Path {
+        nodes,
+        edges,
+        start_ts,
+        end_ts,
+        stats,
+    })
 }

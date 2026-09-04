@@ -1,10 +1,57 @@
 use aetia_fixtures::{DROPPED, NET, NGINX, SH, WGET};
-use aetia_model::{EntityId, NodeId, Timestamp};
+use aetia_graph::{Graph, GraphBuilder, PushOutcome};
+use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeId, NodeKind, Timestamp};
 use aetia_query::path;
 
 fn node(g: &aetia_graph::Graph, entity: u128) -> NodeId {
     g.node_by_entity(EntityId(entity))
         .expect("entity is in the fixture")
+}
+
+fn process(id: u128, pid: u32, name: &str) -> EntityRef {
+    let mut r = EntityRef::new(EntityId(id), NodeKind::Process);
+    r.attrs = NodeAttrs {
+        pid: Some(pid),
+        cmdline: Some(name.to_string()),
+        exe_path: Some(format!("/usr/bin/{name}")),
+        ..NodeAttrs::default()
+    };
+    r
+}
+
+fn spawn(b: &mut GraphBuilder, ts: i64, src: EntityRef, dst: EntityRef, off: u64) {
+    let outcome = b.push(Event {
+        ts: Timestamp(ts),
+        kind: EdgeKind::Spawn,
+        src,
+        dst,
+        source_offset: off,
+    });
+    assert!(
+        matches!(outcome, PushOutcome::Accepted(_)),
+        "regression fixture event rejected: {outcome:?}"
+    );
+}
+
+/// `S -> A @100`, `S -> B @1`, `B -> A @5`, `A -> T @200` (all `Spawn`,
+/// `Process` endpoints).
+///
+/// This is the counterexample that shows a global, node-keyed `came_from` map
+/// is unsound: at hop level 1, `S` reaches `A` at t=100. At hop level 2,
+/// expanding `A` (arrival 100) discovers `T` at t=200, and separately
+/// expanding `B` (arrival 1, reached at level 1 via `S`) *improves* the
+/// global arrival for `A` to t=5 and overwrites its predecessor to `B`. If
+/// reconstruction walks that global map after the fact, `T`'s predecessor
+/// chain resolves to `A`'s rewritten entry and yields the three-hop
+/// `S -> B -> A -> T`, even though the two-hop `S -> A -> T` is a valid,
+/// strictly shorter, time-respecting path.
+fn diverging_relaxation() -> Graph {
+    let mut b = GraphBuilder::new("test", "path-regression");
+    spawn(&mut b, 100, process(1, 100, "s"), process(2, 101, "a"), 1);
+    spawn(&mut b, 1, process(1, 100, "s"), process(3, 102, "b"), 2);
+    spawn(&mut b, 5, process(3, 102, "b"), process(2, 101, "a"), 3);
+    spawn(&mut b, 200, process(2, 101, "a"), process(4, 103, "t"), 4);
+    b.freeze()
 }
 
 #[test]
@@ -93,11 +140,16 @@ fn the_result_is_deterministic_across_runs() {
     assert_eq!(first.edges, second.edges);
 }
 
-/// Arrival time, not just node identity, decides what remains reachable.
-/// Reaching a node earlier admits a superset of onward edges, so a search that
-/// records only "visited" can wrongly declare a target unreachable.
+/// NOTE: despite the name this once had, this alone does not exercise
+/// arrival-based re-expansion or dominance across hop levels — `cycle` only
+/// has one admissible edge out of the process at `start_at`, so a naive
+/// node-visited-once BFS with no arrival tracking passes this unchanged; it
+/// merely confirms that `outgoing`'s oldest-first ordering surfaces the
+/// earliest admissible write. See
+/// `a_later_cheaper_relaxation_does_not_hijack_an_earlier_hops_predecessor`
+/// below for a case that actually requires re-expansion to get right.
 #[test]
-fn an_earlier_arrival_is_preferred_because_it_admits_more_onward_edges() {
+fn the_earliest_admissible_write_is_the_one_outgoing_yields_first() {
     let g = aetia_fixtures::cycle();
     let p = g.nodes_by_pid(900)[0];
     let f = g.nodes_by_path("/var/cache/state")[0];
@@ -116,4 +168,22 @@ fn stats_are_populated_but_carry_no_result_meaning() {
     let p = path(&g, node(&g, NET), node(&g, DROPPED), Timestamp(i64::MIN)).unwrap();
     assert!(p.stats.edges_examined >= 4);
     assert_eq!(p.stats.depth_reached, 4);
+}
+
+/// Regression for a global, node-keyed `came_from` map: it lets a later,
+/// cheaper relaxation of an intermediate node overwrite the predecessor
+/// pointer a shorter path already recorded through it, so reconstruction
+/// stitches together predecessors from different hop levels. The fewest-hop
+/// answer here is the two-hop `S -> A -> T`; a broken reconstruction returns
+/// the three-hop `S -> B -> A -> T` instead.
+#[test]
+fn a_later_cheaper_relaxation_does_not_hijack_an_earlier_hops_predecessor() {
+    let g = diverging_relaxation();
+    let s = g.node_by_entity(EntityId(1)).expect("s");
+    let a = g.node_by_entity(EntityId(2)).expect("a");
+    let t = g.node_by_entity(EntityId(4)).expect("t");
+
+    let p = path(&g, s, t, Timestamp(i64::MIN)).expect("S->A->T is a valid two-hop path");
+    assert_eq!(p.hops(), 2, "S->A->T is fewest-hop; S->B->A->T is not");
+    assert_eq!(p.nodes, vec![s, a, t]);
 }
