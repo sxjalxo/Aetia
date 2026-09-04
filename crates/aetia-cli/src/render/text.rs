@@ -75,20 +75,27 @@ pub fn render_text_subgraph(
         children.entry(e.src).or_default().push(e);
     }
 
-    let mut starts: Vec<NodeId> = if !sg.roots.is_empty() {
-        sg.roots.clone()
-    } else {
-        sg.truncated_at.clone()
-    };
-    // `ancestors` and `descendants` deliberately return an UNCLASSIFIED
-    // closure: both lists above are empty by construction. Falling straight
-    // through to the target would render a single line, because the target is
-    // a sink of the rendered edge set for a backward query — five nodes found
-    // and one shown. So derive the structural roots of what is actually being
-    // drawn: nodes that are the source of some rendered edge and the
-    // destination of none.
+    // Where the drawn shape begins, derived from the edges actually being
+    // drawn rather than from which query produced them.
+    //
+    // `roots` and `truncated_at` are LABELS, not starting points, and using
+    // them as starting points is only accidentally right. For a backward
+    // closure the roots happen to be sources, so the tree walks down to the
+    // target. For a FORWARD closure — `impact`, `descendants` — the roots are
+    // the sinks where influence stopped, and walking src -> dst from a sink
+    // renders one node of four. For `ancestors` and `descendants` both lists
+    // are empty by construction and there is nothing to start from at all.
+    //
+    // Structural roots are right in every one of those cases, including a
+    // truncated backward closure: the frontier node is a src whose own
+    // parents were never traversed, so it is a structural root itself and
+    // still renders under its `[truncated frontier]` label.
+    let mut starts: Vec<NodeId> = structural_roots(sg, &collapsed);
     if starts.is_empty() {
-        starts = structural_roots(sg, &collapsed);
+        starts = sg.roots.clone();
+        starts.extend(sg.truncated_at.iter().copied());
+        starts.sort_unstable();
+        starts.dedup();
     }
     if starts.is_empty() {
         // A single-node result, or a pure cycle, has no structural root.
@@ -126,8 +133,9 @@ pub fn render_text_subgraph(
     out
 }
 
-/// Nodes of `sg` that appear as the source of a rendered edge but never as a
-/// destination, ascending. These are where the drawn shape begins.
+/// Nodes of `sg` that are the source of some rendered edge and the destination
+/// of none, ascending. These are where the drawn shape begins, whichever query
+/// produced it and whichever direction it was traversed in.
 fn structural_roots(sg: &Subgraph, collapsed: &[crate::render::CollapsedEdge]) -> Vec<NodeId> {
     let mut sources: Vec<NodeId> = collapsed.iter().map(|e| e.src).collect();
     sources.sort_unstable();

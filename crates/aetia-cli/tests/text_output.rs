@@ -234,3 +234,30 @@ fn ancestors_renders_the_whole_chain_not_just_the_target() {
     assert!(out.contains("File /tmp/vUgefal"), "{out}");
     assert!(out.contains("nodes: 5"), "{out}");
 }
+
+/// `impact` is a FORWARD closure, so its `roots` are the sinks where influence
+/// stopped. Walking src -> dst from a sink renders nothing, collapsing the
+/// tree to a single node. The brief's impact test above passes on the one line
+/// that happens to render; this one pins the whole downstream chain.
+#[test]
+fn impact_renders_every_node_it_influenced_not_only_the_sink() {
+    let (out, _) = run_closure_query(
+        &snapshot("wget-drop"),
+        QueryKind::Impact,
+        "pid:4721",
+        None,
+        Some("0"),
+        no_budgets(),
+        Format::Text,
+    )
+    .unwrap();
+
+    assert!(out.contains("Process 4721"), "{out}");
+    assert!(
+        out.contains("Process 4988"),
+        "the shell is downstream:\n{out}"
+    );
+    assert!(out.contains("Process 4991"), "wget is downstream:\n{out}");
+    assert!(out.contains("File /tmp/vUgefal"), "{out}");
+    assert!(out.contains("nodes: 4"), "{out}");
+}
