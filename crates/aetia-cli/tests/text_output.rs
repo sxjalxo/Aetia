@@ -208,3 +208,29 @@ fn a_selector_matching_nothing_exits_with_code_two() {
     .unwrap_err();
     assert_eq!(err.exit_code().code(), 2);
 }
+
+/// `ancestors` and `descendants` return an UNCLASSIFIED closure: both `roots`
+/// and `truncated_at` are empty by construction. Starting the tree at the
+/// target instead collapses the whole explanation to one line, because the
+/// target is a sink of the rendered edge set and has no outgoing edges in it.
+/// The renderer must fall back to the structural roots of what it is drawing.
+#[test]
+fn ancestors_renders_the_whole_chain_not_just_the_target() {
+    let (out, _) = run_closure_query(
+        &snapshot("wget-drop"),
+        QueryKind::Ancestors,
+        "/tmp/vUgefal",
+        None,
+        None,
+        no_budgets(),
+        Format::Text,
+    )
+    .unwrap();
+
+    assert!(out.contains("81.49.200.166:80"), "{out}");
+    assert!(out.contains("Process 4721"), "{out}");
+    assert!(out.contains("Process 4988"), "{out}");
+    assert!(out.contains("Process 4991"), "{out}");
+    assert!(out.contains("File /tmp/vUgefal"), "{out}");
+    assert!(out.contains("nodes: 5"), "{out}");
+}

@@ -80,7 +80,18 @@ pub fn render_text_subgraph(
     } else {
         sg.truncated_at.clone()
     };
+    // `ancestors` and `descendants` deliberately return an UNCLASSIFIED
+    // closure: both lists above are empty by construction. Falling straight
+    // through to the target would render a single line, because the target is
+    // a sink of the rendered edge set for a backward query — five nodes found
+    // and one shown. So derive the structural roots of what is actually being
+    // drawn: nodes that are the source of some rendered edge and the
+    // destination of none.
     if starts.is_empty() {
+        starts = structural_roots(sg, &collapsed);
+    }
+    if starts.is_empty() {
+        // A single-node result, or a pure cycle, has no structural root.
         starts = vec![sg.target];
     }
 
@@ -113,6 +124,21 @@ pub fn render_text_subgraph(
     }
     out.push('\n');
     out
+}
+
+/// Nodes of `sg` that appear as the source of a rendered edge but never as a
+/// destination, ascending. These are where the drawn shape begins.
+fn structural_roots(sg: &Subgraph, collapsed: &[crate::render::CollapsedEdge]) -> Vec<NodeId> {
+    let mut sources: Vec<NodeId> = collapsed.iter().map(|e| e.src).collect();
+    sources.sort_unstable();
+    sources.dedup();
+    let mut destinations: Vec<NodeId> = collapsed.iter().map(|e| e.dst).collect();
+    destinations.sort_unstable();
+    destinations.dedup();
+    sources
+        .into_iter()
+        .filter(|n| sg.contains_node(*n) && destinations.binary_search(n).is_err())
+        .collect()
 }
 
 fn walk(
