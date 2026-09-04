@@ -1,0 +1,72 @@
+use aetia_cli::{inspect, Format};
+
+fn snapshot(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("aetia-cli-inspect");
+    aetia_fixtures::write_all(&dir).expect("fixtures");
+    dir.join(format!("{name}.aetia"))
+}
+
+#[test]
+fn text_output_reports_shape_and_provenance_of_the_graph() {
+    let out = inspect(&snapshot("wget-drop"), false, Format::Text).unwrap();
+    assert!(out.contains("format version: 1"), "{out}");
+    assert!(out.contains("nodes: 5"), "{out}");
+    assert!(out.contains("edges: 4"), "{out}");
+    assert!(out.contains("source: fixture"), "{out}");
+    assert!(out.contains("events seen: 4"), "{out}");
+}
+
+#[test]
+fn text_output_reports_every_drop_counter() {
+    let out = inspect(&snapshot("wget-drop"), false, Format::Text).unwrap();
+    for counter in [
+        "mapped",
+        "dropped",
+        "malformed",
+        "unsupported",
+        "kind collisions",
+    ] {
+        assert!(out.contains(counter), "{counter} missing from:\n{out}");
+    }
+}
+
+#[test]
+fn duplicate_edges_are_reported_not_hidden() {
+    let out = inspect(&snapshot("read-storm"), false, Format::Text).unwrap();
+    assert!(out.contains("edges: 40000"), "{out}");
+    assert!(out.contains("duplicate edges: 39999"), "{out}");
+}
+
+#[test]
+fn json_output_is_stable_and_parses() {
+    let a = inspect(&snapshot("wget-drop"), false, Format::Json).unwrap();
+    let b = inspect(&snapshot("wget-drop"), false, Format::Json).unwrap();
+    assert_eq!(a, b, "machine output must be byte-stable across runs");
+
+    let v: serde_json::Value = serde_json::from_str(&a).unwrap();
+    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["graph"]["node_count"], 5);
+    assert_eq!(v["graph"]["edge_count"], 4);
+    assert_eq!(v["report"]["source_name"], "fixture");
+    assert!(
+        v.get("elapsed").is_none(),
+        "timings never enter machine output"
+    );
+}
+
+#[test]
+fn verify_succeeds_on_an_intact_snapshot() {
+    let out = inspect(&snapshot("wget-drop"), true, Format::Text).unwrap();
+    assert!(out.contains("verified"), "{out}");
+}
+
+#[test]
+fn opening_a_file_that_is_not_a_snapshot_is_an_error() {
+    let dir = std::env::temp_dir().join("aetia-cli-inspect");
+    std::fs::create_dir_all(&dir).unwrap();
+    let junk = dir.join("junk.aetia");
+    std::fs::write(&junk, b"not a snapshot").unwrap();
+
+    let err = inspect(&junk, false, Format::Text).unwrap_err();
+    assert_eq!(err.exit_code().code(), 1);
+}

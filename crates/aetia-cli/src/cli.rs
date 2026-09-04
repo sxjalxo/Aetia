@@ -1,0 +1,93 @@
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand, ValueEnum};
+
+use crate::selector::{ResolveError, SelectorError};
+use crate::time::TimeParseError;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    Text,
+    Json,
+    Dot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitCode {
+    Ok,
+    Error,
+    NoMatch,
+    Incomplete,
+}
+
+impl ExitCode {
+    pub fn code(self) -> i32 {
+        match self {
+            ExitCode::Ok => 0,
+            ExitCode::Error => 1,
+            ExitCode::NoMatch => 2,
+            ExitCode::Incomplete => 3,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CliError {
+    #[error("{0}")]
+    Snapshot(#[from] aetia_graph::SnapshotError),
+    #[error("{0}")]
+    Selector(#[from] SelectorError),
+    #[error("{0}")]
+    Resolve(#[from] ResolveError),
+    #[error("{0}")]
+    Time(#[from] TimeParseError),
+    #[error("io error: {0}")]
+    Io(String),
+}
+
+impl CliError {
+    pub fn exit_code(&self) -> ExitCode {
+        match self {
+            // "the query worked and found nothing" is a different answer from
+            // "the query failed", and scripts need to tell them apart.
+            CliError::Resolve(ResolveError::NoMatch(_)) => ExitCode::NoMatch,
+            _ => ExitCode::Error,
+        }
+    }
+}
+
+/// Deterministic traversal limits, shared by every closure query.
+#[derive(Clone, Copy, Debug, clap::Args)]
+pub struct BudgetArgs {
+    /// Stop after this many distinct nodes.
+    #[arg(long)]
+    pub max_nodes: Option<u32>,
+    /// Stop after this many edges. A node budget alone cannot bound a
+    /// two-node subgraph carrying forty thousand edges.
+    #[arg(long)]
+    pub max_edges: Option<u32>,
+    /// Stop this many hops from the target.
+    #[arg(long)]
+    pub max_depth: Option<u32>,
+}
+
+#[derive(Parser, Debug)]
+#[command(name = "aetia", about = "Query a provenance graph", version)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// Report a snapshot's shape and how it was built.
+    Inspect {
+        snapshot: PathBuf,
+        /// Verify every section's checksum. Off by default: opening is O(1),
+        /// and hashing gigabytes per query would destroy that.
+        #[arg(long)]
+        verify: bool,
+        #[arg(long, value_enum, default_value_t = Format::Text)]
+        format: Format,
+    },
+}
