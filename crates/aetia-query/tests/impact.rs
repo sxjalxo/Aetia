@@ -1,4 +1,4 @@
-use aetia_fixtures::{DROPPED, NET, SHARED_FILE};
+use aetia_fixtures::{DROPPED, NET, SHADOW, SHARED_FILE, WGET};
 use aetia_model::{EntityId, NodeId, Timestamp};
 use aetia_query::{impact, Budgets, TruncationReason};
 
@@ -66,6 +66,32 @@ fn a_budget_truncates_forward_traversal_and_says_which_one() {
     for n in &sg.truncated_at {
         assert!(!sg.roots.contains(n));
     }
+}
+
+/// Root classification must use the tightened bound (`best[n]`), not the
+/// query's raw `at`. Every other test in this file passes `Timestamp(i64::MIN)`,
+/// which is the most permissive bound possible and so cannot distinguish the
+/// tightened bound from the raw one. This test uses a non-permissive `at` so
+/// the two diverge.
+#[test]
+fn the_tightened_bound_is_used_to_decide_forward_root_status() {
+    let g = aetia_fixtures::false_dependency();
+    let shadow = node(&g, SHADOW);
+    // Write(wget -> dropped) at t=4000, Read(shadow -> wget) at t=5000.
+    // Query with at=0, but the traversal reaches wget with tightened bound 5000.
+    let sg = impact(&g, shadow, Timestamp(0), Budgets::unlimited());
+
+    // At the tightened bound of 5000, wget's write at 4000 is in the past
+    // and inadmissible, so wget has no time-valid outgoing edge and the
+    // dropped file is never reached.
+    assert!(sg.contains_node(shadow));
+    assert!(sg.contains_node(node(&g, WGET)));
+    assert!(!sg.contains_node(node(&g, DROPPED)));
+    assert_eq!(
+        sg.roots,
+        vec![node(&g, WGET)],
+        "the writer's own write is behind its tightened bound"
+    );
 }
 
 #[test]
