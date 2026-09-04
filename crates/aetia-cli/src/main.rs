@@ -2,7 +2,7 @@
 // (rendering, spec Task 11) consumes format_rfc3339/format_time_of_day/parse_time.
 // This crate is binary-only for now (see brief), so nothing outside `#[cfg(test)]`
 // reaches these `pub` items yet.
-#[allow(dead_code)]
+#[expect(dead_code)]
 mod time;
 
 fn main() {

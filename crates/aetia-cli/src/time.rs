@@ -189,11 +189,22 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_second_instant_before_the_epoch_formats_correctly() {
+        // -500_000_000 ns is not a whole multiple of NANOS_PER_SEC, so this
+        // exercises split()'s borrow-a-second branch: 1969-12-31T23:59:59.5Z.
+        assert_eq!(
+            format_rfc3339(Timestamp(-500_000_000)),
+            "1969-12-31T23:59:59.500000000Z"
+        );
+    }
+
+    #[test]
     fn formatting_round_trips_through_parsing() {
         for raw in [
             0i64,
             1_523_014_338_442_000_000,
             -1_000_000_000,
+            -500_000_000,
             1_582_977_600_000_000_000,
         ] {
             let text = format_rfc3339(Timestamp(raw));
