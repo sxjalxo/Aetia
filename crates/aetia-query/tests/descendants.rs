@@ -1,6 +1,8 @@
 use aetia_fixtures::{DROPPED, NET, NGINX, SH, SHADOW, WGET};
 use aetia_model::{EntityId, NodeId, Timestamp};
-use aetia_query::{ancestors, descendants, Budgets};
+use aetia_query::{
+    ancestors, default_forward_observation_time, default_observation_time, descendants, Budgets,
+};
 
 fn node(g: &aetia_graph::Graph, entity: u128) -> NodeId {
     g.node_by_entity(EntityId(entity))
@@ -87,4 +89,23 @@ fn forward_results_are_sorted_and_deterministic() {
     let mut sorted = first.nodes.clone();
     sorted.sort_unstable();
     assert_eq!(first.nodes, sorted);
+}
+
+/// The forward default is the mirror of the backward one and lives in the
+/// same crate: the rule is stated once, so a second consumer cannot re-derive
+/// half of it. On a node with distinct first and last activity the two
+/// defaults must genuinely differ, or the test would pass against either.
+#[test]
+fn the_forward_default_observation_time_is_the_sources_first_activity() {
+    let g = aetia_fixtures::wget_drop();
+    let source = node(&g, WGET);
+    assert_eq!(
+        default_forward_observation_time(&g, source),
+        g.node(source).first_ts()
+    );
+    assert_ne!(
+        default_forward_observation_time(&g, source),
+        default_observation_time(&g, source),
+        "the two directions must not collapse onto one instant here"
+    );
 }

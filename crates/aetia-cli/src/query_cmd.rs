@@ -3,7 +3,8 @@ use std::path::Path as FsPath;
 use aetia_graph::Graph;
 use aetia_model::Timestamp;
 use aetia_query::{
-    ancestors, default_observation_time, descendants, impact, path as path_query, why, Budgets,
+    ancestors, default_forward_observation_time, default_observation_time, descendants, impact,
+    path as path_query, why, Budgets,
 };
 
 use crate::cli::{BudgetArgs, CliError, ExitCode, Format};
@@ -75,7 +76,7 @@ pub fn run_closure_query(
     for target in targets {
         let when = match at {
             Some(text) => parse_time(text)?,
-            None if kind.is_forward() => g.node(target).first_ts(),
+            None if kind.is_forward() => default_forward_observation_time(&g, target),
             None => default_observation_time(&g, target),
         };
         let sg = match kind {

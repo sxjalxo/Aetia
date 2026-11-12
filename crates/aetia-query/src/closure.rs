@@ -13,11 +13,21 @@ pub(crate) enum Direction {
     Forward,
 }
 
-/// The observation time a query uses when the caller names none: the target's
-/// last observed activity. Never `now()` — the graph describes a recorded
-/// past, and wall-clock time is not a fact about it.
+/// The observation time a BACKWARD query uses when the caller names none: the
+/// target's last observed activity. Never `now()` — the graph describes a
+/// recorded past, and wall-clock time is not a fact about it.
 pub fn default_observation_time(g: &Graph, target: NodeId) -> Timestamp {
     g.node(target).last_ts()
+}
+
+/// The mirror for a FORWARD query: the source's first observed activity, so
+/// the default admits everything the source went on to influence.
+///
+/// It lives beside its backward counterpart rather than in a caller: one rule
+/// with two directions, stated once, so a second consumer cannot re-derive
+/// half of it differently.
+pub fn default_forward_observation_time(g: &Graph, source: NodeId) -> Timestamp {
+    g.node(source).first_ts()
 }
 
 /// Time-respecting closure.
