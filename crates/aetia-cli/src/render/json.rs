@@ -4,7 +4,7 @@ use aetia_query::{Path, Subgraph, TruncationReason};
 use crate::query_cmd::QueryKind;
 use crate::time::format_rfc3339;
 
-fn reason_name(r: TruncationReason) -> &'static str {
+pub(crate) fn reason_name(r: TruncationReason) -> &'static str {
     match r {
         TruncationReason::MaxNodes => "max-nodes",
         TruncationReason::MaxEdges => "max-edges",
@@ -17,7 +17,7 @@ fn node_json(g: &Graph, id: aetia_model::NodeId) -> serde_json::Value {
     serde_json::json!({
         "id": id.0,
         "entity": format!("{:032x}", n.entity().0),
-        "kind": format!("{:?}", n.kind()),
+        "kind": n.kind().name(),
         "first_ts": format_rfc3339(n.first_ts()),
         "last_ts": format_rfc3339(n.last_ts()),
         "pid": n.pid(),
@@ -40,7 +40,7 @@ fn edge_json(g: &Graph, id: aetia_model::EdgeId) -> serde_json::Value {
         "id": id.0,
         "src": e.src().0,
         "dst": e.dst().0,
-        "kind": format!("{:?}", e.kind()),
+        "kind": e.kind().name(),
         "ts": format_rfc3339(e.ts()),
         "source_offset": e.source_offset(),
     })
@@ -49,10 +49,14 @@ fn edge_json(g: &Graph, id: aetia_model::EdgeId) -> serde_json::Value {
 /// The integration surface. Its `schema_version` is independent of the
 /// internal Rust types, so those can change without breaking scripts.
 /// Deliberately carries no timings: output must be byte-stable across runs.
-pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector: &str) -> String {
+pub fn subgraph_json(
+    g: &Graph,
+    sg: &Subgraph,
+    kind: QueryKind,
+    selector: &str,
+) -> serde_json::Value {
     let c = g.counts();
-    let v = serde_json::json!({
-        "schema_version": 1,
+    serde_json::json!({
         "query": {
             "kind": kind.name(),
             "selector": selector,
@@ -73,8 +77,18 @@ pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector:
         "edges": sg.edges.iter().map(|e| edge_json(g, *e)).collect::<Vec<_>>(),
         "roots": sg.roots.iter().map(|n| n.0).collect::<Vec<_>>(),
         "truncated_at": sg.truncated_at.iter().map(|n| n.0).collect::<Vec<_>>(),
-    });
+    })
+}
+
+/// One document per invocation: a selector can name several entities, and a
+/// consumer must never have to branch on whether it got one document or many.
+pub fn wrap_json_results(results: Vec<serde_json::Value>) -> String {
+    let v = serde_json::json!({ "schema_version": 1, "results": results });
     format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
+}
+
+pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector: &str) -> String {
+    wrap_json_results(vec![subgraph_json(g, sg, kind, selector)])
 }
 
 pub fn render_json_path(g: &Graph, p: &Path) -> String {

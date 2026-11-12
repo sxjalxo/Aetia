@@ -2,6 +2,7 @@ use aetia_graph::Graph;
 use aetia_query::{Path, Subgraph};
 
 use crate::render::collapse;
+use crate::render::json::reason_name;
 use crate::render::text::describe_node;
 
 fn escape(s: &str) -> String {
@@ -12,16 +13,34 @@ fn escape(s: &str) -> String {
 /// picture, not an interface.
 pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
     let mut out = String::from("digraph aetia {\n  rankdir=TB;\n  node [shape=box];\n");
+    if let Some(r) = sg.truncation_reason {
+        out.push_str(&format!(
+            "  label=\"INCOMPLETE: truncated ({})\";\n  labelloc=t;\n",
+            reason_name(r)
+        ));
+    }
     for n in &sg.nodes {
-        let role = if *n == sg.target {
-            ", style=filled, fillcolor=lightgrey, xlabel=\"target\""
-        } else if sg.truncated_at.contains(n) {
-            ", style=dashed, xlabel=\"truncated frontier\""
-        } else if sg.roots.contains(n) {
-            ", peripheries=2, xlabel=\"root\""
-        } else {
-            ""
-        };
+        // Roles are not exclusive: a target that is also a budget frontier
+        // must show both, or its incompleteness disappears.
+        let mut labels: Vec<&str> = Vec::new();
+        let mut role = String::new();
+        if *n == sg.target {
+            role.push_str(", style=filled, fillcolor=lightgrey");
+            labels.push("target");
+        }
+        if sg.truncated_at.contains(n) {
+            if *n != sg.target {
+                role.push_str(", style=dashed");
+            }
+            labels.push("truncated frontier");
+        }
+        if sg.roots.contains(n) {
+            role.push_str(", peripheries=2");
+            labels.push("root");
+        }
+        if !labels.is_empty() {
+            role.push_str(&format!(", xlabel=\"{}\"", labels.join(" + ")));
+        }
         out.push_str(&format!(
             "  n{} [label=\"{}\"{}];\n",
             n.0,

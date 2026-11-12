@@ -1,17 +1,7 @@
+mod common;
 use aetia_cli::cli::BudgetArgs;
 use aetia_cli::{run_closure_query, run_path_query, Format, QueryKind};
-
-/// Written once per process: tests run concurrently and rewriting a snapshot
-/// truncates a file another test is mmapping.
-fn snapshot(name: &str) -> std::path::PathBuf {
-    static FIXTURES: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    let dir = FIXTURES.get_or_init(|| {
-        let dir = std::env::temp_dir().join("aetia-cli-machine");
-        aetia_fixtures::write_all(&dir).expect("fixtures");
-        dir
-    });
-    dir.join(format!("{name}.aetia"))
-}
+use common::snapshot;
 
 fn no_budgets() -> BudgetArgs {
     BudgetArgs {
@@ -21,7 +11,7 @@ fn no_budgets() -> BudgetArgs {
     }
 }
 
-fn why_json(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Value {
+fn why_doc(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Value {
     let (out, _) = run_closure_query(
         &snapshot(name),
         QueryKind::Why,
@@ -35,6 +25,15 @@ fn why_json(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Valu
     )
     .unwrap();
     serde_json::from_str(&out).expect("valid json")
+}
+
+/// The first (for these tests, only) result, with the document's
+/// `schema_version` carried alongside so per-result assertions read flat.
+fn why_json(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Value {
+    let doc = why_doc(name, selector, budgets);
+    let mut first = doc["results"][0].clone();
+    first["schema_version"] = doc["schema_version"].clone();
+    first
 }
 
 #[test]
@@ -196,4 +195,40 @@ fn path_json_reports_hops_and_both_endpoints() {
     assert_eq!(v["query"]["kind"], "path");
     assert_eq!(v["result"]["hops"], 3);
     assert_eq!(v["nodes"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn an_ambiguous_selector_yields_one_document_with_one_result_per_match() {
+    let v = why_doc("recreated-path", "/tmp/vUgefal", no_budgets());
+    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["results"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_single_match_is_still_a_one_element_results_array() {
+    let v = why_doc("wget-drop", "/tmp/vUgefal", no_budgets());
+    assert_eq!(v["results"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn dot_labels_an_incomplete_result_at_graph_level() {
+    let budgets = BudgetArgs {
+        max_nodes: None,
+        max_edges: None,
+        max_depth: Some(2),
+    };
+    let (out, _) = run_closure_query(
+        &snapshot("wget-drop"),
+        QueryKind::Why,
+        "/tmp/vUgefal",
+        None,
+        None,
+        budgets,
+        Format::Dot,
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(out.contains("INCOMPLETE: truncated (max-depth)"), "{out}");
+    assert!(out.contains("truncated frontier"), "{out}");
 }

@@ -8,7 +8,7 @@ use aetia_query::{
 
 use crate::cli::{BudgetArgs, CliError, ExitCode, Format};
 use crate::render::dot::{render_dot_path, render_dot_subgraph};
-use crate::render::json::{render_json_path, render_json_subgraph};
+use crate::render::json::{render_json_path, subgraph_json, wrap_json_results};
 use crate::render::text::{render_text_path, render_text_subgraph};
 use crate::selector::{resolve, Selector};
 use crate::time::parse_time;
@@ -70,6 +70,7 @@ pub fn run_closure_query(
 
     let mut rendered = String::new();
     let mut complete = true;
+    let mut json_results = Vec::new();
 
     for target in targets {
         let when = match at {
@@ -85,11 +86,13 @@ pub fn run_closure_query(
         };
         complete &= sg.complete;
 
-        rendered.push_str(&match format {
-            Format::Text => render_text_subgraph(&g, &sg, kind, selector, matched),
-            Format::Json => render_json_subgraph(&g, &sg, kind, selector),
-            Format::Dot => render_dot_subgraph(&g, &sg),
-        });
+        match format {
+            Format::Text => {
+                rendered.push_str(&render_text_subgraph(&g, &sg, kind, selector, matched))
+            }
+            Format::Json => json_results.push(subgraph_json(&g, &sg, kind, selector)),
+            Format::Dot => rendered.push_str(&render_dot_subgraph(&g, &sg)),
+        }
 
         if stats {
             // stderr, never the output itself: a duration would make two runs
@@ -103,7 +106,12 @@ pub fn run_closure_query(
                 sg.stats.elapsed
             );
         }
-        rendered.push('\n');
+        if format != Format::Json {
+            rendered.push('\n');
+        }
+    }
+    if format == Format::Json {
+        rendered = wrap_json_results(json_results);
     }
 
     let code = if !complete && fail_on_truncated {

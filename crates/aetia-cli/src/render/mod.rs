@@ -51,6 +51,8 @@ pub fn collapse(g: &Graph, edges: &[EdgeId]) -> Vec<CollapsedEdge> {
             }),
         }
     }
+    // Groups read in time order: kind must never outrank time in a causal tool.
+    out.sort_by_key(|c| (c.first_ts, c.src, c.dst, c.kind as u8));
     out
 }
 

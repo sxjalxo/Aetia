@@ -12,9 +12,9 @@ complete: true   roots: 1   truncated: 0   nodes: 2   edges: 2
 why /tmp/vUgefal   (2 matches: 00000000000000000000000000000007, at 1970-01-01T00:00:00.000004000Z)
 
 Process 4991 wget http://host/vUgefal [root]
-   +- Write  00:00:00.000  rec#4
-      File /tmp/vUgefal [target]
    +- Create  00:00:00.000  rec#3
+      File /tmp/vUgefal [target]
+   +- Write  00:00:00.000  rec#4
       File /tmp/vUgefal [target]
          (already shown above)
 

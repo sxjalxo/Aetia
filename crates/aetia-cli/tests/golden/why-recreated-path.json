@@ -1,0 +1,161 @@
+{
+  "results": [
+    {
+      "edges": [
+        {
+          "dst": 1,
+          "id": 0,
+          "kind": "Write",
+          "source_offset": 1,
+          "src": 0,
+          "ts": "1970-01-01T00:00:00.000001000Z"
+        },
+        {
+          "dst": 1,
+          "id": 1,
+          "kind": "Delete",
+          "source_offset": 2,
+          "src": 0,
+          "ts": "1970-01-01T00:00:00.000002000Z"
+        }
+      ],
+      "graph": {
+        "edge_count": 4,
+        "format_version": 1,
+        "node_count": 3,
+        "source": "fixture"
+      },
+      "nodes": [
+        {
+          "cmdline": "wget http://host/vUgefal",
+          "entity": "00000000000000000000000000000004",
+          "exe_path": "/usr/bin/wget",
+          "first_ts": "1970-01-01T00:00:00.000001000Z",
+          "id": 0,
+          "kind": "Process",
+          "last_ts": "1970-01-01T00:00:00.000004000Z",
+          "local_addr": null,
+          "local_port": null,
+          "path": null,
+          "pid": 4991,
+          "ppid": null,
+          "remote_addr": null,
+          "remote_port": null,
+          "uid": null,
+          "username": null
+        },
+        {
+          "cmdline": null,
+          "entity": "00000000000000000000000000000005",
+          "exe_path": null,
+          "first_ts": "1970-01-01T00:00:00.000001000Z",
+          "id": 1,
+          "kind": "File",
+          "last_ts": "1970-01-01T00:00:00.000002000Z",
+          "local_addr": null,
+          "local_port": null,
+          "path": "/tmp/vUgefal",
+          "pid": null,
+          "ppid": null,
+          "remote_addr": null,
+          "remote_port": null,
+          "uid": null,
+          "username": null
+        }
+      ],
+      "query": {
+        "at": "1970-01-01T00:00:00.000002000Z",
+        "kind": "why",
+        "selector": "/tmp/vUgefal",
+        "target": 1
+      },
+      "result": {
+        "complete": true,
+        "truncation_reason": null
+      },
+      "roots": [
+        0
+      ],
+      "truncated_at": []
+    },
+    {
+      "edges": [
+        {
+          "dst": 2,
+          "id": 2,
+          "kind": "Create",
+          "source_offset": 3,
+          "src": 0,
+          "ts": "1970-01-01T00:00:00.000003000Z"
+        },
+        {
+          "dst": 2,
+          "id": 3,
+          "kind": "Write",
+          "source_offset": 4,
+          "src": 0,
+          "ts": "1970-01-01T00:00:00.000004000Z"
+        }
+      ],
+      "graph": {
+        "edge_count": 4,
+        "format_version": 1,
+        "node_count": 3,
+        "source": "fixture"
+      },
+      "nodes": [
+        {
+          "cmdline": "wget http://host/vUgefal",
+          "entity": "00000000000000000000000000000004",
+          "exe_path": "/usr/bin/wget",
+          "first_ts": "1970-01-01T00:00:00.000001000Z",
+          "id": 0,
+          "kind": "Process",
+          "last_ts": "1970-01-01T00:00:00.000004000Z",
+          "local_addr": null,
+          "local_port": null,
+          "path": null,
+          "pid": 4991,
+          "ppid": null,
+          "remote_addr": null,
+          "remote_port": null,
+          "uid": null,
+          "username": null
+        },
+        {
+          "cmdline": null,
+          "entity": "00000000000000000000000000000007",
+          "exe_path": null,
+          "first_ts": "1970-01-01T00:00:00.000003000Z",
+          "id": 2,
+          "kind": "File",
+          "last_ts": "1970-01-01T00:00:00.000004000Z",
+          "local_addr": null,
+          "local_port": null,
+          "path": "/tmp/vUgefal",
+          "pid": null,
+          "ppid": null,
+          "remote_addr": null,
+          "remote_port": null,
+          "uid": null,
+          "username": null
+        }
+      ],
+      "query": {
+        "at": "1970-01-01T00:00:00.000004000Z",
+        "kind": "why",
+        "selector": "/tmp/vUgefal",
+        "target": 2
+      },
+      "result": {
+        "complete": true,
+        "truncation_reason": null
+      },
+      "roots": [
+        0
+      ],
+      "truncated_at": []
+    }
+  ],
+  "schema_version": 1
+}

@@ -1,19 +1,7 @@
+mod common;
 use aetia_cli::cli::BudgetArgs;
 use aetia_cli::{run_closure_query, run_path_query, Format, QueryKind};
-
-/// The snapshot files are shared by every test in this binary, and the tests
-/// run concurrently. Rewriting them per test truncates a file another test is
-/// part-way through mmapping, which surfaces as a spurious `Snapshot(Truncated)`.
-/// Write them exactly once per process instead.
-fn snapshot(name: &str) -> std::path::PathBuf {
-    static FIXTURES: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    let dir = FIXTURES.get_or_init(|| {
-        let dir = std::env::temp_dir().join("aetia-cli-text");
-        aetia_fixtures::write_all(&dir).expect("fixtures");
-        dir
-    });
-    dir.join(format!("{name}.aetia"))
-}
+use common::snapshot;
 
 fn no_budgets() -> BudgetArgs {
     BudgetArgs {

@@ -31,6 +31,17 @@ pub enum EdgeKind {
 impl NodeKind {
     pub const COUNT: usize = 5;
 
+    /// Stable wire spelling, independent of the Rust variant name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            NodeKind::Process => "Process",
+            NodeKind::File => "File",
+            NodeKind::NetworkEndpoint => "NetworkEndpoint",
+            NodeKind::Pipe => "Pipe",
+            NodeKind::User => "User",
+        }
+    }
+
     pub fn from_u8(v: u8) -> Option<Self> {
         Some(match v {
             1 => NodeKind::Process,
@@ -45,6 +56,24 @@ impl NodeKind {
 
 impl EdgeKind {
     pub const COUNT: usize = 12;
+
+    /// Stable wire spelling, independent of the Rust variant name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            EdgeKind::Exec => "Exec",
+            EdgeKind::Spawn => "Spawn",
+            EdgeKind::Write => "Write",
+            EdgeKind::Read => "Read",
+            EdgeKind::Create => "Create",
+            EdgeKind::Delete => "Delete",
+            EdgeKind::Connect => "Connect",
+            EdgeKind::Accept => "Accept",
+            EdgeKind::Send => "Send",
+            EdgeKind::Recv => "Recv",
+            EdgeKind::Mmap => "Mmap",
+            EdgeKind::RunsAs => "RunsAs",
+        }
+    }
 
     pub const ALL: [EdgeKind; Self::COUNT] = [
         EdgeKind::Exec,
