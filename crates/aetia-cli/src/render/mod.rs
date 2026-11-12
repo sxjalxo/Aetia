@@ -5,6 +5,38 @@ pub mod text;
 use aetia_graph::Graph;
 use aetia_model::{EdgeId, EdgeKind, NodeId, Timestamp};
 
+/// What `path` was asked, carried into every renderer.
+///
+/// All three formats answer the same question, including when the answer is
+/// "no route": a consumer piping to `jq` must be able to tell an empty result
+/// from a broken tool. The match counts are here because a selector that named
+/// several entities was answered for exactly one of them, and the reader is
+/// entitled to know that happened.
+pub struct PathQuery<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    /// The `--after` anchor, resolved. Always echoed: an answer about a
+    /// recorded past means nothing without the instant it describes.
+    pub after: Timestamp,
+    pub from_matches: usize,
+    pub to_matches: usize,
+}
+
+impl PathQuery<'_> {
+    /// `1 match` / `2 matches`.
+    pub fn matches_phrase(n: usize) -> String {
+        format!("{n} match{}", if n == 1 { "" } else { "es" })
+    }
+
+    fn counts(&self) -> String {
+        format!(
+            "from: {}   to: {}",
+            Self::matches_phrase(self.from_matches),
+            Self::matches_phrase(self.to_matches)
+        )
+    }
+}
+
 /// One rendered line standing for every edge sharing `(src, dst, kind)`.
 ///
 /// Display only. The graph, the query result, and every metric continue to see

@@ -1,9 +1,10 @@
 use aetia_graph::Graph;
 use aetia_query::{Path, Subgraph};
 
-use crate::render::collapse;
 use crate::render::json::reason_name;
 use crate::render::text::describe_node;
+use crate::render::{collapse, PathQuery};
+use crate::time::format_rfc3339;
 
 fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
@@ -63,8 +64,29 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
     out
 }
 
-pub fn render_dot_path(g: &Graph, p: &Path) -> String {
+pub fn render_dot_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
     let mut out = String::from("digraph aetia {\n  rankdir=LR;\n  node [shape=box];\n");
+    let header = match p {
+        Some(_) => format!("path   after: {}   {}", format_rfc3339(q.after), q.counts()),
+        // An empty digraph rather than a sentence: a reader piping this into
+        // graphviz gets a drawing that says there is no route, not a parse
+        // error that says the tool broke.
+        None => format!(
+            "no path from {} to {} at or after {}   {}",
+            q.from,
+            q.to,
+            format_rfc3339(q.after),
+            q.counts()
+        ),
+    };
+    out.push_str(&format!(
+        "  label=\"{}\";\n  labelloc=t;\n",
+        escape(&header)
+    ));
+    let Some(p) = p else {
+        out.push_str("}\n");
+        return out;
+    };
     for n in &p.nodes {
         out.push_str(&format!(
             "  n{} [label=\"{}\"];\n",

@@ -11,6 +11,7 @@ use crate::cli::{BudgetArgs, CliError, ExitCode, Format};
 use crate::render::dot::{render_dot_path, render_dot_subgraph};
 use crate::render::json::{render_json_path, subgraph_json, wrap_json_results};
 use crate::render::text::{render_text_path, render_text_subgraph};
+use crate::render::PathQuery;
 use crate::selector::{resolve, Selector};
 use crate::time::parse_time;
 
@@ -140,6 +141,18 @@ pub fn run_path_query(
     let from_nodes = resolve(&g, &Selector::parse(from)?, None)?;
     let to_nodes = resolve(&g, &Selector::parse(to)?, None)?;
 
+    // A selector may name several entities, and this query answers for ONE
+    // pair. Reporting the counts is what keeps that honest: `node:<id>`
+    // already narrows, but only a reader who knows the selector was ambiguous
+    // will reach for it.
+    let q = PathQuery {
+        from,
+        to,
+        after: start_at,
+        from_matches: from_nodes.len(),
+        to_matches: to_nodes.len(),
+    };
+
     // Every resolved pair is searched: the first pair with a route need not be
     // the shortest. Ties break on (from node id, to node id), ascending.
     let mut best: Option<aetia_query::Path> = None;
@@ -152,16 +165,13 @@ pub fn run_path_query(
             }
         }
     }
-    if let Some(p) = best {
-        let rendered = match format {
-            Format::Text => render_text_path(&g, &p),
-            Format::Json => render_json_path(&g, &p),
-            Format::Dot => render_dot_path(&g, &p),
-        };
-        return Ok((rendered, ExitCode::Ok));
-    }
-    Ok((
-        format!("no path from {from} to {to} at or after {after}\n"),
-        ExitCode::Ok,
-    ))
+    // No route is rendered in the REQUESTED format, not as English prose:
+    // emitting a sentence under `--format json` left a consumer unable to
+    // tell "no route exists" from "the tool broke", both at exit 0.
+    let rendered = match format {
+        Format::Text => render_text_path(&g, &q, best.as_ref()),
+        Format::Json => render_json_path(&g, &q, best.as_ref()),
+        Format::Dot => render_dot_path(&g, &q, best.as_ref()),
+    };
+    Ok((rendered, ExitCode::Ok))
 }

@@ -5,7 +5,7 @@ use aetia_model::{NodeId, NodeKind};
 use aetia_query::{Path, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
-use crate::render::collapse;
+use crate::render::{collapse, PathQuery};
 use crate::time::{format_rfc3339, format_time_of_day};
 
 /// One line describing a node, dense enough to identify it without a lookup.
@@ -218,13 +218,30 @@ fn walk(
     }
 }
 
-pub fn render_text_path(g: &Graph, p: &Path) -> String {
+pub fn render_text_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
+    let Some(p) = p else {
+        // Still an answer, and still carries the anchor and the match counts:
+        // "no route from either of the two files you named" is a different
+        // statement from "no route from the one file you named".
+        return format!(
+            "no path from {} to {} at or after {}\n{}\n",
+            q.from,
+            q.to,
+            format_rfc3339(q.after),
+            q.counts()
+        );
+    };
     let mut out = String::new();
     out.push_str(&format!(
         "path   hops: {}   from {} to {}\n",
         p.hops(),
         format_rfc3339(p.start_ts),
         format_rfc3339(p.end_ts)
+    ));
+    out.push_str(&format!(
+        "after: {}   {}\n",
+        format_rfc3339(q.after),
+        q.counts()
     ));
     if let (Some(a), Some(b)) = (p.nodes.first(), p.nodes.last()) {
         out.push_str(&format!("resolved: node#{} -> node#{}\n", a.0, b.0));

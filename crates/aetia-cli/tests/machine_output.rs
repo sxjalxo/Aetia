@@ -180,17 +180,23 @@ fn without_the_flag_a_truncated_answer_still_exits_zero() {
     );
 }
 
+/// `path`'s single result, with the document's `schema_version` carried
+/// alongside, exactly as `why_json` does for the closure queries.
+fn path_json(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Value {
+    let doc = path_doc(fixture, from, to, after);
+    let mut first = doc["results"][0].clone();
+    first["schema_version"] = doc["schema_version"].clone();
+    first
+}
+
+fn path_doc(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Value {
+    let (out, _) = run_path_query(&snapshot(fixture), from, to, after, Format::Json).unwrap();
+    serde_json::from_str(&out).expect("valid json")
+}
+
 #[test]
 fn path_json_reports_hops_and_both_endpoints() {
-    let (out, _) = run_path_query(
-        &snapshot("wget-drop"),
-        "pid:4721",
-        "/tmp/vUgefal",
-        "0",
-        Format::Json,
-    )
-    .unwrap();
-    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let v = path_json("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
     assert_eq!(v["schema_version"], 1);
     assert_eq!(v["query"]["kind"], "path");
     assert_eq!(v["result"]["hops"], 3);
@@ -231,4 +237,85 @@ fn dot_labels_an_incomplete_result_at_graph_level() {
     .unwrap();
     assert!(out.contains("INCOMPLETE: truncated (max-depth)"), "{out}");
     assert!(out.contains("truncated frontier"), "{out}");
+}
+
+/// Fix 2: `path` must be the same document as every other query. A consumer
+/// running `jq '.results[]'` across a pipeline of queries gets nothing back
+/// from `path` if it ships a second, incompatible schema.
+#[test]
+fn path_json_is_one_results_array_like_every_other_query() {
+    let doc = path_doc("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
+    assert_eq!(doc["schema_version"], 1);
+    let results = doc["results"].as_array().expect("a results array");
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["query"]["kind"], "path");
+    assert_eq!(results[0]["result"]["complete"], true);
+}
+
+/// Fixes 1 and 2: no route is an answer, and it is an answer in the format
+/// that was asked for. It used to emit an English sentence at exit 0, which a
+/// consumer could not tell apart from the tool breaking.
+#[test]
+fn a_route_that_does_not_exist_is_still_a_json_document() {
+    let (out, code) = run_path_query(
+        &snapshot("wget-drop"),
+        "/tmp/vUgefal",
+        "pid:4721",
+        "0",
+        Format::Json,
+    )
+    .unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&out).expect("valid json");
+    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(doc["results"].as_array().unwrap().len(), 0);
+    assert_eq!(code.code(), 0);
+}
+
+/// Fix 1: and in DOT, an empty digraph rather than prose graphviz cannot read.
+#[test]
+fn a_route_that_does_not_exist_is_still_a_digraph() {
+    let (out, code) = run_path_query(
+        &snapshot("wget-drop"),
+        "/tmp/vUgefal",
+        "pid:4721",
+        "0",
+        Format::Dot,
+    )
+    .unwrap();
+    assert!(out.starts_with("digraph aetia {"), "{out}");
+    assert!(out.trim_end().ends_with('}'), "{out}");
+    assert!(!out.contains("->"), "no route means no edges: {out}");
+    assert!(out.contains("no path"), "and it says so: {out}");
+    assert_eq!(code.code(), 0);
+}
+
+/// Fixes 2 and 3: the observation anchor the spec requires always be echoed,
+/// and the match counts that say the selector was ambiguous.
+#[test]
+fn path_json_echoes_the_anchor_and_both_match_counts() {
+    let v = path_json("recreated-path", "pid:4991", "/tmp/vUgefal", "0");
+    assert_eq!(v["query"]["from"], "pid:4991");
+    assert_eq!(v["query"]["to"], "/tmp/vUgefal");
+    assert_eq!(v["query"]["after"], "1970-01-01T00:00:00.000000000Z");
+    assert_eq!(v["query"]["from_matches"], 1);
+    assert_eq!(
+        v["query"]["to_matches"], 2,
+        "the re-created file is two entities"
+    );
+}
+
+/// The anchor is echoed on the no-route branch too: "nothing after this
+/// instant" is only meaningful if the instant is stated.
+#[test]
+fn a_missing_route_still_echoes_the_anchor_in_dot() {
+    let (out, _) = run_path_query(
+        &snapshot("recreated-path"),
+        "/tmp/vUgefal",
+        "pid:4991",
+        "0",
+        Format::Dot,
+    )
+    .unwrap();
+    assert!(out.contains("1970-01-01T00:00:00.000000000Z"), "{out}");
+    assert!(out.contains("2 matches"), "{out}");
 }

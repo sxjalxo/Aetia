@@ -2,6 +2,7 @@ use aetia_graph::Graph;
 use aetia_query::{Path, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
+use crate::render::PathQuery;
 use crate::time::format_rfc3339;
 
 pub(crate) fn reason_name(r: TruncationReason) -> &'static str {
@@ -91,17 +92,40 @@ pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector:
     wrap_json_results(vec![subgraph_json(g, sg, kind, selector)])
 }
 
-pub fn render_json_path(g: &Graph, p: &Path) -> String {
-    let v = serde_json::json!({
-        "schema_version": 1,
-        "query": { "kind": "path" },
-        "result": {
-            "hops": p.hops(),
-            "start_ts": format_rfc3339(p.start_ts),
-            "end_ts": format_rfc3339(p.end_ts),
-        },
-        "nodes": p.nodes.iter().map(|n| node_json(g, *n)).collect::<Vec<_>>(),
-        "edges": p.edges.iter().map(|e| edge_json(g, *e)).collect::<Vec<_>>(),
-    });
-    format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
+/// `path` emits the same document as every other query: one
+/// `{schema_version, results: [...]}`, with the route as its single element
+/// and an empty array when there is none.
+///
+/// A consumer must never branch on document shape, and making it branch on
+/// WHICH QUERY ran is the same demand wearing a different hat: `jq
+/// '.results[]'` has to work here too.
+///
+/// `complete` lives in this layer rather than on `aetia_query::Path`, which
+/// returns `Option` and has no incomplete form to describe. Adding a field
+/// there would churn the query crate for a presentation concern.
+pub fn render_json_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
+    let results: Vec<serde_json::Value> = p
+        .map(|p| {
+            serde_json::json!({
+                "query": {
+                    "kind": "path",
+                    "from": q.from,
+                    "to": q.to,
+                    "after": format_rfc3339(q.after),
+                    "from_matches": q.from_matches,
+                    "to_matches": q.to_matches,
+                },
+                "result": {
+                    "complete": true,
+                    "hops": p.hops(),
+                    "start_ts": format_rfc3339(p.start_ts),
+                    "end_ts": format_rfc3339(p.end_ts),
+                },
+                "nodes": p.nodes.iter().map(|n| node_json(g, *n)).collect::<Vec<_>>(),
+                "edges": p.edges.iter().map(|e| edge_json(g, *e)).collect::<Vec<_>>(),
+            })
+        })
+        .into_iter()
+        .collect();
+    wrap_json_results(results)
 }

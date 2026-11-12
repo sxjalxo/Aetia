@@ -528,3 +528,42 @@ fn path_over_a_recreated_path_echoes_the_endpoints_it_chose() {
     let later = run("2500");
     assert!(later.contains("resolved: node#0 -> node#2"), "{later}");
 }
+
+/// Fix 3: `path` resolved two entities for one selector and answered for one
+/// of them, saying only which node it chose. The closure queries print an
+/// "N matches" line; this one said nothing, so a reader had no reason to
+/// reach for `node:<id>`.
+#[test]
+fn path_text_reports_how_many_entities_each_selector_matched() {
+    let (out, _) = run_path_query(
+        &snapshot("recreated-path"),
+        "pid:4991",
+        "/tmp/vUgefal",
+        "0",
+        Format::Text,
+    )
+    .unwrap();
+    assert!(out.contains("from: 1 match"), "{out}");
+    assert!(out.contains("to: 2 matches"), "{out}");
+    assert!(
+        out.contains("after: 1970-01-01T00:00:00.000000000Z"),
+        "the anchor is always echoed: {out}"
+    );
+}
+
+/// And on the branch with no route to report, where there is nothing else to
+/// tell the reader their selector was ambiguous.
+#[test]
+fn a_missing_route_still_reports_the_match_counts() {
+    let (out, _) = run_path_query(
+        &snapshot("recreated-path"),
+        "/tmp/vUgefal",
+        "pid:4991",
+        "0",
+        Format::Text,
+    )
+    .unwrap();
+    assert!(out.contains("no path"), "{out}");
+    assert!(out.contains("from: 2 matches"), "{out}");
+    assert!(out.contains("to: 1 match"), "{out}");
+}
