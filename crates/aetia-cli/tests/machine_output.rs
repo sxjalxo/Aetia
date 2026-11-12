@@ -319,3 +319,31 @@ fn a_missing_route_still_echoes_the_anchor_in_dot() {
     assert!(out.contains("1970-01-01T00:00:00.000000000Z"), "{out}");
     assert!(out.contains("2 matches"), "{out}");
 }
+
+/// Fix 5: a node id is an index into one document and renumbers on the next
+/// build. A consumer that stores the target and compares it across rebuilds
+/// needs an identity that survives one.
+#[test]
+fn json_carries_the_targets_stable_entity_beside_its_document_local_id() {
+    let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
+    let entity = v["query"]["entity"].as_str().expect("a target entity");
+    assert_eq!(entity.len(), 32, "a 32-hex-digit entity id: {entity}");
+
+    // It is the entity of the node the id names, not of some other node.
+    let target = v["query"]["target"].as_u64().unwrap();
+    let node = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"].as_u64() == Some(target))
+        .expect("the target is in nodes");
+    assert_eq!(node["entity"], entity);
+}
+
+/// And the document says which of the two is safe to keep.
+#[test]
+fn json_says_which_identity_survives_a_rebuild() {
+    let doc = why_doc("wget-drop", "/tmp/vUgefal", no_budgets());
+    let note = doc["identity"].as_str().expect("an identity note");
+    assert!(note.contains("nodes[].entity"), "{note}");
+}

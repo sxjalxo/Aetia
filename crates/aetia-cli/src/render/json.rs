@@ -62,6 +62,11 @@ pub fn subgraph_json(
             "kind": kind.name(),
             "selector": selector,
             "target": sg.target.0,
+            // The id renumbers on every rebuild — a different --limit, a
+            // changed record order, a new adapter revision. A consumer that
+            // stores the target and compares it across rebuilds needs
+            // something that survives one, and this is it.
+            "entity": format!("{:032x}", g.node(sg.target).entity().0),
             "at": format_rfc3339(sg.at),
         },
         "graph": {
@@ -83,8 +88,17 @@ pub fn subgraph_json(
 
 /// One document per invocation: a selector can name several entities, and a
 /// consumer must never have to branch on whether it got one document or many.
+///
+/// `identity` is in the document rather than only in the docs because this is
+/// the surface that gets stored and compared: node ids are an index into THIS
+/// document and renumber on the next build, while entity ids come from the
+/// telemetry source and do not.
 pub fn wrap_json_results(results: Vec<serde_json::Value>) -> String {
-    let v = serde_json::json!({ "schema_version": 1, "results": results });
+    let v = serde_json::json!({
+        "schema_version": 1,
+        "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
+        "results": results,
+    });
     format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
 }
 
