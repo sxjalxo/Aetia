@@ -7,6 +7,8 @@ use aetia_query::{
 };
 
 use crate::cli::{BudgetArgs, CliError, ExitCode, Format};
+use crate::render::dot::{render_dot_path, render_dot_subgraph};
+use crate::render::json::{render_json_path, render_json_subgraph};
 use crate::render::text::{render_text_path, render_text_subgraph};
 use crate::selector::{resolve, Selector};
 use crate::time::parse_time;
@@ -49,6 +51,7 @@ impl From<BudgetArgs> for Budgets {
 /// A selector may name several nodes — a re-created path is two entities — and
 /// every one of them is explained. Silently picking one would be convenient
 /// and false.
+#[allow(clippy::too_many_arguments)] // signature fixed by the CLI contract: one parameter per flag
 pub fn run_closure_query(
     snapshot: &FsPath,
     kind: QueryKind,
@@ -57,6 +60,8 @@ pub fn run_closure_query(
     at: Option<&str>,
     budgets: BudgetArgs,
     format: Format,
+    fail_on_truncated: bool,
+    stats: bool,
 ) -> Result<(String, ExitCode), CliError> {
     let g = Graph::open(snapshot)?;
     let sel = Selector::parse(selector)?;
@@ -81,17 +86,32 @@ pub fn run_closure_query(
         complete &= sg.complete;
 
         rendered.push_str(&match format {
-            Format::Text | Format::Dot | Format::Json => {
-                render_text_subgraph(&g, &sg, kind, selector, matched)
-            }
+            Format::Text => render_text_subgraph(&g, &sg, kind, selector, matched),
+            Format::Json => render_json_subgraph(&g, &sg, kind, selector),
+            Format::Dot => render_dot_subgraph(&g, &sg),
         });
+
+        if stats {
+            // stderr, never the output itself: a duration would make two runs
+            // of the same query differ and break every golden test.
+            eprintln!(
+                "{}: nodes_visited={} edges_examined={} depth={} elapsed={:?}",
+                kind.name(),
+                sg.stats.nodes_visited,
+                sg.stats.edges_examined,
+                sg.stats.depth_reached,
+                sg.stats.elapsed
+            );
+        }
         rendered.push('\n');
     }
 
-    // Truncation alone is a real answer, honestly labelled, so it exits 0.
-    // Task 12 adds `--fail-on-truncated`, which is what turns it into exit 3.
-    let _ = complete;
-    Ok((rendered, ExitCode::Ok))
+    let code = if !complete && fail_on_truncated {
+        ExitCode::Incomplete
+    } else {
+        ExitCode::Ok
+    };
+    Ok((rendered, code))
 }
 
 /// `path` needs an explicit start: it has two endpoints and no natural
@@ -102,7 +122,7 @@ pub fn run_path_query(
     from: &str,
     to: &str,
     after: &str,
-    _format: Format,
+    format: Format,
 ) -> Result<(String, ExitCode), CliError> {
     let g = Graph::open(snapshot)?;
     let start_at: Timestamp = parse_time(after)?;
@@ -123,7 +143,12 @@ pub fn run_path_query(
         }
     }
     if let Some(p) = best {
-        return Ok((render_text_path(&g, &p), ExitCode::Ok));
+        let rendered = match format {
+            Format::Text => render_text_path(&g, &p),
+            Format::Json => render_json_path(&g, &p),
+            Format::Dot => render_dot_path(&g, &p),
+        };
+        return Ok((rendered, ExitCode::Ok));
     }
     Ok((
         format!("no path from {from} to {to} at or after {after}\n"),

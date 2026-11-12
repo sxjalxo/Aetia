@@ -1,3 +1,5 @@
+pub mod dot;
+pub mod json;
 pub mod text;
 
 use aetia_graph::Graph;

@@ -1,0 +1,16 @@
+why /tmp/staged   (1 match: 0000000000000000000000000000000d, at 1970-01-01T00:00:00.000004000Z)
+
+NetworkEndpoint 81.49.200.166:80 [root]
+   +- Recv  00:00:00.000  rec#1
+      Process 4991 wget http://81.49.200.166/x
+         +- Write  00:00:00.000  rec#3
+            File /tmp/staged [target]
+NetworkEndpoint 10.0.0.9:443 [root]
+   +- Recv  00:00:00.000  rec#2
+      Process 5100 curl https://10.0.0.9/y
+         +- Write  00:00:00.000  rec#4
+            File /tmp/staged [target]
+               (already shown above)
+
+complete: true   roots: 2   truncated: 0   nodes: 5   edges: 4
+

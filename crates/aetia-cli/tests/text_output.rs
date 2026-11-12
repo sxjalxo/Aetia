@@ -33,6 +33,8 @@ fn why_renders_the_chain_with_evidence_on_every_edge() {
         None,
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
 
@@ -59,6 +61,8 @@ fn the_observation_time_is_echoed_in_the_header() {
         None,
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
     // t=4000ns after the epoch, formatted at nanosecond precision.
@@ -76,6 +80,8 @@ fn a_recreated_path_reports_both_matches_separately() {
         None,
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
     assert!(out.contains("2 matches"), "{out}");
@@ -91,6 +97,8 @@ fn parallel_edges_collapse_in_display_while_the_count_stays_honest() {
         None,
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
 
@@ -119,6 +127,8 @@ fn a_truncated_frontier_is_labelled_as_such_not_as_a_root() {
         None,
         budgets,
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
 
@@ -142,6 +152,8 @@ fn an_explicit_observation_time_excludes_the_false_dependency() {
         Some("4000"),
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
     assert!(
@@ -160,6 +172,8 @@ fn impact_renders_forward_from_the_entry_point() {
         Some("0"),
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
     assert!(out.contains("/tmp/vUgefal"), "{out}");
@@ -204,6 +218,8 @@ fn a_selector_matching_nothing_exits_with_code_two() {
         None,
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap_err();
     assert_eq!(err.exit_code().code(), 2);
@@ -224,6 +240,8 @@ fn ancestors_renders_the_whole_chain_not_just_the_target() {
         None,
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
 
@@ -249,6 +267,8 @@ fn impact_renders_every_node_it_influenced_not_only_the_sink() {
         Some("0"),
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
 
@@ -340,6 +360,8 @@ fn a_cycle_upstream_of_the_target_is_not_silently_dropped() {
         None,
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
 
@@ -364,6 +386,8 @@ fn the_tree_nests_each_hop_deeper_than_its_parent() {
         None,
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
 
@@ -400,6 +424,8 @@ fn an_explicit_at_that_differs_from_the_default_changes_the_result() {
             at,
             no_budgets(),
             Format::Text,
+            false,
+            false,
         )
         .unwrap()
         .0
@@ -433,6 +459,8 @@ fn an_explicit_at_that_differs_from_the_default_changes_impact_too() {
         Some("2500"),
         no_budgets(),
         Format::Text,
+        false,
+        false,
     )
     .unwrap();
     assert!(!late.contains("Process 4988"), "{late}");
@@ -451,6 +479,8 @@ fn node_narrows_an_ambiguous_selector_to_one_target() {
             None,
             no_budgets(),
             Format::Text,
+            false,
+            false,
         )
         .unwrap()
         .0
