@@ -1,4 +1,9 @@
 /target
 *.aetia
 /.superpowers/
-/docs/superpowers/
+
+# DARPA Transparent Computing E3 material: fetched, not vendored.
+# Source: README-E3.md at github.com/darpa-i2o/Transparent-Computing
+/docs/ta3-java-consumer.tar.gz
+/docs/CDM18.avdl
+/docs/TCCDMDatum.avsc
