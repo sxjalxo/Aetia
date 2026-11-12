@@ -110,12 +110,20 @@ pub fn run_path_query(
     let from_nodes = resolve(&g, &Selector::parse(from)?, None)?;
     let to_nodes = resolve(&g, &Selector::parse(to)?, None)?;
 
+    // Every resolved pair is searched: the first pair with a route need not be
+    // the shortest. Ties break on (from node id, to node id), ascending.
+    let mut best: Option<aetia_query::Path> = None;
     for a in &from_nodes {
         for b in &to_nodes {
             if let Some(p) = path_query(&g, *a, *b, start_at) {
-                return Ok((render_text_path(&g, &p), ExitCode::Ok));
+                if best.as_ref().is_none_or(|q| p.hops() < q.hops()) {
+                    best = Some(p);
+                }
             }
         }
+    }
+    if let Some(p) = best {
+        return Ok((render_text_path(&g, &p), ExitCode::Ok));
     }
     Ok((
         format!("no path from {from} to {to} at or after {after}\n"),

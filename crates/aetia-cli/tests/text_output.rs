@@ -261,3 +261,252 @@ fn impact_renders_every_node_it_influenced_not_only_the_sink() {
     assert!(out.contains("File /tmp/vUgefal"), "{out}");
     assert!(out.contains("nodes: 4"), "{out}");
 }
+
+// ---- review round 3 ------------------------------------------------------
+
+use aetia_graph::GraphBuilder;
+use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
+
+fn proc_ref(id: u128, pid: u32) -> EntityRef {
+    let mut r = EntityRef::new(EntityId(id), NodeKind::Process);
+    r.attrs = NodeAttrs {
+        pid: Some(pid),
+        cmdline: Some(format!("proc{id}")),
+        ..NodeAttrs::default()
+    };
+    r
+}
+
+fn file_ref(id: u128, path: &str) -> EntityRef {
+    let mut r = EntityRef::new(EntityId(id), NodeKind::File);
+    r.attrs = NodeAttrs {
+        path: Some(path.to_string()),
+        ..NodeAttrs::default()
+    };
+    r
+}
+
+fn push(b: &mut GraphBuilder, ts: i64, kind: EdgeKind, src: EntityRef, dst: EntityRef) {
+    b.push(Event {
+        ts: Timestamp(ts),
+        kind,
+        src,
+        dst,
+        source_offset: ts as u64,
+    });
+}
+
+/// Write a one-off graph beside the shared fixtures; each test uses its own name.
+fn custom(name: &str, build: impl FnOnce(&mut GraphBuilder)) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("aetia-cli-text-custom");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.aetia"));
+    let mut b = GraphBuilder::new("test", name);
+    build(&mut b);
+    b.freeze().write_snapshot(&path).unwrap();
+    path
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+fn line_of<'a>(out: &'a str, needle: &str) -> (usize, &'a str) {
+    out.lines()
+        .enumerate()
+        .find(|(_, l)| l.contains(needle))
+        .unwrap_or_else(|| panic!("no line containing {needle:?}:\n{out}"))
+}
+
+/// Finding 1: p <-> f with f -> T. Every node is both a source and a
+/// destination, so there is no structural root and the old fallback drew only
+/// the target while the footer said `nodes: 3`.
+#[test]
+fn a_cycle_upstream_of_the_target_is_not_silently_dropped() {
+    let snap = custom("cycle-upstream", |b| {
+        let p = || proc_ref(1, 10);
+        let f = || file_ref(2, "/var/cache/state");
+        let t = || proc_ref(3, 30);
+        push(b, 1_000, EdgeKind::Write, p(), f());
+        push(b, 2_000, EdgeKind::Read, f(), p());
+        push(b, 3_000, EdgeKind::Write, p(), f());
+        push(b, 4_000, EdgeKind::Read, f(), t());
+    });
+    let (out, _) = run_closure_query(
+        &snap,
+        QueryKind::Why,
+        "pid:30",
+        None,
+        None,
+        no_budgets(),
+        Format::Text,
+    )
+    .unwrap();
+
+    assert!(out.contains("nodes: 3"), "{out}");
+    assert!(
+        out.contains("Process 10"),
+        "the cycle member must render:\n{out}"
+    );
+    assert!(out.contains("File /var/cache/state"), "{out}");
+    assert!(out.contains("unreachable from any start node"), "{out}");
+}
+
+/// Finding 2: structure, not substrings. Each hop of the chain is on a later
+/// line and indented strictly deeper than the one before.
+#[test]
+fn the_tree_nests_each_hop_deeper_than_its_parent() {
+    let (out, _) = run_closure_query(
+        &snapshot("wget-drop"),
+        QueryKind::Why,
+        "/tmp/vUgefal",
+        None,
+        None,
+        no_budgets(),
+        Format::Text,
+    )
+    .unwrap();
+
+    let chain = [
+        "NetworkEndpoint 81.49.200.166:80",
+        "Process 4721",
+        "Process 4988",
+        "Process 4991",
+        "File /tmp/vUgefal",
+    ];
+    let mut prev: Option<(usize, usize)> = None;
+    for needle in chain {
+        let (n, line) = line_of(&out, needle);
+        let cur = (n, indent(line));
+        if let Some(p) = prev {
+            assert!(cur.0 > p.0, "{needle} must come after its parent:\n{out}");
+            assert!(cur.1 > p.1, "{needle} must be indented deeper:\n{out}");
+        }
+        prev = Some(cur);
+    }
+    assert_eq!(indent(line_of(&out, "NetworkEndpoint").1), 0, "{out}");
+}
+
+/// Finding 3: `--at` genuinely changes the answer when it differs from the
+/// default (wget's last activity, t=4000).
+#[test]
+fn an_explicit_at_that_differs_from_the_default_changes_the_result() {
+    let run = |at: Option<&str>| {
+        run_closure_query(
+            &snapshot("wget-drop"),
+            QueryKind::Why,
+            "pid:4991",
+            None,
+            at,
+            no_budgets(),
+            Format::Text,
+        )
+        .unwrap()
+        .0
+    };
+    let default = run(None);
+    let early = run(Some("2500"));
+    let exact = run(Some("3000"));
+
+    assert!(default.contains("Process 4988"), "{default}");
+    assert!(exact.contains("Process 4988"), "{exact}");
+    assert!(
+        !early.contains("Process 4988"),
+        "the spawn at t=3000 is after t=2500:\n{early}"
+    );
+    assert!(
+        early.contains("at 1970-01-01T00:00:00.000002500Z"),
+        "{early}"
+    );
+    assert_ne!(default, early);
+}
+
+/// Finding 3: for a forward query `--at` replaces the first-activity default
+/// (t=1000); at 2500 the spawn at t=2000 is already behind us.
+#[test]
+fn an_explicit_at_that_differs_from_the_default_changes_impact_too() {
+    let (late, _) = run_closure_query(
+        &snapshot("wget-drop"),
+        QueryKind::Impact,
+        "pid:4721",
+        None,
+        Some("2500"),
+        no_budgets(),
+        Format::Text,
+    )
+    .unwrap();
+    assert!(!late.contains("Process 4988"), "{late}");
+    assert!(late.contains("nodes: 1"), "{late}");
+}
+
+/// Finding 3: `--node` narrows an ambiguous selector to exactly one match.
+#[test]
+fn node_narrows_an_ambiguous_selector_to_one_target() {
+    let run = |node: u32| {
+        run_closure_query(
+            &snapshot("recreated-path"),
+            QueryKind::Why,
+            "/tmp/vUgefal",
+            Some(node),
+            None,
+            no_budgets(),
+            Format::Text,
+        )
+        .unwrap()
+        .0
+    };
+    // Nodes are numbered in order of first appearance: wget 0, first file 1,
+    // second file 2.
+    let first = run(1);
+    let second = run(2);
+    assert!(
+        first.contains("rec#2") && !first.contains("rec#4"),
+        "{first}"
+    );
+    assert!(
+        second.contains("rec#4") && !second.contains("rec#2"),
+        "{second}"
+    );
+}
+
+/// Finding 5: `from` matches two processes sharing a pid. The lower-id one
+/// reaches the target in two hops, the other in one. The old first-hit loop
+/// answered with the two-hop route.
+#[test]
+fn path_picks_the_fewest_hops_across_every_resolved_pair() {
+    let snap = custom("path-ambiguous", |b| {
+        let a = || proc_ref(1, 77);
+        let mid = || proc_ref(2, 78);
+        let a2 = || proc_ref(3, 77);
+        let t = || file_ref(4, "/tmp/target");
+        push(b, 1_000, EdgeKind::Spawn, a(), mid());
+        push(b, 2_000, EdgeKind::Write, mid(), t());
+        push(b, 3_000, EdgeKind::Write, a2(), t());
+    });
+    let (out, _) = run_path_query(&snap, "pid:77", "/tmp/target", "0", Format::Text).unwrap();
+    assert!(out.contains("hops: 1"), "{out}");
+    assert!(out.contains("resolved: node#3 -> node#2"), "{out}");
+}
+
+/// Finding 5: the ambiguous `recreated-path` selector. Both files are one hop
+/// away; the tie breaks on node id and the header says which was answered.
+#[test]
+fn path_over_a_recreated_path_echoes_the_endpoints_it_chose() {
+    let run = |after: &str| {
+        run_path_query(
+            &snapshot("recreated-path"),
+            "pid:4991",
+            "/tmp/vUgefal",
+            after,
+            Format::Text,
+        )
+        .unwrap()
+        .0
+    };
+    let both = run("0");
+    assert!(both.contains("hops: 1"), "{both}");
+    assert!(both.contains("resolved: node#0 -> node#1"), "{both}");
+    // After t=2500 only the re-created file is reachable.
+    let later = run("2500");
+    assert!(later.contains("resolved: node#0 -> node#2"), "{later}");
+}

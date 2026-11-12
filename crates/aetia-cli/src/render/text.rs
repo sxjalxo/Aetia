@@ -107,6 +107,21 @@ pub fn render_text_subgraph(
         walk(g, sg, &children, start, 0, &mut seen, &mut out);
     }
 
+    // Anything in the result the walk never reached (a cycle upstream of the
+    // target has no structural root) is drawn under an explicit label, so a
+    // partial tree can never pass for the whole result.
+    let mut labelled = false;
+    for node in sg.nodes.iter().copied() {
+        if seen.contains(&node) {
+            continue;
+        }
+        if !labelled {
+            out.push_str("\n(in the result but unreachable from any start node above:)\n");
+            labelled = true;
+        }
+        walk(g, sg, &children, node, 0, &mut seen, &mut out);
+    }
+
     out.push('\n');
     out.push_str(&format!(
         "complete: {}   roots: {}   truncated: {}   nodes: {}   edges: {}",
@@ -206,11 +221,15 @@ fn walk(
 pub fn render_text_path(g: &Graph, p: &Path) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "path   hops: {}   from {} to {}\n\n",
+        "path   hops: {}   from {} to {}\n",
         p.hops(),
         format_rfc3339(p.start_ts),
         format_rfc3339(p.end_ts)
     ));
+    if let (Some(a), Some(b)) = (p.nodes.first(), p.nodes.last()) {
+        out.push_str(&format!("resolved: node#{} -> node#{}\n", a.0, b.0));
+    }
+    out.push('\n');
     for (i, node) in p.nodes.iter().enumerate() {
         out.push_str(&format!("{}{}\n", "   ".repeat(i), describe_node(g, *node)));
         if let Some(edge) = p.edges.get(i) {

@@ -51,3 +51,65 @@ pub fn collapse(g: &Graph, edges: &[EdgeId]) -> Vec<CollapsedEdge> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aetia_graph::GraphBuilder;
+    use aetia_model::{EntityId, EntityRef, Event, NodeAttrs, NodeKind};
+
+    fn proc() -> EntityRef {
+        EntityRef::new(EntityId(1), NodeKind::Process)
+    }
+
+    fn file() -> EntityRef {
+        let mut r = EntityRef::new(EntityId(2), NodeKind::File);
+        r.attrs = NodeAttrs {
+            path: Some("/f".into()),
+            ..NodeAttrs::default()
+        };
+        r
+    }
+
+    #[test]
+    fn collapse_groups_by_triple_and_keeps_the_time_bounds() {
+        let mut b = GraphBuilder::new("t", "t");
+        for (ts, kind) in [
+            (300, EdgeKind::Write),
+            (100, EdgeKind::Write),
+            (200, EdgeKind::Write),
+            (150, EdgeKind::Create),
+        ] {
+            b.push(Event {
+                ts: Timestamp(ts),
+                kind,
+                src: proc(),
+                dst: file(),
+                source_offset: ts as u64,
+            });
+        }
+        let g = b.freeze();
+        let ids: Vec<EdgeId> = (0..g.counts().edges as u32).map(EdgeId).collect();
+
+        let out = collapse(&g, &ids);
+        assert_eq!(out.len(), 2, "{out:?}");
+
+        let writes = out.iter().find(|c| c.kind == EdgeKind::Write).unwrap();
+        assert_eq!(writes.count, 3);
+        assert_eq!(writes.first_ts, Timestamp(100));
+        assert_eq!(writes.last_ts, Timestamp(300));
+        let write_ids: Vec<EdgeId> = ids
+            .iter()
+            .copied()
+            .filter(|id| g.edge(*id).kind() == EdgeKind::Write)
+            .collect();
+        assert!(write_ids.contains(&writes.representative));
+
+        let create = out.iter().find(|c| c.kind == EdgeKind::Create).unwrap();
+        assert_eq!(create.count, 1);
+        assert_eq!(
+            (create.first_ts, create.last_ts),
+            (Timestamp(150), Timestamp(150))
+        );
+    }
+}
