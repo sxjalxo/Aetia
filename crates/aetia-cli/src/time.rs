@@ -10,6 +10,23 @@ pub enum TimeParseError {
     OutOfRange(String),
 }
 
+/// Length of a proleptic Gregorian month. `1..=31` is not validation: it
+/// accepts 2021-02-30, which `days_from_civil` then silently carries into
+/// March rather than rejecting.
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => {
+            if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+    }
+}
+
 /// Days since 1970-01-01 for a civil date. Howard Hinnant's algorithm, valid
 /// across the proleptic Gregorian calendar.
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -108,7 +125,16 @@ pub fn parse_time(s: &str) -> Result<Timestamp, TimeParseError> {
         .ok_or_else(malformed)?
         .parse()
         .map_err(|_| malformed())?;
-    if date_parts.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    if date_parts.next().is_some() || !(1..=12).contains(&m) {
+        return Err(malformed());
+    }
+    // A year `days_from_civil` cannot take without overflowing its own
+    // multiplications. i64 nanoseconds only span 1677..=2262 anyway, so
+    // everything rejected here was out of range rather than merely awkward.
+    if !(1600..=2400).contains(&y) {
+        return Err(TimeParseError::OutOfRange(s.to_string()));
+    }
+    if !(1..=days_in_month(y, m)).contains(&d) {
         return Err(malformed());
     }
 
@@ -144,7 +170,10 @@ pub fn parse_time(s: &str) -> Result<Timestamp, TimeParseError> {
         nanos *= 10;
     }
 
+    // Safe: `y` is bounded above, so this product is at most ~1.3e10.
     let secs = days_from_civil(y, m, d) * 86_400 + hh * 3600 + mm * 60 + ss;
+    // A year inside the bound can still leave the i64 nanosecond range, and a
+    // CLI argument must produce an error rather than a debug-mode panic.
     secs.checked_mul(NANOS_PER_SEC)
         .and_then(|n| n.checked_add(nanos))
         .map(Timestamp)
@@ -228,6 +257,42 @@ mod tests {
             parse_time("2018-04-06T11:32:18.5Z").unwrap(),
             Timestamp(1_523_014_338_500_000_000)
         );
+    }
+
+    #[test]
+    fn a_day_past_the_end_of_its_month_is_rejected() {
+        // Validated as 1..=31 these all parsed, silently rolling into the
+        // following month: 2021-02-30 became 2021-03-02.
+        for bad in [
+            "2021-02-30T00:00:00Z",
+            "2021-02-29T00:00:00Z", // 2021 is not a leap year
+            "2021-04-31T00:00:00Z",
+            "2100-02-29T00:00:00Z", // a century that is not a leap year
+            "2021-01-00T00:00:00Z",
+        ] {
+            assert!(parse_time(bad).is_err(), "{bad:?} must be rejected");
+        }
+        // The real leap days still parse.
+        assert!(parse_time("2020-02-29T00:00:00Z").is_ok());
+        assert!(parse_time("2000-02-29T00:00:00Z").is_ok());
+        assert!(parse_time("2021-01-31T00:00:00Z").is_ok());
+    }
+
+    #[test]
+    fn a_year_outside_the_representable_range_is_an_error_not_a_panic() {
+        // Unchecked, the civil-date arithmetic overflowed and panicked in
+        // debug builds on ordinary command-line input.
+        for bad in [
+            "9223372036854775807-01-01T00:00:00Z",
+            "999999-01-01T00:00:00Z",
+            "2400-01-01T00:00:00Z", // in the calendar, out of i64 nanoseconds
+        ] {
+            assert_eq!(
+                parse_time(bad),
+                Err(TimeParseError::OutOfRange(bad.to_string())),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
