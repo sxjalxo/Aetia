@@ -91,6 +91,7 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
 
         let mut next: HashMap<NodeId, LevelEntry> = HashMap::new();
         for node in order {
+            stats.frontier_pops += 1;
             let entry = &levels[current][&node];
             for e in g.outgoing(node, entry.arrival) {
                 stats.edges_examined += 1;
@@ -167,7 +168,7 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
 
     let start_ts = edges.first().map_or(start_at, |e| g.edge(*e).ts());
     let end_ts = edges.last().map_or(start_at, |e| g.edge(*e).ts());
-    stats.nodes_visited = nodes.len() as u64;
+    stats.nodes_in_result = nodes.len() as u64;
     stats.elapsed = began.elapsed();
     Some(Path {
         nodes,

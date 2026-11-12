@@ -98,9 +98,10 @@ pub fn run_closure_query(
             // stderr, never the output itself: a duration would make two runs
             // of the same query differ and break every golden test.
             eprintln!(
-                "{}: nodes_visited={} edges_examined={} depth={} elapsed={:?}",
+                "{}: nodes_in_result={} frontier_pops={} edges_examined={} depth={} elapsed={:?}",
                 kind.name(),
-                sg.stats.nodes_visited,
+                sg.stats.nodes_in_result,
+                sg.stats.frontier_pops,
                 sg.stats.edges_examined,
                 sg.stats.depth_reached,
                 sg.stats.elapsed

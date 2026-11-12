@@ -31,7 +31,14 @@ pub enum TruncationReason {
 /// duration makes otherwise identical results differ between runs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct QueryStats {
-    pub nodes_visited: u64,
+    /// Size of the answer, not work done: the number of nodes returned.
+    /// Named for what it measures — a time-respecting traversal re-expands a
+    /// node once per improving bound, so the result can be two nodes while
+    /// the traversal performed forty thousand expansions.
+    pub nodes_in_result: u64,
+    /// Expansions actually performed: one per node taken off the frontier,
+    /// counting every re-expansion. This is the work metric.
+    pub frontier_pops: u64,
     pub edges_examined: u64,
     pub depth_reached: u32,
     pub elapsed: std::time::Duration,

@@ -49,6 +49,7 @@ pub(crate) fn closure(
     best.insert(start, at);
 
     while let Some((n, bound, depth)) = frontier.pop_front() {
+        stats.frontier_pops += 1;
         stats.depth_reached = stats.depth_reached.max(depth);
 
         if budgets.max_depth.is_some_and(|d| depth >= d) {
@@ -141,7 +142,7 @@ pub(crate) fn closure(
     truncated_at.sort_unstable();
     truncated_at.dedup();
 
-    stats.nodes_visited = nodes.len() as u64;
+    stats.nodes_in_result = nodes.len() as u64;
     stats.elapsed = began.elapsed();
 
     let roots = if classify {

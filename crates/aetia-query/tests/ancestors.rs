@@ -1,4 +1,4 @@
-use aetia_fixtures::{DROPPED, NET, NGINX, SH, SHADOW, WGET};
+use aetia_fixtures::{DROPPED, NET, NGINX, READER, SH, SHADOW, WGET};
 use aetia_model::{EntityId, NodeId, Timestamp};
 use aetia_query::{ancestors, default_observation_time, Budgets, TruncationReason};
 
@@ -227,7 +227,24 @@ fn stats_report_the_work_actually_done() {
     let target = node(&g, DROPPED);
     let sg = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
 
-    assert_eq!(sg.stats.nodes_visited, 5);
+    assert_eq!(sg.stats.nodes_in_result, 5);
     assert!(sg.stats.edges_examined >= 4);
     assert_eq!(sg.stats.depth_reached, 4);
+}
+
+/// The work metric must measure work. `read-storm` returns two nodes, and a
+/// statistic that reported 2 here would tell the benchmark harness that
+/// forty thousand re-expansions were free.
+#[test]
+fn the_work_metric_counts_re_expansions_not_the_size_of_the_answer() {
+    let g = aetia_fixtures::read_storm();
+    let target = node(&g, READER);
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
+
+    assert_eq!(sg.stats.nodes_in_result, 2, "one file, one process");
+    assert!(
+        sg.stats.frontier_pops >= 40_000,
+        "every improving bound re-expands the file node: {}",
+        sg.stats.frontier_pops
+    );
 }
