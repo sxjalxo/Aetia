@@ -1,0 +1,190 @@
+use std::path::{Path, PathBuf};
+
+use aetia_model::{EntityId, Event, Source, SourceError, Timestamp};
+
+use crate::events::edge_for;
+use crate::index::{IndexCounts, KindIndex};
+use crate::reader::RecordStream;
+use crate::value::{as_enum, as_i64, as_str, as_uuid, field, variant};
+
+pub const ADAPTER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Reads DARPA TC CDM18 Avro and emits canonical events.
+///
+/// Two passes: `open` indexes every entity's kind, and `events` re-reads the
+/// file emitting one canonical event per mappable CDM event. The second read
+/// is what buys bounded memory — a CDM event names its endpoints by bare UUID,
+/// so without the index the adapter would have to buffer every unresolved
+/// event on a stream that can run to tens of gigabytes.
+pub struct CadetsSource {
+    path: PathBuf,
+    schema: Option<PathBuf>,
+    index: KindIndex,
+}
+
+impl CadetsSource {
+    pub fn open(path: &Path, schema: Option<&Path>) -> Result<CadetsSource, SourceError> {
+        Ok(CadetsSource {
+            index: KindIndex::build(path, schema)?,
+            path: path.to_path_buf(),
+            schema: schema.map(Path::to_path_buf),
+        })
+    }
+
+    pub fn index_counts(&self) -> IndexCounts {
+        self.index.counts()
+    }
+}
+
+impl Source for CadetsSource {
+    type Events<'a>
+        = EventIter<'a>
+    where
+        Self: 'a;
+
+    fn name(&self) -> &'static str {
+        "cadets"
+    }
+
+    fn events(&mut self) -> Self::Events<'_> {
+        // A failure to re-open for pass two is surfaced as the iterator's
+        // first item rather than swallowed: the file was readable moments ago,
+        // so if it is not now the caller needs to hear why.
+        match RecordStream::open(&self.path, self.schema.as_deref()) {
+            Ok(stream) => EventIter {
+                index: &self.index,
+                stream: Some(stream),
+                opened: None,
+            },
+            Err(e) => EventIter {
+                index: &self.index,
+                stream: None,
+                opened: Some(e),
+            },
+        }
+    }
+}
+
+pub struct EventIter<'a> {
+    index: &'a KindIndex,
+    stream: Option<RecordStream>,
+    opened: Option<SourceError>,
+}
+
+impl Iterator for EventIter<'_> {
+    type Item = Result<Event, SourceError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(e) = self.opened.take() {
+            return Some(Err(e));
+        }
+        let stream = self.stream.as_mut()?;
+
+        loop {
+            let (ordinal, value) = match stream.next()? {
+                Ok(pair) => pair,
+                Err(e) => return Some(Err(e)),
+            };
+            let Some((name, record)) = variant(&value) else {
+                return Some(Err(SourceError::Malformed {
+                    offset: ordinal,
+                    reason: "datum is not a recognisable union branch".to_string(),
+                }));
+            };
+            // Entity records were consumed by pass one.
+            if name != "Event" {
+                continue;
+            }
+            return Some(self.map_event(ordinal, record));
+        }
+    }
+}
+
+impl EventIter<'_> {
+    fn map_event(
+        &self,
+        ordinal: u64,
+        record: &apache_avro::types::Value,
+    ) -> Result<Event, SourceError> {
+        let unsupported = |what: String| SourceError::UnsupportedRecord { kind: what };
+
+        let ty = field(record, "type")
+            .and_then(as_enum)
+            .ok_or_else(|| SourceError::Malformed {
+                offset: ordinal,
+                reason: "event has no readable type".to_string(),
+            })?;
+
+        let subject_id = field(record, "subject")
+            .and_then(as_uuid)
+            .map(EntityId)
+            .ok_or_else(|| unsupported(format!("{ty} without a subject")))?;
+        let object_id = field(record, "predicateObject")
+            .and_then(as_uuid)
+            .map(EntityId)
+            .ok_or_else(|| unsupported(format!("{ty} without a predicate object")))?;
+
+        let subject = self
+            .index
+            .entity(subject_id)
+            .ok_or_else(|| unsupported(format!("{ty} whose subject was never defined")))?;
+        let object = self
+            .index
+            .entity(object_id)
+            .ok_or_else(|| unsupported(format!("{ty} whose object was never defined")))?;
+
+        let kind = edge_for(ty, object.kind)
+            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind)))?;
+
+        let ts = Timestamp(
+            field(record, "timestampNanos")
+                .and_then(as_i64)
+                .ok_or_else(|| SourceError::Malformed {
+                    offset: ordinal,
+                    reason: "event has no timestamp".into(),
+                })?,
+        );
+
+        // The edge kind already says which end is the subject, so direction
+        // needs no second table.
+        let (src_kind, dst_kind) = kind.endpoints();
+        let subject_is_src = if src_kind == subject.kind && dst_kind == object.kind {
+            true
+        } else if src_kind == object.kind && dst_kind == subject.kind {
+            false
+        } else {
+            return Err(unsupported(format!(
+                "{ty} from {:?} to {:?}",
+                subject.kind, object.kind
+            )));
+        };
+
+        let mut src = if subject_is_src {
+            subject.clone()
+        } else {
+            object.clone()
+        };
+        let mut dst = if subject_is_src {
+            object.clone()
+        } else {
+            subject.clone()
+        };
+
+        // The object's path is the only route by which a file gets a name:
+        // CDM18's FileObject carries no path field at all.
+        if let Some(p) = field(record, "predicateObjectPath").and_then(as_str) {
+            let target = if subject_is_src { &mut dst } else { &mut src };
+            if target.attrs.path.is_none() {
+                target.attrs.path = Some(p.to_string());
+            }
+        }
+
+        Ok(Event {
+            ts,
+            kind,
+            src,
+            dst,
+            source_offset: ordinal,
+        })
+    }
+}
