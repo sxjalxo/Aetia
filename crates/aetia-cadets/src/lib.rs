@@ -5,9 +5,11 @@
 //! graph layer.
 
 mod entity;
+mod events;
 mod reader;
 mod value;
 
 pub use entity::entity_from_record;
+pub use events::edge_for;
 pub use reader::{write_ocf, RecordStream, CDM18_NAMESPACE};
 pub use value::{as_enum, as_i32, as_i64, as_str, as_uuid, field, variant};
