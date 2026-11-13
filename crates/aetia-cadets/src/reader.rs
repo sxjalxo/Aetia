@@ -21,9 +21,18 @@ fn io<E: std::fmt::Display>(e: E) -> SourceError {
 /// `source_offset`. A byte offset would be preferable but Avro records are
 /// variable-length and the container reader does not expose positions, so the
 /// ordinal is the identifier that can actually be recovered later.
+///
+/// The stream ends after its first error, on both paths, and the `Malformed`
+/// says so. The container reader (apache-avro 0.17.0 sets `errored` and then
+/// returns `None`) stops by itself, so a corrupt block would otherwise be a
+/// silent gap. On the raw path framing is lost after a bad record: later
+/// decodes would be misaligned and their ordinals would no longer identify real
+/// records, a false `source_offset` claim. So an ordinal is trustworthy only for
+/// records yielded before the first error; records after it were not read.
 pub struct RecordStream {
     inner: Inner,
     next_ordinal: u64,
+    done: bool,
 }
 
 enum Inner {
@@ -83,6 +92,7 @@ impl RecordStream {
         Ok(RecordStream {
             inner,
             next_ordinal: 0,
+            done: false,
         })
     }
 }
@@ -91,6 +101,19 @@ impl Iterator for RecordStream {
     type Item = Result<(u64, Value), SourceError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let item = self.next_inner();
+        if !matches!(item, Some(Ok(_))) {
+            self.done = true; // end, or first error: nothing after it is trustworthy
+        }
+        item
+    }
+}
+
+impl RecordStream {
+    fn next_inner(&mut self) -> Option<Result<(u64, Value), SourceError>> {
         let ordinal = self.next_ordinal;
         let value = match &mut self.inner {
             Inner::Container(r) => r.next()?,
@@ -113,14 +136,18 @@ impl Iterator for RecordStream {
             Ok(v) => Ok((ordinal, v)),
             Err(e) => Err(SourceError::Malformed {
                 offset: ordinal,
-                reason: e.to_string(),
+                reason: format!(
+                    "{e}; reading stops here, records after ordinal {ordinal} were not read"
+                ),
             }),
         })
     }
 }
 
 /// Write records as an Object Container File. Test support: fixtures are OCF
-/// so they are self-describing and need no `--schema`.
+/// so they are self-describing and need no `--schema`. The ordinal a reader
+/// reports for a record is its zero-based position in `records`, valid only up
+/// to the first read error (see `RecordStream`).
 pub fn write_ocf(path: &Path, records: &[Value], schema: &Schema) -> Result<(), SourceError> {
     let file = File::create(path).map_err(io)?;
     let mut writer = Writer::new(schema, file);
@@ -249,5 +276,31 @@ mod tests {
             .map(|(i, n)| (i as u64, toy(*n)))
             .collect();
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_truncated_raw_record_is_a_counted_malformed_and_the_stream_terminates() {
+        let schema = toy_schema();
+        let mut bytes = Vec::new();
+        for n in [1, 1 << 40] {
+            bytes.extend(apache_avro::to_avro_datum(&schema, toy(n)).expect("datum"));
+        }
+        bytes.truncate(bytes.len() - 2); // cut the second record mid-varint
+        let path = tmp("truncated.bin");
+        std::fs::write(&path, &bytes).expect("write");
+        let avsc = tmp("toy-trunc.avsc");
+        std::fs::write(&avsc, schema.canonical_form()).expect("avsc");
+
+        // take() so a regression that loops forever fails instead of hanging
+        let items: Vec<_> = RecordStream::open(&path, Some(&avsc))
+            .expect("open")
+            .take(10)
+            .collect();
+        assert_eq!(items.len(), 2, "one record, one error, then end: {items:?}");
+        assert!(items[0].is_ok());
+        match &items[1] {
+            Err(aetia_model::SourceError::Malformed { offset, .. }) => assert_eq!(*offset, 1),
+            other => panic!("expected Malformed at ordinal 1, got {other:?}"),
+        }
     }
 }
