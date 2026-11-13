@@ -10,6 +10,9 @@ fn unwrap_union(v: &Value) -> &Value {
 }
 
 /// A record's field by name, with any union transparently unwrapped.
+///
+/// A null union reads as `Some(&Value::Null)`, not `None`. To test presence,
+/// use `as_*(..).is_some()`, not `field(..).is_some()`.
 pub fn field<'v>(v: &'v Value, name: &str) -> Option<&'v Value> {
     match unwrap_union(v) {
         Value::Record(fields) => fields
@@ -87,11 +90,20 @@ pub(crate) const DATUM_BRANCHES: [&str; 16] = [
     "EndMarker",
 ];
 
+/// The bare type name from a fully qualified key. A field name never contains
+/// a dot, so a key without one is not a branch.
+fn bare_branch(key: &str) -> Option<&str> {
+    key.contains('.')
+        .then(|| key.rsplit('.').next().unwrap_or(key))
+}
+
 /// The `datum` branch: its bare record name and value.
 ///
 /// A decoded union is named by its index against `DATUM_BRANCHES`, the CDM18
-/// branch order. The single-field record and single-entry map shapes are what
-/// fixtures produce, and their fully qualified key is stripped to the bare name.
+/// branch order. The inner value is returned as-is, not unwrapped, so callers
+/// rely on the accessors to unwrap it. The single-field record and single-entry
+/// map shapes are what fixtures produce, and their fully qualified key is
+/// stripped to the bare name.
 pub fn variant(v: &Value) -> Option<(&str, &Value)> {
     match v {
         Value::Union(index, inner) => {
@@ -99,13 +111,13 @@ pub fn variant(v: &Value) -> Option<(&str, &Value)> {
             Some((name, inner))
         }
         Value::Record(fields) if fields.len() == 1 => {
-            let (name, value) = &fields[0];
-            Some((name.rsplit('.').next().unwrap_or(name), value))
+            let (key, value) = &fields[0];
+            Some((bare_branch(key)?, value))
         }
         // Fixtures are written as a map, so both shapes resolve identically.
         Value::Map(entries) if entries.len() == 1 => {
-            let (name, value) = entries.iter().next()?;
-            Some((name.rsplit('.').next().unwrap_or(name), value))
+            let (key, value) = entries.iter().next()?;
+            Some((bare_branch(key)?, value))
         }
         _ => None,
     }
@@ -204,5 +216,31 @@ mod tests {
             inner,
         )]));
         assert_eq!(variant(&as_map).expect("map branch").0, "FileObject");
+    }
+
+    #[test]
+    fn a_single_field_record_without_a_qualified_key_is_not_a_branch() {
+        let r = rec(vec![("uuid", Value::Fixed(16, vec![0; 16]))]);
+        assert!(variant(&r).is_none());
+        let m = Value::Map(std::collections::HashMap::from([(
+            "uuid".to_string(),
+            Value::Fixed(16, vec![0; 16]),
+        )]));
+        assert!(variant(&m).is_none());
+    }
+
+    /// `apache-avro` gives no type name for a union, so a reorder of the
+    /// hand-copied constant would misname records silently. Pinning the
+    /// positions that matter catches a transposition.
+    #[test]
+    fn the_datum_branch_order_is_pinned() {
+        assert_eq!(DATUM_BRANCHES.len(), 16);
+        let at = |name: &str| DATUM_BRANCHES.iter().position(|b| *b == name);
+        assert_eq!(at("Host"), Some(0));
+        assert_eq!(at("Subject"), Some(3));
+        assert_eq!(at("FileObject"), Some(4));
+        assert_eq!(at("NetFlowObject"), Some(8));
+        assert_eq!(at("Event"), Some(11));
+        assert_eq!(at("EndMarker"), Some(15));
     }
 }
