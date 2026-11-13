@@ -1,0 +1,208 @@
+use apache_avro::types::Value;
+
+/// Read through a union to the value inside. Optional CDM fields are all
+/// unions of `null` and something, and no caller should have to care.
+fn unwrap_union(v: &Value) -> &Value {
+    match v {
+        Value::Union(_, inner) => unwrap_union(inner),
+        other => other,
+    }
+}
+
+/// A record's field by name, with any union transparently unwrapped.
+pub fn field<'v>(v: &'v Value, name: &str) -> Option<&'v Value> {
+    match unwrap_union(v) {
+        Value::Record(fields) => fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, val)| unwrap_union(val)),
+        Value::Map(entries) => entries.get(name).map(unwrap_union),
+        _ => None,
+    }
+}
+
+/// A CDM `UUID` is `fixed(16)`. Sixteen bytes big-endian is exactly a `u128`,
+/// which is what `EntityId` holds — so this conversion is lossless, and a
+/// width other than sixteen is a decode failure rather than something to pad.
+pub fn as_uuid(v: &Value) -> Option<u128> {
+    match unwrap_union(v) {
+        Value::Fixed(16, bytes) if bytes.len() == 16 => {
+            let arr: [u8; 16] = bytes.as_slice().try_into().ok()?;
+            Some(u128::from_be_bytes(arr))
+        }
+        _ => None,
+    }
+}
+
+pub fn as_str(v: &Value) -> Option<&str> {
+    match unwrap_union(v) {
+        Value::String(s) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+pub fn as_i64(v: &Value) -> Option<i64> {
+    match unwrap_union(v) {
+        Value::Long(n) => Some(*n),
+        Value::Int(n) => Some(i64::from(*n)),
+        _ => None,
+    }
+}
+
+pub fn as_i32(v: &Value) -> Option<i32> {
+    match unwrap_union(v) {
+        Value::Int(n) => Some(*n),
+        Value::Long(n) => i32::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
+pub fn as_enum(v: &Value) -> Option<&str> {
+    match unwrap_union(v) {
+        Value::Enum(_, symbol) => Some(symbol.as_str()),
+        Value::String(s) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+/// The TCCDMDatum union's branch order, from the CDM18 schema. A decoded
+/// `Value::Union` carries only its index, so this is the only way to name the
+/// branch without re-parsing the schema at runtime.
+pub(crate) const DATUM_BRANCHES: [&str; 16] = [
+    "Host",
+    "Principal",
+    "ProvenanceTagNode",
+    "Subject",
+    "FileObject",
+    "UnnamedPipeObject",
+    "RegistryKeyObject",
+    "PacketSocketObject",
+    "NetFlowObject",
+    "MemoryObject",
+    "SrcSinkObject",
+    "Event",
+    "UnitDependency",
+    "TimeMarker",
+    "StartMarker",
+    "EndMarker",
+];
+
+/// The `datum` branch: its bare record name and value.
+///
+/// A decoded union is named by its index against `DATUM_BRANCHES`, the CDM18
+/// branch order. The single-field record and single-entry map shapes are what
+/// fixtures produce, and their fully qualified key is stripped to the bare name.
+pub fn variant(v: &Value) -> Option<(&str, &Value)> {
+    match v {
+        Value::Union(index, inner) => {
+            let name = DATUM_BRANCHES.get(*index as usize)?;
+            Some((name, inner))
+        }
+        Value::Record(fields) if fields.len() == 1 => {
+            let (name, value) = &fields[0];
+            Some((name.rsplit('.').next().unwrap_or(name), value))
+        }
+        // Fixtures are written as a map, so both shapes resolve identically.
+        Value::Map(entries) if entries.len() == 1 => {
+            let (name, value) = entries.iter().next()?;
+            Some((name.rsplit('.').next().unwrap_or(name), value))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apache_avro::types::Value;
+
+    fn rec(fields: Vec<(&str, Value)>) -> Value {
+        Value::Record(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_field_is_found_by_name() {
+        let r = rec(vec![
+            ("a", Value::Long(1)),
+            ("b", Value::String("x".into())),
+        ]);
+        assert_eq!(as_i64(field(&r, "a").unwrap()), Some(1));
+        assert_eq!(as_str(field(&r, "b").unwrap()), Some("x"));
+        assert!(field(&r, "missing").is_none());
+    }
+
+    /// Optional CDM fields are unions, and a caller should not have to care.
+    #[test]
+    fn a_union_wrapped_field_reads_through_transparently() {
+        let r = rec(vec![(
+            "cmdLine",
+            Value::Union(1, Box::new(Value::String("wget http://host/x".into()))),
+        )]);
+        assert_eq!(
+            as_str(field(&r, "cmdLine").unwrap()),
+            Some("wget http://host/x")
+        );
+    }
+
+    #[test]
+    fn a_null_union_reads_as_absent() {
+        let r = rec(vec![("cmdLine", Value::Union(0, Box::new(Value::Null)))]);
+        assert_eq!(as_str(field(&r, "cmdLine").unwrap()), None);
+    }
+
+    #[test]
+    fn a_sixteen_byte_fixed_decodes_big_endian() {
+        let bytes: Vec<u8> = (1..=16).collect();
+        let v = Value::Fixed(16, bytes.clone());
+        let want = u128::from_be_bytes(bytes.try_into().unwrap());
+        assert_eq!(as_uuid(&v), Some(want));
+        assert_eq!(as_uuid(&v), Some(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10));
+    }
+
+    #[test]
+    fn a_wrong_width_fixed_is_rejected_rather_than_padded() {
+        assert_eq!(as_uuid(&Value::Fixed(8, vec![0; 8])), None);
+        assert_eq!(as_uuid(&Value::Bytes(vec![0; 16])), None);
+    }
+
+    #[test]
+    fn an_enum_reads_as_its_symbol() {
+        assert_eq!(
+            as_enum(&Value::Enum(3, "EVENT_WRITE".into())),
+            Some("EVENT_WRITE")
+        );
+    }
+
+    #[test]
+    fn a_union_branch_reports_the_bare_record_name() {
+        let inner = rec(vec![("uuid", Value::Fixed(16, vec![0; 16]))]);
+        let datum = Value::Union(3, Box::new(inner.clone()));
+        // Index 3 is `Subject` in the CDM18 datum branch order.
+        let (name, _) = variant(&datum).expect("indexed branch");
+        assert_eq!(name, "Subject");
+        assert!(
+            variant(&Value::Union(99, Box::new(inner.clone()))).is_none(),
+            "out-of-range index"
+        );
+
+        let named = rec(vec![(
+            "com.bbn.tc.schema.avro.cdm18.Subject",
+            inner.clone(),
+        )]);
+        let (name, _) = variant(&named).expect("named branch");
+        assert_eq!(name, "Subject", "the namespace is stripped");
+
+        // A single-entry map resolves the same way, which is the shape the
+        // fixtures use.
+        let as_map = Value::Map(std::collections::HashMap::from([(
+            "com.bbn.tc.schema.avro.cdm18.FileObject".to_string(),
+            inner,
+        )]));
+        assert_eq!(variant(&as_map).expect("map branch").0, "FileObject");
+    }
+}

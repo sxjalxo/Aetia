@@ -5,5 +5,7 @@
 //! graph layer.
 
 mod reader;
+mod value;
 
 pub use reader::{write_ocf, RecordStream, CDM18_NAMESPACE};
+pub use value::{as_enum, as_i32, as_i64, as_str, as_uuid, field, variant};
