@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -7,12 +8,28 @@ use crate::entity::entity_from_record;
 use crate::reader::RecordStream;
 use crate::value::variant;
 
+/// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IndexCounts {
+    /// Items the stream yielded, including the one that failed to decode.
+    /// Counts attempts, not successes: `Event` records count here too.
     pub records: u64,
+    /// Distinct entities held in the index, one per UUID.
     pub entities: u64,
+    /// Entity-shaped records this adapter does not map, or whose UUID does not
+    /// decode. `Event` records are never counted here.
     pub unsupported: u64,
+    /// Items that could not be used: a decode error, or a record whose envelope
+    /// is not a single datum branch. A decode error also sets `truncated`.
     pub malformed: u64,
+    /// True when a decode error ended the read early. `RecordStream` fuses after
+    /// an error, so records after it were never seen and the index is partial.
+    pub truncated: bool,
+    /// Records whose UUID was already indexed. The first record for a UUID
+    /// wins; each later one is dropped and counted here.
+    pub duplicates: u64,
+    /// The subset of `duplicates` whose kind differs from the stored entity's.
+    pub kind_conflicts: u64,
 }
 
 /// What every entity in a trace is, built by reading the file once.
@@ -38,8 +55,11 @@ impl KindIndex {
             let (_, value) = match item {
                 Ok(pair) => pair,
                 Err(_) => {
+                    // The stream fuses after an error, so nothing after this
+                    // record is read. The partial index is still returned.
                     index.counts.malformed += 1;
-                    continue;
+                    index.counts.truncated = true;
+                    break;
                 }
             };
 
@@ -55,14 +75,20 @@ impl KindIndex {
             }
 
             match entity_from_record(name, record) {
-                Some(entity) => {
-                    // First record for a UUID wins, matching how the graph
-                    // builder merges attributes.
-                    if !index.entities.contains_key(&entity.id) {
+                // First record for a UUID wins, matching how the graph builder
+                // merges attributes. A later record is dropped and counted.
+                Some(entity) => match index.entities.entry(entity.id) {
+                    Entry::Vacant(slot) => {
                         index.counts.entities += 1;
-                        index.entities.insert(entity.id, entity);
+                        slot.insert(entity);
                     }
-                }
+                    Entry::Occupied(slot) => {
+                        index.counts.duplicates += 1;
+                        if slot.get().kind != entity.kind {
+                            index.counts.kind_conflicts += 1;
+                        }
+                    }
+                },
                 None => index.counts.unsupported += 1,
             }
         }
@@ -129,31 +155,53 @@ mod tests {
         Value::Fixed(16, b)
     }
 
+    /// A permissive stand-in: the index only reads the datum branch, so the
+    /// fixture schema needs to round-trip a record, not mirror all of CDM.
+    const WRAPPER_SCHEMA_JSON: &str = r#"{"type":"map","values":{"type":"map","values":["null","string","long",
+               {"type":"fixed","name":"UUID","size":16}]}}"#;
+
     fn wrapper_schema() -> apache_avro::Schema {
-        // A permissive stand-in: the index only reads the datum branch, so the
-        // fixture schema needs to round-trip a record, not mirror all of CDM.
-        apache_avro::Schema::parse_str(
-            r#"{"type":"map","values":{"type":"map","values":["null","string","long",
-               {"type":"fixed","name":"UUID","size":16}]}}"#,
-        )
-        .expect("fixture schema")
+        apache_avro::Schema::parse_str(WRAPPER_SCHEMA_JSON).expect("fixture schema")
     }
 
-    fn tmp(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join("aetia-cadets-index");
+    /// Each test writes under its own directory, named after the test, so
+    /// parallel tests never share a fixture file.
+    fn fixture_dir(test: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join("aetia-cadets-index").join(test);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        dir.join(name)
+        dir
     }
 
-    fn write(name: &str, records: &[Value]) -> std::path::PathBuf {
-        let path = tmp(name);
+    fn write(test: &str, name: &str, records: &[Value]) -> std::path::PathBuf {
+        let path = fixture_dir(test).join(name);
         crate::write_ocf(&path, records, &wrapper_schema()).expect("write");
         path
+    }
+
+    /// A raw datum stream (no container header) plus the schema file it needs.
+    /// Returns the data path and the schema path.
+    fn write_raw(
+        test: &str,
+        name: &str,
+        records: &[Value],
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = fixture_dir(test);
+        let schema_path = dir.join("schema.avsc");
+        std::fs::write(&schema_path, WRAPPER_SCHEMA_JSON).expect("schema file");
+        let schema = wrapper_schema();
+        let mut bytes = Vec::new();
+        for r in records {
+            bytes.extend(apache_avro::to_avro_datum(&schema, r.clone()).expect("datum"));
+        }
+        let data_path = dir.join(name);
+        std::fs::write(&data_path, bytes).expect("raw data");
+        (data_path, schema_path)
     }
 
     #[test]
     fn every_mapped_entity_is_indexed_with_its_kind() {
         let path = write(
+            "every_mapped_entity_is_indexed_with_its_kind",
             "kinds.bin",
             &[
                 datum(
@@ -190,6 +238,7 @@ mod tests {
     #[test]
     fn the_indexed_entity_keeps_the_attributes_from_its_record() {
         let path = write(
+            "the_indexed_entity_keeps_the_attributes_from_its_record",
             "attrs.bin",
             &[datum(
                 "Subject",
@@ -209,6 +258,7 @@ mod tests {
     #[test]
     fn events_are_not_entities_and_do_not_enter_the_index() {
         let path = write(
+            "events_are_not_entities_and_do_not_enter_the_index",
             "withevent.bin",
             &[
                 datum("FileObject", vec![("uuid", uuid(2))]),
@@ -226,11 +276,17 @@ mod tests {
         assert_eq!(idx.len(), 1, "only the file is an entity");
         assert_eq!(idx.kind_of(EntityId(50)), None);
         assert_eq!(idx.counts().records, 2);
+        assert_eq!(
+            idx.counts().unsupported,
+            0,
+            "an event is neither indexed nor unsupported"
+        );
     }
 
     #[test]
     fn unmapped_record_types_are_counted_not_silently_skipped() {
         let path = write(
+            "unmapped_record_types_are_counted_not_silently_skipped",
             "unmapped.bin",
             &[
                 datum("MemoryObject", vec![("uuid", uuid(4))]),
@@ -256,8 +312,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mapped_record_with_an_undecodable_uuid_is_unsupported() {
+        let path = write(
+            "a_mapped_record_with_an_undecodable_uuid_is_unsupported",
+            "baduuid.bin",
+            &[datum(
+                "FileObject",
+                vec![("uuid", Value::String("not-a-uuid".into()))],
+            )],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert_eq!(idx.len(), 0);
+        assert_eq!(idx.counts().unsupported, 1);
+        assert_eq!(idx.counts().malformed, 0);
+    }
+
+    #[test]
     fn a_repeated_uuid_keeps_the_first_record_seen() {
         let path = write(
+            "a_repeated_uuid_keeps_the_first_record_seen",
             "repeat.bin",
             &[
                 datum(
@@ -283,11 +356,138 @@ mod tests {
         let idx = KindIndex::build(&path, None).expect("index");
         assert_eq!(idx.len(), 1);
         assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(111));
+        let c = idx.counts();
+        assert_eq!(c.records, 2);
+        assert_eq!(c.entities, 1);
+        assert_eq!(c.duplicates, 1);
+        assert_eq!(c.kind_conflicts, 0);
+    }
+
+    #[test]
+    fn a_repeated_uuid_with_a_different_kind_is_a_conflict() {
+        let path = write(
+            "a_repeated_uuid_with_a_different_kind_is_a_conflict",
+            "conflict.bin",
+            &[
+                datum(
+                    "Subject",
+                    vec![
+                        ("uuid", uuid(1)),
+                        ("type", Value::String("SUBJECT_PROCESS".into())),
+                        ("cid", Value::Long(111)),
+                        ("startTimestampNanos", Value::Long(1)),
+                    ],
+                ),
+                datum("FileObject", vec![("uuid", uuid(1))]),
+            ],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert_eq!(
+            idx.kind_of(EntityId(1)),
+            Some(NodeKind::Process),
+            "first wins"
+        );
+        let c = idx.counts();
+        assert_eq!(c.duplicates, 1);
+        assert_eq!(c.kind_conflicts, 1);
+    }
+
+    #[test]
+    fn a_record_whose_envelope_is_rejected_is_skipped_and_the_stream_continues() {
+        // Two branches in one datum: variant() rejects the envelope. This is a
+        // skip, not a decode error, so the next record must still be read.
+        let two_branches = Value::Map(std::collections::HashMap::from([
+            (
+                format!("{}.FileObject", crate::CDM18_NAMESPACE),
+                Value::Map(std::collections::HashMap::from([(
+                    "uuid".to_string(),
+                    wrap(uuid(8)),
+                )])),
+            ),
+            (
+                "extra".to_string(),
+                Value::Map(std::collections::HashMap::new()),
+            ),
+        ]));
+        let path = write(
+            "a_record_whose_envelope_is_rejected_is_skipped_and_the_stream_continues",
+            "envelope.bin",
+            &[two_branches, datum("FileObject", vec![("uuid", uuid(9))])],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        let c = idx.counts();
+        assert_eq!(c.malformed, 1);
+        assert!(!c.truncated, "a skipped envelope does not end the read");
+        assert_eq!(idx.kind_of(EntityId(9)), Some(NodeKind::File));
+        assert_eq!(c.records, 2);
+    }
+
+    #[test]
+    fn a_truncated_file_keeps_the_entities_read_before_the_error() {
+        let (path, schema) = write_raw(
+            "a_truncated_file_keeps_the_entities_read_before_the_error",
+            "truncated.bin",
+            &[
+                datum("FileObject", vec![("uuid", uuid(1))]),
+                datum("FileObject", vec![("uuid", uuid(2))]),
+                datum("FileObject", vec![("uuid", uuid(3))]),
+            ],
+        );
+        // Drop the final byte: the last record's map terminator is gone, so the
+        // decoder hits end-of-file inside that record.
+        let mut bytes = std::fs::read(&path).expect("read back");
+        bytes.pop();
+        std::fs::write(&path, bytes).expect("truncate");
+
+        let idx = KindIndex::build(&path, Some(&schema)).expect("partial index is Ok");
+        let c = idx.counts();
+        assert!(c.truncated);
+        assert_eq!(c.malformed, 1);
+        assert_eq!(c.records, 3);
+        assert_eq!(idx.kind_of(EntityId(1)), Some(NodeKind::File));
+        assert_eq!(idx.kind_of(EntityId(2)), Some(NodeKind::File));
+        assert_eq!(
+            idx.kind_of(EntityId(3)),
+            None,
+            "read after the error: never seen"
+        );
+    }
+
+    #[test]
+    fn the_raw_stream_path_indexes_the_same_way() {
+        let (path, schema) = write_raw(
+            "the_raw_stream_path_indexes_the_same_way",
+            "raw.bin",
+            &[
+                datum(
+                    "Subject",
+                    vec![
+                        ("uuid", uuid(1)),
+                        ("type", Value::String("SUBJECT_PROCESS".into())),
+                        ("cid", Value::Long(4991)),
+                        ("startTimestampNanos", Value::Long(1000)),
+                    ],
+                ),
+                datum("FileObject", vec![("uuid", uuid(2))]),
+            ],
+        );
+        let idx = KindIndex::build(&path, Some(&schema)).expect("index");
+        assert_eq!(idx.kind_of(EntityId(1)), Some(NodeKind::Process));
+        assert_eq!(idx.kind_of(EntityId(2)), Some(NodeKind::File));
+        assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(4991));
+        let c = idx.counts();
+        assert_eq!(c.records, 2);
+        assert!(!c.truncated);
+        assert_eq!(c.malformed, 0);
     }
 
     #[test]
     fn an_empty_file_indexes_nothing_without_erroring() {
-        let path = write("empty.bin", &[]);
+        let path = write(
+            "an_empty_file_indexes_nothing_without_erroring",
+            "empty.bin",
+            &[],
+        );
         let idx = KindIndex::build(&path, None).expect("index");
         assert!(idx.is_empty());
         assert_eq!(idx.counts().records, 0);
