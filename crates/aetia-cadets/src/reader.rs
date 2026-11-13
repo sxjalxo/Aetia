@@ -303,4 +303,40 @@ mod tests {
             other => panic!("expected Malformed at ordinal 1, got {other:?}"),
         }
     }
+
+    /// Pins the fuse: after a Malformed in the MIDDLE of a raw stream, well-formed
+    /// bytes still follow. Without the `done` flag the stream would go on decoding
+    /// them and attach ordinals to records whose framing can no longer be trusted.
+    #[test]
+    fn a_malformed_record_mid_stream_ends_the_stream_despite_decodable_bytes_after_it() {
+        let schema = toy_schema();
+        let datum = |n| apache_avro::to_avro_datum(&schema, toy(n)).expect("datum");
+        let mut bytes = datum(1);
+        bytes.extend([0xFF; 10]); // a varint that never terminates: undecodable
+        bytes.extend(datum(3));
+        bytes.extend(datum(4));
+        let path = tmp("corrupt-middle.bin");
+        std::fs::write(&path, &bytes).expect("write");
+        let avsc = tmp("toy-corrupt.avsc");
+        std::fs::write(&avsc, schema.canonical_form()).expect("avsc");
+
+        let items: Vec<_> = RecordStream::open(&path, Some(&avsc))
+            .expect("open")
+            .take(10)
+            .collect();
+        assert_eq!(
+            items.len(),
+            2,
+            "one record, one error, then nothing: {items:?}"
+        );
+        assert!(items[0].is_ok());
+        assert!(
+            matches!(
+                &items[1],
+                Err(aetia_model::SourceError::Malformed { offset: 1, .. })
+            ),
+            "got {:?}",
+            items[1]
+        );
+    }
 }
