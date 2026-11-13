@@ -123,46 +123,52 @@ mod tests {
         }
     }
 
-    /// Every mapping, for every object kind including Pipe, must put that
-    /// object kind at one endpoint of the edge it produces.
-    #[test]
-    fn every_mapping_places_its_object_kind_at_an_endpoint() {
-        let events = [
-            "EVENT_EXECUTE",
-            "EVENT_MMAP",
-            "EVENT_LOADLIBRARY",
-            "EVENT_FORK",
-            "EVENT_CLONE",
-            "EVENT_WRITE",
-            "EVENT_TRUNCATE",
-            "EVENT_READ",
-            "EVENT_CREATE_OBJECT",
-            "EVENT_UNLINK",
+    /// Every mapped combination with its exact expected edge. Identity is
+    /// pinned here, not just participation: a swapped arm such as Connect and
+    /// Accept would still put the object kind at an endpoint, and would
+    /// silently invert causality for every trace ingested.
+    ///
+    /// A new arm in `edge_for` requires a new row here. Rust cannot enumerate
+    /// match arms, so nothing else will catch the omission.
+    const EXPECTED: &[(&str, NodeKind, EdgeKind)] = &[
+        ("EVENT_EXECUTE", NodeKind::File, EdgeKind::Exec),
+        ("EVENT_MMAP", NodeKind::File, EdgeKind::Mmap),
+        ("EVENT_LOADLIBRARY", NodeKind::File, EdgeKind::Mmap),
+        ("EVENT_FORK", NodeKind::Process, EdgeKind::Spawn),
+        ("EVENT_CLONE", NodeKind::Process, EdgeKind::Spawn),
+        ("EVENT_WRITE", NodeKind::File, EdgeKind::Write),
+        ("EVENT_TRUNCATE", NodeKind::File, EdgeKind::Write),
+        ("EVENT_READ", NodeKind::File, EdgeKind::Read),
+        ("EVENT_CREATE_OBJECT", NodeKind::File, EdgeKind::Create),
+        ("EVENT_UNLINK", NodeKind::File, EdgeKind::Delete),
+        (
             "EVENT_CONNECT",
-            "EVENT_ACCEPT",
-            "EVENT_SENDTO",
-            "EVENT_SENDMSG",
-            "EVENT_RECVFROM",
-            "EVENT_RECVMSG",
-            "EVENT_CHANGE_PRINCIPAL",
-        ];
-        let kinds = [
-            NodeKind::Process,
-            NodeKind::File,
             NodeKind::NetworkEndpoint,
-            NodeKind::Pipe,
-            NodeKind::User,
-        ];
-        for ev in events {
-            for kind in kinds {
-                if let Some(edge) = edge_for(ev, kind) {
-                    let (src, dst) = edge.endpoints();
-                    assert!(
-                        src == kind || dst == kind,
-                        "{ev} on {kind:?} maps to {edge:?}, whose endpoints do not involve {kind:?}"
-                    );
-                }
-            }
+            EdgeKind::Connect,
+        ),
+        ("EVENT_ACCEPT", NodeKind::NetworkEndpoint, EdgeKind::Accept),
+        ("EVENT_SENDTO", NodeKind::NetworkEndpoint, EdgeKind::Send),
+        ("EVENT_SENDMSG", NodeKind::NetworkEndpoint, EdgeKind::Send),
+        ("EVENT_WRITE", NodeKind::NetworkEndpoint, EdgeKind::Send),
+        ("EVENT_RECVFROM", NodeKind::NetworkEndpoint, EdgeKind::Recv),
+        ("EVENT_RECVMSG", NodeKind::NetworkEndpoint, EdgeKind::Recv),
+        ("EVENT_READ", NodeKind::NetworkEndpoint, EdgeKind::Recv),
+        ("EVENT_CHANGE_PRINCIPAL", NodeKind::User, EdgeKind::RunsAs),
+    ];
+
+    #[test]
+    fn every_mapped_combination_yields_its_exact_edge() {
+        for &(ev, kind, expected) in EXPECTED {
+            assert_eq!(edge_for(ev, kind), Some(expected), "{ev} on {kind:?}");
+            let (src, dst) = expected.endpoints();
+            assert!(
+                src == kind || dst == kind,
+                "{ev} maps to {expected:?}, whose endpoints {src:?}->{dst:?} do not involve {kind:?}"
+            );
+            assert!(
+                src == NodeKind::Process || dst == NodeKind::Process,
+                "{expected:?} must have the subject process at one end"
+            );
         }
     }
 
