@@ -114,6 +114,22 @@ impl Iterator for EventIter<'_> {
 }
 
 impl EventIter<'_> {
+    /// Why an event could not be mapped, as a tally key. Mirrors the entity-side
+    /// taxonomy on `unsupported_reason` in `entity.rs`; together the two cover
+    /// every reason a build reports, and each is either a GAP (this adapter has
+    /// no mapping; expected in v0.1, ignore it) or DAMAGE (the input is not what
+    /// CDM says it should be; investigate it):
+    /// - `<Type> on <Kind>`: GAP, no edge for that event type against that kind
+    ///   of object — bookkeeping events like `EVENT_OPEN`, and every event whose
+    ///   object is a `Pipe`, since no `EdgeKind` has a Pipe endpoint.
+    /// - `<Type> from <Kind> to <Kind>`: GAP, the edge exists but neither
+    ///   orientation of its endpoints accepts these two kinds.
+    /// - `<Type> without a subject` / `without a predicate object`: DAMAGE, a CDM
+    ///   event must name both.
+    /// - `<Type> whose subject was never defined` / `whose object was never
+    ///   defined`: DAMAGE, a dangling UUID — no record in the file defines it.
+    ///   A truncated read also produces these, because pass one never reached the
+    ///   defining records; `index_counts().truncated` tells the two apart.
     fn map_event(
         &self,
         ordinal: u64,

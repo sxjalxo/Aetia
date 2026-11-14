@@ -102,18 +102,36 @@ fn the_malformed_fixture_is_counted_not_silently_skipped() {
         line(&s, "events seen:"),
         "events seen: 4   mapped: 1   dropped: 0   malformed: 1   unsupported: 2"
     );
-    // GAP: no mapping in this adapter.
-    for want in [
-        "unsupported entity records: 1 x MemoryObject",
-        "unsupported entity records: 1 x Subject of type SUBJECT_THREAD",
-        "unsupported events: 1 x EVENT_OPEN",
-        "unsupported events: 1 x EVENT_READ whose object was never defined",
-        // DAMAGE: the input is not what CDM says it should be.
-        "unsupported entity records: 1 x FileObject with an undecodable uuid",
-        "unsupported entity records: 1 x Subject with a missing or unreadable type",
-    ] {
-        assert!(s.contains(want), "{want:?} missing from:\n{s}");
-    }
+    // Every drop the build reports, as whole lines and as a closed set: a
+    // reason that changes wording, appears twice, or goes missing fails here.
+    // GAP means this adapter has no mapping and v0.1 expects that; DAMAGE
+    // means the input is not what CDM says it should be. The entity reasons
+    // are defined by `unsupported_reason` in aetia-cadets, the event ones by
+    // its `source.rs`.
+    let mut drops: Vec<&str> = s
+        .lines()
+        .filter(|l| l.trim_start().starts_with("unsupported "))
+        .collect();
+    drops.sort_unstable();
+    let expected = [
+        // DAMAGE
+        "  unsupported entity records: 1 x FileObject with an undecodable uuid",
+        // GAP
+        "  unsupported entity records: 1 x MemoryObject",
+        // GAP
+        "  unsupported entity records: 1 x Subject of type SUBJECT_THREAD",
+        // DAMAGE
+        "  unsupported entity records: 1 x Subject with a missing or unreadable type",
+        // GAP: bookkeeping, not a flow this model represents.
+        "  unsupported events: 1 x EVENT_OPEN on File",
+        // DAMAGE: a dangling reference, not a missing mapping.
+        "  unsupported events: 1 x EVENT_READ whose object was never defined",
+    ];
+    assert_eq!(
+        drops, expected,
+        "drop breakdown changed:
+{s}"
+    );
 
     let g = Graph::open(&out).expect("open");
     assert_eq!(g.counts().edges, 1, "the one mappable event still landed");
