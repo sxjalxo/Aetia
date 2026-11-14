@@ -3,8 +3,8 @@ use std::fmt::Write;
 use std::path::Path;
 
 use aetia_cadets::{CadetsSource, ADAPTER_VERSION};
-use aetia_graph::{GraphBuilder, PushOutcome, RejectReason};
-use aetia_model::{Source, SourceError};
+use aetia_graph::{GraphBuilder, PushOutcome};
+use aetia_model::{Event, Source, SourceError};
 
 use crate::cli::CliError;
 
@@ -24,15 +24,12 @@ pub fn build(
     let mut source = CadetsSource::open(input, schema)?;
     let index = source.index_counts();
 
-    // Strict fails on what makes the graph wrong or partial: malformed
-    // records, an entity whose kind the input contradicts itself about, and a
-    // truncated read. Unsupported records and duplicates are counted and
-    // printed, never fatal: real traces are full of both.
-    //
-    // A limit bounds emission only; pass one always reads the whole file. With
-    // a limit these index-wide checks are skipped, because a defect beyond the
-    // cut is not in the bounded run. The counts are still printed.
-    if strict && limit.is_none() {
+    // Strict asserts "this input is clean": a truncated read, an entity whose
+    // kind the input contradicts itself about, and malformed records all abort.
+    // Unsupported records and duplicates are counted and printed, never fatal:
+    // real traces are full of both. `--limit` is a sampling flag and does not
+    // weaken this; pass one has read the whole file either way.
+    if strict {
         let bad = [
             // First: a decode error also counts as malformed, and "truncated"
             // is the more useful name for it.
@@ -52,36 +49,7 @@ pub fn build(
         builder = builder.with_limit(n);
     }
 
-    // Reasons are free-form; counted verbatim, never parsed into buckets.
-    let mut cut_short = false;
-    let mut reasons: BTreeMap<String, u64> = BTreeMap::new();
-    for item in source.events() {
-        match item {
-            Ok(event) => match builder.push(event) {
-                PushOutcome::Accepted(_) => {}
-                // The user asked for this cut; it is recorded in the report.
-                PushOutcome::Rejected(RejectReason::LimitReached) => {
-                    cut_short = true;
-                    break;
-                }
-                PushOutcome::Rejected(reason) => {
-                    if strict {
-                        return Err(CliError::Ingest(format!("rejected event: {reason:?}")));
-                    }
-                }
-            },
-            Err(SourceError::UnsupportedRecord { kind }) => {
-                *reasons.entry(kind).or_default() += 1;
-                builder.record_unsupported();
-            }
-            Err(e) => {
-                if strict {
-                    return Err(CliError::Ingest(format!("malformed record: {e}")));
-                }
-                builder.record_malformed();
-            }
-        }
-    }
+    let (cut_short, reasons) = ingest(source.events(), &mut builder, strict)?;
 
     let graph = builder.freeze();
     graph.write_snapshot(out)?;
@@ -115,14 +83,20 @@ pub fn build(
         r.kind_collisions,
         r.duplicate_edges,
     );
+    let mut entity_reasons: Vec<_> = source.index_unsupported_reasons().iter().collect();
+    entity_reasons.sort();
+    for (name, n) in entity_reasons {
+        let _ = writeln!(s, "  unsupported entity records: {n} x {name}");
+    }
     for (reason, n) in &reasons {
-        let _ = writeln!(s, "  unsupported: {n} x {reason}");
+        let _ = writeln!(s, "  unsupported events: {n} x {reason}");
     }
     if let Some(n) = r.limit_applied {
         if cut_short {
             let _ = writeln!(
                 s,
-                "CUT SHORT BY LIMIT: stopped after {n} mapped events; event counts describe                  the bounded run, not the whole file (pass one still read all of it)."
+                "CUT SHORT BY LIMIT: stopped after {n} mapped events; event counts describe \
+                 the bounded run, not the whole file (pass one still read all of it)."
             );
         } else {
             let _ = writeln!(s, "limit: {n} mapped events (not reached)");
@@ -138,4 +112,77 @@ pub fn build(
         s.push_str("read: complete\n");
     }
     Ok(s)
+}
+
+/// Drive events into the builder. Returns whether the limit cut the run short,
+/// and the unsupported-event reasons, counted verbatim (never parsed).
+///
+/// Strict aborts on a malformed item and on an event the builder rejects;
+/// the latter cannot come from this adapter today, which is why it is a
+/// separate function: the rejection is the build's own safety net and is
+/// pinned directly below.
+fn ingest(
+    events: impl Iterator<Item = Result<Event, SourceError>>,
+    builder: &mut GraphBuilder,
+    strict: bool,
+) -> Result<(bool, BTreeMap<String, u64>), CliError> {
+    let mut reasons: BTreeMap<String, u64> = BTreeMap::new();
+    for item in events {
+        // Checked before the item is touched, so the event that was never
+        // ingested is not counted as seen.
+        if let Some(n) = builder.report().limit_applied {
+            if builder.report().events_mapped >= n {
+                return Ok((true, reasons));
+            }
+        }
+        match item {
+            Ok(event) => {
+                if let PushOutcome::Rejected(reason) = builder.push(event) {
+                    if strict {
+                        return Err(CliError::Ingest(format!("rejected event: {reason:?}")));
+                    }
+                }
+            }
+            Err(SourceError::UnsupportedRecord { kind }) => {
+                *reasons.entry(kind).or_default() += 1;
+                builder.record_unsupported();
+            }
+            Err(e) => {
+                if strict {
+                    return Err(CliError::Ingest(format!("malformed record: {e}")));
+                }
+                builder.record_malformed();
+            }
+        }
+    }
+    Ok((false, reasons))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aetia_model::{EdgeKind, EntityId, EntityRef, NodeKind, Timestamp};
+
+    /// A Write edge whose endpoints are the wrong way round.
+    fn swapped() -> Event {
+        Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(2), NodeKind::File),
+            dst: EntityRef::new(EntityId(1), NodeKind::Process),
+            source_offset: 0,
+        }
+    }
+
+    #[test]
+    fn strict_aborts_on_a_rejected_event_and_lenient_counts_it() {
+        let mut b = GraphBuilder::new("t", "0");
+        let err = ingest([Ok(swapped())].into_iter(), &mut b, true).unwrap_err();
+        assert!(err.to_string().contains("rejected event"), "{err}");
+
+        let mut b = GraphBuilder::new("t", "0");
+        ingest([Ok(swapped())].into_iter(), &mut b, false).expect("lenient continues");
+        assert_eq!(b.report().events_dropped, 1);
+        assert_eq!(b.report().events_mapped, 0);
+    }
 }

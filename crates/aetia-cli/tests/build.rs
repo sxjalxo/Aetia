@@ -40,11 +40,30 @@ fn schema() -> apache_avro::Schema {
     .expect("schema")
 }
 
+/// The test's directory, created if missing. Fixture helpers call `fresh`
+/// first, so no test ever sees a file left by an earlier run.
 fn dir(test: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join("aetia-cli-build").join(test);
     std::fs::create_dir_all(&d).expect("dir");
     d
 }
+
+fn fresh(test: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join("aetia-cli-build").join(test);
+    let _ = std::fs::remove_dir_all(&d);
+    dir(test)
+}
+
+/// The one line of a summary starting with `prefix`, whole.
+fn line<'a>(summary: &'a str, prefix: &str) -> &'a str {
+    summary
+        .lines()
+        .find(|l| l.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no line starting {prefix:?} in:\n{summary}"))
+}
+
+const PASS_ONE: &str = "pass one:";
+const EVENTS: &str = "events seen:";
 
 /// The spec's worked example, as CDM records.
 fn wget_records() -> Vec<Value> {
@@ -114,7 +133,7 @@ fn wget_records() -> Vec<Value> {
 
 fn wget_drop_trace(test: &str) -> std::path::PathBuf {
     let records = wget_records();
-    let path = dir(test).join("wget-drop.bin");
+    let path = fresh(test).join("wget-drop.bin");
     aetia_cadets::write_ocf(&path, &records, &schema()).expect("write");
     path
 }
@@ -143,150 +162,20 @@ fn a_trace_builds_into_a_queryable_snapshot() {
 #[test]
 fn the_summary_reports_every_drop_counter() {
     let input = wget_drop_trace("the_summary_reports_every_drop_counter");
-    let out = dir("the_summary_reports_every_drop_counter").join("counters.aetia");
-    let summary = build(&input, &out, false, None, None).expect("build");
-    for counter in ["seen", "mapped", "dropped", "malformed", "unsupported"] {
-        assert!(
-            summary.contains(counter),
-            "{counter} missing from:\n{summary}"
-        );
-    }
-}
-
-#[test]
-fn unsupported_records_are_counted_rather_than_failing_the_build() {
-    let records = vec![
-        datum(
-            "Subject",
-            vec![
-                ("uuid", uuid(1)),
-                ("type", Value::String("SUBJECT_PROCESS".into())),
-                ("cid", Value::Long(1)),
-                ("startTimestampNanos", Value::Long(1)),
-            ],
-        ),
-        datum("FileObject", vec![("uuid", uuid(2))]),
-        datum(
-            "Event",
-            vec![
-                ("uuid", uuid(90)),
-                ("type", Value::String("EVENT_OPEN".into())),
-                ("subject", uuid(1)),
-                ("predicateObject", uuid(2)),
-                ("timestampNanos", Value::Long(10)),
-            ],
-        ),
-    ];
-    let input = dir("unsupported_records_are_counted_rather_than_failing_the_build")
-        .join("unsupported.bin");
-    aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
-    let out = dir("unsupported_records_are_counted_rather_than_failing_the_build")
-        .join("unsupported.aetia");
-
-    let summary = build(&input, &out, false, None, None).expect("build succeeds");
-    let g = Graph::open(&out).expect("open");
-    assert_eq!(g.counts().edges, 0);
-    assert_eq!(g.report().events_unsupported, 1, "{summary}");
-    assert_eq!(g.report().events_mapped, 0, "{summary}");
-}
-
-#[test]
-fn strict_mode_does_not_fail_on_unsupported_records() {
-    let input = unsupported_trace("strict_mode_does_not_fail_on_unsupported_records");
-    let out = input.with_file_name("o.aetia");
-    let summary = build(&input, &out, true, None, None).expect("unsupported is counted, not fatal");
-    assert!(summary.contains("unsupported: 1"), "{summary}");
-    assert!(out.exists());
-}
-
-/// An empty map is not a single datum branch, so pass one counts it malformed
-/// without ending the read.
-fn with_malformed_tail(test: &str) -> std::path::PathBuf {
-    let mut records = wget_records();
-    records.push(Value::Map(Default::default()));
-    let input = dir(test).join("in.bin");
-    aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
-    input
-}
-
-#[test]
-fn strict_mode_fails_on_a_malformed_record_and_names_it() {
-    let test = "strict_mode_fails_on_a_malformed_record_and_names_it";
-    let input = with_malformed_tail(test);
-    let out = input.with_file_name("o.aetia");
-    let _ = std::fs::remove_file(&out); // a previous run's lenient build
-    let err = build(&input, &out, true, None, None).unwrap_err();
-    assert_eq!(err.exit_code().code(), 1);
-    assert!(err.to_string().contains("malformed = 1"), "{err}");
-    assert!(
-        !out.exists(),
-        "a strict failure must not leave a snapshot behind"
+    let out = input.with_file_name("counters.aetia");
+    let s = build(&input, &out, false, None, None).expect("build");
+    assert_eq!(
+        line(&s, PASS_ONE),
+        "pass one: records: 7   entities: 4   unsupported: 0   malformed: 0   \
+         duplicates: 0   kind conflicts: 0"
     );
-
-    let lenient = build(&input, &out, false, None, None).expect("lenient still builds");
-    assert!(lenient.contains("malformed: 1"), "{lenient}");
-}
-
-#[test]
-fn strict_mode_fails_on_a_kind_conflict_but_not_on_a_duplicate() {
-    let test = "strict_mode_fails_on_a_kind_conflict_but_not_on_a_duplicate";
-    let file = |u| datum("FileObject", vec![("uuid", uuid(u))]);
-    let dup = dir(test).join("dup.bin");
-    aetia_cadets::write_ocf(&dup, &[file(1), file(1)], &schema()).expect("write");
-    let s = build(&dup, &dir(test).join("dup.aetia"), true, None, None).expect("duplicate is fine");
-    assert!(s.contains("duplicates: 1"), "{s}");
-
-    let proc = datum(
-        "Subject",
-        vec![
-            ("uuid", uuid(1)),
-            ("type", Value::String("SUBJECT_PROCESS".into())),
-            ("cid", Value::Long(1)),
-            ("startTimestampNanos", Value::Long(1)),
-        ],
-    );
-    let conflict = dir(test).join("conflict.bin");
-    aetia_cadets::write_ocf(&conflict, &[file(1), proc], &schema()).expect("write");
-    let err = build(&conflict, &dir(test).join("c.aetia"), true, None, None).unwrap_err();
-    assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
-}
-
-#[test]
-fn a_limit_bounds_the_run_so_a_malformed_record_beyond_it_does_not_fail_strict() {
-    let test = "a_limit_bounds_the_run_so_a_malformed_record_beyond_it_does_not_fail_strict";
-    let input = with_malformed_tail(test);
-    let out = input.with_file_name("o.aetia");
-    let s = build(&input, &out, true, Some(1), None).expect("bounded strict run passes");
-    assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
-    assert!(
-        s.contains("malformed: 1"),
-        "pass one still reports it:\n{s}"
-    );
-    assert!(
-        build(&input, &out, true, None, None).is_err(),
-        "the same file unbounded must fail strict"
+    assert_eq!(
+        line(&s, EVENTS),
+        "events seen: 3   mapped: 3   dropped: 0   malformed: 0   unsupported: 0"
     );
 }
 
-#[test]
-fn a_limit_truncates_ingestion_and_is_recorded() {
-    let input = wget_drop_trace("a_limit_truncates_ingestion_and_is_recorded");
-    let out = dir("a_limit_truncates_ingestion_and_is_recorded").join("limited.aetia");
-    build(&input, &out, false, Some(1), None).expect("build");
-
-    let g = Graph::open(&out).expect("open");
-    assert_eq!(g.counts().edges, 1);
-    assert_eq!(g.report().limit_applied, Some(1));
-}
-
-#[test]
-fn a_missing_input_file_is_an_error_not_a_panic() {
-    let out = dir("a_missing_input_file_is_an_error_not_a_panic").join("never.aetia");
-    let err = build(std::path::Path::new("no-such.bin"), &out, false, None, None).unwrap_err();
-    assert_eq!(err.exit_code().code(), 1);
-    assert!(!out.exists());
-}
-
+/// Two entities and an `EVENT_OPEN`, which this adapter does not map.
 fn unsupported_trace(test: &str) -> std::path::PathBuf {
     let records = vec![
         datum(
@@ -310,38 +199,226 @@ fn unsupported_trace(test: &str) -> std::path::PathBuf {
             ],
         ),
     ];
-    let input = dir(test).join("in.bin");
+    let input = fresh(test).join("in.bin");
     aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
     input
 }
 
 #[test]
-fn the_summary_carries_pass_one_counts_and_names_unsupported_reasons() {
-    let input =
-        unsupported_trace("the_summary_carries_pass_one_counts_and_names_unsupported_reasons");
+fn unsupported_records_are_counted_rather_than_failing_the_build() {
+    let input = unsupported_trace("unsupported_records_are_counted_rather_than_failing_the_build");
+    let out = input.with_file_name("o.aetia");
+    let summary = build(&input, &out, false, None, None).expect("build succeeds");
+    let g = Graph::open(&out).expect("open");
+    assert_eq!(g.counts().edges, 0);
+    assert_eq!(g.report().events_unsupported, 1, "{summary}");
+    assert_eq!(g.report().events_mapped, 0, "{summary}");
+}
+
+#[test]
+fn the_summary_names_why_events_were_unsupported() {
+    let input = unsupported_trace("the_summary_names_why_events_were_unsupported");
     let out = input.with_file_name("o.aetia");
     let s = build(&input, &out, false, None, None).expect("build");
-    for want in [
-        "records: 3",
-        "entities: 2",
-        "duplicates: 0",
-        "kind conflicts: 0",
-        "read: complete",
-        "1 x EVENT_OPEN",
-    ] {
-        assert!(
-            s.contains(want),
-            "{want} missing from:
-{s}"
-        );
-    }
+    assert_eq!(
+        line(&s, PASS_ONE),
+        "pass one: records: 3   entities: 2   unsupported: 0   malformed: 0   \
+         duplicates: 0   kind conflicts: 0"
+    );
+    assert_eq!(
+        line(&s, EVENTS),
+        "events seen: 1   mapped: 0   dropped: 0   malformed: 0   unsupported: 1"
+    );
+    assert!(s.contains("unsupported events: 1 x EVENT_OPEN"), "{s}");
+}
+
+#[test]
+fn pass_one_unsupported_records_are_counted_and_named_by_type() {
+    let test = "pass_one_unsupported_records_are_counted_and_named_by_type";
+    let records = vec![
+        datum("FileObject", vec![("uuid", uuid(1))]),
+        datum("SrcSinkObject", vec![("uuid", uuid(2))]),
+        datum("SrcSinkObject", vec![("uuid", uuid(3))]),
+        datum("MemoryObject", vec![("uuid", uuid(4))]),
+    ];
+    let input = fresh(test).join("in.bin");
+    aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
+    let out = input.with_file_name("o.aetia");
+    let s = build(&input, &out, true, None, None).expect("unsupported is never fatal");
+    assert_eq!(
+        line(&s, PASS_ONE),
+        "pass one: records: 4   entities: 1   unsupported: 3   malformed: 0   \
+         duplicates: 0   kind conflicts: 0"
+    );
+    assert!(
+        s.contains("unsupported entity records: 2 x SrcSinkObject"),
+        "{s}"
+    );
+    assert!(
+        s.contains("unsupported entity records: 1 x MemoryObject"),
+        "{s}"
+    );
+}
+
+#[test]
+fn strict_mode_does_not_fail_on_unsupported_records() {
+    let input = unsupported_trace("strict_mode_does_not_fail_on_unsupported_records");
+    let out = input.with_file_name("o.aetia");
+    let s = build(&input, &out, true, None, None).expect("unsupported is counted, not fatal");
+    assert!(line(&s, EVENTS).ends_with("unsupported: 1"), "{s}");
+    assert!(out.exists());
+}
+
+/// An empty map is not a single datum branch, so pass one counts it malformed
+/// without ending the read.
+fn with_malformed_tail(test: &str) -> std::path::PathBuf {
+    let mut records = wget_records();
+    records.push(Value::Map(Default::default()));
+    let input = fresh(test).join("in.bin");
+    aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
+    input
+}
+
+#[test]
+fn strict_mode_fails_on_a_malformed_record_and_names_it() {
+    let test = "strict_mode_fails_on_a_malformed_record_and_names_it";
+    let input = with_malformed_tail(test);
+    let out = input.with_file_name("o.aetia");
+    let err = build(&input, &out, true, None, None).unwrap_err();
+    assert_eq!(err.exit_code().code(), 1);
+    assert!(err.to_string().contains("malformed = 1"), "{err}");
+    assert!(
+        !out.exists(),
+        "a strict failure must not leave a snapshot behind"
+    );
+
+    let lenient = build(&input, &out, false, None, None).expect("lenient still builds");
+    assert_eq!(
+        line(&lenient, PASS_ONE),
+        "pass one: records: 8   entities: 4   unsupported: 0   malformed: 1   \
+         duplicates: 0   kind conflicts: 0"
+    );
+    assert_eq!(
+        line(&lenient, EVENTS),
+        "events seen: 4   mapped: 3   dropped: 0   malformed: 1   unsupported: 0"
+    );
+}
+
+fn file(u: u8) -> Value {
+    datum("FileObject", vec![("uuid", uuid(u))])
+}
+
+/// A file and then a process claiming the same uuid.
+fn kind_conflict_trace(test: &str) -> std::path::PathBuf {
+    let proc = datum(
+        "Subject",
+        vec![
+            ("uuid", uuid(1)),
+            ("type", Value::String("SUBJECT_PROCESS".into())),
+            ("cid", Value::Long(1)),
+            ("startTimestampNanos", Value::Long(1)),
+        ],
+    );
+    let path = fresh(test).join("conflict.bin");
+    aetia_cadets::write_ocf(&path, &[file(1), proc], &schema()).expect("write");
+    path
+}
+
+#[test]
+fn strict_mode_does_not_fail_on_a_duplicate() {
+    let test = "strict_mode_does_not_fail_on_a_duplicate";
+    let dup = fresh(test).join("dup.bin");
+    aetia_cadets::write_ocf(&dup, &[file(1), file(1)], &schema()).expect("write");
+    let s = build(&dup, &dup.with_file_name("o.aetia"), true, None, None).expect("fine");
+    assert_eq!(
+        line(&s, PASS_ONE),
+        "pass one: records: 2   entities: 1   unsupported: 0   malformed: 0   \
+         duplicates: 1   kind conflicts: 0"
+    );
+}
+
+#[test]
+fn strict_mode_fails_on_a_kind_conflict() {
+    let input = kind_conflict_trace("strict_mode_fails_on_a_kind_conflict");
+    let err = build(&input, &input.with_file_name("o.aetia"), true, None, None).unwrap_err();
+    assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
+}
+
+#[test]
+fn a_limit_does_not_weaken_strict_for_a_kind_conflict() {
+    let input = kind_conflict_trace("a_limit_does_not_weaken_strict_for_a_kind_conflict");
+    let out = input.with_file_name("o.aetia");
+    let err = build(&input, &out, true, Some(1), None).unwrap_err();
+    assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_limit_does_not_weaken_strict_for_a_malformed_record_beyond_it() {
+    let test = "a_limit_does_not_weaken_strict_for_a_malformed_record_beyond_it";
+    let input = with_malformed_tail(test);
+    let out = input.with_file_name("o.aetia");
+    let err = build(&input, &out, true, Some(1), None).unwrap_err();
+    assert!(err.to_string().contains("malformed = 1"), "{err}");
+    assert!(!out.exists());
+
+    // Lenient, the same bounded run is fine and says it was cut short.
+    let s = build(&input, &out, false, Some(1), None).expect("lenient bounded run");
+    assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
+}
+
+#[test]
+fn a_limit_truncates_ingestion_and_is_recorded() {
+    let test = "a_limit_truncates_ingestion_and_is_recorded";
+    let input = wget_drop_trace(test);
+    let out = input.with_file_name("limited.aetia");
+    let s = build(&input, &out, false, Some(1), None).expect("build");
+
+    let g = Graph::open(&out).expect("open");
+    assert_eq!(g.counts().edges, 1);
+    assert_eq!(g.report().limit_applied, Some(1));
+    assert!(
+        s.contains(
+            "CUT SHORT BY LIMIT: stopped after 1 mapped events; event counts describe the \
+             bounded run, not the whole file (pass one still read all of it)."
+        ),
+        "{s}"
+    );
+    // The event that was never ingested is not counted as seen.
+    assert_eq!(
+        line(&s, EVENTS),
+        "events seen: 1   mapped: 1   dropped: 0   malformed: 0   unsupported: 0"
+    );
+}
+
+#[test]
+fn a_limit_that_is_not_reached_says_so() {
+    let input = wget_drop_trace("a_limit_that_is_not_reached_says_so");
+    let s = build(
+        &input,
+        &input.with_file_name("o.aetia"),
+        false,
+        Some(50),
+        None,
+    )
+    .expect("build");
+    assert!(s.contains("limit: 50 mapped events (not reached)"), "{s}");
+    assert!(!s.contains("CUT SHORT"), "{s}");
+}
+
+#[test]
+fn a_missing_input_file_is_an_error_not_a_panic() {
+    let out = fresh("a_missing_input_file_is_an_error_not_a_panic").join("never.aetia");
+    let err = build(std::path::Path::new("no-such.bin"), &out, false, None, None).unwrap_err();
+    assert_eq!(err.exit_code().code(), 1);
+    assert!(!out.exists());
 }
 
 /// A raw datum stream (no container), cut one byte short: the last record,
 /// an event, fails to decode, but the four entities and two events before it
 /// are salvaged.
 fn truncated_trace(test: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-    let d = dir(test);
+    let d = fresh(test);
     let schema = schema();
     let mut bytes = Vec::new();
     for r in wget_records() {
@@ -362,11 +439,15 @@ fn a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph() {
     let s = build(&input, &out, false, None, Some(&schema_path)).expect("lenient build writes");
     assert!(s.contains("READ TRUNCATED"), "{s}");
     assert!(!s.contains("read: complete"), "{s}");
-    assert!(
-        s.contains("entities: 4"),
-        "pass one salvaged the entities:\n{s}"
+    assert_eq!(
+        line(&s, PASS_ONE),
+        "pass one: records: 7   entities: 4   unsupported: 0   malformed: 1   \
+         duplicates: 0   kind conflicts: 0"
     );
-    assert!(s.contains("malformed: 1"), "{s}");
+    assert_eq!(
+        line(&s, EVENTS),
+        "events seen: 3   mapped: 2   dropped: 0   malformed: 1   unsupported: 0"
+    );
 
     let g = Graph::open(&out).expect("open");
     assert_eq!(g.counts().edges, 2, "the two intact events");
@@ -379,11 +460,20 @@ fn a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph() {
     );
 
     let strict_out = input.with_file_name("strict.aetia");
-    let _ = std::fs::remove_file(&strict_out);
     let err = build(&input, &strict_out, true, None, Some(&schema_path)).unwrap_err();
     assert_eq!(err.exit_code().code(), 1);
     assert!(err.to_string().contains("truncated = 1"), "{err}");
     assert!(!strict_out.exists());
+}
+
+#[test]
+fn a_limit_does_not_weaken_strict_for_a_truncated_read() {
+    let (input, schema_path) =
+        truncated_trace("a_limit_does_not_weaken_strict_for_a_truncated_read");
+    let out = input.with_file_name("o.aetia");
+    let err = build(&input, &out, true, Some(1), Some(&schema_path)).unwrap_err();
+    assert!(err.to_string().contains("truncated = 1"), "{err}");
+    assert!(!out.exists());
 }
 
 fn aetia() -> std::process::Command {
@@ -394,7 +484,7 @@ fn aetia() -> std::process::Command {
 fn the_binary_builds_and_prints_the_summary() {
     let test = "the_binary_builds_and_prints_the_summary";
     let input = wget_drop_trace(test);
-    let out = dir(test).join("o.aetia");
+    let out = input.with_file_name("o.aetia");
     let run = aetia()
         .arg("build")
         .arg(&input)
@@ -416,8 +506,7 @@ fn the_binary_builds_and_prints_the_summary() {
 fn the_binary_exits_one_on_strict_failure_and_on_an_unknown_source() {
     let test = "the_binary_exits_one_on_strict_failure_and_on_an_unknown_source";
     let input = with_malformed_tail(test);
-    let out = dir(test).join("o.aetia");
-    let _ = std::fs::remove_file(&out);
+    let out = input.with_file_name("o.aetia");
     let strict = aetia()
         .arg("build")
         .arg(&input)

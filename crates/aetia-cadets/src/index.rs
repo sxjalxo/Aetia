@@ -44,6 +44,9 @@ pub struct IndexCounts {
 pub struct KindIndex {
     entities: HashMap<EntityId, EntityRef>,
     counts: IndexCounts,
+    /// `counts.unsupported`, broken down by CDM record type name. Bounded by
+    /// the number of distinct type names, not by the number of records.
+    unsupported_reasons: HashMap<String, u64>,
 }
 
 impl KindIndex {
@@ -89,7 +92,13 @@ impl KindIndex {
                         }
                     }
                 },
-                None => index.counts.unsupported += 1,
+                None => {
+                    index.counts.unsupported += 1;
+                    *index
+                        .unsupported_reasons
+                        .entry(name.to_string())
+                        .or_default() += 1;
+                }
             }
         }
 
@@ -114,6 +123,11 @@ impl KindIndex {
 
     pub fn counts(&self) -> IndexCounts {
         self.counts
+    }
+
+    /// Why `counts().unsupported` is what it is: record type name to count.
+    pub fn unsupported_reasons(&self) -> &HashMap<String, u64> {
+        &self.unsupported_reasons
     }
 }
 

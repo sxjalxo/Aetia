@@ -34,6 +34,11 @@ impl CadetsSource {
     pub fn index_counts(&self) -> IndexCounts {
         self.index.counts()
     }
+
+    /// `index_counts().unsupported`, broken down by CDM record type name.
+    pub fn index_unsupported_reasons(&self) -> &std::collections::HashMap<String, u64> {
+        self.index.unsupported_reasons()
+    }
 }
 
 impl Source for CadetsSource {

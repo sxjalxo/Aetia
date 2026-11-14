@@ -198,7 +198,10 @@ pub enum Command {
         /// Which adapter to use.
         #[arg(long, default_value = "cadets")]
         source: String,
-        /// Fail on the first record that cannot be mapped.
+        /// Fail unless the input is clean: aborts on a truncated read, an
+        /// entity kind conflict, a malformed record, or an event the graph
+        /// rejects. Unsupported records and duplicates are counted, never
+        /// fatal. Applies with or without --limit.
         #[arg(long)]
         strict: bool,
         /// Stop after this many mapped events.
