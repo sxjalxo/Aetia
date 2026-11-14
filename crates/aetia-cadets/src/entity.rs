@@ -3,6 +3,18 @@ use apache_avro::types::Value;
 
 use crate::value::{as_enum, as_i32, as_i64, as_str, as_uuid, field};
 
+/// The CDM record types `entity_from_record` maps. Kept beside the mapper and
+/// pinned to it by `the_mapped_types_list_agrees_with_the_mapper`, because a
+/// type that drifts out of this list would have its failures reported as a
+/// mapping gap when they are in fact damage.
+pub(crate) const MAPPED_TYPES: [&str; 5] = [
+    "Subject",
+    "FileObject",
+    "UnnamedPipeObject",
+    "NetFlowObject",
+    "Principal",
+];
+
 /// Why `entity_from_record` returned `None` for this record, as a tally key.
 ///
 /// Every reason is either a GAP (no mapping in this adapter; expected, ignore)
@@ -15,10 +27,7 @@ use crate::value::{as_enum, as_i32, as_i64, as_str, as_uuid, field};
 /// - `<Type> that could not be mapped`: DAMAGE, a mapped type that failed for
 ///   a reason not listed above.
 pub(crate) fn unsupported_reason(name: &str, value: &Value) -> String {
-    if !matches!(
-        name,
-        "Subject" | "FileObject" | "UnnamedPipeObject" | "NetFlowObject" | "Principal"
-    ) {
+    if !MAPPED_TYPES.contains(&name) {
         return name.to_string();
     }
     if field(value, "uuid").and_then(as_uuid).is_none() {
@@ -270,5 +279,25 @@ mod tests {
     fn a_record_without_a_decodable_uuid_is_unmapped() {
         let r = rec(vec![("uuid", Value::Fixed(8, vec![0; 8]))]);
         assert!(entity_from_record("UnnamedPipeObject", &r).is_none());
+    }
+
+    #[test]
+    fn the_mapped_types_list_agrees_with_the_mapper() {
+        // A record carrying a decodable uuid and a process subject type, which
+        // is enough for every mapped type to succeed. Any branch name that
+        // maps must therefore be in MAPPED_TYPES, and any name that is not in
+        // MAPPED_TYPES must fail to map — drift either way fails here rather
+        // than silently mislabelling a drop as a gap.
+        let value = rec(vec![
+            ("uuid", uuid(1)),
+            ("type", some(Value::Enum(0, "SUBJECT_PROCESS".into()))),
+        ]);
+        for name in crate::value::DATUM_BRANCHES {
+            assert_eq!(
+                entity_from_record(name, &value).is_some(),
+                MAPPED_TYPES.contains(&name),
+                "{name} maps but is not listed in MAPPED_TYPES, or vice versa"
+            );
+        }
     }
 }
