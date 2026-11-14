@@ -201,10 +201,13 @@ pub enum Command {
         /// Fail unless the input is clean: aborts on a truncated read, an
         /// entity kind conflict, a malformed record, or an event the graph
         /// rejects. Unsupported records and duplicates are counted, never
-        /// fatal. Applies with or without --limit.
+        /// fatal. Under --limit it judges only the records read.
         #[arg(long)]
         strict: bool,
-        /// Stop after this many mapped events.
+        /// Read only the first N source records (malformed ones count), in both
+        /// passes, for fast iteration over a large trace. The entity set is
+        /// bounded too, so events that reference an entity defined later are
+        /// reported as "never defined".
         #[arg(long)]
         limit: Option<u64>,
         /// Schema for a raw Avro datum stream. Not needed for a container file.

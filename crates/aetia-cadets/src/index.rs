@@ -2,7 +2,7 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::Path;
 
-use aetia_model::{EntityId, EntityRef, NodeKind, SourceError};
+use aetia_model::{EntityId, EntityRef, SourceError};
 
 use crate::entity::entity_from_record;
 use crate::reader::RecordStream;
@@ -30,6 +30,9 @@ pub struct IndexCounts {
     pub duplicates: u64,
     /// The subset of `duplicates` whose kind differs from the stored entity's.
     pub kind_conflicts: u64,
+    /// True when a `limit` stopped the read with records still unread. A
+    /// bounded index holds only the entities defined in those first records.
+    pub cut_short: bool,
 }
 
 /// What every entity in a trace is, built by reading the file once.
@@ -50,10 +53,27 @@ pub struct KindIndex {
 }
 
 impl KindIndex {
+    #[cfg(test)]
     pub fn build(path: &Path, schema: Option<&Path>) -> Result<KindIndex, SourceError> {
-        let mut index = KindIndex::default();
+        KindIndex::build_limited(path, schema, None)
+    }
 
-        for item in RecordStream::open(path, schema)? {
+    /// Like `build`, but reads at most `limit` source records, malformed ones
+    /// included. Pass two must read the same prefix, or the two passes disagree.
+    pub fn build_limited(
+        path: &Path,
+        schema: Option<&Path>,
+        limit: Option<u64>,
+    ) -> Result<KindIndex, SourceError> {
+        let mut index = KindIndex::default();
+        let mut stream = RecordStream::open(path, schema)?;
+
+        loop {
+            if limit.is_some_and(|n| index.counts.records >= n) {
+                index.counts.cut_short = stream.next().is_some();
+                break;
+            }
+            let Some(item) = stream.next() else { break };
             index.counts.records += 1;
             let (_, value) = match item {
                 Ok(pair) => pair,
@@ -103,20 +123,8 @@ impl KindIndex {
         Ok(index)
     }
 
-    pub fn kind_of(&self, id: EntityId) -> Option<NodeKind> {
-        self.entities.get(&id).map(|e| e.kind)
-    }
-
     pub fn entity(&self, id: EntityId) -> Option<&EntityRef> {
         self.entities.get(&id)
-    }
-
-    pub fn len(&self) -> usize {
-        self.entities.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entities.is_empty()
     }
 
     pub fn counts(&self) -> IndexCounts {
@@ -137,37 +145,11 @@ mod tests {
     use aetia_model::{EntityId, NodeKind};
     use apache_avro::types::Value;
 
-    /// The fixture schema types every field value as a union, and apache-avro
-    /// requires a union value to be wrapped with its branch index at encode time.
-    /// Indices follow the schema: null 0, string 1, long 2, fixed 3.
-    fn wrap(v: Value) -> Value {
-        match v {
-            Value::Null => Value::Union(0, Box::new(Value::Null)),
-            Value::String(_) => Value::Union(1, Box::new(v)),
-            Value::Long(_) => Value::Union(2, Box::new(v)),
-            Value::Fixed(..) => Value::Union(3, Box::new(v)),
-            other => other,
-        }
+    fn kind_of(idx: &KindIndex, id: EntityId) -> Option<NodeKind> {
+        idx.entity(id).map(|e| e.kind)
     }
 
-    /// The datum union as the container reader renders it: a one-field record
-    /// whose key is the fully qualified branch name.
-    fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
-        let inner: std::collections::HashMap<String, Value> = fields
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), wrap(v)))
-            .collect();
-        Value::Map(std::collections::HashMap::from([(
-            format!("{}.{}", crate::CDM18_NAMESPACE, type_name),
-            Value::Map(inner),
-        )]))
-    }
-
-    fn uuid(n: u8) -> Value {
-        let mut b = vec![0u8; 16];
-        b[15] = n;
-        Value::Fixed(16, b)
-    }
+    use aetia_fixtures::{cdm_uuid as uuid, datum, wrap};
 
     /// A permissive stand-in: the index only reads the datum branch, so the
     /// fixture schema needs to round-trip a record, not mirror all of CDM.
@@ -242,11 +224,11 @@ mod tests {
         );
 
         let idx = KindIndex::build(&path, None).expect("index");
-        assert_eq!(idx.kind_of(EntityId(1)), Some(NodeKind::Process));
-        assert_eq!(idx.kind_of(EntityId(2)), Some(NodeKind::File));
-        assert_eq!(idx.kind_of(EntityId(3)), Some(NodeKind::NetworkEndpoint));
-        assert_eq!(idx.kind_of(EntityId(99)), None);
-        assert_eq!(idx.len(), 3);
+        assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::Process));
+        assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
+        assert_eq!(kind_of(&idx, EntityId(3)), Some(NodeKind::NetworkEndpoint));
+        assert_eq!(kind_of(&idx, EntityId(99)), None);
+        assert_eq!(idx.counts().entities, 3);
     }
 
     #[test]
@@ -287,8 +269,8 @@ mod tests {
             ],
         );
         let idx = KindIndex::build(&path, None).expect("index");
-        assert_eq!(idx.len(), 1, "only the file is an entity");
-        assert_eq!(idx.kind_of(EntityId(50)), None);
+        assert_eq!(idx.counts().entities, 1, "only the file is an entity");
+        assert_eq!(kind_of(&idx, EntityId(50)), None);
         assert_eq!(idx.counts().records, 2);
         assert_eq!(
             idx.counts().unsupported,
@@ -317,7 +299,7 @@ mod tests {
             ],
         );
         let idx = KindIndex::build(&path, None).expect("index");
-        assert_eq!(idx.len(), 0);
+        assert_eq!(idx.counts().entities, 0);
         assert_eq!(
             idx.counts().unsupported,
             3,
@@ -336,7 +318,7 @@ mod tests {
             )],
         );
         let idx = KindIndex::build(&path, None).expect("index");
-        assert_eq!(idx.len(), 0);
+        assert_eq!(idx.counts().entities, 0);
         assert_eq!(idx.counts().unsupported, 1);
         assert_eq!(idx.counts().malformed, 0);
     }
@@ -368,7 +350,7 @@ mod tests {
             ],
         );
         let idx = KindIndex::build(&path, None).expect("index");
-        assert_eq!(idx.len(), 1);
+        assert_eq!(idx.counts().entities, 1);
         assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(111));
         let c = idx.counts();
         assert_eq!(c.records, 2);
@@ -397,7 +379,7 @@ mod tests {
         );
         let idx = KindIndex::build(&path, None).expect("index");
         assert_eq!(
-            idx.kind_of(EntityId(1)),
+            kind_of(&idx, EntityId(1)),
             Some(NodeKind::Process),
             "first wins"
         );
@@ -432,7 +414,7 @@ mod tests {
         let c = idx.counts();
         assert_eq!(c.malformed, 1);
         assert!(!c.truncated, "a skipped envelope does not end the read");
-        assert_eq!(idx.kind_of(EntityId(9)), Some(NodeKind::File));
+        assert_eq!(kind_of(&idx, EntityId(9)), Some(NodeKind::File));
         assert_eq!(c.records, 2);
     }
 
@@ -458,10 +440,10 @@ mod tests {
         assert!(c.truncated);
         assert_eq!(c.malformed, 1);
         assert_eq!(c.records, 3);
-        assert_eq!(idx.kind_of(EntityId(1)), Some(NodeKind::File));
-        assert_eq!(idx.kind_of(EntityId(2)), Some(NodeKind::File));
+        assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::File));
+        assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
         assert_eq!(
-            idx.kind_of(EntityId(3)),
+            kind_of(&idx, EntityId(3)),
             None,
             "read after the error: never seen"
         );
@@ -486,8 +468,8 @@ mod tests {
             ],
         );
         let idx = KindIndex::build(&path, Some(&schema)).expect("index");
-        assert_eq!(idx.kind_of(EntityId(1)), Some(NodeKind::Process));
-        assert_eq!(idx.kind_of(EntityId(2)), Some(NodeKind::File));
+        assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::Process));
+        assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
         assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(4991));
         let c = idx.counts();
         assert_eq!(c.records, 2);
@@ -503,7 +485,7 @@ mod tests {
             &[],
         );
         let idx = KindIndex::build(&path, None).expect("index");
-        assert!(idx.is_empty());
+        assert!((idx.counts().entities == 0));
         assert_eq!(idx.counts().records, 0);
     }
 

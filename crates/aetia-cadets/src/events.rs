@@ -17,7 +17,7 @@ use aetia_model::{EdgeKind, NodeKind};
 /// Pipes have no mapping. No `EdgeKind` in this model has a `Pipe` endpoint
 /// (see `docs/design.md` section 4), so pipe-mediated data flow is invisible
 /// in v0.1 and pipe events are counted as unsupported.
-pub fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKind> {
+pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKind> {
     use EdgeKind::*;
     use NodeKind::*;
 

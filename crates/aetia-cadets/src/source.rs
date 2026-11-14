@@ -20,14 +20,28 @@ pub struct CadetsSource {
     path: PathBuf,
     schema: Option<PathBuf>,
     index: KindIndex,
+    limit: Option<u64>,
 }
 
 impl CadetsSource {
     pub fn open(path: &Path, schema: Option<&Path>) -> Result<CadetsSource, SourceError> {
+        CadetsSource::open_limited(path, schema, None)
+    }
+
+    /// Like `open`, but both passes read only the first `limit` source records
+    /// (malformed ones counted). An event in that prefix whose entity is
+    /// defined later in the file does not resolve, and is reported as
+    /// "never defined".
+    pub fn open_limited(
+        path: &Path,
+        schema: Option<&Path>,
+        limit: Option<u64>,
+    ) -> Result<CadetsSource, SourceError> {
         Ok(CadetsSource {
-            index: KindIndex::build(path, schema)?,
+            index: KindIndex::build_limited(path, schema, limit)?,
             path: path.to_path_buf(),
             schema: schema.map(Path::to_path_buf),
+            limit,
         })
     }
 
@@ -66,7 +80,12 @@ impl Source for CadetsSource {
         match RecordStream::open(&self.path, self.schema.as_deref()) {
             Ok(stream) => EventIter {
                 index: &self.index,
-                stream: Some(stream),
+                stream: Some(
+                    stream.take(
+                        self.limit
+                            .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX)),
+                    ),
+                ),
                 opened: None,
             },
             Err(e) => EventIter {
@@ -80,7 +99,7 @@ impl Source for CadetsSource {
 
 pub struct EventIter<'a> {
     index: &'a KindIndex,
-    stream: Option<RecordStream>,
+    stream: Option<std::iter::Take<RecordStream>>,
     opened: Option<SourceError>,
 }
 

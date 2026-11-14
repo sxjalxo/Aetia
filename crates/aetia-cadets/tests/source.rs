@@ -2,43 +2,7 @@ use aetia_cadets::{write_ocf, CadetsSource};
 use aetia_model::{EdgeKind, EntityId, NodeKind, Source, SourceError};
 use apache_avro::types::Value;
 
-/// The datum union as a single-entry map keyed by the fully qualified branch
-/// name. A map rather than a record because the fixture schema below is a
-/// map-of-map, and apache-avro validates values against the schema on write.
-fn wrap(v: Value) -> Value {
-    match v {
-        Value::Null => Value::Union(0, Box::new(Value::Null)),
-        Value::String(_) => Value::Union(1, Box::new(v)),
-        Value::Long(_) => Value::Union(2, Box::new(v)),
-        Value::Fixed(..) => Value::Union(3, Box::new(v)),
-        other => other,
-    }
-}
-
-fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
-    let inner: std::collections::HashMap<String, Value> = fields
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), wrap(v)))
-        .collect();
-    Value::Map(std::collections::HashMap::from([(
-        format!("{}.{}", aetia_cadets::CDM18_NAMESPACE, type_name),
-        Value::Map(inner),
-    )]))
-}
-
-fn uuid(n: u8) -> Value {
-    let mut b = vec![0u8; 16];
-    b[15] = n;
-    Value::Fixed(16, b)
-}
-
-fn schema() -> apache_avro::Schema {
-    apache_avro::Schema::parse_str(
-        r#"{"type":"map","values":{"type":"map","values":["null","string","long",
-           {"type":"fixed","name":"UUID","size":16}]}}"#,
-    )
-    .expect("fixture schema")
-}
+use aetia_fixtures::{cdm_schema as schema, cdm_uuid as uuid, datum};
 
 fn write(name: &str, records: &[Value]) -> std::path::PathBuf {
     // Each test uses a unique file name; it doubles as the directory name.
@@ -412,4 +376,29 @@ fn the_source_exposes_why_entity_records_were_unsupported() {
     assert_eq!(source.index_counts().unsupported, 2);
     assert_eq!(reasons.get("SrcSinkObject"), Some(&1));
     assert_eq!(reasons.get("FileObject with an undecodable uuid"), Some(&1));
+}
+
+/// `open_limited` bounds both passes to the same first N records.
+#[test]
+fn a_limit_bounds_both_passes_to_the_same_prefix() {
+    let path = write(
+        "limit.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 4000, None),
+            event("EVENT_WRITE", 1, 2, 5000, None),
+        ],
+    );
+    let mut src = CadetsSource::open_limited(&path, None, Some(3)).expect("open");
+    let c = src.index_counts();
+    assert_eq!((c.records, c.entities, c.cut_short), (3, 2, true));
+    assert_eq!(
+        src.events().count(),
+        1,
+        "pass two stops at record 3 as well"
+    );
+
+    let src = CadetsSource::open_limited(&path, None, Some(4)).expect("open");
+    assert!(!src.index_counts().cut_short, "nothing is left unread");
 }

@@ -13,7 +13,7 @@ fn unwrap_union(v: &Value) -> &Value {
 ///
 /// A null union reads as `Some(&Value::Null)`, not `None`. To test presence,
 /// use `as_*(..).is_some()`, not `field(..).is_some()`.
-pub fn field<'v>(v: &'v Value, name: &str) -> Option<&'v Value> {
+pub(crate) fn field<'v>(v: &'v Value, name: &str) -> Option<&'v Value> {
     match unwrap_union(v) {
         Value::Record(fields) => fields
             .iter()
@@ -27,7 +27,7 @@ pub fn field<'v>(v: &'v Value, name: &str) -> Option<&'v Value> {
 /// A CDM `UUID` is `fixed(16)`. Sixteen bytes big-endian is exactly a `u128`,
 /// which is what `EntityId` holds — so this conversion is lossless, and a
 /// width other than sixteen is a decode failure rather than something to pad.
-pub fn as_uuid(v: &Value) -> Option<u128> {
+pub(crate) fn as_uuid(v: &Value) -> Option<u128> {
     match unwrap_union(v) {
         Value::Fixed(16, bytes) if bytes.len() == 16 => {
             let arr: [u8; 16] = bytes.as_slice().try_into().ok()?;
@@ -37,14 +37,14 @@ pub fn as_uuid(v: &Value) -> Option<u128> {
     }
 }
 
-pub fn as_str(v: &Value) -> Option<&str> {
+pub(crate) fn as_str(v: &Value) -> Option<&str> {
     match unwrap_union(v) {
         Value::String(s) => Some(s.as_str()),
         _ => None,
     }
 }
 
-pub fn as_i64(v: &Value) -> Option<i64> {
+pub(crate) fn as_i64(v: &Value) -> Option<i64> {
     match unwrap_union(v) {
         Value::Long(n) => Some(*n),
         Value::Int(n) => Some(i64::from(*n)),
@@ -52,7 +52,7 @@ pub fn as_i64(v: &Value) -> Option<i64> {
     }
 }
 
-pub fn as_i32(v: &Value) -> Option<i32> {
+pub(crate) fn as_i32(v: &Value) -> Option<i32> {
     match unwrap_union(v) {
         Value::Int(n) => Some(*n),
         Value::Long(n) => i32::try_from(*n).ok(),
@@ -60,7 +60,7 @@ pub fn as_i32(v: &Value) -> Option<i32> {
     }
 }
 
-pub fn as_enum(v: &Value) -> Option<&str> {
+pub(crate) fn as_enum(v: &Value) -> Option<&str> {
     match unwrap_union(v) {
         Value::Enum(_, symbol) => Some(symbol.as_str()),
         Value::String(s) => Some(s.as_str()),

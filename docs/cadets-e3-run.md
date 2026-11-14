@@ -83,8 +83,11 @@ the graph rejects. It never fails on `unsupported` or `duplicates`. Unsupported
 records are ubiquitous in a real CADETS trace, so `--strict` is usable on real
 data.
 
-`--limit N` stops after N mapped events, for a quick sample. Pass one still
-reads the whole file, and the summary says `CUT SHORT BY LIMIT`.
+`--limit N` reads only the first N source records, in both passes, for a quick
+sample; the summary says `CUT SHORT BY LIMIT`. The entity set is bounded too,
+so events whose subject or object is defined after record N are counted as
+`never defined`. That is expected under `--limit`, not a damaged file. `--strict`
+judges only the records read.
 
 ## 3. Inspect what was built
 

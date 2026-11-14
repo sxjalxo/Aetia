@@ -21,14 +21,14 @@ pub fn build(
     limit: Option<u64>,
     schema: Option<&Path>,
 ) -> Result<String, CliError> {
-    let mut source = CadetsSource::open(input, schema)?;
+    let mut source = CadetsSource::open_limited(input, schema, limit)?;
     let index = source.index_counts();
 
     // Strict asserts "this input is clean": a truncated read, an entity whose
     // kind the input contradicts itself about, and malformed records all abort.
     // Unsupported records and duplicates are counted and printed, never fatal:
-    // real traces are full of both. `--limit` is a sampling flag and does not
-    // weaken this; pass one has read the whole file either way.
+    // real traces are full of both. Under `--limit` this judges only the first
+    // N records, the same prefix both passes read.
     if strict {
         let bad = [
             // First: a decode error also counts as malformed, and "truncated"
@@ -45,11 +45,13 @@ pub fn build(
     }
 
     let mut builder = GraphBuilder::new(source.name(), ADAPTER_VERSION);
+    // Records the limit, so a bounded build is never mistaken for a full one.
+    // The adapter already stops at N records, so this can never reject an event.
     if let Some(n) = limit {
         builder = builder.with_limit(n);
     }
 
-    let (cut_short, reasons) = ingest(source.events(), &mut builder, strict)?;
+    let reasons = ingest(source.events(), &mut builder, strict)?;
 
     let graph = builder.freeze();
     graph.write_snapshot(out)?;
@@ -101,14 +103,17 @@ pub fn build(
         let _ = writeln!(s, "  unsupported events: {n} x {reason}");
     }
     if let Some(n) = r.limit_applied {
-        if cut_short {
+        if index.cut_short {
             let _ = writeln!(
                 s,
-                "CUT SHORT BY LIMIT: stopped after {n} mapped events; event counts describe \
-                 the bounded run, not the whole file (pass one still read all of it)."
+                "CUT SHORT BY LIMIT: stopped after {n} source records; both passes read only \
+                 those, so counts describe the bounded run, not the whole file. The entity \
+                 set is bounded too: an event whose subject or object is defined after record \
+                 {n} counts as \"never defined\", which is expected here and is not evidence \
+                 of a damaged file."
             );
         } else {
-            let _ = writeln!(s, "limit: {n} mapped events (not reached)");
+            let _ = writeln!(s, "limit: {n} source records (not reached)");
         }
     }
     if index.truncated {
@@ -123,8 +128,8 @@ pub fn build(
     Ok(s)
 }
 
-/// Drive events into the builder. Returns whether the limit cut the run short,
-/// and the unsupported-event reasons, counted verbatim (never parsed).
+/// Drive events into the builder. Returns the unsupported-event reasons,
+/// counted verbatim (never parsed). The source bounds itself under `--limit`.
 ///
 /// Strict aborts on a malformed item and on an event the builder rejects;
 /// the latter cannot come from this adapter today, which is why it is a
@@ -134,16 +139,9 @@ fn ingest(
     events: impl Iterator<Item = Result<Event, SourceError>>,
     builder: &mut GraphBuilder,
     strict: bool,
-) -> Result<(bool, BTreeMap<String, u64>), CliError> {
+) -> Result<BTreeMap<String, u64>, CliError> {
     let mut reasons: BTreeMap<String, u64> = BTreeMap::new();
     for item in events {
-        // Checked before the item is touched, so the event that was never
-        // ingested is not counted as seen.
-        if let Some(n) = builder.report().limit_applied {
-            if builder.report().events_mapped >= n {
-                return Ok((true, reasons));
-            }
-        }
         match item {
             Ok(event) => {
                 if let PushOutcome::Rejected(reason) = builder.push(event) {
@@ -164,7 +162,7 @@ fn ingest(
             }
         }
     }
-    Ok((false, reasons))
+    Ok(reasons)
 }
 
 #[cfg(test)]

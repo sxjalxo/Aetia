@@ -10,3 +10,6 @@ description = "DARPA Transparent Computing CDM18 adapter for Aetia"
 aetia-model = { workspace = true }
 apache-avro = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+aetia-fixtures = { workspace = true }

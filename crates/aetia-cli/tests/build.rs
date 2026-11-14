@@ -2,43 +2,7 @@ use aetia_cli::build;
 use aetia_graph::Graph;
 use apache_avro::types::Value;
 
-/// The datum union as a single-entry map keyed by the fully qualified branch
-/// name. A map rather than a record because the fixture schema below is a
-/// map-of-map, and apache-avro validates values against the schema on write.
-fn wrap(v: Value) -> Value {
-    match v {
-        Value::Null => Value::Union(0, Box::new(Value::Null)),
-        Value::String(_) => Value::Union(1, Box::new(v)),
-        Value::Long(_) => Value::Union(2, Box::new(v)),
-        Value::Fixed(..) => Value::Union(3, Box::new(v)),
-        other => other,
-    }
-}
-
-fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
-    let inner: std::collections::HashMap<String, Value> = fields
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), wrap(v)))
-        .collect();
-    Value::Map(std::collections::HashMap::from([(
-        format!("{}.{}", aetia_cadets::CDM18_NAMESPACE, type_name),
-        Value::Map(inner),
-    )]))
-}
-
-fn uuid(n: u8) -> Value {
-    let mut b = vec![0u8; 16];
-    b[15] = n;
-    Value::Fixed(16, b)
-}
-
-fn schema() -> apache_avro::Schema {
-    apache_avro::Schema::parse_str(
-        r#"{"type":"map","values":{"type":"map","values":["null","string","long",
-           {"type":"fixed","name":"UUID","size":16}]}}"#,
-    )
-    .expect("schema")
-}
+use aetia_fixtures::{cdm_schema as schema, cdm_uuid as uuid, datum};
 
 /// The test's directory, created if missing. Fixture helpers call `fresh`
 /// first, so no test ever sees a file left by an earlier run.
@@ -384,50 +348,59 @@ fn strict_mode_fails_on_a_kind_conflict() {
 }
 
 #[test]
-fn a_limit_does_not_weaken_strict_for_a_kind_conflict() {
-    let input = kind_conflict_trace("a_limit_does_not_weaken_strict_for_a_kind_conflict");
+fn a_limit_bounds_what_strict_judges_for_a_kind_conflict() {
+    let input = kind_conflict_trace("a_limit_bounds_what_strict_judges_for_a_kind_conflict");
     let out = input.with_file_name("o.aetia");
-    let err = build(&input, &out, true, Some(1), None).unwrap_err();
-    assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
-    assert!(!out.exists());
-
-    // The limit does bite on this trace: lenient, the run is cut short.
-    let s = build(&input, &out, false, Some(1), None).expect("lenient bounded run");
+    // The conflicting record is the 8th; both passes stop before it at 1...
+    let s = build(&input, &out, true, Some(1), None).expect("conflict is beyond the limit");
     assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
+    // ...and at 8 it is read, so strict sees it.
+    let err = build(&input, &out, true, Some(8), None).unwrap_err();
+    assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
 }
 
 #[test]
-fn a_limit_does_not_weaken_strict_for_a_malformed_record_beyond_it() {
-    let test = "a_limit_does_not_weaken_strict_for_a_malformed_record_beyond_it";
+fn a_limit_bounds_what_strict_judges_for_a_malformed_record() {
+    let test = "a_limit_bounds_what_strict_judges_for_a_malformed_record";
     let input = with_malformed_tail(test);
     let out = input.with_file_name("o.aetia");
-    let err = build(&input, &out, true, Some(1), None).unwrap_err();
+    // The malformed record is the 8th and last.
+    let s = build(&input, &out, true, Some(1), None).expect("malformed is beyond the limit");
+    assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
+
+    std::fs::remove_file(&out).expect("the bounded run wrote a snapshot");
+    let err = build(&input, &out, true, Some(8), None).unwrap_err();
     assert!(err.to_string().contains("malformed = 1"), "{err}");
     assert!(!out.exists());
-
-    // Lenient, the same bounded run is fine and says it was cut short.
-    let s = build(&input, &out, false, Some(1), None).expect("lenient bounded run");
-    assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
 }
 
 #[test]
-fn a_limit_truncates_ingestion_and_is_recorded() {
-    let test = "a_limit_truncates_ingestion_and_is_recorded";
+fn a_limit_stops_both_passes_and_is_recorded() {
+    let test = "a_limit_stops_both_passes_and_is_recorded";
     let input = wget_drop_trace(test);
     let out = input.with_file_name("limited.aetia");
-    let s = build(&input, &out, false, Some(1), None).expect("build");
+    // Four entities and the first event.
+    let s = build(&input, &out, false, Some(5), None).expect("build");
 
     let g = Graph::open(&out).expect("open");
     assert_eq!(g.counts().edges, 1);
-    assert_eq!(g.report().limit_applied, Some(1));
+    assert_eq!(g.report().limit_applied, Some(5));
     assert!(
         s.contains(
-            "CUT SHORT BY LIMIT: stopped after 1 mapped events; event counts describe the \
-             bounded run, not the whole file (pass one still read all of it)."
+            "CUT SHORT BY LIMIT: stopped after 5 source records; both passes read only \
+             those, so counts describe the bounded run, not the whole file. The entity \
+             set is bounded too: an event whose subject or object is defined after record \
+             5 counts as \"never defined\", which is expected here and is not evidence \
+             of a damaged file."
         ),
         "{s}"
     );
-    // The event that was never ingested is not counted as seen.
+    // Pass one stopped at the limit too, rather than reading the whole file.
+    assert_eq!(
+        line(&s, PASS_ONE),
+        "pass one: records: 5   entities: 4   unsupported: 0   malformed: 0   \
+         duplicates: 0   kind conflicts: 0"
+    );
     assert_eq!(
         line(&s, EVENTS),
         "events seen: 1   mapped: 1   dropped: 0   malformed: 0   unsupported: 0"
@@ -435,18 +408,57 @@ fn a_limit_truncates_ingestion_and_is_recorded() {
 }
 
 #[test]
+fn a_limit_makes_a_later_definition_unresolved_and_says_so() {
+    let test = "a_limit_makes_a_later_definition_unresolved_and_says_so";
+    let proc = |n: u8, pid: i64| {
+        datum(
+            "Subject",
+            vec![
+                ("uuid", uuid(n)),
+                ("type", Value::String("SUBJECT_PROCESS".into())),
+                ("cid", Value::Long(pid)),
+                ("startTimestampNanos", Value::Long(1)),
+            ],
+        )
+    };
+    let fork = datum(
+        "Event",
+        vec![
+            ("uuid", uuid(90)),
+            ("type", Value::String("EVENT_FORK".into())),
+            ("subject", uuid(2)),
+            ("predicateObject", uuid(3)),
+            ("timestampNanos", Value::Long(1000)),
+        ],
+    );
+    // The child is defined after the fork that names it.
+    let input = fresh(test).join("late.bin");
+    aetia_cadets::write_ocf(&input, &[proc(2, 1), fork, proc(3, 2)], &schema()).expect("write");
+    let out = input.with_file_name("o.aetia");
+
+    let whole = build(&input, &out, false, None, None).expect("build");
+    assert!(whole.contains("mapped: 1"), "{whole}");
+
+    let s = build(&input, &out, false, Some(2), None).expect("bounded");
+    assert!(
+        s.contains("unsupported events: 1 x EVENT_FORK whose object was never defined"),
+        "{s}"
+    );
+    assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
+    assert!(s.contains("not evidence of a damaged file"), "{s}");
+}
+
+#[test]
 fn a_limit_that_is_not_reached_says_so() {
     let input = wget_drop_trace("a_limit_that_is_not_reached_says_so");
-    let s = build(
-        &input,
-        &input.with_file_name("o.aetia"),
-        false,
-        Some(50),
-        None,
-    )
-    .expect("build");
-    assert!(s.contains("limit: 50 mapped events (not reached)"), "{s}");
+    let out = input.with_file_name("o.aetia");
+    let s = build(&input, &out, false, Some(50), None).expect("build");
+    assert!(s.contains("limit: 50 source records (not reached)"), "{s}");
     assert!(!s.contains("CUT SHORT"), "{s}");
+
+    // A limit equal to the file's length leaves nothing unread.
+    let s = build(&input, &out, false, Some(7), None).expect("build");
+    assert!(s.contains("limit: 7 source records (not reached)"), "{s}");
 }
 
 #[test]
@@ -510,11 +522,11 @@ fn a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph() {
 }
 
 #[test]
-fn a_limit_does_not_weaken_strict_for_a_truncated_read() {
+fn a_limit_that_reaches_a_truncation_does_not_hide_it() {
     let (input, schema_path) =
-        truncated_trace("a_limit_does_not_weaken_strict_for_a_truncated_read");
+        truncated_trace("a_limit_that_reaches_a_truncation_does_not_hide_it");
     let out = input.with_file_name("o.aetia");
-    let err = build(&input, &out, true, Some(1), Some(&schema_path)).unwrap_err();
+    let err = build(&input, &out, true, Some(10), Some(&schema_path)).unwrap_err();
     assert!(err.to_string().contains("truncated = 1"), "{err}");
     assert!(!out.exists());
 }

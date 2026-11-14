@@ -218,7 +218,8 @@ pub fn write_all(dir: &std::path::Path) -> std::io::Result<()> {
 
 use apache_avro::types::Value;
 
-fn cdm_schema() -> apache_avro::Schema {
+/// The permissive map-of-map schema every CDM fixture file is written with.
+pub fn cdm_schema() -> apache_avro::Schema {
     apache_avro::Schema::parse_str(
         r#"{"type":"map","values":{"type":"map","values":["null","string","long",
            {"type":"fixed","name":"UUID","size":16}]}}"#,
@@ -228,7 +229,7 @@ fn cdm_schema() -> apache_avro::Schema {
 
 /// Inner-map values are a union in the schema, and apache-avro validates on
 /// write, so each must be wrapped with its branch index. The outer map is not.
-fn wrap(v: Value) -> Value {
+pub fn wrap(v: Value) -> Value {
     match v {
         Value::Null => Value::Union(0, Box::new(Value::Null)),
         Value::String(_) => Value::Union(1, Box::new(v)),
@@ -241,7 +242,7 @@ fn wrap(v: Value) -> Value {
 /// The datum union as a single-entry map keyed by the fully qualified branch
 /// name. A map rather than a record because the fixture schema is a
 /// map-of-map.
-fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
+pub fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
     let inner: std::collections::HashMap<String, Value> = fields
         .into_iter()
         .map(|(k, v)| (k.to_string(), wrap(v)))
@@ -252,7 +253,8 @@ fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
     )]))
 }
 
-fn cdm_uuid(n: u8) -> Value {
+/// A 16-byte CDM UUID whose last byte is `n`.
+pub fn cdm_uuid(n: u8) -> Value {
     let mut b = vec![0u8; 16];
     b[15] = n;
     Value::Fixed(16, b)

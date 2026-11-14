@@ -11,9 +11,15 @@ mod reader;
 mod source;
 mod value;
 
-pub use entity::entity_from_record;
-pub use events::edge_for;
-pub use index::{IndexCounts, KindIndex};
-pub use reader::{write_ocf, RecordStream, CDM18_NAMESPACE};
+pub use index::IndexCounts;
+/// Public as fixture and test support: it writes an Avro container file.
+pub use reader::write_ocf;
+/// Public so the CLI and fixtures can stream records from a file.
+pub use reader::RecordStream;
+/// Public so a fixture can pin its schema against the adapter's namespace.
+pub use reader::CDM18_NAMESPACE;
 pub use source::{CadetsSource, EventIter, ADAPTER_VERSION};
-pub use value::{as_enum, as_i32, as_i64, as_str, as_uuid, field, variant, DATUM_BRANCHES};
+/// Public because the CLI and fixtures pick the datum branch out of a record.
+pub use value::variant;
+/// Public so a fixture can pin its schema against the adapter's branch list.
+pub use value::DATUM_BRANCHES;
