@@ -21,10 +21,12 @@ dependencies = [
 name = "aetia-cli"
 version = "0.1.0"
 dependencies = [
+ "aetia-cadets",
  "aetia-fixtures",
  "aetia-graph",
  "aetia-model",
  "aetia-query",
+ "apache-avro",
  "clap",
  "serde",
  "serde_json",

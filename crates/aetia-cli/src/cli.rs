@@ -53,6 +53,10 @@ pub enum CliError {
     Time(#[from] TimeParseError),
     #[error("io error: {0}")]
     Io(String),
+    #[error("{0}")]
+    Source(#[from] aetia_model::SourceError),
+    #[error("ingestion failed: {0}")]
+    Ingest(String),
 }
 
 impl CliError {
@@ -184,5 +188,24 @@ pub enum Command {
         after: String,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+    },
+    /// Ingest a telemetry file into a snapshot.
+    Build {
+        input: PathBuf,
+        /// Where to write the snapshot.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Which adapter to use.
+        #[arg(long, default_value = "cadets")]
+        source: String,
+        /// Fail on the first record that cannot be mapped.
+        #[arg(long)]
+        strict: bool,
+        /// Stop after this many mapped events.
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Schema for a raw Avro datum stream. Not needed for a container file.
+        #[arg(long)]
+        schema: Option<PathBuf>,
     },
 }
