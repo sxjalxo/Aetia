@@ -378,15 +378,12 @@ fn the_source_exposes_why_entity_records_were_unsupported() {
         &[
             datum("FileObject", vec![("uuid", uuid(1))]),
             datum("SrcSinkObject", vec![("uuid", uuid(2))]),
-            datum("MemoryObject", vec![]),
+            datum("FileObject", vec![]),
         ],
     );
     let source = CadetsSource::open(&path, None).expect("open");
     let reasons = source.index_unsupported_reasons();
     assert_eq!(source.index_counts().unsupported, 2);
     assert_eq!(reasons.get("SrcSinkObject"), Some(&1));
-    assert_eq!(
-        reasons.get("MemoryObject with an undecodable uuid"),
-        Some(&1)
-    );
+    assert_eq!(reasons.get("FileObject with an undecodable uuid"), Some(&1));
 }

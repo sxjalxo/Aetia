@@ -3,6 +3,36 @@ use apache_avro::types::Value;
 
 use crate::value::{as_enum, as_i32, as_i64, as_str, as_uuid, field};
 
+/// Why `entity_from_record` returned `None` for this record, as a tally key.
+///
+/// Every reason is either a GAP (no mapping in this adapter; expected, ignore)
+/// or DAMAGE (the input is not what CDM says it should be; investigate):
+/// - `<Type>`: GAP, a type with no mapping (e.g. `SrcSinkObject`).
+/// - `Subject of type <T>`: GAP, a subject that is not a process.
+/// - `<Type> with an undecodable uuid`: DAMAGE, a mapped type whose `uuid`
+///   is missing or does not decode.
+/// - `Subject with a missing or unreadable type`: DAMAGE.
+/// - `<Type> that could not be mapped`: DAMAGE, a mapped type that failed for
+///   a reason not listed above.
+pub(crate) fn unsupported_reason(name: &str, value: &Value) -> String {
+    if !matches!(
+        name,
+        "Subject" | "FileObject" | "UnnamedPipeObject" | "NetFlowObject" | "Principal"
+    ) {
+        return name.to_string();
+    }
+    if field(value, "uuid").and_then(as_uuid).is_none() {
+        return format!("{name} with an undecodable uuid");
+    }
+    if name == "Subject" {
+        return match field(value, "type").and_then(as_enum) {
+            Some(t) if t != "SUBJECT_PROCESS" => format!("Subject of type {t}"),
+            _ => "Subject with a missing or unreadable type".to_string(),
+        };
+    }
+    format!("{name} that could not be mapped")
+}
+
 /// A CDM entity record as an `EntityRef`, or `None` when this adapter does not
 /// map that record type. `None` is the caller's signal to count an unsupported
 /// record rather than to skip silently.

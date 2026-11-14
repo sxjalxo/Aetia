@@ -6,7 +6,7 @@ use aetia_model::{EntityId, EntityRef, NodeKind, SourceError};
 
 use crate::entity::entity_from_record;
 use crate::reader::RecordStream;
-use crate::value::{as_uuid, field, variant};
+use crate::value::variant;
 
 /// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,14 +94,7 @@ impl KindIndex {
                 },
                 None => {
                     index.counts.unsupported += 1;
-                    // An unmapped type is an expected gap; a uuid that will
-                    // not decode means the input is damaged. Different
-                    // failures, so different reasons.
-                    let reason = if field(record, "uuid").and_then(as_uuid).is_none() {
-                        format!("{name} with an undecodable uuid")
-                    } else {
-                        name.to_string()
-                    };
+                    let reason = crate::entity::unsupported_reason(name, record);
                     *index.unsupported_reasons.entry(reason).or_default() += 1;
                 }
             }
@@ -131,8 +124,8 @@ impl KindIndex {
     }
 
     /// Why `counts().unsupported` is what it is. The key is the CDM record
-    /// type name, or `"<name> with an undecodable uuid"` when the record's
-    /// uuid is missing or malformed.
+    /// type name or a more specific reason; see `entity::unsupported_reason`
+    /// for the full list and which are gaps and which are damage.
     pub fn unsupported_reasons(&self) -> &HashMap<String, u64> {
         &self.unsupported_reasons
     }
@@ -515,29 +508,49 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_records_are_tallied_by_type_with_a_bad_uuid_kept_apart() {
+    fn unsupported_records_are_tallied_by_reason_with_gaps_kept_apart_from_damage() {
+        let thread = |n: u8, ty: &str| {
+            datum(
+                "Subject",
+                vec![("uuid", uuid(n)), ("type", Value::String(ty.into()))],
+            )
+        };
         let path = write(
-            "unsupported_records_are_tallied_by_type_with_a_bad_uuid_kept_apart",
+            "unsupported_records_are_tallied_by_reason_with_gaps_kept_apart_from_damage",
             "t.bin",
             &[
                 datum("FileObject", vec![("uuid", uuid(1))]),
+                // Gaps: no mapping for the type.
                 datum("SrcSinkObject", vec![("uuid", uuid(2))]),
                 datum("SrcSinkObject", vec![("uuid", uuid(3))]),
-                // Mapped type, but no uuid at all: damage, not a gap.
-                datum("FileObject", vec![]),
+                // A gap even with no uuid at all: the type has none in its schema.
+                datum("TimeMarker", vec![]),
                 datum("MemoryObject", vec![]),
+                // Gap: a subject that is not a process.
+                thread(4, "SUBJECT_THREAD"),
+                thread(5, "SUBJECT_THREAD"),
+                thread(6, "SUBJECT_UNIT"),
+                // Damage: mapped types that are not what CDM says.
+                datum("FileObject", vec![]),
+                datum("Subject", vec![("uuid", uuid(7))]),
             ],
         );
         let idx = KindIndex::build(&path, None).expect("index");
         let reasons = idx.unsupported_reasons();
-        assert_eq!(idx.counts().unsupported, 4);
-        assert_eq!(reasons.get("SrcSinkObject"), Some(&2));
-        assert_eq!(reasons.get("FileObject with an undecodable uuid"), Some(&1));
-        assert_eq!(
-            reasons.get("MemoryObject with an undecodable uuid"),
-            Some(&1)
-        );
-        assert_eq!(reasons.len(), 3, "{reasons:?}");
+        let want: [(&str, u64); 7] = [
+            ("SrcSinkObject", 2),
+            ("TimeMarker", 1),
+            ("MemoryObject", 1),
+            ("Subject of type SUBJECT_THREAD", 2),
+            ("Subject of type SUBJECT_UNIT", 1),
+            ("FileObject with an undecodable uuid", 1),
+            ("Subject with a missing or unreadable type", 1),
+        ];
+        for (reason, n) in want {
+            assert_eq!(reasons.get(reason), Some(&n), "{reason}: {reasons:?}");
+        }
+        assert_eq!(reasons.len(), want.len(), "{reasons:?}");
+        assert_eq!(idx.counts().unsupported, 9);
         assert_eq!(
             reasons.values().sum::<u64>(),
             idx.counts().unsupported,

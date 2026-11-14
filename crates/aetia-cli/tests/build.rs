@@ -261,6 +261,42 @@ fn pass_one_unsupported_records_are_counted_and_named_by_type() {
 }
 
 #[test]
+fn the_summary_separates_gaps_from_damage_in_the_pass_one_breakdown() {
+    let test = "the_summary_separates_gaps_from_damage_in_the_pass_one_breakdown";
+    let records = vec![
+        datum("FileObject", vec![("uuid", uuid(1))]),
+        datum("TimeMarker", vec![]),
+        datum(
+            "Subject",
+            vec![
+                ("uuid", uuid(2)),
+                ("type", Value::String("SUBJECT_THREAD".into())),
+            ],
+        ),
+        datum("FileObject", vec![]),
+    ];
+    let input = fresh(test).join("in.bin");
+    aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
+    let s = build(&input, &input.with_file_name("o.aetia"), false, None, None).expect("build");
+    assert_eq!(
+        line(&s, PASS_ONE),
+        "pass one: records: 4   entities: 1   unsupported: 3   malformed: 0   duplicates: 0   kind conflicts: 0"
+    );
+    for want in [
+        "unsupported entity records: 1 x TimeMarker",
+        "unsupported entity records: 1 x Subject of type SUBJECT_THREAD",
+        "unsupported entity records: 1 x FileObject with an undecodable uuid",
+    ] {
+        assert!(
+            s.contains(want),
+            "{want} missing from:
+{s}"
+        );
+    }
+    assert!(!s.contains("TimeMarker with"), "{s}");
+}
+
+#[test]
 fn strict_mode_does_not_fail_on_unsupported_records() {
     let input = unsupported_trace("strict_mode_does_not_fail_on_unsupported_records");
     let out = input.with_file_name("o.aetia");
@@ -308,19 +344,22 @@ fn file(u: u8) -> Value {
     datum("FileObject", vec![("uuid", uuid(u))])
 }
 
-/// A file and then a process claiming the same uuid.
+/// The wget trace, then a process claiming the uuid of its file (uuid 4), so
+/// a limit of 1 cuts the run before the defect matters to the bounded graph.
 fn kind_conflict_trace(test: &str) -> std::path::PathBuf {
     let proc = datum(
         "Subject",
         vec![
-            ("uuid", uuid(1)),
+            ("uuid", uuid(4)),
             ("type", Value::String("SUBJECT_PROCESS".into())),
             ("cid", Value::Long(1)),
             ("startTimestampNanos", Value::Long(1)),
         ],
     );
+    let mut records = wget_records();
+    records.push(proc);
     let path = fresh(test).join("conflict.bin");
-    aetia_cadets::write_ocf(&path, &[file(1), proc], &schema()).expect("write");
+    aetia_cadets::write_ocf(&path, &records, &schema()).expect("write");
     path
 }
 
@@ -351,6 +390,10 @@ fn a_limit_does_not_weaken_strict_for_a_kind_conflict() {
     let err = build(&input, &out, true, Some(1), None).unwrap_err();
     assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
     assert!(!out.exists());
+
+    // The limit does bite on this trace: lenient, the run is cut short.
+    let s = build(&input, &out, false, Some(1), None).expect("lenient bounded run");
+    assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
 }
 
 #[test]
