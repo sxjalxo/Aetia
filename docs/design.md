@@ -735,6 +735,13 @@ numbers never gate a merge.
 No dataset is present locally. Development proceeds fixture-first; the real run
 is a documented manual gate, never part of CI.
 
+As of plan 3 the CADETS CDM18 adapter and `aetia build` exist, so this gate is
+executable rather than aspirational: `docs/cadets-e3-run.md` is the runbook,
+and `scripts/fetch-cadets-e3.md` says how to obtain the data. The adapter's
+known limits — process subjects only, bookkeeping events excluded, paths
+sourced from events rather than file objects — are listed at the end of that
+runbook and bound what any resulting figure can claim.
+
 `scripts/fetch-cadets-e3.*` plus `docs/cadets-e3-run.md` define a checklist:
 full ingest of the trace, `IngestReport` captured, graph statistics recorded,
 ground-truth evaluation executed, and the resulting numbers published to the
