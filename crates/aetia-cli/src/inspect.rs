@@ -34,7 +34,7 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(&format!("kind collisions: {}\n", r.kind_collisions));
     out.push_str(&format!("duplicate edges: {}\n", r.duplicate_edges));
     if let Some(limit) = r.limit_applied {
-        out.push_str(&format!("limit applied: {limit}\n"));
+        out.push_str(&format!("limit applied: {limit} source records\n"));
     }
     if verified {
         out.push_str("verified: every section checksum matches\n");

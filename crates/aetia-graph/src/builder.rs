@@ -65,6 +65,11 @@ impl GraphBuilder {
 
     /// Stop accepting events after `limit` have been mapped. Recorded in the
     /// report so a truncated build can never be mistaken for a full one.
+    ///
+    /// This counts mapped events, which is not what `aetia build --limit` means:
+    /// that bounds how many SOURCE RECORDS each pass reads, so it usually stops
+    /// a source before the builder ever reaches this. Keep both — this one is
+    /// the graph layer's own backstop against a source that ignores its bound.
     pub fn with_limit(mut self, limit: u64) -> Self {
         self.limit = Some(limit);
         self.report.limit_applied = Some(limit);

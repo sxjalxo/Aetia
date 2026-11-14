@@ -9,3 +9,5 @@ description = "Hand-built provenance scenarios used as test fixtures"
 [dependencies]
 aetia-model = { workspace = true }
 aetia-graph = { workspace = true }
+aetia-cadets = { workspace = true }
+apache-avro = { workspace = true }

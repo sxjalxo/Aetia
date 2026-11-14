@@ -1,0 +1,15 @@
+[package]
+name = "aetia-cadets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "DARPA Transparent Computing CDM18 adapter for Aetia"
+
+[dependencies]
+aetia-model = { workspace = true }
+apache-avro = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+aetia-fixtures = { workspace = true }

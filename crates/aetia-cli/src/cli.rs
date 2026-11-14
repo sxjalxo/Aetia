@@ -53,6 +53,10 @@ pub enum CliError {
     Time(#[from] TimeParseError),
     #[error("io error: {0}")]
     Io(String),
+    #[error("{0}")]
+    Source(#[from] aetia_model::SourceError),
+    #[error("ingestion failed: {0}")]
+    Ingest(String),
 }
 
 impl CliError {
@@ -184,5 +188,30 @@ pub enum Command {
         after: String,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+    },
+    /// Ingest a telemetry file into a snapshot.
+    Build {
+        input: PathBuf,
+        /// Where to write the snapshot.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Which adapter to use.
+        #[arg(long, default_value = "cadets")]
+        source: String,
+        /// Fail unless the input is clean: aborts on a truncated read, an
+        /// entity kind conflict, a malformed record, or an event the graph
+        /// rejects. Unsupported records and duplicates are counted, never
+        /// fatal. Under --limit it judges only the records read.
+        #[arg(long)]
+        strict: bool,
+        /// Read only the first N source records (malformed ones count), in both
+        /// passes, for fast iteration over a large trace. The entity set is
+        /// bounded too, so events that reference an entity defined later are
+        /// reported as "never defined".
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Schema for a raw Avro datum stream. Not needed for a container file.
+        #[arg(long)]
+        schema: Option<PathBuf>,
     },
 }

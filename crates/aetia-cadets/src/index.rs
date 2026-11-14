@@ -1,0 +1,555 @@
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+use std::path::Path;
+
+use aetia_model::{EntityId, EntityRef, SourceError};
+
+use crate::entity::entity_from_record;
+use crate::reader::RecordStream;
+use crate::value::variant;
+
+/// What a `KindIndex::build` pass saw, field by field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IndexCounts {
+    /// Items the stream yielded, including the one that failed to decode.
+    /// Counts attempts, not successes: `Event` records count here too.
+    pub records: u64,
+    /// Distinct entities held in the index, one per UUID.
+    pub entities: u64,
+    /// Entity-shaped records this adapter does not map, or whose UUID does not
+    /// decode. `Event` records are never counted here.
+    pub unsupported: u64,
+    /// Items that could not be used: a decode error, or a record whose envelope
+    /// does not resolve to a datum branch. A decode error also sets `truncated`.
+    pub malformed: u64,
+    /// True when a decode error ended the read early. `RecordStream` fuses after
+    /// an error, so records after it were never seen and the index is partial.
+    pub truncated: bool,
+    /// Records whose UUID was already indexed. The first record for a UUID
+    /// wins; each later one is dropped and counted here.
+    pub duplicates: u64,
+    /// The subset of `duplicates` whose kind differs from the stored entity's.
+    pub kind_conflicts: u64,
+    /// True when a `limit` stopped the read with records still unread. A
+    /// bounded index holds only the entities defined in those first records.
+    pub cut_short: bool,
+}
+
+/// What every entity in a trace is, built by reading the file once.
+///
+/// A CDM `Event` names its subject and object by bare UUID, and the same
+/// `EventType` means different things depending on what the object turns out
+/// to be — so events cannot be mapped until every entity's kind is known.
+/// Holding one `EntityRef` per distinct entity is bounded by the number of
+/// entities rather than the number of events, which is what makes a second
+/// pass cheaper than buffering unresolved events.
+#[derive(Debug, Default)]
+pub struct KindIndex {
+    entities: HashMap<EntityId, EntityRef>,
+    counts: IndexCounts,
+    /// `counts.unsupported`, broken down by CDM record type name. Bounded by
+    /// the number of distinct type names, not by the number of records.
+    unsupported_reasons: HashMap<String, u64>,
+}
+
+impl KindIndex {
+    #[cfg(test)]
+    pub fn build(path: &Path, schema: Option<&Path>) -> Result<KindIndex, SourceError> {
+        KindIndex::build_limited(path, schema, None)
+    }
+
+    /// Like `build`, but reads at most `limit` source records, malformed ones
+    /// included. Pass two must read the same prefix, or the two passes disagree.
+    pub fn build_limited(
+        path: &Path,
+        schema: Option<&Path>,
+        limit: Option<u64>,
+    ) -> Result<KindIndex, SourceError> {
+        let mut index = KindIndex::default();
+        let mut stream = RecordStream::open(path, schema)?;
+
+        loop {
+            if limit.is_some_and(|n| index.counts.records >= n) {
+                index.counts.cut_short = stream.next().is_some();
+                break;
+            }
+            let Some(item) = stream.next() else { break };
+            index.counts.records += 1;
+            let (_, value) = match item {
+                Ok(pair) => pair,
+                Err(_) => {
+                    // The stream fuses after an error, so nothing after this
+                    // record is read. The partial index is still returned.
+                    index.counts.malformed += 1;
+                    index.counts.truncated = true;
+                    break;
+                }
+            };
+
+            let Some((name, record)) = variant(&value) else {
+                index.counts.malformed += 1;
+                continue;
+            };
+
+            // Events are relationships, not entities; they are pass two's job
+            // and are neither indexed nor counted as unsupported here.
+            if name == "Event" {
+                continue;
+            }
+
+            match entity_from_record(name, record) {
+                // First record for a UUID wins, matching how the graph builder
+                // merges attributes. A later record is dropped and counted.
+                Some(entity) => match index.entities.entry(entity.id) {
+                    Entry::Vacant(slot) => {
+                        index.counts.entities += 1;
+                        slot.insert(entity);
+                    }
+                    Entry::Occupied(slot) => {
+                        index.counts.duplicates += 1;
+                        if slot.get().kind != entity.kind {
+                            index.counts.kind_conflicts += 1;
+                        }
+                    }
+                },
+                None => {
+                    index.counts.unsupported += 1;
+                    let reason = crate::entity::unsupported_reason(name, record);
+                    *index.unsupported_reasons.entry(reason).or_default() += 1;
+                }
+            }
+        }
+
+        Ok(index)
+    }
+
+    pub fn entity(&self, id: EntityId) -> Option<&EntityRef> {
+        self.entities.get(&id)
+    }
+
+    pub fn counts(&self) -> IndexCounts {
+        self.counts
+    }
+
+    /// Why `counts().unsupported` is what it is. The key is the CDM record
+    /// type name or a more specific reason; see `entity::unsupported_reason`
+    /// for the full list and which are gaps and which are damage.
+    pub fn unsupported_reasons(&self) -> &HashMap<String, u64> {
+        &self.unsupported_reasons
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aetia_model::{EntityId, NodeKind};
+    use apache_avro::types::Value;
+
+    fn kind_of(idx: &KindIndex, id: EntityId) -> Option<NodeKind> {
+        idx.entity(id).map(|e| e.kind)
+    }
+
+    use aetia_fixtures::{cdm_uuid as uuid, datum, wrap};
+
+    /// A permissive stand-in: the index only reads the datum branch, so the
+    /// fixture schema needs to round-trip a record, not mirror all of CDM.
+    const WRAPPER_SCHEMA_JSON: &str = r#"{"type":"map","values":{"type":"map","values":["null","string","long",
+               {"type":"fixed","name":"UUID","size":16}]}}"#;
+
+    fn wrapper_schema() -> apache_avro::Schema {
+        apache_avro::Schema::parse_str(WRAPPER_SCHEMA_JSON).expect("fixture schema")
+    }
+
+    /// Each test writes under its own directory, named after the test, so
+    /// parallel tests never share a fixture file.
+    fn fixture_dir(test: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join("aetia-cadets-index").join(test);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn write(test: &str, name: &str, records: &[Value]) -> std::path::PathBuf {
+        let path = fixture_dir(test).join(name);
+        crate::write_ocf(&path, records, &wrapper_schema()).expect("write");
+        path
+    }
+
+    /// A raw datum stream (no container header) plus the schema file it needs.
+    /// Returns the data path and the schema path.
+    fn write_raw(
+        test: &str,
+        name: &str,
+        records: &[Value],
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = fixture_dir(test);
+        let schema_path = dir.join("schema.avsc");
+        std::fs::write(&schema_path, WRAPPER_SCHEMA_JSON).expect("schema file");
+        let schema = wrapper_schema();
+        let mut bytes = Vec::new();
+        for r in records {
+            bytes.extend(apache_avro::to_avro_datum(&schema, r.clone()).expect("datum"));
+        }
+        let data_path = dir.join(name);
+        std::fs::write(&data_path, bytes).expect("raw data");
+        (data_path, schema_path)
+    }
+
+    #[test]
+    fn every_mapped_entity_is_indexed_with_its_kind() {
+        let path = write(
+            "every_mapped_entity_is_indexed_with_its_kind",
+            "kinds.bin",
+            &[
+                datum(
+                    "Subject",
+                    vec![
+                        ("uuid", uuid(1)),
+                        ("type", Value::String("SUBJECT_PROCESS".into())),
+                        ("cid", Value::Long(4991)),
+                        ("startTimestampNanos", Value::Long(1000)),
+                    ],
+                ),
+                datum("FileObject", vec![("uuid", uuid(2))]),
+                datum(
+                    "NetFlowObject",
+                    vec![
+                        ("uuid", uuid(3)),
+                        ("localAddress", Value::String("10.0.0.5".into())),
+                        ("localPort", Value::Long(1)),
+                        ("remoteAddress", Value::String("81.49.200.166".into())),
+                        ("remotePort", Value::Long(80)),
+                    ],
+                ),
+            ],
+        );
+
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::Process));
+        assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
+        assert_eq!(kind_of(&idx, EntityId(3)), Some(NodeKind::NetworkEndpoint));
+        assert_eq!(kind_of(&idx, EntityId(99)), None);
+        assert_eq!(idx.counts().entities, 3);
+    }
+
+    #[test]
+    fn the_indexed_entity_keeps_the_attributes_from_its_record() {
+        let path = write(
+            "the_indexed_entity_keeps_the_attributes_from_its_record",
+            "attrs.bin",
+            &[datum(
+                "Subject",
+                vec![
+                    ("uuid", uuid(1)),
+                    ("type", Value::String("SUBJECT_PROCESS".into())),
+                    ("cid", Value::Long(4991)),
+                    ("startTimestampNanos", Value::Long(1000)),
+                ],
+            )],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        let e = idx.entity(EntityId(1)).expect("indexed");
+        assert_eq!(e.attrs.pid, Some(4991));
+    }
+
+    #[test]
+    fn events_are_not_entities_and_do_not_enter_the_index() {
+        let path = write(
+            "events_are_not_entities_and_do_not_enter_the_index",
+            "withevent.bin",
+            &[
+                datum("FileObject", vec![("uuid", uuid(2))]),
+                datum(
+                    "Event",
+                    vec![
+                        ("uuid", uuid(50)),
+                        ("type", Value::String("EVENT_WRITE".into())),
+                        ("timestampNanos", Value::Long(10)),
+                    ],
+                ),
+            ],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert_eq!(idx.counts().entities, 1, "only the file is an entity");
+        assert_eq!(kind_of(&idx, EntityId(50)), None);
+        assert_eq!(idx.counts().records, 2);
+        assert_eq!(
+            idx.counts().unsupported,
+            0,
+            "an event is neither indexed nor unsupported"
+        );
+    }
+
+    #[test]
+    fn unmapped_record_types_are_counted_not_silently_skipped() {
+        let path = write(
+            "unmapped_record_types_are_counted_not_silently_skipped",
+            "unmapped.bin",
+            &[
+                datum("MemoryObject", vec![("uuid", uuid(4))]),
+                datum("SrcSinkObject", vec![("uuid", uuid(5))]),
+                datum(
+                    "Subject",
+                    vec![
+                        ("uuid", uuid(6)),
+                        ("type", Value::String("SUBJECT_THREAD".into())),
+                        ("cid", Value::Long(7)),
+                        ("startTimestampNanos", Value::Long(1)),
+                    ],
+                ),
+            ],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert_eq!(idx.counts().entities, 0);
+        assert_eq!(
+            idx.counts().unsupported,
+            3,
+            "two record types plus a thread subject"
+        );
+    }
+
+    #[test]
+    fn a_mapped_record_with_an_undecodable_uuid_is_unsupported() {
+        let path = write(
+            "a_mapped_record_with_an_undecodable_uuid_is_unsupported",
+            "baduuid.bin",
+            &[datum(
+                "FileObject",
+                vec![("uuid", Value::String("not-a-uuid".into()))],
+            )],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert_eq!(idx.counts().entities, 0);
+        assert_eq!(idx.counts().unsupported, 1);
+        assert_eq!(idx.counts().malformed, 0);
+    }
+
+    #[test]
+    fn a_repeated_uuid_keeps_the_first_record_seen() {
+        let path = write(
+            "a_repeated_uuid_keeps_the_first_record_seen",
+            "repeat.bin",
+            &[
+                datum(
+                    "Subject",
+                    vec![
+                        ("uuid", uuid(1)),
+                        ("type", Value::String("SUBJECT_PROCESS".into())),
+                        ("cid", Value::Long(111)),
+                        ("startTimestampNanos", Value::Long(1)),
+                    ],
+                ),
+                datum(
+                    "Subject",
+                    vec![
+                        ("uuid", uuid(1)),
+                        ("type", Value::String("SUBJECT_PROCESS".into())),
+                        ("cid", Value::Long(222)),
+                        ("startTimestampNanos", Value::Long(2)),
+                    ],
+                ),
+            ],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert_eq!(idx.counts().entities, 1);
+        assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(111));
+        let c = idx.counts();
+        assert_eq!(c.records, 2);
+        assert_eq!(c.entities, 1);
+        assert_eq!(c.duplicates, 1);
+        assert_eq!(c.kind_conflicts, 0);
+    }
+
+    #[test]
+    fn a_repeated_uuid_with_a_different_kind_is_a_conflict() {
+        let path = write(
+            "a_repeated_uuid_with_a_different_kind_is_a_conflict",
+            "conflict.bin",
+            &[
+                datum(
+                    "Subject",
+                    vec![
+                        ("uuid", uuid(1)),
+                        ("type", Value::String("SUBJECT_PROCESS".into())),
+                        ("cid", Value::Long(111)),
+                        ("startTimestampNanos", Value::Long(1)),
+                    ],
+                ),
+                datum("FileObject", vec![("uuid", uuid(1))]),
+            ],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert_eq!(
+            kind_of(&idx, EntityId(1)),
+            Some(NodeKind::Process),
+            "first wins"
+        );
+        let c = idx.counts();
+        assert_eq!(c.duplicates, 1);
+        assert_eq!(c.kind_conflicts, 1);
+    }
+
+    #[test]
+    fn a_record_whose_envelope_is_rejected_is_skipped_and_the_stream_continues() {
+        // Two branches in one datum: variant() rejects the envelope. This is a
+        // skip, not a decode error, so the next record must still be read.
+        let two_branches = Value::Map(std::collections::HashMap::from([
+            (
+                format!("{}.FileObject", crate::CDM18_NAMESPACE),
+                Value::Map(std::collections::HashMap::from([(
+                    "uuid".to_string(),
+                    wrap(uuid(8)),
+                )])),
+            ),
+            (
+                "extra".to_string(),
+                Value::Map(std::collections::HashMap::new()),
+            ),
+        ]));
+        let path = write(
+            "a_record_whose_envelope_is_rejected_is_skipped_and_the_stream_continues",
+            "envelope.bin",
+            &[two_branches, datum("FileObject", vec![("uuid", uuid(9))])],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        let c = idx.counts();
+        assert_eq!(c.malformed, 1);
+        assert!(!c.truncated, "a skipped envelope does not end the read");
+        assert_eq!(kind_of(&idx, EntityId(9)), Some(NodeKind::File));
+        assert_eq!(c.records, 2);
+    }
+
+    #[test]
+    fn a_truncated_file_keeps_the_entities_read_before_the_error() {
+        let (path, schema) = write_raw(
+            "a_truncated_file_keeps_the_entities_read_before_the_error",
+            "truncated.bin",
+            &[
+                datum("FileObject", vec![("uuid", uuid(1))]),
+                datum("FileObject", vec![("uuid", uuid(2))]),
+                datum("FileObject", vec![("uuid", uuid(3))]),
+            ],
+        );
+        // Drop the final byte: the last record's map terminator is gone, so the
+        // decoder hits end-of-file inside that record.
+        let mut bytes = std::fs::read(&path).expect("read back");
+        bytes.pop();
+        std::fs::write(&path, bytes).expect("truncate");
+
+        let idx = KindIndex::build(&path, Some(&schema)).expect("partial index is Ok");
+        let c = idx.counts();
+        assert!(c.truncated);
+        assert_eq!(c.malformed, 1);
+        assert_eq!(c.records, 3);
+        assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::File));
+        assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
+        assert_eq!(
+            kind_of(&idx, EntityId(3)),
+            None,
+            "read after the error: never seen"
+        );
+    }
+
+    #[test]
+    fn the_raw_stream_path_indexes_the_same_way() {
+        let (path, schema) = write_raw(
+            "the_raw_stream_path_indexes_the_same_way",
+            "raw.bin",
+            &[
+                datum(
+                    "Subject",
+                    vec![
+                        ("uuid", uuid(1)),
+                        ("type", Value::String("SUBJECT_PROCESS".into())),
+                        ("cid", Value::Long(4991)),
+                        ("startTimestampNanos", Value::Long(1000)),
+                    ],
+                ),
+                datum("FileObject", vec![("uuid", uuid(2))]),
+            ],
+        );
+        let idx = KindIndex::build(&path, Some(&schema)).expect("index");
+        assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::Process));
+        assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
+        assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(4991));
+        let c = idx.counts();
+        assert_eq!(c.records, 2);
+        assert!(!c.truncated);
+        assert_eq!(c.malformed, 0);
+    }
+
+    #[test]
+    fn an_empty_file_indexes_nothing_without_erroring() {
+        let path = write(
+            "an_empty_file_indexes_nothing_without_erroring",
+            "empty.bin",
+            &[],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        assert!((idx.counts().entities == 0));
+        assert_eq!(idx.counts().records, 0);
+    }
+
+    #[test]
+    fn unsupported_records_are_tallied_by_reason_with_gaps_kept_apart_from_damage() {
+        let thread = |n: u8, ty: &str| {
+            datum(
+                "Subject",
+                vec![("uuid", uuid(n)), ("type", Value::String(ty.into()))],
+            )
+        };
+        let path = write(
+            "unsupported_records_are_tallied_by_reason_with_gaps_kept_apart_from_damage",
+            "t.bin",
+            &[
+                datum("FileObject", vec![("uuid", uuid(1))]),
+                // Gaps: no mapping for the type.
+                datum("SrcSinkObject", vec![("uuid", uuid(2))]),
+                datum("SrcSinkObject", vec![("uuid", uuid(3))]),
+                // A gap even with no uuid at all: the type has none in its schema.
+                datum("TimeMarker", vec![]),
+                datum("MemoryObject", vec![]),
+                // Gap: a subject that is not a process.
+                thread(4, "SUBJECT_THREAD"),
+                thread(5, "SUBJECT_THREAD"),
+                thread(6, "SUBJECT_UNIT"),
+                // Damage: mapped types that are not what CDM says.
+                datum("FileObject", vec![]),
+                datum("Subject", vec![("uuid", uuid(7))]),
+            ],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        let reasons = idx.unsupported_reasons();
+        let want: [(&str, u64); 7] = [
+            ("SrcSinkObject", 2),
+            ("TimeMarker", 1),
+            ("MemoryObject", 1),
+            ("Subject of type SUBJECT_THREAD", 2),
+            ("Subject of type SUBJECT_UNIT", 1),
+            ("FileObject with an undecodable uuid", 1),
+            ("Subject with a missing or unreadable type", 1),
+        ];
+        for (reason, n) in want {
+            assert_eq!(reasons.get(reason), Some(&n), "{reason}: {reasons:?}");
+        }
+        assert_eq!(reasons.len(), want.len(), "{reasons:?}");
+        assert_eq!(idx.counts().unsupported, 9);
+        assert_eq!(
+            reasons.values().sum::<u64>(),
+            idx.counts().unsupported,
+            "the breakdown accounts for every unsupported record"
+        );
+    }
+
+    #[test]
+    fn a_clean_trace_has_no_unsupported_reasons() {
+        let path = write(
+            "a_clean_trace_has_no_unsupported_reasons",
+            "t.bin",
+            &[datum("FileObject", vec![("uuid", uuid(1))])],
+        );
+        assert!(KindIndex::build(&path, None)
+            .unwrap()
+            .unsupported_reasons()
+            .is_empty());
+    }
+}

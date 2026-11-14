@@ -1,0 +1,404 @@
+use aetia_cadets::{write_ocf, CadetsSource};
+use aetia_model::{EdgeKind, EntityId, NodeKind, Source, SourceError};
+use apache_avro::types::Value;
+
+use aetia_fixtures::{cdm_schema as schema, cdm_uuid as uuid, datum};
+
+fn write(name: &str, records: &[Value]) -> std::path::PathBuf {
+    // Each test uses a unique file name; it doubles as the directory name.
+    let dir = std::env::temp_dir().join("aetia-cadets-source").join(name);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join(name);
+    write_ocf(&path, records, &schema()).expect("write");
+    path
+}
+
+fn process(n: u8, pid: i64) -> Value {
+    datum(
+        "Subject",
+        vec![
+            ("uuid", uuid(n)),
+            ("type", Value::String("SUBJECT_PROCESS".into())),
+            ("cid", Value::Long(pid)),
+            ("startTimestampNanos", Value::Long(1)),
+        ],
+    )
+}
+
+fn event(ty: &str, subject: u8, object: u8, ts: i64, path: Option<&str>) -> Value {
+    let mut fields = vec![
+        ("uuid", uuid(200)),
+        ("type", Value::String(ty.into())),
+        ("subject", uuid(subject)),
+        ("predicateObject", uuid(object)),
+        ("timestampNanos", Value::Long(ts)),
+    ];
+    if let Some(p) = path {
+        fields.push(("predicateObjectPath", Value::String(p.into())));
+    }
+    datum("Event", fields)
+}
+
+#[test]
+fn a_write_event_becomes_a_write_edge_from_process_to_file() {
+    let path = write(
+        "write.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 4000, Some("/tmp/vUgefal")),
+        ],
+    );
+
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    assert_eq!(src.name(), "cadets");
+    let events: Vec<_> = src.events().collect();
+    assert_eq!(events.len(), 1);
+
+    let e = events[0].as_ref().expect("mapped");
+    assert_eq!(e.kind, EdgeKind::Write);
+    assert_eq!(e.src.id, EntityId(1));
+    assert_eq!(e.src.kind, NodeKind::Process);
+    assert_eq!(e.dst.id, EntityId(2));
+    assert_eq!(e.dst.kind, NodeKind::File);
+    assert_eq!(e.ts.0, 4000);
+    assert_eq!(
+        e.source_offset, 2,
+        "the event is the third record, ordinal 2"
+    );
+}
+
+/// The only route by which a file ever gets a name.
+#[test]
+fn the_predicate_object_path_lands_on_the_object_endpoint() {
+    let path = write(
+        "path.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 4000, Some("/tmp/vUgefal")),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.dst.attrs.path.as_deref(), Some("/tmp/vUgefal"));
+    assert_eq!(
+        e.src.attrs.path, None,
+        "the process is not the path's owner"
+    );
+}
+
+#[test]
+fn a_read_event_reverses_the_direction() {
+    let path = write(
+        "read.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_READ", 1, 2, 5000, Some("/etc/shadow")),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.kind, EdgeKind::Read);
+    assert_eq!(e.src.id, EntityId(2), "the file influenced the process");
+    assert_eq!(e.dst.id, EntityId(1));
+    assert_eq!(e.src.attrs.path.as_deref(), Some("/etc/shadow"));
+}
+
+#[test]
+fn a_write_to_a_socket_is_a_send_not_a_write() {
+    let path = write(
+        "socket.bin",
+        &[
+            process(1, 4991),
+            datum(
+                "NetFlowObject",
+                vec![
+                    ("uuid", uuid(3)),
+                    ("localAddress", Value::String("10.0.0.5".into())),
+                    ("localPort", Value::Long(1234)),
+                    ("remoteAddress", Value::String("81.49.200.166".into())),
+                    ("remotePort", Value::Long(80)),
+                ],
+            ),
+            event("EVENT_WRITE", 1, 3, 2000, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.kind, EdgeKind::Send);
+    assert_eq!(e.dst.attrs.remote_addr.as_deref(), Some("81.49.200.166"));
+}
+
+#[test]
+fn entity_attributes_from_pass_one_ride_along_on_the_event() {
+    let path = write(
+        "attrs.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 4000, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.src.attrs.pid, Some(4991));
+}
+
+#[test]
+fn an_event_whose_object_was_never_defined_is_unsupported_not_dropped_silently() {
+    let path = write(
+        "unknown.bin",
+        &[process(1, 4991), event("EVENT_WRITE", 1, 77, 4000, None)],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    assert_eq!(results.len(), 1);
+    assert!(matches!(
+        &results[0],
+        Err(SourceError::UnsupportedRecord { kind })
+            if kind.contains("object was never defined")
+    ));
+}
+
+/// A zero or negative `timestampNanos` is not a time. The edge it would make
+/// precedes every real event, so it would read as an ancestor of everything —
+/// the manufactured false dependency this project's time model exists to
+/// prevent, and invisible once it is in the graph.
+#[test]
+fn an_event_whose_timestamp_is_not_a_time_is_unsupported_rather_than_emitted() {
+    for (name, ts) in [("zero-ts.bin", 0), ("negative-ts.bin", -1)] {
+        let path = write(
+            name,
+            &[
+                process(1, 4991),
+                datum("FileObject", vec![("uuid", uuid(2))]),
+                event("EVENT_WRITE", 1, 2, ts, Some("/tmp/vUgefal")),
+            ],
+        );
+        let mut src = CadetsSource::open(&path, None).expect("open");
+        let results: Vec<_> = src.events().collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            unsupported_reason(&results[0]),
+            "EVENT_WRITE with a timestamp of zero or less",
+            "ts {ts}"
+        );
+    }
+}
+
+#[test]
+fn a_bookkeeping_event_is_unsupported() {
+    let path = write(
+        "open.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_OPEN", 1, 2, 3000, Some("/tmp/x")),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    assert!(unsupported_reason(&results[0]).contains("EVENT_OPEN on File"));
+}
+
+#[test]
+fn entity_records_do_not_themselves_produce_events() {
+    let path = write(
+        "entities-only.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    assert_eq!(src.events().count(), 0);
+    assert_eq!(src.index_counts().entities, 2);
+}
+
+#[test]
+fn every_emitted_event_satisfies_the_models_direction_table() {
+    let path = write(
+        "chain.bin",
+        &[
+            datum(
+                "NetFlowObject",
+                vec![
+                    ("uuid", uuid(10)),
+                    ("localAddress", Value::String("10.0.0.5".into())),
+                    ("localPort", Value::Long(1)),
+                    ("remoteAddress", Value::String("81.49.200.166".into())),
+                    ("remotePort", Value::Long(80)),
+                ],
+            ),
+            process(11, 4721),
+            process(12, 4988),
+            datum("FileObject", vec![("uuid", uuid(13))]),
+            event("EVENT_RECVFROM", 11, 10, 1000, None),
+            event("EVENT_FORK", 11, 12, 2000, None),
+            event("EVENT_WRITE", 12, 13, 3000, Some("/tmp/vUgefal")),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let events: Vec<_> = src.events().map(|r| r.expect("mapped")).collect();
+    assert_eq!(events.len(), 3);
+    for e in &events {
+        assert_eq!(
+            e.validate(),
+            Ok(()),
+            "{:?} violates the direction table",
+            e.kind
+        );
+    }
+}
+
+fn unsupported_reason(r: &Result<aetia_model::Event, SourceError>) -> &str {
+    match r {
+        Err(SourceError::UnsupportedRecord { kind }) => kind,
+        other => panic!("expected UnsupportedRecord, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_fork_runs_from_the_parent_to_the_child() {
+    let path = write(
+        "fork-direction.bin",
+        &[
+            process(1, 100),
+            process(2, 200),
+            event("EVENT_FORK", 1, 2, 10, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.kind, EdgeKind::Spawn);
+    assert_eq!(e.src.id, EntityId(1), "parent is the source");
+    assert_eq!(e.dst.id, EntityId(2), "child is the destination");
+}
+
+#[test]
+fn a_pipe_object_is_unsupported_not_malformed() {
+    let path = write(
+        "pipe.bin",
+        &[
+            process(1, 100),
+            datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 10, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    assert_eq!(results.len(), 1);
+    assert!(
+        unsupported_reason(&results[0]).contains("Pipe"),
+        "reason names the pipe object"
+    );
+}
+
+#[test]
+fn endpoints_matching_neither_orientation_are_unsupported() {
+    // A Write needs (Process, File); a file "writing" to a file fits neither way.
+    let path = write(
+        "neither.bin",
+        &[
+            datum("FileObject", vec![("uuid", uuid(1))]),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 10, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    assert!(unsupported_reason(&results[0]).contains("from File to File"));
+}
+
+#[test]
+fn runs_as_places_the_subject_on_the_destination_side() {
+    let path = write(
+        "runsas.bin",
+        &[
+            process(1, 100),
+            datum(
+                "Principal",
+                vec![
+                    ("uuid", uuid(2)),
+                    ("userId", Value::String("0".into())),
+                    ("username", Value::String("root".into())),
+                ],
+            ),
+            event("EVENT_CHANGE_PRINCIPAL", 1, 2, 10, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.kind, EdgeKind::RunsAs);
+    assert_eq!(e.src.id, EntityId(2), "the user is the source");
+    assert_eq!(
+        e.dst.id,
+        EntityId(1),
+        "the process (subject) is the destination"
+    );
+}
+
+#[test]
+fn a_path_is_not_attached_to_a_non_file_object() {
+    let path = write(
+        "path-nonfile.bin",
+        &[
+            process(1, 100),
+            datum(
+                "NetFlowObject",
+                vec![
+                    ("uuid", uuid(3)),
+                    ("remoteAddress", Value::String("1.2.3.4".into())),
+                ],
+            ),
+            event("EVENT_WRITE", 1, 3, 10, Some("/bogus")),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.dst.attrs.path, None);
+}
+
+#[test]
+fn the_source_exposes_why_entity_records_were_unsupported() {
+    let path = write(
+        "the_source_exposes_why_entity_records_were_unsupported",
+        &[
+            datum("FileObject", vec![("uuid", uuid(1))]),
+            datum("SrcSinkObject", vec![("uuid", uuid(2))]),
+            datum("FileObject", vec![]),
+        ],
+    );
+    let source = CadetsSource::open(&path, None).expect("open");
+    let reasons = source.index_unsupported_reasons();
+    assert_eq!(source.index_counts().unsupported, 2);
+    assert_eq!(reasons.get("SrcSinkObject"), Some(&1));
+    assert_eq!(reasons.get("FileObject with an undecodable uuid"), Some(&1));
+}
+
+/// `open_limited` bounds both passes to the same first N records.
+#[test]
+fn a_limit_bounds_both_passes_to_the_same_prefix() {
+    let path = write(
+        "limit.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 4000, None),
+            event("EVENT_WRITE", 1, 2, 5000, None),
+        ],
+    );
+    let mut src = CadetsSource::open_limited(&path, None, Some(3)).expect("open");
+    let c = src.index_counts();
+    assert_eq!((c.records, c.entities, c.cut_short), (3, 2, true));
+    assert_eq!(
+        src.events().count(),
+        1,
+        "pass two stops at record 3 as well"
+    );
+
+    let src = CadetsSource::open_limited(&path, None, Some(4)).expect("open");
+    assert!(!src.index_counts().cut_short, "nothing is left unread");
+}

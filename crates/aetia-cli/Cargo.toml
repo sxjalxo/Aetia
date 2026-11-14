@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 aetia-model = { workspace = true }
+aetia-cadets = { workspace = true }
 aetia-graph = { workspace = true }
 aetia-query = { workspace = true }
 clap = { workspace = true }
@@ -25,3 +26,4 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 aetia-fixtures = { workspace = true }
+apache-avro = { workspace = true }
