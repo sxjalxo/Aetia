@@ -193,7 +193,8 @@ fn an_event_whose_object_was_never_defined_is_unsupported_not_dropped_silently()
     assert_eq!(results.len(), 1);
     assert!(matches!(
         &results[0],
-        Err(SourceError::UnsupportedRecord { kind }) if kind.contains("never defined")
+        Err(SourceError::UnsupportedRecord { kind })
+            if kind.contains("object was never defined")
     ));
 }
 
@@ -209,10 +210,7 @@ fn a_bookkeeping_event_is_unsupported() {
     );
     let mut src = CadetsSource::open(&path, None).expect("open");
     let results: Vec<_> = src.events().collect();
-    assert!(matches!(
-        results[0],
-        Err(SourceError::UnsupportedRecord { .. })
-    ));
+    assert!(unsupported_reason(&results[0]).contains("EVENT_OPEN on File"));
 }
 
 #[test]
