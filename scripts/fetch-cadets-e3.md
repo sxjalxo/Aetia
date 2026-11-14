@@ -8,9 +8,12 @@ claimed to automate this would be a script that silently fetches nothing.
 Download by hand:
 
 1. Open the Drive folder linked from that README.
-2. From `data/cadets/`, take `ta1-cadets-e3-official`,
-   `ta1-cadets-e3-official-1` and `ta1-cadets-e3-official-2`. The README marks
-   the other files in that directory as not containing good data.
+2. From `data/cadets/`, take what corresponds to `ta1-cadets-e3-official`,
+   `ta1-cadets-e3-official-1` and `ta1-cadets-e3-official-2`, which the README
+   lists among the topics containing good data. It calls them topics, not
+   files, and names no filenames or extensions, so match what the folder
+   actually holds against that list. Decompress anything that arrives
+   compressed or archived; `aetia build` reads an Avro file, not an archive.
 3. From `schema/`, take `TCCDMDatum.avsc` only if `aetia build` reports that an
    input is not an Avro object container.
 

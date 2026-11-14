@@ -1,11 +1,11 @@
 # Running Aetia against DARPA TC E3 CADETS
 
 This is a manual gate, executed once when the data is available. It is
-deliberately not part of CI: the input is tens of gigabytes and lives behind a
-third-party download.
+deliberately not part of CI: the input is large — the README states no size —
+and lives behind a third-party download.
 
-Build the binary once with `cargo build --release -p aetia-cli`; it is
-`target/release/aetia`. Every command below assumes it is on your `PATH`.
+Build the binary once with `cargo build --release -p aetia-cli`. Commands below
+are written as `aetia`; run `./target/release/aetia` or put it on your `PATH`.
 
 ## 1. Get the data
 
@@ -13,10 +13,17 @@ The E3 release is indexed by `README-E3.md` in
 `github.com/darpa-i2o/Transparent-Computing`, which links a Google Drive folder
 hosted by Five Directions Inc. From it you need:
 
-- `data/cadets/` — the CADETS traces. The README names
+- `data/cadets/` — the CADETS traces. The README lists
   `ta1-cadets-e3-official`, `ta1-cadets-e3-official-1` and
-  `ta1-cadets-e3-official-2` as the files containing good data; others in that
-  directory are known not to.
+  `ta1-cadets-e3-official-2` among the topics containing good data, and says
+  only that some topics do not. It calls these *topics*, not files, and gives
+  no filenames, extensions or sizes for what is in the Drive folder — so match
+  what you find there against that list rather than expecting those names
+  verbatim. The commands below call the one you picked `<trace>`.
+
+  If what you download is compressed or archived, decompress it first: `aetia
+  build` reads an Avro file, not an archive. The README does not say what
+  format the Drive files arrive in.
 - `schema/TCCDMDatum.avsc` — only needed if a file turns out not to be an Avro
   object container. `aetia build` will tell you if so.
 
@@ -26,12 +33,12 @@ outside the repository. See `scripts/fetch-cadets-e3.md`.
 
 ## 2. Build a snapshot
 
-    aetia build path/to/ta1-cadets-e3-official.bin -o cadets-e3.aetia
+    aetia build path/to/<trace> -o cadets-e3.aetia
 
 If the build fails with "file is not an Avro object container; pass --schema",
 pass the schema:
 
-    aetia build path/to/ta1-cadets-e3-official.bin -o cadets-e3.aetia \
+    aetia build path/to/<trace> -o cadets-e3.aetia \
         --schema path/to/TCCDMDatum.avsc
 
 The input is read twice: pass one indexes entities, pass two maps events. Allow
@@ -80,7 +87,11 @@ O(1) and is what you would use routinely. `--format json` is also accepted.
 
 ## 4. Ask the question the project exists to answer
 
-The E3 CADETS ground truth describes a drop at `/tmp/vUgefal`:
+The TA5.1 ground-truth report for E3, under `ground truth/` in the same
+release, is what names the CADETS attack artifacts. `/tmp/vUgefal` is the path
+this project uses as its worked example; `README-E3.md` itself does not mention
+it, so confirm it against that report and substitute whatever path the report
+actually names.
 
     aetia why cadets-e3.aetia /tmp/vUgefal
     aetia why cadets-e3.aetia /tmp/vUgefal --format json > why.json
