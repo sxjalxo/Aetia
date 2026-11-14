@@ -65,8 +65,9 @@ Those two lines are **two passes over the same file, not independent totals**.
 A record whose envelope is damaged is counted malformed by both, so a single
 damaged record shows up as `malformed: 1` on the `pass one:` line *and*
 `malformed: 1` on the `events seen:` line — that is one record, not two. And
-`events seen` counts the records pass two examined, not CDM `Event` records: a
-ten-record file holding three events can report `events seen: 4`. Transcribe
+`events seen` counts CDM `Event` records plus the records pass two could not
+identify, not every record in the file: a ten-record file holding three events
+and one damaged record reports `events seen: 4`. Transcribe
 both lines as they are printed, and read them with that in mind; the summary
 itself says so in its `note:` line.
 
@@ -142,7 +143,9 @@ Entity-side reasons (`unsupported entity records`):
   missing or does not decode.
 - `Subject with a missing or unreadable type`: DAMAGE.
 - `<Type> that could not be mapped`: DAMAGE, a mapped type that failed for a
-  reason not listed above.
+  reason not listed above. This is a catch-all with no reachable path today —
+  every mapped type succeeds once its uuid decodes — so if you ever see it,
+  something about the input is outside everything described here.
 
 Event-side reasons (`unsupported events`):
 
