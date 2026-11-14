@@ -6,7 +6,7 @@ use aetia_model::{EntityId, EntityRef, NodeKind, SourceError};
 
 use crate::entity::entity_from_record;
 use crate::reader::RecordStream;
-use crate::value::variant;
+use crate::value::{as_uuid, field, variant};
 
 /// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,10 +94,15 @@ impl KindIndex {
                 },
                 None => {
                     index.counts.unsupported += 1;
-                    *index
-                        .unsupported_reasons
-                        .entry(name.to_string())
-                        .or_default() += 1;
+                    // An unmapped type is an expected gap; a uuid that will
+                    // not decode means the input is damaged. Different
+                    // failures, so different reasons.
+                    let reason = if field(record, "uuid").and_then(as_uuid).is_none() {
+                        format!("{name} with an undecodable uuid")
+                    } else {
+                        name.to_string()
+                    };
+                    *index.unsupported_reasons.entry(reason).or_default() += 1;
                 }
             }
         }
@@ -125,7 +130,9 @@ impl KindIndex {
         self.counts
     }
 
-    /// Why `counts().unsupported` is what it is: record type name to count.
+    /// Why `counts().unsupported` is what it is. The key is the CDM record
+    /// type name, or `"<name> with an undecodable uuid"` when the record's
+    /// uuid is missing or malformed.
     pub fn unsupported_reasons(&self) -> &HashMap<String, u64> {
         &self.unsupported_reasons
     }
@@ -505,5 +512,49 @@ mod tests {
         let idx = KindIndex::build(&path, None).expect("index");
         assert!(idx.is_empty());
         assert_eq!(idx.counts().records, 0);
+    }
+
+    #[test]
+    fn unsupported_records_are_tallied_by_type_with_a_bad_uuid_kept_apart() {
+        let path = write(
+            "unsupported_records_are_tallied_by_type_with_a_bad_uuid_kept_apart",
+            "t.bin",
+            &[
+                datum("FileObject", vec![("uuid", uuid(1))]),
+                datum("SrcSinkObject", vec![("uuid", uuid(2))]),
+                datum("SrcSinkObject", vec![("uuid", uuid(3))]),
+                // Mapped type, but no uuid at all: damage, not a gap.
+                datum("FileObject", vec![]),
+                datum("MemoryObject", vec![]),
+            ],
+        );
+        let idx = KindIndex::build(&path, None).expect("index");
+        let reasons = idx.unsupported_reasons();
+        assert_eq!(idx.counts().unsupported, 4);
+        assert_eq!(reasons.get("SrcSinkObject"), Some(&2));
+        assert_eq!(reasons.get("FileObject with an undecodable uuid"), Some(&1));
+        assert_eq!(
+            reasons.get("MemoryObject with an undecodable uuid"),
+            Some(&1)
+        );
+        assert_eq!(reasons.len(), 3, "{reasons:?}");
+        assert_eq!(
+            reasons.values().sum::<u64>(),
+            idx.counts().unsupported,
+            "the breakdown accounts for every unsupported record"
+        );
+    }
+
+    #[test]
+    fn a_clean_trace_has_no_unsupported_reasons() {
+        let path = write(
+            "a_clean_trace_has_no_unsupported_reasons",
+            "t.bin",
+            &[datum("FileObject", vec![("uuid", uuid(1))])],
+        );
+        assert!(KindIndex::build(&path, None)
+            .unwrap()
+            .unsupported_reasons()
+            .is_empty());
     }
 }

@@ -370,3 +370,23 @@ fn a_path_is_not_attached_to_a_non_file_object() {
     let e = src.events().next().unwrap().expect("mapped");
     assert_eq!(e.dst.attrs.path, None);
 }
+
+#[test]
+fn the_source_exposes_why_entity_records_were_unsupported() {
+    let path = write(
+        "the_source_exposes_why_entity_records_were_unsupported",
+        &[
+            datum("FileObject", vec![("uuid", uuid(1))]),
+            datum("SrcSinkObject", vec![("uuid", uuid(2))]),
+            datum("MemoryObject", vec![]),
+        ],
+    );
+    let source = CadetsSource::open(&path, None).expect("open");
+    let reasons = source.index_unsupported_reasons();
+    assert_eq!(source.index_counts().unsupported, 2);
+    assert_eq!(reasons.get("SrcSinkObject"), Some(&1));
+    assert_eq!(
+        reasons.get("MemoryObject with an undecodable uuid"),
+        Some(&1)
+    );
+}
