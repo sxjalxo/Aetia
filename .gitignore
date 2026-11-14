@@ -1,6 +1,6 @@
 /target
 *.aetia
-/.superpowers/
+/.dev/
 
 # DARPA Transparent Computing E3 material: fetched, not vendored.
 # Source: README-E3.md at github.com/darpa-i2o/Transparent-Computing
