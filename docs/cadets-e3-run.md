@@ -61,6 +61,15 @@ Pass two is the line starting `events seen:`:
 
 - `events seen`, `mapped`, `dropped`, `malformed`, `unsupported`.
 
+Those two lines are **two passes over the same file, not independent totals**.
+A record whose envelope is damaged is counted malformed by both, so a single
+damaged record shows up as `malformed: 1` on the `pass one:` line *and*
+`malformed: 1` on the `events seen:` line — that is one record, not two. And
+`events seen` counts the records pass two examined, not CDM `Event` records: a
+ten-record file holding three events can report `events seen: 4`. Transcribe
+both lines as they are printed, and read them with that in mind; the summary
+itself says so in its `note:` line.
+
 Then the `attribute conflicts`, `kind collisions` and `duplicate edges` line,
 `nodes` and `edges` from the second line, and every
 `unsupported entity records: N x <reason>` and
@@ -139,12 +148,20 @@ Event-side reasons (`unsupported events`):
   object is a `Pipe`, since no `EdgeKind` has a Pipe endpoint.
 - `<Type> from <Kind> to <Kind>`: GAP, the edge exists but neither orientation
   of its endpoints accepts these two kinds.
-- `<Type> without a subject` and `<Type> without a predicate object`: DAMAGE, a
-  CDM event must name both.
+- `<Type> without a subject` and `<Type> without a predicate object`: GAP, the
+  event names no endpoint on that side. Both fields are `["null","UUID"]` in the
+  CDM18 schema, so a null is legal and common; an edge needs two endpoints, so
+  there is nothing here to map.
 - `<Type> whose subject was never defined` and `<Type> whose object was never
   defined`: DAMAGE, a dangling UUID, since no record in the file defines it. A
   truncated read also produces these, because pass one never reached the
   defining records. Check the `read:` line to tell the two apart.
+- `<Type> with a timestamp of zero or less`: DAMAGE, `timestampNanos` is not a
+  time. The edge such an event would produce precedes every real event, so it
+  would be admissible as an ancestor of anything — a false dependency
+  manufactured from damaged input. The event is dropped rather than emitted.
+  Wrong time *units* (seconds or microseconds where nanos are expected) are a
+  different problem and are not detected.
 
 Separately from the breakdown, the `malformed` and `kind conflicts` counts are
 damage, and `--strict` rejects them.

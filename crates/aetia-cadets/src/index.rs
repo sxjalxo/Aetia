@@ -20,7 +20,7 @@ pub struct IndexCounts {
     /// decode. `Event` records are never counted here.
     pub unsupported: u64,
     /// Items that could not be used: a decode error, or a record whose envelope
-    /// is not a single datum branch. A decode error also sets `truncated`.
+    /// does not resolve to a datum branch. A decode error also sets `truncated`.
     pub malformed: u64,
     /// True when a decode error ended the read early. `RecordStream` fuses after
     /// an error, so records after it were never seen and the index is partial.

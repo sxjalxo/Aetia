@@ -124,12 +124,18 @@ impl EventIter<'_> {
     ///   object is a `Pipe`, since no `EdgeKind` has a Pipe endpoint.
     /// - `<Type> from <Kind> to <Kind>`: GAP, the edge exists but neither
     ///   orientation of its endpoints accepts these two kinds.
-    /// - `<Type> without a subject` / `without a predicate object`: DAMAGE, a CDM
-    ///   event must name both.
+    /// - `<Type> without a subject` / `without a predicate object`: GAP, the
+    ///   event names no endpoint on that side. Both fields are `["null","UUID"]`
+    ///   in CDM18, so a null is legal and common; an edge needs two endpoints,
+    ///   so there is nothing here for this adapter to map.
     /// - `<Type> whose subject was never defined` / `whose object was never
     ///   defined`: DAMAGE, a dangling UUID — no record in the file defines it.
     ///   A truncated read also produces these, because pass one never reached the
     ///   defining records; `index_counts().truncated` tells the two apart.
+    /// - `<Type> with a timestamp of zero or less`: DAMAGE, `timestampNanos` is
+    ///   not a time. The graph's time model is what keeps a query from
+    ///   manufacturing a dependency, and an edge at or below zero would be
+    ///   admissible as an ancestor of everything, invisibly.
     fn map_event(
         &self,
         ordinal: u64,
@@ -173,6 +179,15 @@ impl EventIter<'_> {
                     reason: "event has no timestamp".into(),
                 })?,
         );
+        // Nothing upstream validates this. A zero or negative timestamp is not
+        // a time, and the edge it would produce precedes every real event, so
+        // it would be admissible as an ancestor of anything: a false dependency
+        // manufactured from damaged input. Drop it where it can be counted.
+        if ts.0 <= 0 {
+            return Err(unsupported(format!(
+                "{ty} with a timestamp of zero or less"
+            )));
+        }
 
         // The edge kind already says which end is the subject, so direction
         // needs no second table.

@@ -71,7 +71,7 @@ pub fn as_enum(v: &Value) -> Option<&str> {
 /// The TCCDMDatum union's branch order, from the CDM18 schema. A decoded
 /// `Value::Union` carries only its index, so this is the only way to name the
 /// branch without re-parsing the schema at runtime.
-pub(crate) const DATUM_BRANCHES: [&str; 16] = [
+pub const DATUM_BRANCHES: [&str; 16] = [
     "Host",
     "Principal",
     "ProvenanceTagNode",
@@ -99,12 +99,28 @@ fn bare_branch(key: &str) -> Option<&str> {
 
 /// The `datum` branch: its bare record name and value.
 ///
-/// A decoded union is named by its index against `DATUM_BRANCHES`, the CDM18
-/// branch order. The inner value is returned as-is, not unwrapped, so callers
-/// rely on the accessors to unwrap it. The single-field record and single-entry
-/// map shapes are what fixtures produce, and their fully qualified key is
-/// stripped to the bare name.
+/// Three shapes resolve here, in this order:
+///
+/// 1. The real `TCCDMDatum` envelope: a record with a `datum` field beside
+///    `CDMVersion` and `source`. The field is found by name, never by position
+///    or field count, because Avro puts no constraint on either. Its value is
+///    the union, which resolves by rule 2.
+/// 2. A decoded `Value::Union`, named by its index against `DATUM_BRANCHES`,
+///    the CDM18 branch order.
+/// 3. A single-field record or single-entry map keyed by the fully qualified
+///    branch name, which is stripped to the bare name. This is what a reduced
+///    fixture schema produces, where the datum is a map rather than a union.
+///
+/// The inner value is returned as-is, not unwrapped, so callers rely on the
+/// accessors to unwrap it.
 pub fn variant(v: &Value) -> Option<(&str, &Value)> {
+    // The envelope carries the union one level down. Unwrapping it first means
+    // the arms below see exactly what a bare datum would be.
+    if let Value::Record(fields) = v {
+        if let Some((_, datum)) = fields.iter().find(|(k, _)| k == "datum") {
+            return variant(datum);
+        }
+    }
     match v {
         Value::Union(index, inner) => {
             let name = DATUM_BRANCHES.get(*index as usize)?;
@@ -216,6 +232,40 @@ mod tests {
             inner,
         )]));
         assert_eq!(variant(&as_map).expect("map branch").0, "FileObject");
+    }
+
+    /// The shape a real CDM18 file decodes to: a three-field `TCCDMDatum`
+    /// record. Nothing may depend on the field count or on `datum` coming
+    /// first — Avro constrains neither.
+    #[test]
+    fn the_real_three_field_envelope_resolves_to_its_datum_branch() {
+        let inner = rec(vec![("uuid", Value::Fixed(16, vec![0; 16]))]);
+        let datum = || Value::Union(11, Box::new(inner.clone()));
+        let version = || Value::String("18".into());
+        let source = || Value::Enum(3, "SOURCE_FREEBSD_DTRACE_CADETS".into());
+
+        for fields in [
+            vec![
+                ("datum", datum()),
+                ("CDMVersion", version()),
+                ("source", source()),
+            ],
+            // Field order is not a decoding contract.
+            vec![
+                ("source", source()),
+                ("CDMVersion", version()),
+                ("datum", datum()),
+            ],
+        ] {
+            let envelope = rec(fields);
+            let (name, value) = variant(&envelope).expect("envelope");
+            assert_eq!(name, "Event", "index 11 is Event");
+            assert_eq!(value, &inner);
+        }
+
+        // A record with no `datum` field and more than one field is still not
+        // a branch.
+        assert!(variant(&rec(vec![("CDMVersion", version()), ("source", source())])).is_none());
     }
 
     #[test]

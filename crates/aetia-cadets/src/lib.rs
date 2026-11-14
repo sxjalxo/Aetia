@@ -16,4 +16,4 @@ pub use events::edge_for;
 pub use index::{IndexCounts, KindIndex};
 pub use reader::{write_ocf, RecordStream, CDM18_NAMESPACE};
 pub use source::{CadetsSource, EventIter, ADAPTER_VERSION};
-pub use value::{as_enum, as_i32, as_i64, as_str, as_uuid, field, variant};
+pub use value::{as_enum, as_i32, as_i64, as_str, as_uuid, field, variant, DATUM_BRANCHES};

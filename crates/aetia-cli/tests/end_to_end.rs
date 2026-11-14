@@ -86,6 +86,47 @@ fn every_edge_in_the_answer_traces_back_to_its_record_ordinal() {
     );
 }
 
+/// A real CDM18 file is a stream of three-field `TCCDMDatum` envelopes, not of
+/// bare datum branches. Every other fixture in this repository encodes the
+/// inner branch alone, so this is the one test that fails if the adapter loses
+/// the ability to read a real trace: without the envelope unwrap in `variant`,
+/// every record here is counted malformed and the snapshot comes out empty.
+#[test]
+fn a_trace_in_the_real_envelope_shape_builds_the_whole_graph() {
+    let d = fresh("a_trace_in_the_real_envelope_shape_builds_the_whole_graph");
+    let input = aetia_fixtures::envelope_trace(&d).expect("fixture");
+    let out = d.join("envelope.aetia");
+    let s = build(&input, &out, true, None, None).expect("strict: nothing here is damaged");
+
+    assert_eq!(
+        line(&s, "pass one:"),
+        "pass one: records: 9   entities: 5   unsupported: 0   malformed: 0   \
+         duplicates: 0   kind conflicts: 0"
+    );
+    assert_eq!(
+        line(&s, "events seen:"),
+        "events seen: 4   mapped: 4   dropped: 0   malformed: 0   unsupported: 0"
+    );
+
+    let g = Graph::open(&out).expect("open");
+    assert_eq!(g.counts().nodes, 5);
+    assert_eq!(g.counts().edges, 4);
+    assert_eq!(
+        g.nodes_by_pid(4991).len(),
+        1,
+        "attributes survive the envelope"
+    );
+
+    let target = g.nodes_by_path("/tmp/vUgefal")[0];
+    let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
+    assert!(sg.complete);
+    assert_eq!(
+        sg.nodes.len(),
+        5,
+        "the whole chain explains the dropped file"
+    );
+}
+
 #[test]
 fn the_malformed_fixture_is_counted_not_silently_skipped() {
     let d = fresh("the_malformed_fixture_is_counted_not_silently_skipped");

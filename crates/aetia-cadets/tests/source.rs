@@ -198,6 +198,32 @@ fn an_event_whose_object_was_never_defined_is_unsupported_not_dropped_silently()
     ));
 }
 
+/// A zero or negative `timestampNanos` is not a time. The edge it would make
+/// precedes every real event, so it would read as an ancestor of everything —
+/// the manufactured false dependency this project's time model exists to
+/// prevent, and invisible once it is in the graph.
+#[test]
+fn an_event_whose_timestamp_is_not_a_time_is_unsupported_rather_than_emitted() {
+    for (name, ts) in [("zero-ts.bin", 0), ("negative-ts.bin", -1)] {
+        let path = write(
+            name,
+            &[
+                process(1, 4991),
+                datum("FileObject", vec![("uuid", uuid(2))]),
+                event("EVENT_WRITE", 1, 2, ts, Some("/tmp/vUgefal")),
+            ],
+        );
+        let mut src = CadetsSource::open(&path, None).expect("open");
+        let results: Vec<_> = src.events().collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            unsupported_reason(&results[0]),
+            "EVENT_WRITE with a timestamp of zero or less",
+            "ts {ts}"
+        );
+    }
+}
+
 #[test]
 fn a_bookkeeping_event_is_unsupported() {
     let path = write(

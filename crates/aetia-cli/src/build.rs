@@ -83,6 +83,15 @@ pub fn build(
         r.kind_collisions,
         r.duplicate_edges,
     );
+    // The two count lines describe two passes over the same file, and a reader
+    // takes them for independent totals. Rather than restructure the counters,
+    // say what they are.
+    s.push_str(
+        "note: `pass one` and `events seen` are two passes over the same file, not \
+         independent totals: a record whose envelope is damaged is counted malformed by \
+         both, so one damaged record can appear as `malformed: 1` on each line. \
+         `events seen` counts the records pass two examined, not CDM `Event` records.\n",
+    );
     let mut entity_reasons: Vec<_> = source.index_unsupported_reasons().iter().collect();
     entity_reasons.sort();
     for (name, n) in entity_reasons {
