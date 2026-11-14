@@ -7,3 +7,7 @@
 /docs/ta3-java-consumer.tar.gz
 /docs/CDM18.avdl
 /docs/TCCDMDatum.avsc
+
+# Design and implementation docs for work that is not yet implemented.
+# Tracked or deleted once the work they describe has shipped.
+/docs/completeness-design.md
