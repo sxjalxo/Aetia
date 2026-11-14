@@ -192,11 +192,13 @@ pub struct Event {
     pub kind: EdgeKind,
     pub src: EntityRef,      // EntityId + NodeKind + attributes if first seen
     pub dst: EntityRef,
-    pub source_offset: u64,  // record offset within the origin file
+    pub source_offset: u64,  // record ordinal within the origin file
 }
 ```
 
-`source_offset` is the provenance of the provenance. It yields an unbroken
+`source_offset` is the provenance of the provenance. It is the record's
+ordinal (the Nth record in the file), not a byte offset: Avro records are
+variable-length and the container reader does not expose byte positions. It yields an unbroken
 chain: query result → causal edge → canonical event → original telemetry
 record. It is mandatory on every edge and must not be compromised for space.
 
@@ -506,7 +508,7 @@ echoed in output. It is never silently `now()`.
 ## 7. Command-Line Interface (`aetia-cli`)
 
 ```
-aetia build       <input> --source cadets -o trace.aetia [--strict] [--limit N]
+aetia build       <input> --source cadets -o trace.aetia [--strict] [--limit N] [--schema FILE]
 aetia inspect     trace.aetia [--verify] [--format text|json]
 aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
@@ -516,10 +518,17 @@ aetia path        trace.aetia <from-selector> <to-selector> --after TS [--format
 aetia bench       <ingest|build|query|eval|all> --config bench.toml --out results.json [--quick]
 ```
 
-`--limit N` on `build` stops ingestion after N source records have been read
-(counting malformed ones), for fast iteration over a large trace. It is
+`--limit N` on `build` bounds both passes to the first N source records
+(counting malformed ones), for fast iteration over a large trace. Both passes
+read the same prefix, so the entity set is bounded too: an event in that prefix
+whose subject or object is defined later in the file is counted as "never
+defined", which a bounded run expects and which is not evidence of damage. It is
 recorded in the `IngestReport`, so a truncated build can never be mistaken for
 a full one.
+
+`--schema FILE` on `build` supplies the Avro schema for a raw datum stream (no
+container header). A container file carries its own schema, so the flag is
+unneeded for one; a raw stream without it is rejected.
 
 `--quick` on `bench` runs a reduced iteration count and fixture-scale inputs
 only; it is the form CI executes.
