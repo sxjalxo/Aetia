@@ -698,6 +698,88 @@ mod tests {
         assert_eq!(names, aetia_cadets::DATUM_BRANCHES);
     }
 
+    /// The reduced envelope above is written from `docs/TCCDMDatum.avsc`, which
+    /// is third-party material the repository fetches rather than vendors. When
+    /// that file is present this checks the reduction against it, so a branch
+    /// order or a field shape that drifts from BBN's own schema fails here
+    /// instead of surviving to the manual E3 run. Without the file there is
+    /// nothing to compare, and the test says so rather than passing silently.
+    #[test]
+    fn the_reduced_envelope_agrees_with_the_real_schema_when_it_is_present() {
+        let real_path = std::path::Path::new("../../docs/TCCDMDatum.avsc");
+        let Ok(text) = std::fs::read_to_string(real_path) else {
+            eprintln!(
+                "skipped: {} is absent; fetch it to check the reduction against BBN's schema",
+                real_path.display()
+            );
+            return;
+        };
+        let real = apache_avro::Schema::parse_str(&text).expect("the real schema parses");
+        let (real_branches, ours) = (datum_branches(&real), datum_branches(&envelope_schema()));
+
+        let real_names: Vec<&str> = real_branches.iter().map(name_of).collect();
+        assert_eq!(
+            real_names,
+            aetia_cadets::DATUM_BRANCHES,
+            "the adapter's branch order no longer matches BBN's"
+        );
+
+        // Every field the reduction declares must exist in the real branch with
+        // the same nullability. A field we treat as always present that is in
+        // fact optional reads a null as damage; the reverse drops a value.
+        for (theirs, mine) in real_branches.iter().zip(ours.iter()) {
+            for f in fields_of(mine) {
+                let real_field = fields_of(theirs)
+                    .into_iter()
+                    .find(|r| r.name == f.name)
+                    .unwrap_or_else(|| {
+                        panic!("{}.{} is not in the real schema", name_of(mine), f.name)
+                    });
+                assert_eq!(
+                    nullable(&f.schema),
+                    nullable(&real_field.schema),
+                    "{}.{} differs in nullability from the real schema",
+                    name_of(mine),
+                    f.name
+                );
+            }
+        }
+    }
+
+    fn datum_branches(schema: &apache_avro::Schema) -> Vec<apache_avro::Schema> {
+        let apache_avro::Schema::Record(record) = schema else {
+            panic!("the envelope is a record");
+        };
+        let datum = record
+            .fields
+            .iter()
+            .find(|f| f.name == "datum")
+            .expect("a datum field");
+        let apache_avro::Schema::Union(union) = &datum.schema else {
+            panic!("datum is a union");
+        };
+        union.variants().to_vec()
+    }
+
+    fn name_of(schema: &apache_avro::Schema) -> &str {
+        match schema {
+            apache_avro::Schema::Record(r) => r.name.name.as_str(),
+            other => panic!("every branch is a record: {other:?}"),
+        }
+    }
+
+    fn fields_of(schema: &apache_avro::Schema) -> Vec<apache_avro::schema::RecordField> {
+        match schema {
+            apache_avro::Schema::Record(r) => r.fields.clone(),
+            other => panic!("every branch is a record: {other:?}"),
+        }
+    }
+
+    fn nullable(schema: &apache_avro::Schema) -> bool {
+        matches!(schema, apache_avro::Schema::Union(u)
+            if u.variants().iter().any(|v| matches!(v, apache_avro::Schema::Null)))
+    }
+
     /// The defect this fixture exists for: a real record is a three-field
     /// `TCCDMDatum`, and an adapter that only understands a bare datum reads
     /// nothing at all from one.
