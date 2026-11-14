@@ -25,7 +25,9 @@ pub(crate) const MAPPED_TYPES: [&str; 5] = [
 ///   is missing or does not decode.
 /// - `Subject with a missing or unreadable type`: DAMAGE.
 /// - `<Type> that could not be mapped`: DAMAGE, a mapped type that failed for
-///   a reason not listed above.
+///   a reason not listed above. This is a catch-all with no reachable path
+///   today: every mapped type succeeds once its uuid decodes, so no input
+///   produces it. It stays so a future mapping that can fail is still counted.
 pub(crate) fn unsupported_reason(name: &str, value: &Value) -> String {
     if !MAPPED_TYPES.contains(&name) {
         return name.to_string();
@@ -45,7 +47,7 @@ pub(crate) fn unsupported_reason(name: &str, value: &Value) -> String {
 /// A CDM entity record as an `EntityRef`, or `None` when this adapter does not
 /// map that record type. `None` is the caller's signal to count an unsupported
 /// record rather than to skip silently.
-pub fn entity_from_record(name: &str, value: &Value) -> Option<EntityRef> {
+pub(crate) fn entity_from_record(name: &str, value: &Value) -> Option<EntityRef> {
     let id = EntityId(as_uuid(field(value, "uuid")?)?);
 
     let (kind, attrs) = match name {
