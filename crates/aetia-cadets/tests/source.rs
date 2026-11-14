@@ -192,8 +192,8 @@ fn an_event_whose_object_was_never_defined_is_unsupported_not_dropped_silently()
     let results: Vec<_> = src.events().collect();
     assert_eq!(results.len(), 1);
     assert!(matches!(
-        results[0],
-        Err(SourceError::UnsupportedRecord { .. })
+        &results[0],
+        Err(SourceError::UnsupportedRecord { kind }) if kind.contains("never defined")
     ));
 }
 
@@ -263,4 +263,112 @@ fn every_emitted_event_satisfies_the_models_direction_table() {
             e.kind
         );
     }
+}
+
+fn unsupported_reason(r: &Result<aetia_model::Event, SourceError>) -> &str {
+    match r {
+        Err(SourceError::UnsupportedRecord { kind }) => kind,
+        other => panic!("expected UnsupportedRecord, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_fork_runs_from_the_parent_to_the_child() {
+    let path = write(
+        "fork-direction.bin",
+        &[
+            process(1, 100),
+            process(2, 200),
+            event("EVENT_FORK", 1, 2, 10, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.kind, EdgeKind::Spawn);
+    assert_eq!(e.src.id, EntityId(1), "parent is the source");
+    assert_eq!(e.dst.id, EntityId(2), "child is the destination");
+}
+
+#[test]
+fn a_pipe_object_is_unsupported_not_malformed() {
+    let path = write(
+        "pipe.bin",
+        &[
+            process(1, 100),
+            datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 10, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    assert_eq!(results.len(), 1);
+    assert!(
+        unsupported_reason(&results[0]).contains("Pipe"),
+        "reason names the pipe object"
+    );
+}
+
+#[test]
+fn endpoints_matching_neither_orientation_are_unsupported() {
+    // A Write needs (Process, File); a file "writing" to a file fits neither way.
+    let path = write(
+        "neither.bin",
+        &[
+            datum("FileObject", vec![("uuid", uuid(1))]),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 10, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    assert!(unsupported_reason(&results[0]).contains("from File to File"));
+}
+
+#[test]
+fn runs_as_places_the_subject_on_the_destination_side() {
+    let path = write(
+        "runsas.bin",
+        &[
+            process(1, 100),
+            datum(
+                "Principal",
+                vec![
+                    ("uuid", uuid(2)),
+                    ("userId", Value::String("0".into())),
+                    ("username", Value::String("root".into())),
+                ],
+            ),
+            event("EVENT_CHANGE_PRINCIPAL", 1, 2, 10, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.kind, EdgeKind::RunsAs);
+    assert_eq!(e.src.id, EntityId(2), "the user is the source");
+    assert_eq!(
+        e.dst.id,
+        EntityId(1),
+        "the process (subject) is the destination"
+    );
+}
+
+#[test]
+fn a_path_is_not_attached_to_a_non_file_object() {
+    let path = write(
+        "path-nonfile.bin",
+        &[
+            process(1, 100),
+            datum(
+                "NetFlowObject",
+                vec![
+                    ("uuid", uuid(3)),
+                    ("remoteAddress", Value::String("1.2.3.4".into())),
+                ],
+            ),
+            event("EVENT_WRITE", 1, 3, 10, Some("/bogus")),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let e = src.events().next().unwrap().expect("mapped");
+    assert_eq!(e.dst.attrs.path, None);
 }

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use aetia_model::{EntityId, Event, Source, SourceError, Timestamp};
+use aetia_model::{EntityId, Event, NodeKind, Source, SourceError, Timestamp};
 
 use crate::events::edge_for;
 use crate::index::{IndexCounts, KindIndex};
@@ -46,6 +46,14 @@ impl Source for CadetsSource {
         "cadets"
     }
 
+    /// One item per CDM `Event` record; entity records produce nothing.
+    ///
+    /// A decode error ends the stream with a final `Err` and nothing after it
+    /// is read. That `Err` looks like a per-event `Malformed`;
+    /// `index_counts().truncated` is how a caller tells them apart. The
+    /// signal is sound because both passes read the same file from the start,
+    /// so a decode error that fuses this pass fused pass one at the same
+    /// record. That rests on the file being unchanged between the passes.
     fn events(&mut self) -> Self::Events<'_> {
         // A failure to re-open for pass two is surfaced as the iterator's
         // first item rather than swallowed: the file was readable moments ago,
@@ -172,9 +180,10 @@ impl EventIter<'_> {
 
         // The object's path is the only route by which a file gets a name:
         // CDM18's FileObject carries no path field at all.
+        // Only a file's path is meaningful; other object kinds are left alone.
         if let Some(p) = field(record, "predicateObjectPath").and_then(as_str) {
             let target = if subject_is_src { &mut dst } else { &mut src };
-            if target.attrs.path.is_none() {
+            if target.kind == NodeKind::File && target.attrs.path.is_none() {
                 target.attrs.path = Some(p.to_string());
             }
         }
