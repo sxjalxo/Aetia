@@ -10,14 +10,10 @@ use crate::cli::CliError;
 
 /// Ingest a telemetry file into a snapshot, returning the summary printed.
 ///
-/// Without `strict`, a record the adapter cannot use is counted and ingestion
-/// continues: an unexplained gap must be accounted for, not die. With
-/// `strict`, the first such record aborts and no snapshot is written.
-///
-/// A truncated read (a decode error that stopped the Avro stream) is the one
-/// condition `strict` treats as fatal up front: the entity set is incomplete,
-/// so every later result would be a partial graph presented as a whole. In
-/// lenient mode it is still written, but the summary says so in capitals.
+/// A record the adapter cannot use is counted and ingestion continues. With
+/// `strict`, malformed records, kind conflicts and a truncated read abort the
+/// build and no snapshot is written; unsupported records and duplicates never
+/// do. A truncated read is written when lenient, but the summary says PARTIAL.
 pub fn build(
     input: &Path,
     out: &Path,
@@ -28,17 +24,25 @@ pub fn build(
     let mut source = CadetsSource::open(input, schema)?;
     let index = source.index_counts();
 
-    if strict {
+    // Strict fails on what makes the graph wrong or partial: malformed
+    // records, an entity whose kind the input contradicts itself about, and a
+    // truncated read. Unsupported records and duplicates are counted and
+    // printed, never fatal: real traces are full of both.
+    //
+    // A limit bounds emission only; pass one always reads the whole file. With
+    // a limit these index-wide checks are skipped, because a defect beyond the
+    // cut is not in the bounded run. The counts are still printed.
+    if strict && limit.is_none() {
         let bad = [
-            (index.truncated as u64, "truncated read"),
-            (index.malformed, "malformed records"),
-            (index.unsupported, "unsupported entity records"),
-            (index.duplicates, "duplicate entity records"),
-            (index.kind_conflicts, "entity kind conflicts"),
+            // First: a decode error also counts as malformed, and "truncated"
+            // is the more useful name for it.
+            (u64::from(index.truncated), "truncated"),
+            (index.kind_conflicts, "kind_conflicts"),
+            (index.malformed, "malformed"),
         ];
         if let Some((n, what)) = bad.iter().find(|(n, _)| *n > 0) {
             return Err(CliError::Ingest(format!(
-                "{what} while indexing ({n}); input is incomplete or unusable"
+                "strict: {what} = {n} while indexing the input"
             )));
         }
     }
@@ -49,13 +53,17 @@ pub fn build(
     }
 
     // Reasons are free-form; counted verbatim, never parsed into buckets.
+    let mut cut_short = false;
     let mut reasons: BTreeMap<String, u64> = BTreeMap::new();
     for item in source.events() {
         match item {
             Ok(event) => match builder.push(event) {
                 PushOutcome::Accepted(_) => {}
                 // The user asked for this cut; it is recorded in the report.
-                PushOutcome::Rejected(RejectReason::LimitReached) => break,
+                PushOutcome::Rejected(RejectReason::LimitReached) => {
+                    cut_short = true;
+                    break;
+                }
                 PushOutcome::Rejected(reason) => {
                     if strict {
                         return Err(CliError::Ingest(format!("rejected event: {reason:?}")));
@@ -63,9 +71,6 @@ pub fn build(
                 }
             },
             Err(SourceError::UnsupportedRecord { kind }) => {
-                if strict {
-                    return Err(CliError::Ingest(format!("unsupported record: {kind}")));
-                }
                 *reasons.entry(kind).or_default() += 1;
                 builder.record_unsupported();
             }
@@ -114,7 +119,14 @@ pub fn build(
         let _ = writeln!(s, "  unsupported: {n} x {reason}");
     }
     if let Some(n) = r.limit_applied {
-        let _ = writeln!(s, "limit: {n} mapped events");
+        if cut_short {
+            let _ = writeln!(
+                s,
+                "CUT SHORT BY LIMIT: stopped after {n} mapped events; event counts describe                  the bounded run, not the whole file (pass one still read all of it)."
+            );
+        } else {
+            let _ = writeln!(s, "limit: {n} mapped events (not reached)");
+        }
     }
     if index.truncated {
         s.push_str(
