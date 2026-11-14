@@ -37,8 +37,10 @@ dependencies = [
 name = "aetia-fixtures"
 version = "0.1.0"
 dependencies = [
+ "aetia-cadets",
  "aetia-graph",
  "aetia-model",
+ "apache-avro",
 ]
 
 [[package]]

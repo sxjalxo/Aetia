@@ -216,6 +216,145 @@ pub fn write_all(dir: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+use apache_avro::types::Value;
+
+fn cdm_schema() -> apache_avro::Schema {
+    apache_avro::Schema::parse_str(
+        r#"{"type":"map","values":{"type":"map","values":["null","string","long",
+           {"type":"fixed","name":"UUID","size":16}]}}"#,
+    )
+    .expect("fixture schema")
+}
+
+/// Inner-map values are a union in the schema, and apache-avro validates on
+/// write, so each must be wrapped with its branch index. The outer map is not.
+fn wrap(v: Value) -> Value {
+    match v {
+        Value::Null => Value::Union(0, Box::new(Value::Null)),
+        Value::String(_) => Value::Union(1, Box::new(v)),
+        Value::Long(_) => Value::Union(2, Box::new(v)),
+        Value::Fixed(..) => Value::Union(3, Box::new(v)),
+        other => other,
+    }
+}
+
+/// The datum union as a single-entry map keyed by the fully qualified branch
+/// name. A map rather than a record because the fixture schema is a
+/// map-of-map.
+fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
+    let inner: std::collections::HashMap<String, Value> = fields
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), wrap(v)))
+        .collect();
+    Value::Map(std::collections::HashMap::from([(
+        format!("{}.{}", aetia_cadets::CDM18_NAMESPACE, type_name),
+        Value::Map(inner),
+    )]))
+}
+
+fn cdm_uuid(n: u8) -> Value {
+    let mut b = vec![0u8; 16];
+    b[15] = n;
+    Value::Fixed(16, b)
+}
+
+fn process_record(n: u8, pid: i64, start: i64) -> Value {
+    datum(
+        "Subject",
+        vec![
+            ("uuid", cdm_uuid(n)),
+            ("type", Value::String("SUBJECT_PROCESS".into())),
+            ("cid", Value::Long(pid)),
+            ("startTimestampNanos", Value::Long(start)),
+        ],
+    )
+}
+
+fn event_record(n: u8, ty: &str, subject: u8, object: u8, ts: i64, path: Option<&str>) -> Value {
+    let mut f = vec![
+        ("uuid", cdm_uuid(n)),
+        ("type", Value::String(ty.into())),
+        ("subject", cdm_uuid(subject)),
+        ("predicateObject", cdm_uuid(object)),
+        ("timestampNanos", Value::Long(ts)),
+    ];
+    if let Some(p) = path {
+        f.push(("predicateObjectPath", Value::String(p.into())));
+    }
+    datum("Event", f)
+}
+
+fn write_trace(
+    dir: &std::path::Path,
+    name: &str,
+    records: &[Value],
+) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(name);
+    aetia_cadets::write_ocf(&path, records, &cdm_schema())
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(path)
+}
+
+/// The spec's worked example as CDM18 records, the same five-node chain as
+/// `wget_drop`: an inbound connection reaches nginx, which forks a shell,
+/// which forks wget, which writes the dropped file. Five entity records
+/// (ordinals 0-4) then four events (ordinals 5-8).
+pub fn wget_drop_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let records = vec![
+        datum(
+            "NetFlowObject",
+            vec![
+                ("uuid", cdm_uuid(1)),
+                ("localAddress", Value::String("10.0.0.5".into())),
+                ("localPort", Value::Long(44321)),
+                ("remoteAddress", Value::String("81.49.200.166".into())),
+                ("remotePort", Value::Long(80)),
+            ],
+        ),
+        process_record(2, 4721, 100),
+        process_record(3, 4988, 150),
+        process_record(4, 4991, 200),
+        datum("FileObject", vec![("uuid", cdm_uuid(5))]),
+        event_record(90, "EVENT_RECVFROM", 2, 1, 1000, None),
+        event_record(91, "EVENT_FORK", 2, 3, 2000, None),
+        event_record(92, "EVENT_FORK", 3, 4, 3000, None),
+        event_record(93, "EVENT_WRITE", 4, 5, 4000, Some("/tmp/vUgefal")),
+    ];
+    write_trace(dir, "wget-drop-cdm.bin", &records)
+}
+
+/// A known mix of what a build cannot use, plus one mappable event, so drop
+/// accounting is exercised in both categories and in the fatal set.
+/// Ten records:
+/// - 2 entities (a process, a file) and 1 mapped event (EVENT_WRITE);
+/// - GAP, no mapping here: a `MemoryObject`, a `SUBJECT_THREAD` subject, and
+///   an `EVENT_OPEN`;
+/// - DAMAGE: a `FileObject` with no uuid, a `Subject` with no type, an
+///   `EVENT_READ` naming an object that was never defined, and an empty map
+///   that is not a datum at all (counted malformed, which `--strict` fails on).
+pub fn malformed_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let records = vec![
+        process_record(1, 4991, 100),
+        datum("FileObject", vec![("uuid", cdm_uuid(2))]),
+        datum("MemoryObject", vec![("uuid", cdm_uuid(3))]),
+        datum(
+            "Subject",
+            vec![
+                ("uuid", cdm_uuid(4)),
+                ("type", Value::String("SUBJECT_THREAD".into())),
+            ],
+        ),
+        datum("FileObject", vec![]),
+        datum("Subject", vec![("uuid", cdm_uuid(5))]),
+        Value::Map(Default::default()),
+        event_record(90, "EVENT_WRITE", 1, 2, 1000, Some("/tmp/vUgefal")),
+        event_record(91, "EVENT_OPEN", 1, 2, 1100, None),
+        event_record(92, "EVENT_READ", 1, 77, 1200, None),
+    ];
+    write_trace(dir, "malformed-cdm.bin", &records)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,5 +469,20 @@ mod tests {
         ];
         want.sort_unstable();
         assert_eq!(kinds, want);
+    }
+
+    #[test]
+    fn the_cdm_traces_are_readable_avro() {
+        let dir = std::env::temp_dir().join("aetia-fixtures-cdm");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, records) in [
+            (wget_drop_trace(&dir).expect("wget-drop"), 9),
+            (malformed_trace(&dir).expect("malformed"), 10),
+        ] {
+            let n = aetia_cadets::RecordStream::open(&path, None)
+                .expect("open")
+                .count();
+            assert_eq!(n, records, "{}", path.display());
+        }
     }
 }

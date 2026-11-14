@@ -1,0 +1,132 @@
+use aetia_cli::build;
+use aetia_graph::Graph;
+use aetia_model::{EdgeKind, NodeKind};
+use aetia_query::{why, Budgets};
+
+/// A directory private to one test, removed first so no stale snapshot from an
+/// earlier run can satisfy an assertion.
+fn fresh(test: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join("aetia-e2e").join(test);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).expect("dir");
+    d
+}
+
+/// The one line of a summary starting with `prefix`, whole.
+fn line<'a>(summary: &'a str, prefix: &str) -> &'a str {
+    summary
+        .lines()
+        .find(|l| l.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no line starting {prefix:?} in:\n{summary}"))
+}
+
+/// The whole pipeline: CDM Avro on disk, through the adapter, into a snapshot,
+/// out through the query engine as an explanation.
+#[test]
+fn a_cadets_trace_answers_why_the_dropped_file_exists() {
+    let d = fresh("a_cadets_trace_answers_why_the_dropped_file_exists");
+    let input = aetia_fixtures::wget_drop_trace(&d).expect("fixture");
+    let out = d.join("e2e.aetia");
+    build(&input, &out, false, None, None).expect("build");
+
+    let g = Graph::open(&out).expect("open");
+    let target = g.nodes_by_path("/tmp/vUgefal")[0];
+    let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
+
+    assert!(sg.complete);
+    assert_eq!(sg.nodes.len(), 5, "endpoint, nginx, sh, wget, file");
+    let mut who: Vec<(NodeKind, Option<u32>)> = sg
+        .nodes
+        .iter()
+        .map(|n| (g.node(*n).kind(), g.node(*n).pid()))
+        .collect();
+    who.sort();
+    let mut want = vec![
+        (NodeKind::NetworkEndpoint, None),
+        (NodeKind::Process, Some(4721)),
+        (NodeKind::Process, Some(4988)),
+        (NodeKind::Process, Some(4991)),
+        (NodeKind::File, None),
+    ];
+    want.sort();
+    assert_eq!(who, want);
+
+    assert_eq!(sg.roots.len(), 1, "the network endpoint is the only root");
+    let root = g.node(sg.roots[0]);
+    assert_eq!(root.kind(), NodeKind::NetworkEndpoint);
+    assert_eq!(root.remote_addr(), Some("81.49.200.166"));
+}
+
+#[test]
+fn every_edge_in_the_answer_traces_back_to_its_record_ordinal() {
+    let d = fresh("every_edge_in_the_answer_traces_back_to_its_record_ordinal");
+    let input = aetia_fixtures::wget_drop_trace(&d).expect("fixture");
+    let out = d.join("e2e-evidence.aetia");
+    build(&input, &out, false, None, None).expect("build");
+
+    let g = Graph::open(&out).expect("open");
+    let target = g.nodes_by_path("/tmp/vUgefal")[0];
+    let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
+
+    // Five entity records (ordinals 0-4) precede the four events (5-8).
+    let mut got: Vec<(EdgeKind, u64)> = sg
+        .edges
+        .iter()
+        .map(|e| (g.edge(*e).kind(), g.edge(*e).source_offset()))
+        .collect();
+    got.sort_by_key(|(_, o)| *o);
+    assert_eq!(
+        got,
+        vec![
+            (EdgeKind::Recv, 5),
+            (EdgeKind::Spawn, 6),
+            (EdgeKind::Spawn, 7),
+            (EdgeKind::Write, 8),
+        ]
+    );
+}
+
+#[test]
+fn the_malformed_fixture_is_counted_not_silently_skipped() {
+    let d = fresh("the_malformed_fixture_is_counted_not_silently_skipped");
+    let input = aetia_fixtures::malformed_trace(&d).expect("fixture");
+    let out = d.join("malformed.aetia");
+    let s = build(&input, &out, false, None, None).expect("non-strict build succeeds");
+
+    assert_eq!(
+        line(&s, "pass one:"),
+        "pass one: records: 10   entities: 2   unsupported: 4   malformed: 1   \
+         duplicates: 0   kind conflicts: 0"
+    );
+    assert_eq!(
+        line(&s, "events seen:"),
+        "events seen: 4   mapped: 1   dropped: 0   malformed: 1   unsupported: 2"
+    );
+    // GAP: no mapping in this adapter.
+    for want in [
+        "unsupported entity records: 1 x MemoryObject",
+        "unsupported entity records: 1 x Subject of type SUBJECT_THREAD",
+        "unsupported events: 1 x EVENT_OPEN",
+        "unsupported events: 1 x EVENT_READ whose object was never defined",
+        // DAMAGE: the input is not what CDM says it should be.
+        "unsupported entity records: 1 x FileObject with an undecodable uuid",
+        "unsupported entity records: 1 x Subject with a missing or unreadable type",
+    ] {
+        assert!(s.contains(want), "{want:?} missing from:\n{s}");
+    }
+
+    let g = Graph::open(&out).expect("open");
+    assert_eq!(g.counts().edges, 1, "the one mappable event still landed");
+    assert_eq!(g.report().events_unsupported, 2);
+    assert_eq!(g.nodes_by_path("/tmp/vUgefal").len(), 1);
+}
+
+#[test]
+fn the_malformed_fixture_fails_a_strict_build() {
+    let d = fresh("the_malformed_fixture_fails_a_strict_build");
+    let input = aetia_fixtures::malformed_trace(&d).expect("fixture");
+    let out = d.join("malformed-strict.aetia");
+    let err = build(&input, &out, true, None, None).unwrap_err();
+    assert!(err.to_string().contains("malformed = 1"), "{err}");
+    assert!(!out.exists(), "a strict failure leaves no snapshot");
+}
