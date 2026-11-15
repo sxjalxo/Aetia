@@ -26,6 +26,8 @@ pub enum EdgeKind {
     Recv = 10,
     Mmap = 11,
     RunsAs = 12,
+    PipeWrite = 13,
+    PipeRead = 14,
 }
 
 impl NodeKind {
@@ -55,7 +57,7 @@ impl NodeKind {
 }
 
 impl EdgeKind {
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 14;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -72,6 +74,8 @@ impl EdgeKind {
             EdgeKind::Recv => "Recv",
             EdgeKind::Mmap => "Mmap",
             EdgeKind::RunsAs => "RunsAs",
+            EdgeKind::PipeWrite => "PipeWrite",
+            EdgeKind::PipeRead => "PipeRead",
         }
     }
 
@@ -88,6 +92,8 @@ impl EdgeKind {
         EdgeKind::Recv,
         EdgeKind::Mmap,
         EdgeKind::RunsAs,
+        EdgeKind::PipeWrite,
+        EdgeKind::PipeRead,
     ];
 
     pub fn from_u8(v: u8) -> Option<Self> {
@@ -111,6 +117,8 @@ impl EdgeKind {
             Recv => (NetworkEndpoint, Process),
             Mmap => (File, Process),
             RunsAs => (User, Process),
+            PipeWrite => (Process, Pipe),
+            PipeRead => (Pipe, Process),
         }
     }
 }
@@ -160,7 +168,7 @@ mod tests {
             assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(EdgeKind::from_u8(0), None);
-        assert_eq!(EdgeKind::from_u8(13), None);
+        assert_eq!(EdgeKind::from_u8(15), None);
         for kind in [
             NodeKind::Process,
             NodeKind::File,
@@ -172,5 +180,43 @@ mod tests {
         }
         assert_eq!(NodeKind::from_u8(0), None);
         assert_eq!(NodeKind::from_u8(6), None);
+    }
+
+    #[test]
+    fn pipe_edges_have_a_process_on_exactly_one_end() {
+        assert_eq!(
+            EdgeKind::PipeWrite.endpoints(),
+            (NodeKind::Process, NodeKind::Pipe)
+        );
+        assert_eq!(
+            EdgeKind::PipeRead.endpoints(),
+            (NodeKind::Pipe, NodeKind::Process)
+        );
+    }
+
+    #[test]
+    fn pipe_edges_round_trip_their_discriminants_and_names() {
+        assert_eq!(EdgeKind::PipeWrite as u8, 13);
+        assert_eq!(EdgeKind::PipeRead as u8, 14);
+        assert_eq!(EdgeKind::from_u8(13), Some(EdgeKind::PipeWrite));
+        assert_eq!(EdgeKind::from_u8(14), Some(EdgeKind::PipeRead));
+        assert_eq!(EdgeKind::from_u8(15), None);
+        assert_eq!(EdgeKind::PipeWrite.name(), "PipeWrite");
+        assert_eq!(EdgeKind::PipeRead.name(), "PipeRead");
+    }
+
+    /// Every edge kind must name a `Pipe` on at most one end: a pipe-to-pipe
+    /// edge has no meaning in this model, and an edge with no process on
+    /// either end could not have been caused by anything the trace observed.
+    #[test]
+    fn no_edge_joins_two_pipes() {
+        for k in EdgeKind::ALL {
+            let (src, dst) = k.endpoints();
+            assert!(
+                !(src == NodeKind::Pipe && dst == NodeKind::Pipe),
+                "{} joins two pipes",
+                k.name()
+            );
+        }
     }
 }

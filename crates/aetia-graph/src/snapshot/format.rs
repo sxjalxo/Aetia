@@ -1,7 +1,11 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
-pub const FORMAT_VERSION: u32 = 1;
+/// Bumped to 2 for the `PipeWrite`/`PipeRead` edge discriminants, the wider
+/// `edges_by_kind` block, and the severance sections. The break is
+/// forward-only: this version reads no older file, and an older binary
+/// refuses this one by magic-and-version check rather than misreading it.
+pub const FORMAT_VERSION: u32 = 2;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -54,7 +58,7 @@ pub struct ReportBlock {
     pub limit_applied: u64,
     pub limit_present: u64,
     pub nodes_by_kind: [u64; 5],
-    pub edges_by_kind: [u64; 12],
+    pub edges_by_kind: [u64; 14],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

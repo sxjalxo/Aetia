@@ -177,6 +177,14 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `Recv` | NetworkEndpoint → Process | inbound data |
 | `Mmap` | File → Process | mapped content |
 | `RunsAs` | User → Process | authority |
+| `PipeWrite` | Process → Pipe | process content into pipe |
+| `PipeRead` | Pipe → Process | pipe content into process |
+
+Pipe-mediated flow is representable: a process writing to a pipe is a
+`PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
+no `PipeCreate` — pipe creation carries no causal information the fork edge
+does not already supply, so a pipe-create event is an accounted gap and a
+candidate severance rather than an edge.
 
 The motivating scenario resolves under these rules without special cases:
 `NetworkEndpoint -Recv-> nginx -Spawn-> sh -Spawn-> wget -Write-> /tmp/vUgefal`.
