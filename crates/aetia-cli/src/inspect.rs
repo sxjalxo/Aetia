@@ -1,29 +1,8 @@
 use std::path::Path;
 
 use aetia_graph::{Graph, FORMAT_VERSION};
-use aetia_model::NodeId;
 
 use crate::cli::{CliError, InspectFormat};
-
-/// Nodes marked severed, as `(total, inbound, outbound)`.
-///
-/// Counted from the snapshot's own column rather than read from a counter,
-/// because there is no counter: the marks are the record. A snapshot outlives
-/// the build summary that announced its drops, and `inspect` exists to answer
-/// "what is in this file", so the file has to be able to say what it lost.
-fn severance(g: &Graph) -> (u64, u64, u64) {
-    let mut total = 0;
-    let mut inbound = 0;
-    let mut outbound = 0;
-    for i in 0..g.counts().nodes as u32 {
-        let n = g.node(NodeId(i));
-        let (i_, o) = (n.severed_inbound(), n.severed_outbound());
-        total += u64::from(i_ || o);
-        inbound += u64::from(i_);
-        outbound += u64::from(o);
-    }
-    (total, inbound, outbound)
-}
 
 /// Report a snapshot's shape and the record of how it was built.
 pub fn inspect(path: &Path, verify: bool, format: InspectFormat) -> Result<String, CliError> {
@@ -54,9 +33,12 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(&format!("attribute conflicts: {}\n", r.attr_conflicts));
     out.push_str(&format!("kind collisions: {}\n", r.kind_collisions));
     out.push_str(&format!("duplicate edges: {}\n", r.duplicate_edges));
-    let (severed, inbound, outbound) = severance(g);
+    // Read from the report, never derived from the nodes: without `--verify`
+    // this command is specified to be O(1), and counting the marks in the
+    // severance column would make it O(nodes).
     out.push_str(&format!(
-        "severed nodes: {severed} (inbound {inbound}, outbound {outbound})\n"
+        "severed nodes: {} (inbound {}, outbound {})\n",
+        r.severed_nodes, r.severed_inbound, r.severed_outbound
     ));
     out.push_str(&format!(
         "unattributable drops: {}\n",
@@ -74,7 +56,6 @@ fn text(g: &Graph, verified: bool) -> String {
 fn json(g: &Graph) -> String {
     let c = g.counts();
     let r = g.report();
-    let (severed, severed_inbound, severed_outbound) = severance(g);
     let v = serde_json::json!({
         "schema_version": 1,
         "graph": {
@@ -97,9 +78,9 @@ fn json(g: &Graph) -> String {
             "limit_applied": r.limit_applied,
         },
         "severance": {
-            "nodes": severed,
-            "inbound": severed_inbound,
-            "outbound": severed_outbound,
+            "nodes": r.severed_nodes,
+            "inbound": r.severed_inbound,
+            "outbound": r.severed_outbound,
         }
     });
     format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))

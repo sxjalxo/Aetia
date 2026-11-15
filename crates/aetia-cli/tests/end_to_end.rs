@@ -251,6 +251,12 @@ fn assert_severed_frontier(
         summary.contains("unsupported events: 1 x EVENT_WRITE whose subject was never defined"),
         "{summary}"
     );
+    // One mark, inbound, on the pipe: the stored counts the snapshot carries
+    // and `inspect` reads without scanning.
+    assert!(
+        summary.contains("severed nodes: 1 (inbound 1, outbound 0;"),
+        "{summary}"
+    );
     // The writing process is defined by no record, so its half of the drop
     // cannot be placed on a node; the user must be told.
     assert!(summary.contains("unattributable drops: 1 "), "{summary}");

@@ -882,5 +882,31 @@ fn each_severed_node_keeps_its_own_reason_and_direction() {
             assert_eq!(n.severed_outbound(), o, "entity {e} outbound");
             assert_eq!(n.severance_reason(), r, "entity {e} reason");
         }
+
+        // The report's severance counts are stored, not derived, so that
+        // `inspect` stays O(1). A stored number is only as good as the thing
+        // keeping it honest: it must equal what a scan of the marks finds,
+        // before and after a round trip.
+        let scan = (0..g.counts().nodes as u32)
+            .map(|i| g.node(NodeId(i)))
+            .fold((0u64, 0u64, 0u64), |(t, i, o), n| {
+                let (si, so) = (n.severed_inbound(), n.severed_outbound());
+                (
+                    t + u64::from(si || so),
+                    i + u64::from(si),
+                    o + u64::from(so),
+                )
+            });
+        let stored = (
+            g.report().severed_nodes,
+            g.report().severed_inbound,
+            g.report().severed_outbound,
+        );
+        assert_eq!(stored, scan);
+        assert_eq!(
+            stored,
+            (3, 2, 2),
+            "three marked nodes, one of them both ways"
+        );
     }
 }

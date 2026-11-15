@@ -1,6 +1,6 @@
 use aetia_model::IngestReport;
 
-use crate::builder::{BuilderEdge, GraphBuilder};
+use crate::builder::{BuilderEdge, GraphBuilder, SEVERED_IN, SEVERED_OUT};
 use crate::graph::{Columns, Graph, Store, NONE_U32};
 use crate::StringInterner;
 
@@ -57,7 +57,13 @@ impl GraphBuilder {
         strings.intern(&self.report().adapter_version);
         let mut cols = Columns::default();
 
+        // Counted here, where the nodes are walked anyway, so `inspect` can
+        // report how much was lost without scanning the severance column.
+        let mut severance = (0u64, 0u64, 0u64);
         for n in nodes {
+            severance.0 += u64::from(n.severed != 0);
+            severance.1 += u64::from(n.severed & SEVERED_IN != 0);
+            severance.2 += u64::from(n.severed & SEVERED_OUT != 0);
             cols.node_kind.push(n.kind as u8);
             cols.node_severed.push(n.severed);
             cols.node_first_ts.push(n.first_ts.0);
@@ -121,6 +127,11 @@ impl GraphBuilder {
         // (src, dst, kind) internally to find them.
         let mut report: IngestReport = self.report().clone();
         report.duplicate_edges = count_duplicates(edges);
+        (
+            report.severed_nodes,
+            report.severed_inbound,
+            report.severed_outbound,
+        ) = severance;
 
         Graph {
             store: Store::Owned(Box::new(cols)),

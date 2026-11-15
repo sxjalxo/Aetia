@@ -87,6 +87,8 @@ pub fn build(
          duplicates: {}   kind conflicts: {}\n\
          events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
          attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
+         severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
+         and in each direction)\n\
          unattributable drops: {} (attributions naming an entity no mapped edge ever named, \
          so the severance could not be placed on a node)\n",
         out.display(),
@@ -116,6 +118,9 @@ pub fn build(
         r.attr_conflicts,
         r.kind_collisions,
         r.duplicate_edges,
+        r.severed_nodes,
+        r.severed_inbound,
+        r.severed_outbound,
         r.unattributable_drops,
     );
     // The two count lines describe two passes over the same file, and a reader

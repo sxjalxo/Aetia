@@ -55,6 +55,17 @@ pub struct IngestReport {
     /// was nothing to mark. Counted rather than discarded: every record the
     /// build cannot use must land in a counter.
     pub unattributable_drops: u64,
+    /// Nodes carrying a severance mark, and how many lost each side. A node
+    /// severed both ways is counted once in `severed_nodes` and in both
+    /// direction counters, so the two directions do not sum to the total.
+    ///
+    /// Stored rather than derived: the marks live one byte per node in the
+    /// snapshot, and `inspect` is specified to be O(1) without `--verify`, so
+    /// it must not scan that column to say how much was lost. Filled at
+    /// freeze, where the nodes are walked once anyway.
+    pub severed_nodes: u64,
+    pub severed_inbound: u64,
+    pub severed_outbound: u64,
     pub limit_applied: Option<u64>,
 }
 
@@ -115,6 +126,10 @@ mod tests {
         assert_eq!(r.attr_conflicts, 0);
         assert_eq!(r.kind_collisions, 0);
         assert_eq!(r.duplicate_edges, 0);
+        assert_eq!(
+            (r.severed_nodes, r.severed_inbound, r.severed_outbound),
+            (0, 0, 0)
+        );
         assert_eq!(r.limit_applied, None);
         assert_eq!(r.nodes_by_kind, [0; NodeKind::COUNT]);
         assert_eq!(r.edges_by_kind, [0; EdgeKind::COUNT]);
