@@ -716,7 +716,12 @@ central correctness claim — is broken.
 
 `severed-frontier` is its counterpart for the second correctness claim: it
 fails under a severance-blind traversal. If it ever passes with
-`complete: true`, drop accounting has stopped reaching the answer.
+`complete: true`, drop accounting has stopped reaching the answer. It severs on
+a DAMAGE-class drop — a write into the pipe whose subject no record in the file
+defines — because only a drop that lost a real edge can prove anything here: a
+GAP-class drop loses none and is deliberately not attributed. Its `why` output
+is pinned by golden in text, JSON and DOT, so the severed role, the drop reason
+beside it and the severed count cannot quietly stop being rendered.
 
 ### Layers
 
