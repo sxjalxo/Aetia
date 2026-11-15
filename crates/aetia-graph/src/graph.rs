@@ -248,17 +248,17 @@ impl Graph {
     /// This is deliberately not `outgoing(n, t).count()`: that is O(degree)
     /// and answers a different question, namely how many edges are admissible
     /// at time `t`.
+    ///
+    /// Goes through `csr_slice`, so an out-of-range id or a corrupt offsets
+    /// array yields 0 rather than a panic or a wrapped value, matching
+    /// `outgoing`.
     pub fn out_degree(&self, id: NodeId) -> u32 {
-        let o = self.out_offsets_col();
-        let i = id.0 as usize;
-        o[i + 1] - o[i]
+        self.out_slice(id).len() as u32
     }
 
     /// Structural in-degree. See `out_degree`.
     pub fn in_degree(&self, id: NodeId) -> u32 {
-        let o = self.in_offsets_col();
-        let i = id.0 as usize;
-        o[i + 1] - o[i]
+        self.in_slice(id).len() as u32
     }
 
     /// Body size in bytes of each section, keyed by section id, for a graph

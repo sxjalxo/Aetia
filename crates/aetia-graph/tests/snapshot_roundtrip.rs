@@ -926,6 +926,16 @@ fn degree_is_available_without_a_time_bound() {
         g.counts().edges,
         "every edge leaves exactly one node"
     );
+    // Totals cannot tell the two directions apart, so pin one asymmetric node
+    // each way: the parent process (3 out: two writes and a spawn; 2 in: a
+    // recv and a runs-as) and the file (0 out, 3 in: three writes).
+    let p = g.node_by_entity(EntityId(1)).unwrap();
+    let f = g.node_by_entity(EntityId(2)).unwrap();
+    assert_eq!((g.out_degree(p), g.in_degree(p)), (3, 2));
+    assert_eq!((g.out_degree(f), g.in_degree(f)), (0, 3));
+    // An id outside the graph is empty, as for `outgoing`, not a panic.
+    assert_eq!(g.out_degree(NodeId(u32::MAX)), 0);
+    assert_eq!(g.in_degree(NodeId(u32::MAX)), 0);
     assert_eq!(
         in_total,
         g.counts().edges,
