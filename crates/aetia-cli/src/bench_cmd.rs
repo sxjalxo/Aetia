@@ -5,11 +5,11 @@ use aetia_bench::{Config, Deterministic, Measured, Results, SCHEMA_VERSION};
 
 use crate::CliError;
 
+/// Two modes, because the pipeline has two separable pieces of work: ingest
+/// plus graph statistics, and the query benchmark, which needs the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum BenchWhat {
-    Ingest,
     Build,
-    Query,
     All,
 }
 
@@ -54,10 +54,10 @@ pub fn run_bench(
         ..Default::default()
     };
 
-    if matches!(which, BenchWhat::Build | BenchWhat::All | BenchWhat::Ingest) {
-        graph_stats(&mapped, &mut det);
-    }
-    if matches!(which, BenchWhat::Query | BenchWhat::All) {
+    // Every mode builds the graph, so every mode describes it: a zero here
+    // would stand where a real measurement exists.
+    graph_stats(&mapped, &mut det);
+    if which == BenchWhat::All {
         query_bench(&mapped, &targets, iterations, &mut det, &mut meas);
     }
 
@@ -93,9 +93,11 @@ pub fn run_bench(
         "scale: {scale}   seed: {seed}   iterations: {iterations}\n\
          nodes: {}   edges: {}\n\
          {events}   {mb}   peak rss: {rss}\n\
-         wrote {}\n",
+         wrote {}\n\
+         work directory (generated trace and snapshot, kept): {}\n",
         results.deterministic.nodes,
         results.deterministic.edges,
         out.display(),
+        work.display(),
     ))
 }

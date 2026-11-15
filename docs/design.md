@@ -588,7 +588,7 @@ aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia descendants trace.aetia <selector> [--after TS] [budgets] [--format ...]
 aetia impact      trace.aetia <selector> [--after TS] [budgets] [--format ...]
 aetia path        trace.aetia <from-selector> <to-selector> --after TS [--format ...]
-aetia bench       <ingest|build|query|all> --out results.json [--scale N] [--seed N] [--iterations N] [--quick]
+aetia bench       <build|all> --out results.json [--scale N] [--seed N] [--iterations N] [--quick]
 ```
 
 `--limit N` on `build` bounds both passes to the first N source records
@@ -763,7 +763,7 @@ beside it and the severed count cannot quietly stop being rendered.
 ## 9. Benchmark and Evaluation Harness (`aetia-bench`)
 
 ```
-aetia bench <ingest|build|query|all> --out results.json
+aetia bench <build|all> --out results.json
                                      [--scale N] [--seed N] [--iterations N] [--quick]
 ```
 
@@ -772,6 +772,12 @@ which is not implementable: the workspace has no TOML parser and adding one
 breaks the no-new-dependency rule. The configuration is three integers, so it
 is three flags. `--quick` sets a small scale and iteration count in one word
 and is what CI runs.
+
+`ingest` and `query` are not values of the positional. Building the graph is
+the ingest, and its phases are already rows in `stage_us`; the query benchmark
+cannot run without a graph. Those two words would each have named one existing
+mode. `build` measures ingest and graph statistics; `all` adds the query
+benchmark, which at large scale is the slow part and can be skipped.
 
 ### Measurement paths
 

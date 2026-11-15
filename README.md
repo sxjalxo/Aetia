@@ -56,7 +56,7 @@ aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]
 aetia ancestors | descendants | path
-aetia bench    <ingest|build|query|all> -o results.json [--scale N] [--seed N] [--iterations N] [--quick]
+aetia bench    <build|all> -o results.json [--scale N] [--seed N] [--iterations N] [--quick]
 ```
 
 `aetia build` ingests a CDM18 Avro trace into a snapshot — an mmap-backed file
