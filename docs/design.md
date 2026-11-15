@@ -780,6 +780,22 @@ figures used for regression gating; latency is machine-dependent.
 
 **Evaluation** — see the next subsection.
 
+### Workload
+
+Benchmarks run on a seeded synthetic CDM trace from `aetia-fixtures`:
+`synthetic_trace(dir, scale, seed)`. `scale` is the event count, and entity
+counts derive from it at fixed ratios — one process per hundred events, one
+file per twenty — so the graph's shape is constant as scale grows and figures
+at different scales stay comparable. Entity selection is power-law skewed,
+because real telemetry is heavy-tailed and a uniform workload's degree
+distribution would make query figures untransferable; the skew is asserted as
+a property of the generated trace rather than assumed.
+
+The emitted Avro container is not byte-identical between runs — `apache-avro`
+writes a random sync marker — but no metric depends on that. File size is
+stable, record order is the order the generator emits, and every deterministic
+metric is a function of content and read order.
+
 ### Evaluation: two distinct concepts
 
 The harness measures **retrieval** quality. It does not, and must not be

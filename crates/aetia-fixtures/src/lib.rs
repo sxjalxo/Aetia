@@ -9,6 +9,9 @@ use aetia_model::{
     Attribution, EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Severed, Timestamp,
 };
 
+pub mod synthetic;
+pub use synthetic::{synthetic_trace, SyntheticTargets};
+
 pub const NET: u128 = 0x01;
 pub const NGINX: u128 = 0x02;
 pub const SH: u128 = 0x03;
@@ -286,9 +289,13 @@ pub fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
 
 /// A 16-byte CDM UUID whose last byte is `n`.
 pub fn cdm_uuid(n: u8) -> Value {
-    let mut b = vec![0u8; 16];
-    b[15] = n;
-    Value::Fixed(16, b)
+    uuid128(n as u128)
+}
+
+/// A 16-byte CDM UUID carrying `n` big-endian, which is how the adapter reads
+/// it back. `cdm_uuid` is this for the small ids the hand-built fixtures use.
+pub(crate) fn uuid128(n: u128) -> Value {
+    Value::Fixed(16, n.to_be_bytes().to_vec())
 }
 
 fn process_record(n: u8, pid: i64, start: i64) -> Value {
@@ -471,7 +478,7 @@ const EVENT_TYPES: [&str; 6] = [
 
 /// One `TCCDMDatum`. Fields are given in schema order, and `datum` carries the
 /// branch's index in `DATUM_BRANCHES`, which is how a reader names it.
-fn envelope(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
+pub(crate) fn envelope(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
     let index = aetia_cadets::DATUM_BRANCHES
         .iter()
         .position(|b| *b == type_name)
@@ -510,11 +517,11 @@ fn opt(v: Option<Value>) -> Value {
     }
 }
 
-fn envelope_process(n: u8, pid: i32, start: i64, cmdline: &str) -> Value {
+pub(crate) fn envelope_process(n: u128, pid: i32, start: i64, cmdline: &str) -> Value {
     envelope(
         "Subject",
         vec![
-            ("uuid", cdm_uuid(n)),
+            ("uuid", uuid128(n)),
             (
                 "type",
                 sym(
@@ -534,14 +541,21 @@ fn envelope_process(n: u8, pid: i32, start: i64, cmdline: &str) -> Value {
     )
 }
 
-fn envelope_event(n: u8, ty: &str, subject: u8, object: u8, ts: i64, path: Option<&str>) -> Value {
+pub(crate) fn envelope_event(
+    n: u128,
+    ty: &str,
+    subject: u128,
+    object: u128,
+    ts: i64,
+    path: Option<&str>,
+) -> Value {
     envelope(
         "Event",
         vec![
-            ("uuid", cdm_uuid(n)),
+            ("uuid", uuid128(n)),
             ("type", sym(&EVENT_TYPES, ty)),
-            ("subject", opt(Some(cdm_uuid(subject)))),
-            ("predicateObject", opt(Some(cdm_uuid(object)))),
+            ("subject", opt(Some(uuid128(subject)))),
+            ("predicateObject", opt(Some(uuid128(object)))),
             (
                 "predicateObjectPath",
                 opt(path.map(|p| Value::String(p.to_string()))),
@@ -658,7 +672,7 @@ pub fn pipe_flow_trace(dir: &std::path::Path) -> std::io::Result<std::path::Path
     write_envelope(dir, "pipe-flow-envelope.bin", &records)
 }
 
-fn write_envelope(
+pub(crate) fn write_envelope(
     dir: &std::path::Path,
     name: &str,
     records: &[Value],
