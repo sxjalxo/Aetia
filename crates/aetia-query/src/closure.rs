@@ -179,6 +179,10 @@ pub(crate) fn closure(
     let mut severed_at: Vec<NodeId> = nodes
         .iter()
         .copied()
+        // Belt-and-braces: a truncated node already fails `is_terminal`, since
+        // it is only pushed to `truncated_at` when the walk saw it still had
+        // an in-direction edge. Redundant today; it keeps the documented
+        // disjointness from depending on that two-step argument.
         .filter(|n| !truncated_at.contains(n))
         .filter(|n| is_severed(*n))
         .filter(|n| is_terminal(*n))
@@ -409,11 +413,12 @@ mod tests {
         assert!(!sg.complete);
     }
 
-    /// A node that is both truncated and severed is reported as truncated
-    /// only: the budget stopped the walk there, so we do not know it is a
-    /// terminal at all.
+    /// Outcome regression: a node that is both truncated and severed lands in
+    /// `truncated_at` only, and the answer is incomplete. This asserts the
+    /// result, not the `severed_at` filter on `truncated_at`, which is
+    /// redundant while `is_terminal` already excludes truncated nodes.
     #[test]
-    fn a_truncated_and_severed_node_is_truncated_not_severed() {
+    fn a_node_both_truncated_and_severed_is_reported_as_truncated_only() {
         let mut b = GraphBuilder::new("test", "0.1.0");
         b.push(spawn_event(1, 2, 10));
         b.push(spawn_event(2, 3, 20));
@@ -434,6 +439,7 @@ mod tests {
         };
         let sg = crate::why(&g, target, Timestamp(100), budgets);
 
+        assert_eq!(sg.truncation_reason, Some(TruncationReason::MaxDepth));
         assert!(sg.truncated_at.contains(&mid));
         assert!(!sg.severed_at.contains(&mid));
         assert!(!sg.complete);
