@@ -54,7 +54,7 @@ fn duplicate_edges_are_reported_not_hidden() {
 fn severance_and_unattributable_drops_are_visible_in_a_snapshot() {
     let out = inspect(&snapshot("severed-frontier"), false, InspectFormat::Text).unwrap();
     assert!(
-        out.contains("severed nodes: 1 (inbound 1, outbound 0)"),
+        out.contains("severed nodes: 1 (inbound 1, outbound 0;"),
         "{out}"
     );
     assert!(out.contains("unattributable drops: 0"), "{out}");

@@ -37,7 +37,7 @@ fn text(g: &Graph, verified: bool) -> String {
     // this command is specified to be O(1), and counting the marks in the
     // severance column would make it O(nodes).
     out.push_str(&format!(
-        "severed nodes: {} (inbound {}, outbound {})\n",
+        "severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here and in each direction)\n",
         r.severed_nodes, r.severed_inbound, r.severed_outbound
     ));
     out.push_str(&format!(

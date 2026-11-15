@@ -266,7 +266,7 @@ fn assert_severed_frontier(
     let described =
         aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Text).expect("inspect");
     assert!(
-        described.contains("severed nodes: 1 (inbound 1, outbound 0)"),
+        described.contains("severed nodes: 1 (inbound 1, outbound 0;"),
         "{described}"
     );
     assert!(described.contains("unattributable drops: 1"), "{described}");

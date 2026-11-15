@@ -676,7 +676,9 @@ breaking consumers:
   "nodes":  [],
   "edges":  [],
   "roots":  [],
-  "truncated_at": []
+  "truncated_at": [],
+  "severed_at": [],
+  "severed": []
 }
 ```
 
@@ -947,9 +949,16 @@ Record these from the summary. Pass one is the line starting `pass one:`:
 - `records`, `entities`, `unsupported`, `malformed`, `duplicates`,
   `kind conflicts`, and whether the read was truncated (the last line).
 
-Also record the `severed nodes` and `unattributable drops` lines: together they
-say how much of the drop total reached the graph as a mark and how much could
-not be placed on any node at all.
+Also record the `severed nodes` and `unattributable drops` lines. They do not
+sum to anything and are not two halves of the drop total: `severed nodes`
+counts NODES, `unattributable drops` counts ATTRIBUTIONS, one drop can mark two
+nodes and many drops can mark one node, and a node marked in both directions is
+counted once in the total and once in each direction. Read each on its own —
+`severed nodes` says how much of the graph has a known gap at its edge, and
+`unattributable drops` says how many attributions named an entity no mapped
+edge ever named, so the gap could not be placed on a node at all. Reconciling
+either against `dropped` will not balance, and nothing is missing when it does
+not.
 
 Pass two is the line starting `events seen:`:
 
