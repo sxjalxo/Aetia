@@ -401,7 +401,7 @@ const ENVELOPE_SCHEMA_JSON: &str = r#"{
       {"type": "record", "name": "Event", "fields": [
         {"name": "uuid", "type": "UUID"},
         {"name": "type", "type": {"type": "enum", "name": "EventType",
-          "symbols": ["EVENT_FORK", "EVENT_OPEN", "EVENT_READ", "EVENT_RECVFROM", "EVENT_WRITE"]}},
+          "symbols": ["EVENT_FORK", "EVENT_OPEN", "EVENT_READ", "EVENT_RECVFROM", "EVENT_WRITE", "EVENT_CREATE_OBJECT"]}},
         {"name": "subject", "type": ["null", "UUID"]},
         {"name": "predicateObject", "type": ["null", "UUID"]},
         {"name": "predicateObjectPath", "type": ["null", "string"]},
@@ -429,12 +429,13 @@ fn sym(symbols: &[&str], name: &str) -> Value {
     Value::Enum(i as u32, name.to_string())
 }
 
-const EVENT_TYPES: [&str; 5] = [
+const EVENT_TYPES: [&str; 6] = [
     "EVENT_FORK",
     "EVENT_OPEN",
     "EVENT_READ",
     "EVENT_RECVFROM",
     "EVENT_WRITE",
+    "EVENT_CREATE_OBJECT",
 ];
 
 /// One `TCCDMDatum`. Fields are given in schema order, and `datum` carries the
@@ -547,6 +548,58 @@ pub fn envelope_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathB
     std::fs::create_dir_all(dir)?;
     let path = dir.join("wget-drop-envelope.bin");
     aetia_cadets::write_ocf(&path, &records, &envelope_schema())
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(path)
+}
+
+/// A `why` whose ancestor chain runs into an event the adapter cannot map.
+/// `EVENT_CREATE_OBJECT` on a pipe has no edge kind (there is deliberately no
+/// `PipeCreate`), so it is dropped and the pipe, the walk's last node, is
+/// marked severed. `why(/tmp/payload)` must say so instead of calling it a root.
+///
+/// The dropped event comes LAST in the file although its timestamp is the
+/// earliest: the builder only creates a node when a mapped edge names it, so a
+/// drop seen before any edge touches its endpoints has nothing to mark and is
+/// counted as unattributable instead.
+pub fn severed_frontier_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let records = vec![
+        envelope_process(1, 100, 10, "origin"),
+        envelope("UnnamedPipeObject", vec![("uuid", cdm_uuid(2))]),
+        envelope("FileObject", vec![("uuid", cdm_uuid(3))]),
+        envelope_process(4, 200, 20, "payload-writer"),
+        envelope_event(91, "EVENT_READ", 4, 2, 2000, None),
+        envelope_event(92, "EVENT_WRITE", 4, 3, 3000, Some("/tmp/payload")),
+        envelope_event(90, "EVENT_CREATE_OBJECT", 1, 2, 1000, None),
+    ];
+    write_envelope(dir, "severed-frontier-envelope.bin", &records)
+}
+
+/// Two processes talking through a pipe, ending in a file. It also carries one
+/// dropped `EVENT_CREATE_OBJECT` on the pipe, attributed to the pipe, which the
+/// walk passes through on its way to the writer: an interior drop, so the
+/// answer stays complete.
+pub fn pipe_flow_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let records = vec![
+        envelope_process(1, 100, 10, "writer"),
+        envelope("UnnamedPipeObject", vec![("uuid", cdm_uuid(2))]),
+        envelope_process(3, 200, 20, "reader"),
+        envelope("FileObject", vec![("uuid", cdm_uuid(4))]),
+        envelope_event(91, "EVENT_WRITE", 1, 2, 1000, None),
+        envelope_event(92, "EVENT_READ", 3, 2, 2000, None),
+        envelope_event(93, "EVENT_WRITE", 3, 4, 3000, Some("/tmp/out")),
+        envelope_event(90, "EVENT_CREATE_OBJECT", 1, 2, 500, None),
+    ];
+    write_envelope(dir, "pipe-flow-envelope.bin", &records)
+}
+
+fn write_envelope(
+    dir: &std::path::Path,
+    name: &str,
+    records: &[Value],
+) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(name);
+    aetia_cadets::write_ocf(&path, records, &envelope_schema())
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(path)
 }
@@ -835,6 +888,8 @@ mod tests {
         for (path, records) in [
             (wget_drop_trace(&dir).expect("wget-drop"), 9),
             (malformed_trace(&dir).expect("malformed"), 10),
+            (severed_frontier_trace(&dir).expect("severed"), 7),
+            (pipe_flow_trace(&dir).expect("pipe"), 8),
         ] {
             let n = aetia_cadets::RecordStream::open(&path, None)
                 .expect("open")

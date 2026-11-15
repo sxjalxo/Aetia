@@ -119,7 +119,12 @@ pub enum Command {
         budgets: BudgetArgs,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
-        /// Exit 3 when the result is incomplete.
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         /// Write timings to stderr. They never enter the output itself.
@@ -138,6 +143,9 @@ pub enum Command {
         budgets: BudgetArgs,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         #[arg(long)]
@@ -156,6 +164,9 @@ pub enum Command {
         budgets: BudgetArgs,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         #[arg(long)]
@@ -173,6 +184,9 @@ pub enum Command {
         budgets: BudgetArgs,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         #[arg(long)]

@@ -653,10 +653,11 @@ backward into query semantics.
 | 0 | success (including an incomplete result, when `--fail-on-truncated` is absent) |
 | 1 | operational or internal error |
 | 2 | selector matched nothing |
-| 3 | result incomplete / budget truncated — emitted only with `--fail-on-truncated` |
+| 3 | result incomplete — budget truncated or a severed frontier; emitted only with `--fail-on-truncated` |
 
 This distinguishes "the query worked and found nothing", "the query worked but
-was incomplete", and "the query failed".
+was incomplete" (a budget truncated it, or a frontier was severed by records the
+adapter could not use), and "the query failed".
 
 ## 8. Test Strategy
 
@@ -677,10 +678,16 @@ written, tens of lines), `expected/*.json` (byte-exact CLI output), and
 | `cycle` | mutual influence P→F→P; traversal terminates without duplicate nodes |
 | `malformed` | drop and malformed accounting exact; `--strict` fails, default does not |
 | `multi-root` | two independent entry points; both classified as roots, neither dropped |
+| `severed-frontier` | a severed frontier is reported as such and never as a root; `complete` is false; an interior drop leaves it true |
+| `pipe-flow` | pipe-mediated flow reaches the writer through the pipe node, with both pipe edge directions and the time filter respected |
 
 `false-dependency` is the decisive test. It fails under a time-blind traversal.
 If it ever passes without the time filter, the time model — and the design's
 central correctness claim — is broken.
+
+`severed-frontier` is its counterpart for the second correctness claim: it
+fails under a severance-blind traversal. If it ever passes with
+`complete: true`, drop accounting has stopped reaching the answer.
 
 ### Layers
 
@@ -944,6 +951,12 @@ entities, `why` can be narrowed with `--node <id>`.
 Expect the path to resolve to more than one entity — a path that is created,
 deleted and recreated is several objects in CDM, and Aetia explains all of
 them rather than collapsing them.
+
+A node marked `[severed frontier]` is where an explanation stops because
+records the adapter could not use would have continued it. The reason beside it
+is the drop reason, so "Reading the drop breakdown" says whether it is an
+expected gap or damage. `--fail-on-truncated` exits 3 for this as well as for a
+budget cap.
 
 ### 5. Record the result
 
