@@ -157,7 +157,7 @@ fn an_event_whose_object_was_never_defined_is_unsupported_not_dropped_silently()
     assert_eq!(results.len(), 1);
     assert!(matches!(
         &results[0],
-        Err(SourceError::UnsupportedRecord { kind })
+        Err(SourceError::UnsupportedRecord { kind, .. })
             if kind.contains("object was never defined")
     ));
 }
@@ -255,7 +255,7 @@ fn every_emitted_event_satisfies_the_models_direction_table() {
 
 fn unsupported_reason(r: &Result<aetia_model::Event, SourceError>) -> &str {
     match r {
-        Err(SourceError::UnsupportedRecord { kind }) => kind,
+        Err(SourceError::UnsupportedRecord { kind, .. }) => kind,
         other => panic!("expected UnsupportedRecord, got {other:?}"),
     }
 }

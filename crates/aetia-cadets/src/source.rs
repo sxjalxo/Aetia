@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use aetia_model::{EntityId, Event, NodeKind, Source, SourceError, Timestamp};
+use aetia_model::{
+    Attribution, EntityId, Event, NodeKind, Severed, Source, SourceError, Timestamp,
+};
 
 use crate::events::edge_for;
 use crate::index::{IndexCounts, KindIndex};
@@ -132,6 +134,51 @@ impl Iterator for EventIter<'_> {
     }
 }
 
+/// Which way an edge of this event type would have run, as
+/// `(subject_side, object_side)`. Derived from the event type alone, because
+/// the direction an event implies does not depend on whether this model can
+/// represent the edge it would have produced. Covers exactly the types
+/// `edge_for` maps; anything else is `Both`.
+fn sides(event_type: &str) -> (Severed, Severed) {
+    match event_type {
+        // Subject acts on object.
+        "EVENT_WRITE"
+        | "EVENT_TRUNCATE"
+        | "EVENT_SENDTO"
+        | "EVENT_SENDMSG"
+        | "EVENT_CONNECT"
+        | "EVENT_CREATE_OBJECT"
+        | "EVENT_UNLINK"
+        | "EVENT_FORK"
+        | "EVENT_CLONE" => (Severed::Outbound, Severed::Inbound),
+        // Object acts on subject.
+        "EVENT_READ"
+        | "EVENT_RECVFROM"
+        | "EVENT_RECVMSG"
+        | "EVENT_ACCEPT"
+        | "EVENT_EXECUTE"
+        | "EVENT_MMAP"
+        | "EVENT_LOADLIBRARY"
+        | "EVENT_CHANGE_PRINCIPAL" => (Severed::Inbound, Severed::Outbound),
+        _ => (Severed::Both, Severed::Both),
+    }
+}
+
+/// The attribution list for a dropped event between two known entities.
+fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec<Attribution> {
+    let (s, o) = sides(event_type);
+    vec![
+        Attribution {
+            entity: subject,
+            severed: s,
+        },
+        Attribution {
+            entity: object,
+            severed: o,
+        },
+    ]
+}
+
 impl EventIter<'_> {
     /// Why an event could not be mapped, as a tally key. Mirrors the entity-side
     /// taxonomy on `unsupported_reason` in `entity.rs`; together the two cover
@@ -161,7 +208,11 @@ impl EventIter<'_> {
         ordinal: u64,
         record: &apache_avro::types::Value,
     ) -> Result<Event, SourceError> {
-        let unsupported = |what: String| SourceError::UnsupportedRecord { kind: what };
+        let unsupported =
+            |what: String, touched: Vec<Attribution>| SourceError::UnsupportedRecord {
+                kind: what,
+                touched,
+            };
 
         let ty = field(record, "type")
             .and_then(as_enum)
@@ -170,26 +221,45 @@ impl EventIter<'_> {
                 reason: "event has no readable type".to_string(),
             })?;
 
-        let subject_id = field(record, "subject")
-            .and_then(as_uuid)
-            .map(EntityId)
-            .ok_or_else(|| unsupported(format!("{ty} without a subject")))?;
+        let subject_id = field(record, "subject").and_then(as_uuid).map(EntityId);
         let object_id = field(record, "predicateObject")
             .and_then(as_uuid)
-            .map(EntityId)
-            .ok_or_else(|| unsupported(format!("{ty} without a predicate object")))?;
+            .map(EntityId);
+        let Some(subject_id) = subject_id else {
+            // Only the object is known.
+            let touched = object_id
+                .map(|entity| {
+                    vec![Attribution {
+                        entity,
+                        severed: sides(ty).1,
+                    }]
+                })
+                .unwrap_or_default();
+            return Err(unsupported(format!("{ty} without a subject"), touched));
+        };
+        let Some(object_id) = object_id else {
+            let touched = vec![Attribution {
+                entity: subject_id,
+                severed: sides(ty).0,
+            }];
+            return Err(unsupported(
+                format!("{ty} without a predicate object"),
+                touched,
+            ));
+        };
+        let both = || attribution_for(ty, subject_id, object_id);
 
         let subject = self
             .index
             .entity(subject_id)
-            .ok_or_else(|| unsupported(format!("{ty} whose subject was never defined")))?;
+            .ok_or_else(|| unsupported(format!("{ty} whose subject was never defined"), both()))?;
         let object = self
             .index
             .entity(object_id)
-            .ok_or_else(|| unsupported(format!("{ty} whose object was never defined")))?;
+            .ok_or_else(|| unsupported(format!("{ty} whose object was never defined"), both()))?;
 
         let kind = edge_for(ty, object.kind)
-            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind)))?;
+            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind), both()))?;
 
         let ts = Timestamp(
             field(record, "timestampNanos")
@@ -204,9 +274,10 @@ impl EventIter<'_> {
         // it would be admissible as an ancestor of anything: a false dependency
         // manufactured from damaged input. Drop it where it can be counted.
         if ts.0 <= 0 {
-            return Err(unsupported(format!(
-                "{ty} with a timestamp of zero or less"
-            )));
+            return Err(unsupported(
+                format!("{ty} with a timestamp of zero or less"),
+                both(),
+            ));
         }
 
         // The edge kind already says which end is the subject, so direction
@@ -217,10 +288,10 @@ impl EventIter<'_> {
         } else if src_kind == object.kind && dst_kind == subject.kind {
             false
         } else {
-            return Err(unsupported(format!(
-                "{ty} from {:?} to {:?}",
-                subject.kind, object.kind
-            )));
+            return Err(unsupported(
+                format!("{ty} from {:?} to {:?}", subject.kind, object.kind),
+                both(),
+            ));
         };
 
         let mut src = if subject_is_src {
@@ -251,5 +322,71 @@ impl EventIter<'_> {
             dst,
             source_offset: ordinal,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dropped event names the entities it would have joined, and which side
+    /// each one lost. An event type implies a direction even when the model
+    /// cannot represent the edge: a write is always subject-to-object, so the
+    /// subject lost an outbound edge and the object lost an inbound one.
+    #[test]
+    fn a_drop_with_a_derivable_direction_attributes_each_end() {
+        let touched = attribution_for("EVENT_WRITE", EntityId(1), EntityId(2));
+        assert_eq!(
+            touched,
+            vec![
+                Attribution {
+                    entity: EntityId(1),
+                    severed: Severed::Outbound
+                },
+                Attribution {
+                    entity: EntityId(2),
+                    severed: Severed::Inbound
+                },
+            ]
+        );
+    }
+
+    /// A read runs object-to-subject, so the sides swap.
+    #[test]
+    fn a_read_drop_attributes_the_opposite_sides() {
+        let touched = attribution_for("EVENT_READ", EntityId(1), EntityId(2));
+        assert_eq!(
+            touched,
+            vec![
+                Attribution {
+                    entity: EntityId(1),
+                    severed: Severed::Inbound
+                },
+                Attribution {
+                    entity: EntityId(2),
+                    severed: Severed::Outbound
+                },
+            ]
+        );
+    }
+
+    /// An event type whose direction this adapter does not know gets `Both`:
+    /// conservative, never silently wrong.
+    #[test]
+    fn a_drop_with_no_derivable_direction_attributes_both_sides() {
+        let touched = attribution_for("EVENT_OTHER", EntityId(1), EntityId(2));
+        assert_eq!(
+            touched,
+            vec![
+                Attribution {
+                    entity: EntityId(1),
+                    severed: Severed::Both
+                },
+                Attribution {
+                    entity: EntityId(2),
+                    severed: Severed::Both
+                },
+            ]
+        );
     }
 }

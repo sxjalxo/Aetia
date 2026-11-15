@@ -154,7 +154,7 @@ fn ingest(
                     }
                 }
             }
-            Err(SourceError::UnsupportedRecord { kind }) => {
+            Err(SourceError::UnsupportedRecord { kind, touched: _ }) => {
                 *reasons.entry(kind).or_default() += 1;
                 builder.record_unsupported();
             }
