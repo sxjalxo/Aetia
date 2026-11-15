@@ -244,12 +244,15 @@ fn assert_severed_frontier(
     let out = dir.join("severed.aetia");
 
     let summary = build(&input, &out, false, None, None).expect("lenient build");
+    // DAMAGE, not a gap: a write is a flow this model represents, so this drop
+    // really did lose a causal edge. A bookkeeping drop would lose none and
+    // would leave the answer complete, which is why it cannot be used here.
     assert!(
-        summary.contains("unsupported events: 1 x EVENT_CREATE_OBJECT on Pipe"),
+        summary.contains("unsupported events: 1 x EVENT_WRITE whose subject was never defined"),
         "{summary}"
     );
-    // Entity 1 (the origin process) is never named by a mapped edge, so its
-    // half of the drop cannot be placed on a node; the user must be told.
+    // The writing process is defined by no record, so its half of the drop
+    // cannot be placed on a node; the user must be told.
     assert!(summary.contains("unattributable drops: 1 "), "{summary}");
 
     let g = Graph::open(&out).expect("open");
@@ -296,9 +299,10 @@ fn an_interior_drop_leaves_the_end_to_end_answer_complete() {
     let input = aetia_fixtures::pipe_flow_trace(&dir).expect("fixture");
     let out = dir.join("pipe.aetia");
     let summary = build(&input, &out, false, None, None).expect("build");
-    // The fixture really drops a record, or this test proves nothing.
+    // The fixture really drops a record, and one of a class that loses an
+    // edge, or this test proves nothing.
     assert!(
-        summary.contains("unsupported events: 1 x EVENT_CREATE_OBJECT on Pipe"),
+        summary.contains("unsupported events: 1 x EVENT_WRITE whose subject was never defined"),
         "{summary}"
     );
 
