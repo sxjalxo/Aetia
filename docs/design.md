@@ -431,6 +431,10 @@ edges in the direction of travel were dropped at ingest. It is disjoint from
 `roots` and `truncated_at` by construction, and a node in it is never reported
 as a root: the explanation stops there because data is missing, not because
 nothing came before.
+Severance marking is best-effort, not exhaustive: a drop whose attribution
+arrives in the stream before its node's first event is counted as
+unattributable and leaves that node unmarked, so a false root remains
+possible for that record ordering. The counter records the gap.
 
 `complete` is false when a budget truncated the walk or when `severed_at` is
 non-empty. The rule is frontier-only: a drop on a node the walk passed

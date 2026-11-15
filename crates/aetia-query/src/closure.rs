@@ -190,7 +190,7 @@ pub(crate) fn closure(
             .iter()
             .copied()
             .filter(|n| !truncated_at.contains(n))
-            .filter(|n| !severed_at.contains(n))
+            .filter(|n| severed_at.binary_search(n).is_err())
             .filter(|n| is_terminal(*n))
             .collect();
         roots.sort_unstable();
@@ -270,7 +270,7 @@ mod tests {
 
     /// All edges are Process -> Process spawns: one kind that is legal between
     /// any two nodes, so chains of arbitrary entities build without ceremony.
-    fn write_event(src: u128, dst: u128, ts: i64) -> Event {
+    fn spawn_event(src: u128, dst: u128, ts: i64) -> Event {
         Event {
             ts: Timestamp(ts),
             kind: EdgeKind::Spawn,
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn a_severed_terminal_is_a_frontier_not_a_root() {
         let mut b = GraphBuilder::new("test", "0.1.0");
-        b.push(write_event(1, 2, 10));
+        b.push(spawn_event(1, 2, 10));
         b.note_drop(
             &[Attribution {
                 entity: EntityId(1),
@@ -320,8 +320,8 @@ mod tests {
     fn a_drop_on_an_interior_node_leaves_the_answer_complete() {
         let mut b = GraphBuilder::new("test", "0.1.0");
         // 1 -> 2 -> 3, and the drop lands on the middle node.
-        b.push(write_event(1, 2, 10));
-        b.push(write_event(2, 3, 20));
+        b.push(spawn_event(1, 2, 10));
+        b.push(spawn_event(2, 3, 20));
         b.note_drop(
             &[Attribution {
                 entity: EntityId(2),
@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn severance_in_the_other_direction_still_leaves_a_root() {
         let mut b = GraphBuilder::new("test", "0.1.0");
-        b.push(write_event(1, 2, 10));
+        b.push(spawn_event(1, 2, 10));
         b.note_drop(
             &[Attribution {
                 entity: EntityId(1),
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn a_closure_without_classification_still_reports_incompleteness() {
         let mut b = GraphBuilder::new("test", "0.1.0");
-        b.push(write_event(1, 2, 10));
+        b.push(spawn_event(1, 2, 10));
         b.note_drop(
             &[Attribution {
                 entity: EntityId(1),
@@ -383,5 +383,59 @@ mod tests {
 
         assert!(!sg.complete);
         assert_eq!(sg.severed_at.len(), 1);
+    }
+
+    /// The Forward arm: `impact` walks outgoing edges, so it must read the
+    /// OUTBOUND bit. Pins against a swapped accessor.
+    #[test]
+    fn a_severed_forward_terminal_is_a_frontier_not_a_root() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(spawn_event(1, 2, 10));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Outbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let source = g.node_by_entity(EntityId(1)).expect("node 1");
+        let severed = g.node_by_entity(EntityId(2)).expect("node 2");
+
+        let sg = crate::impact(&g, source, Timestamp(0), Budgets::default());
+
+        assert_eq!(sg.severed_at, vec![severed]);
+        assert!(!sg.roots.contains(&severed));
+        assert!(!sg.complete);
+    }
+
+    /// A node that is both truncated and severed is reported as truncated
+    /// only: the budget stopped the walk there, so we do not know it is a
+    /// terminal at all.
+    #[test]
+    fn a_truncated_and_severed_node_is_truncated_not_severed() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(spawn_event(1, 2, 10));
+        b.push(spawn_event(2, 3, 20));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(3)).expect("node 3");
+        let mid = g.node_by_entity(EntityId(2)).expect("node 2");
+
+        let budgets = Budgets {
+            max_depth: Some(1),
+            ..Budgets::default()
+        };
+        let sg = crate::why(&g, target, Timestamp(100), budgets);
+
+        assert!(sg.truncated_at.contains(&mid));
+        assert!(!sg.severed_at.contains(&mid));
+        assert!(!sg.complete);
     }
 }
