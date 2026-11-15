@@ -4,9 +4,27 @@ use std::path::Path;
 
 use aetia_cadets::{CadetsSource, ADAPTER_VERSION};
 use aetia_graph::{GraphBuilder, PushOutcome};
-use aetia_model::{Event, Source, SourceError};
+use aetia_model::{EdgeKind, Event, NodeKind, Source, SourceError};
 
 use crate::cli::CliError;
+
+/// `Kind n` for each kind that occurs, or `none`.
+///
+/// The per-kind counters travel inside every snapshot and were printed by
+/// nothing, so there was no way to see how many `PipeWrite` edges a build
+/// produced. Zero-count kinds are left out: fourteen zeroes would bury the
+/// numbers that matter.
+fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
+    let parts: Vec<String> = counts
+        .filter(|(_, n)| *n > 0)
+        .map(|(name, n)| format!("{name} {n}"))
+        .collect();
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts.join("   ")
+    }
+}
 
 /// Ingest a telemetry file into a snapshot, returning the summary printed.
 ///
@@ -63,6 +81,8 @@ pub fn build(
         s,
         "wrote {}\n\
          nodes: {}   edges: {}\n\
+         node kinds: {}\n\
+         edge kinds: {}\n\
          pass one: records: {}   entities: {}   unsupported: {}   malformed: {}   \
          duplicates: {}   kind conflicts: {}\n\
          events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
@@ -72,6 +92,16 @@ pub fn build(
         out.display(),
         c.nodes,
         c.edges,
+        kind_breakdown(
+            (1..=NodeKind::COUNT as u8)
+                .filter_map(NodeKind::from_u8)
+                .map(|k| (k.name(), r.node_count_of(k)))
+        ),
+        kind_breakdown(
+            EdgeKind::ALL
+                .into_iter()
+                .map(|k| (k.name(), r.edge_count_of(k)))
+        ),
         index.records,
         index.entities,
         index.unsupported,

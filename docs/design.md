@@ -915,7 +915,8 @@ both lines as they are printed, and read them with that in mind; the summary
 itself says so in its `note:` line.
 
 Then the `attribute conflicts`, `kind collisions` and `duplicate edges` line,
-`nodes` and `edges` from the second line, and every
+`nodes` and `edges` from the second line, the `node kinds:` and `edge kinds:`
+breakdowns under it, and every
 `unsupported entity records: N x <reason>` and
 `unsupported events: N x <reason>` line. Those numbers are the ingest result.
 The reason lines say what the unsupported counts are made of; see "Known
@@ -940,6 +941,10 @@ judges only the records read.
 
 `--verify` checksums every section and is slow by design; the plain form is
 O(1) and is what you would use routinely. `--format json` is also accepted.
+
+`inspect` also reports `severed nodes` (how many nodes lost an edge at ingest,
+and in which direction) and `unattributable drops`, so a snapshot can describe
+its own drops long after the build summary has scrolled away.
 
 ### 4. Ask the question the project exists to answer
 
@@ -1018,6 +1023,17 @@ Event-side reasons (`unsupported events`):
   manufactured from damaged input. The event is dropped rather than emitted.
   Wrong time *units* (seconds or microseconds where nanos are expected) are a
   different problem and are not detected.
+
+**Drops are all counted; only some are attributed.** A node is marked severed —
+and so can turn an answer's terminal into a `[severed frontier]` — only for
+event types this adapter models as influence. A dropped bookkeeping event
+(`EVENT_OPEN`, `EVENT_CLOSE`, `EVENT_LSEEK`) lost no causal edge, so it appears
+in the breakdown above and marks nothing. Pipe creation is the same: the fork
+edge already carries the link. A drop that does attribute is one that lost a
+real edge, which includes a modelled flow whose object kind this model has no
+edge for. Without that restriction, events that touch nearly every process and
+file on a real trace would make nearly every terminal a severed frontier and
+`complete: false` the answer to every query.
 
 Separately from the breakdown, the `malformed` and `kind conflicts` counts are
 damage, and `--strict` rejects them.

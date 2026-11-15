@@ -46,6 +46,27 @@ fn duplicate_edges_are_reported_not_hidden() {
     assert!(out.contains("duplicate edges: 39999"), "{out}");
 }
 
+/// A snapshot outlives the build summary that announced its drops, so
+/// `inspect` has to be able to say what the graph lost. Both halves of
+/// "counted AND reported" live here: the severance marks the traversal reads,
+/// and the attributions that landed on no node at all.
+#[test]
+fn severance_and_unattributable_drops_are_visible_in_a_snapshot() {
+    let out = inspect(&snapshot("severed-frontier"), false, InspectFormat::Text).unwrap();
+    assert!(
+        out.contains("severed nodes: 1 (inbound 1, outbound 0)"),
+        "{out}"
+    );
+    assert!(out.contains("unattributable drops: 0"), "{out}");
+
+    let json = inspect(&snapshot("severed-frontier"), false, InspectFormat::Json).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["severance"]["nodes"], 1);
+    assert_eq!(v["severance"]["inbound"], 1);
+    assert_eq!(v["severance"]["outbound"], 0);
+    assert_eq!(v["report"]["unattributable_drops"], 0);
+}
+
 #[test]
 fn json_output_is_stable_and_parses() {
     let a = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();

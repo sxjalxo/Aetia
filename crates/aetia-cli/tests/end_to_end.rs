@@ -255,6 +255,16 @@ fn assert_severed_frontier(
     // cannot be placed on a node; the user must be told.
     assert!(summary.contains("unattributable drops: 1 "), "{summary}");
 
+    // The summary scrolls away; the snapshot does not. `inspect` must be able
+    // to describe its own drops.
+    let described =
+        aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Text).expect("inspect");
+    assert!(
+        described.contains("severed nodes: 1 (inbound 1, outbound 0)"),
+        "{described}"
+    );
+    assert!(described.contains("unattributable drops: 1"), "{described}");
+
     let g = Graph::open(&out).expect("open");
     let target = g.nodes_by_path("/tmp/payload")[0];
     let sg = why(&g, target, Timestamp(i64::MAX), Budgets::default());
@@ -299,6 +309,16 @@ fn an_interior_drop_leaves_the_end_to_end_answer_complete() {
     let input = aetia_fixtures::pipe_flow_trace(&dir).expect("fixture");
     let out = dir.join("pipe.aetia");
     let summary = build(&input, &out, false, None, None).expect("build");
+    // Per-kind counts travel in the snapshot and reached no human until now:
+    // nothing could say how many of the new pipe edges a build produced.
+    assert!(
+        summary.contains("node kinds: Process 2   File 1   Pipe 1"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("edge kinds: Write 1   PipeWrite 1   PipeRead 1"),
+        "{summary}"
+    );
     // The fixture really drops a record, and one of a class that loses an
     // edge, or this test proves nothing.
     assert!(
