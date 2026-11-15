@@ -45,7 +45,8 @@ fn offsets_from(edges: &[BuilderEdge], node_count: usize, by_source: bool) -> Ve
 impl GraphBuilder {
     /// One-way transition from construction to query representation. After
     /// this returns, every identifier, index, and adjacency list is stable.
-    pub fn freeze(self) -> Graph {
+    pub fn freeze(mut self) -> Graph {
+        self.resolve_deferred();
         let GraphBuilder { nodes, edges, .. } = &self;
         let node_count = nodes.len();
 

@@ -52,6 +52,9 @@ pub struct GraphBuilder {
     pub(crate) edges: Vec<BuilderEdge>,
     report: IngestReport,
     limit: Option<u64>,
+    /// Attributions whose entity was not a node when the drop arrived. Resolved
+    /// at freeze, so marking does not depend on record order.
+    deferred: Vec<(Attribution, String)>,
 }
 
 impl GraphBuilder {
@@ -66,6 +69,7 @@ impl GraphBuilder {
                 ..IngestReport::default()
             },
             limit: None,
+            deferred: Vec::new(),
         }
     }
 
@@ -84,24 +88,40 @@ impl GraphBuilder {
 
     /// Record that a dropped record would have joined these entities.
     ///
-    /// The builder is mid-ingest here, so a node named by an attribution may
-    /// not exist yet: the event that would have created it was the one that
-    /// got dropped. Such an attribution is counted as unattributable rather
-    /// than discarded.
+    /// A node named by an attribution may not exist yet: its first mapped edge
+    /// can arrive later in the file. Such an attribution is deferred and
+    /// resolved at freeze, so marking is independent of record order.
     pub fn note_drop(&mut self, touched: &[Attribution], reason: &str) {
         for a in touched {
-            let Some(&id) = self.ids.get(&a.entity) else {
-                self.report.unattributable_drops += 1;
-                continue;
-            };
-            let node = &mut self.nodes[id.0 as usize];
-            node.severed |= match a.severed {
-                Severed::Inbound => SEVERED_IN,
-                Severed::Outbound => SEVERED_OUT,
-                Severed::Both => SEVERED_IN | SEVERED_OUT,
-            };
-            if node.severance_reason.is_none() {
-                node.severance_reason = Some(reason.to_string());
+            match self.ids.get(&a.entity) {
+                Some(&id) => self.mark(id, a.severed, reason),
+                None => self.deferred.push((*a, reason.to_string())),
+            }
+        }
+    }
+
+    /// OR the severed side into the node; the first reason recorded wins.
+    fn mark(&mut self, id: NodeId, severed: Severed, reason: &str) {
+        let node = &mut self.nodes[id.0 as usize];
+        node.severed |= match severed {
+            Severed::Inbound => SEVERED_IN,
+            Severed::Outbound => SEVERED_OUT,
+            Severed::Both => SEVERED_IN | SEVERED_OUT,
+        };
+        if node.severance_reason.is_none() {
+            node.severance_reason = Some(reason.to_string());
+        }
+    }
+
+    /// Apply deferred attributions whose entity has since become a node, in
+    /// stream order, so a reason an in-stream drop already recorded is never
+    /// displaced. Those whose entity never became a node are counted in
+    /// `unattributable_drops`.
+    pub(crate) fn resolve_deferred(&mut self) {
+        for (a, reason) in std::mem::take(&mut self.deferred) {
+            match self.ids.get(&a.entity) {
+                Some(&id) => self.mark(id, a.severed, &reason),
+                None => self.report.unattributable_drops += 1,
             }
         }
     }
@@ -522,6 +542,8 @@ mod tests {
             }],
             "EVENT_READ whose object was never defined",
         );
+        assert_eq!(b.report().unattributable_drops, 0, "deferred until freeze");
+        b.resolve_deferred();
         assert_eq!(b.report().unattributable_drops, 1);
         assert!(!b.ids.contains_key(&EntityId(99)));
         assert!(b
@@ -550,10 +572,78 @@ mod tests {
             ],
             "mixed list",
         );
+        b.resolve_deferred();
         assert_eq!(b.report().unattributable_drops, 1);
         let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
         assert_eq!(n.severed, SEVERED_OUT);
         assert!(!b.ids.contains_key(&EntityId(99)));
+    }
+
+    /// A drop that arrives before its node's first edge is deferred, then
+    /// applied once the node exists: marking cannot depend on record order.
+    #[test]
+    fn a_drop_before_the_nodes_first_edge_still_marks_it() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "early drop",
+        );
+        b.push(wget_writes_file(10, 0));
+        let g = b.freeze();
+        assert_eq!(g.report().unattributable_drops, 0);
+        let n = (0..g.counts().nodes as u32)
+            .map(|i| g.node(NodeId(i)))
+            .find(|n| n.entity() == EntityId(2))
+            .expect("node");
+        assert!(n.severed_inbound());
+        assert_eq!(n.severance_reason(), Some("early drop"));
+    }
+
+    /// Deferral is a mechanism, not a reordering of the file: a reason an
+    /// in-stream drop already recorded is not displaced by a deferred one that
+    /// appeared earlier in the stream. The bits still accumulate.
+    #[test]
+    fn a_deferred_reason_does_not_displace_an_in_stream_one() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "deferred",
+        );
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Outbound,
+            }],
+            "in stream",
+        );
+        b.resolve_deferred();
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severance_reason.as_deref(), Some("in stream"));
+        assert_eq!(n.severed, SEVERED_IN | SEVERED_OUT);
+    }
+
+    /// An attribution naming an entity no event ever mentions survives freeze
+    /// in `unattributable_drops`; deferral must not swallow it.
+    #[test]
+    fn a_never_defined_entity_is_still_counted_after_freeze() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(99),
+                severed: Severed::Both,
+            }],
+            "dangling",
+        );
+        b.push(wget_writes_file(10, 0));
+        let g = b.freeze();
+        assert_eq!(g.report().unattributable_drops, 1);
     }
 
     /// First reason wins, matching how attribute merging already resolves a

@@ -557,21 +557,45 @@ pub fn envelope_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathB
 /// `PipeCreate`), so it is dropped and the pipe, the walk's last node, is
 /// marked severed. `why(/tmp/payload)` must say so instead of calling it a root.
 ///
-/// The dropped event comes LAST in the file although its timestamp is the
-/// earliest: the builder only creates a node when a mapped edge names it, so a
-/// drop seen before any edge touches its endpoints has nothing to mark and is
-/// counted as unattributable instead.
+/// The dropped event comes FIRST in the file, before any edge has created its
+/// endpoints, which is what a real time-ordered trace does. The builder defers
+/// such an attribution to freeze. `severed_frontier_trace_drop_last` is the
+/// same trace with the drop at the end; both orders must give the same answer.
 pub fn severed_frontier_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
-    let records = vec![
+    severed_frontier(dir, "severed-frontier-envelope.bin", true)
+}
+
+/// `severed_frontier_trace` with the dropped event last in the file.
+pub fn severed_frontier_trace_drop_last(
+    dir: &std::path::Path,
+) -> std::io::Result<std::path::PathBuf> {
+    severed_frontier(dir, "severed-frontier-drop-last-envelope.bin", false)
+}
+
+fn severed_frontier(
+    dir: &std::path::Path,
+    name: &str,
+    drop_first: bool,
+) -> std::io::Result<std::path::PathBuf> {
+    let dropped = envelope_event(90, "EVENT_CREATE_OBJECT", 1, 2, 1000, None);
+    let mut records = vec![
         envelope_process(1, 100, 10, "origin"),
         envelope("UnnamedPipeObject", vec![("uuid", cdm_uuid(2))]),
         envelope("FileObject", vec![("uuid", cdm_uuid(3))]),
         envelope_process(4, 200, 20, "payload-writer"),
+    ];
+    let events = [
         envelope_event(91, "EVENT_READ", 4, 2, 2000, None),
         envelope_event(92, "EVENT_WRITE", 4, 3, 3000, Some("/tmp/payload")),
-        envelope_event(90, "EVENT_CREATE_OBJECT", 1, 2, 1000, None),
     ];
-    write_envelope(dir, "severed-frontier-envelope.bin", &records)
+    if drop_first {
+        records.push(dropped);
+        records.extend(events);
+    } else {
+        records.extend(events);
+        records.push(dropped);
+    }
+    write_envelope(dir, name, &records)
 }
 
 /// Two processes talking through a pipe, ending in a file. It also carries one
@@ -889,6 +913,7 @@ mod tests {
             (wget_drop_trace(&dir).expect("wget-drop"), 9),
             (malformed_trace(&dir).expect("malformed"), 10),
             (severed_frontier_trace(&dir).expect("severed"), 7),
+            (severed_frontier_trace_drop_last(&dir).expect("severed"), 7),
             (pipe_flow_trace(&dir).expect("pipe"), 8),
         ] {
             let n = aetia_cadets::RecordStream::open(&path, None)

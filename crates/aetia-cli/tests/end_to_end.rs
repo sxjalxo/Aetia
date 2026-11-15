@@ -196,8 +196,27 @@ fn the_malformed_fixture_fails_a_strict_build() {
 /// confident answer labelling the severed node a root.
 #[test]
 fn a_severed_ancestor_chain_is_reported_not_presented_as_complete() {
-    let dir = fresh("a_severed_ancestor_chain_is_reported_not_presented_as_complete");
-    let input = aetia_fixtures::severed_frontier_trace(&dir).expect("fixture");
+    let name = "a_severed_ancestor_chain_is_reported_not_presented_as_complete";
+    let input_of = aetia_fixtures::severed_frontier_trace;
+    assert_severed_frontier(name, input_of);
+}
+
+/// Same trace, dropped event last in the file: severance must not depend on
+/// record order.
+#[test]
+fn the_severed_frontier_does_not_depend_on_record_order() {
+    assert_severed_frontier(
+        "the_severed_frontier_does_not_depend_on_record_order",
+        aetia_fixtures::severed_frontier_trace_drop_last,
+    );
+}
+
+fn assert_severed_frontier(
+    test: &str,
+    fixture: fn(&std::path::Path) -> std::io::Result<std::path::PathBuf>,
+) {
+    let dir = fresh(test);
+    let input = fixture(&dir).expect("fixture");
     let out = dir.join("severed.aetia");
 
     let summary = build(&input, &out, false, None, None).expect("lenient build");
