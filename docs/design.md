@@ -955,8 +955,9 @@ Entity-side reasons (`unsupported entity records`):
 Event-side reasons (`unsupported events`):
 
 - `<Type> on <Kind>`: GAP, no edge for that event type against that kind of
-  object. These are bookkeeping events like `EVENT_OPEN`, and every event whose
-  object is a `Pipe`, since no `EdgeKind` has a Pipe endpoint.
+  object. These are bookkeeping events like `EVENT_OPEN`, and pipe *creation*
+  (`EVENT_CREATE_OBJECT` on a `Pipe`), since there is no `PipeCreate` edge.
+  Pipe reads and writes do map, to `PipeRead` and `PipeWrite`.
 - `<Type> from <Kind> to <Kind>`: GAP, the edge exists but neither orientation
   of its endpoints accepts these two kinds.
 - `<Type> without a subject` and `<Type> without a predicate object`: GAP, the

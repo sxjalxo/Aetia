@@ -147,6 +147,8 @@ mod tests {
             (Recv, NetworkEndpoint, Process),
             (Mmap, File, Process),
             (RunsAs, User, Process),
+            (PipeWrite, Process, Pipe),
+            (PipeRead, Pipe, Process),
         ];
         for (kind, src, dst) in expected {
             assert_eq!(kind.endpoints(), (src, dst), "wrong endpoints for {kind:?}");

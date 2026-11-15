@@ -278,21 +278,60 @@ fn a_fork_runs_from_the_parent_to_the_child() {
 }
 
 #[test]
-fn a_pipe_object_is_unsupported_not_malformed() {
+fn a_pipe_write_maps_from_the_process_to_the_pipe() {
     let path = write(
-        "pipe.bin",
+        "pipe_write.bin",
         &[
-            process(1, 100),
+            process(1, 4991),
             datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
-            event("EVENT_WRITE", 1, 2, 10, None),
+            event("EVENT_WRITE", 1, 2, 3000, None),
         ],
     );
     let mut src = CadetsSource::open(&path, None).expect("open");
     let results: Vec<_> = src.events().collect();
     assert_eq!(results.len(), 1);
+    let e = results[0].as_ref().expect("the pipe write maps");
+    assert_eq!(e.kind, EdgeKind::PipeWrite);
+    assert_eq!(e.src.id, EntityId(1), "the process is the source");
+    assert_eq!(e.dst.id, EntityId(2), "the pipe is the destination");
+    assert_eq!(e.dst.kind, NodeKind::Pipe);
+    e.validate().expect("endpoints satisfy the direction table");
+}
+
+#[test]
+fn a_pipe_read_reverses_the_direction() {
+    let path = write(
+        "pipe_read.bin",
+        &[
+            process(1, 4991),
+            datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
+            event("EVENT_READ", 1, 2, 3000, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    let e = results[0].as_ref().expect("the pipe read maps");
+    assert_eq!(e.kind, EdgeKind::PipeRead);
+    assert_eq!(e.src.id, EntityId(2), "the pipe is the source");
+    assert_eq!(e.dst.id, EntityId(1), "the process is the destination");
+}
+
+#[test]
+fn creating_a_pipe_is_still_an_accounted_gap() {
+    let path = write(
+        "pipe_create.bin",
+        &[
+            process(1, 4991),
+            datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
+            event("EVENT_CREATE_OBJECT", 1, 2, 3000, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
     assert!(
-        unsupported_reason(&results[0]).contains("Pipe"),
-        "reason names the pipe object"
+        unsupported_reason(&results[0]).contains("EVENT_CREATE_OBJECT on Pipe"),
+        "{:?}",
+        results[0]
     );
 }
 

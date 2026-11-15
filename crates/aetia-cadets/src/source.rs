@@ -139,8 +139,9 @@ impl EventIter<'_> {
     /// no mapping; expected in v0.1, ignore it) or DAMAGE (the input is not what
     /// CDM says it should be; investigate it):
     /// - `<Type> on <Kind>`: GAP, no edge for that event type against that kind
-    ///   of object — bookkeeping events like `EVENT_OPEN`, and every event whose
-    ///   object is a `Pipe`, since no `EdgeKind` has a Pipe endpoint.
+    ///   of object — bookkeeping events like `EVENT_OPEN`, and pipe *creation*
+    ///   (`EVENT_CREATE_OBJECT` on a `Pipe`), since there is no `PipeCreate`
+    ///   edge. Pipe reads and writes do map, to `PipeRead` and `PipeWrite`.
     /// - `<Type> from <Kind> to <Kind>`: GAP, the edge exists but neither
     ///   orientation of its endpoints accepts these two kinds.
     /// - `<Type> without a subject` / `without a predicate object`: GAP, the
