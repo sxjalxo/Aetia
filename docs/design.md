@@ -448,6 +448,27 @@ in the answer would make every answer incomplete and the flag worthless.
 `severed_at` is computed whether or not the query labels roots: `ancestors` and
 `descendants` do not classify, but their `complete` must be honest too.
 
+**Known limitation: one gap class still attributes severance.** Severance is
+attributed only for event types the adapter models as influence, so a dropped
+bookkeeping event marks nothing. The discriminator is the event TYPE, not the
+(type, object kind) combination, and one combination therefore over-attributes:
+`EVENT_CREATE_OBJECT` on a `Pipe`. It loses nothing by this design's own
+argument — the fork edge already carries the link between processes sharing a
+pipe, which is why there is no `PipeCreate` — yet its type is directional,
+because the same type maps to `Create` on a `File`. It is parked rather than
+fixed, for three reasons. The blast radius is small and the frontier-only rule
+absorbs most of it: a process that created a pipe almost always has outbound
+edges, and a pipe with a real `PipeWrite` has an inbound one, so neither is
+usually a terminal — unlike `EVENT_OPEN`, which touches nearly every entity on
+E3. Narrowing it would require a hand-maintained table of excluded
+(type, kind) combinations, and this project has been bitten three times by
+exactly that kind of drift (section 4's direction table against its executable
+test, the adapter's `EXPECTED` table against `edge_for`, and `sides` against
+`edge_for`); trading a small over-attribution for a new drift surface is the
+wrong trade today. And the error is in the safe direction: it can only make an
+answer look less complete than it is, never more. A later reader is welcome to
+overrule this with the per-combination table, knowing the cost.
+
 **Known limitation: severance carries no timestamp.** A drop is a property of a
 node, not of a point in time, so a record dropped at `ts 9000` makes
 `why(target, at=100)` incomplete even though the edge it lost could never have
@@ -925,6 +946,10 @@ Record these from the summary. Pass one is the line starting `pass one:`:
 
 - `records`, `entities`, `unsupported`, `malformed`, `duplicates`,
   `kind conflicts`, and whether the read was truncated (the last line).
+
+Also record the `severed nodes` and `unattributable drops` lines: together they
+say how much of the drop total reached the graph as a mark and how much could
+not be placed on any node at all.
 
 Pass two is the line starting `events seen:`:
 

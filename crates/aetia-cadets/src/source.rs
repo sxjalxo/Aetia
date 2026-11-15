@@ -234,6 +234,26 @@ impl EventIter<'_> {
     /// every site above. A modelled flow whose object kind this model cannot
     /// represent — an `EVENT_WRITE` onto a `Process`, say — DOES attribute
     /// both ends: that drop lost a real edge.
+    ///
+    /// KNOWN LIMITATION, parked deliberately. The discriminator is the event
+    /// TYPE, not the (type, object kind) combination, so one gap still marks
+    /// its endpoints: `EVENT_CREATE_OBJECT` on a `Pipe`, which loses nothing by
+    /// this model's own argument — the fork edge already carries the link
+    /// between processes sharing a pipe — but whose type is directional because
+    /// the same type maps to `Create` on a `File`. Three reasons it is left
+    /// alone rather than narrowed:
+    /// - The blast radius is small and the frontier-only rule absorbs most of
+    ///   it. A process that created a pipe almost always has outbound edges,
+    ///   and a pipe with a real `PipeWrite` has an inbound one, so neither is
+    ///   usually a terminal — unlike `EVENT_OPEN`, which touches nearly every
+    ///   entity on a real trace.
+    /// - Narrowing it means a hand-maintained table of excluded combinations.
+    ///   This project has been bitten three times by exactly that drift (the
+    ///   design's direction table against its executable test, `EXPECTED`
+    ///   against `edge_for`, `sides` against `edge_for`), and trading a small
+    ///   over-attribution for a new drift surface is the wrong trade today.
+    /// - The error is in the safe direction: it can only make an answer look
+    ///   less complete than it is, never more.
     fn map_event(
         &self,
         ordinal: u64,
