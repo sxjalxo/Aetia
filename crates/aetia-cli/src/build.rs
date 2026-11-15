@@ -66,7 +66,9 @@ pub fn build(
          pass one: records: {}   entities: {}   unsupported: {}   malformed: {}   \
          duplicates: {}   kind conflicts: {}\n\
          events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
-         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n",
+         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
+         unattributable drops: {} (attributions naming an entity no mapped edge ever named, \
+         so the severance could not be placed on a node)\n",
         out.display(),
         c.nodes,
         c.edges,
@@ -84,6 +86,7 @@ pub fn build(
         r.attr_conflicts,
         r.kind_collisions,
         r.duplicate_edges,
+        r.unattributable_drops,
     );
     // The two count lines describe two passes over the same file, and a reader
     // takes them for independent totals. Rather than restructure the counters,

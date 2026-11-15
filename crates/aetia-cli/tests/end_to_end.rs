@@ -224,6 +224,9 @@ fn assert_severed_frontier(
         summary.contains("unsupported events: 1 x EVENT_CREATE_OBJECT on Pipe"),
         "{summary}"
     );
+    // Entity 1 (the origin process) is never named by a mapped edge, so its
+    // half of the drop cannot be placed on a node; the user must be told.
+    assert!(summary.contains("unattributable drops: 1 "), "{summary}");
 
     let g = Graph::open(&out).expect("open");
     let target = g.nodes_by_path("/tmp/payload")[0];

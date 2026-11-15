@@ -122,9 +122,6 @@ pub enum Command {
         /// Exit 3 when the answer is not the whole story: a budget truncated
         /// the traversal, or a frontier was severed by records the adapter
         /// could not use.
-        /// Exit 3 when the answer is not the whole story: a budget truncated
-        /// the traversal, or a frontier was severed by records the adapter
-        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         /// Write timings to stderr. They never enter the output itself.

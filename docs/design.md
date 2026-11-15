@@ -434,7 +434,7 @@ nothing came before.
 Severance marking does not depend on record order: a drop whose attribution
 arrives before its node's first event is deferred and applied when the graph is
 frozen. `unattributable_drops` counts only attributions naming entities no
-record ever defined, which have no node to mark.
+mapped edge ever named, so the severance could not be placed on a node.
 
 `complete` is false when a budget truncated the walk or when `severed_at` is
 non-empty. The rule is frontier-only: a drop on a node the walk passed
