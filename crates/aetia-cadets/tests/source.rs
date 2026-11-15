@@ -1,5 +1,5 @@
 use aetia_cadets::{write_ocf, CadetsSource};
-use aetia_model::{EdgeKind, EntityId, NodeKind, Source, SourceError};
+use aetia_model::{Attribution, EdgeKind, EntityId, NodeKind, Severed, Source, SourceError};
 use apache_avro::types::Value;
 
 use aetia_fixtures::{cdm_schema as schema, cdm_uuid as uuid, datum};
@@ -440,4 +440,108 @@ fn a_limit_bounds_both_passes_to_the_same_prefix() {
 
     let src = CadetsSource::open_limited(&path, None, Some(4)).expect("open");
     assert!(!src.index_counts().cut_short, "nothing is left unread");
+}
+
+/// An event with either endpoint omitted (CDM18 allows null on both).
+fn event_missing(ty: &str, subject: Option<u8>, object: Option<u8>, ts: i64) -> Value {
+    let mut fields = vec![
+        ("uuid", uuid(200)),
+        ("type", Value::String(ty.into())),
+        ("timestampNanos", Value::Long(ts)),
+    ];
+    if let Some(s) = subject {
+        fields.push(("subject", uuid(s)));
+    }
+    if let Some(o) = object {
+        fields.push(("predicateObject", uuid(o)));
+    }
+    datum("Event", fields)
+}
+
+fn dropped(name: &str, records: &[Value]) -> (String, Vec<Attribution>) {
+    let path = write(name, records);
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    assert_eq!(results.len(), 1);
+    match results.into_iter().next().unwrap() {
+        Err(SourceError::UnsupportedRecord { kind, touched }) => (kind, touched),
+        other => panic!("expected UnsupportedRecord, got {other:?}"),
+    }
+}
+
+fn att(n: u8, severed: Severed) -> Attribution {
+    Attribution {
+        entity: EntityId(n as u128),
+        severed,
+    }
+}
+
+/// The hoisted lookup's reason for existing: with no subject, the object is
+/// still known and still lost an edge.
+#[test]
+fn a_drop_without_a_subject_attributes_the_object_alone() {
+    let (kind, touched) = dropped(
+        "att-no-subject.bin",
+        &[
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event_missing("EVENT_WRITE", None, Some(2), 4000),
+        ],
+    );
+    assert_eq!(kind, "EVENT_WRITE without a subject");
+    assert_eq!(touched, vec![att(2, Severed::Inbound)]);
+}
+
+#[test]
+fn a_drop_without_a_predicate_object_attributes_the_subject_alone() {
+    let (kind, touched) = dropped(
+        "att-no-object.bin",
+        &[
+            process(1, 4991),
+            event_missing("EVENT_WRITE", Some(1), None, 4000),
+        ],
+    );
+    assert_eq!(kind, "EVENT_WRITE without a predicate object");
+    assert_eq!(touched, vec![att(1, Severed::Outbound)]);
+}
+
+#[test]
+fn a_drop_with_neither_endpoint_attributes_nothing_and_blames_the_subject() {
+    let (kind, touched) = dropped(
+        "att-neither.bin",
+        &[event_missing("EVENT_WRITE", None, None, 4000)],
+    );
+    assert_eq!(kind, "EVENT_WRITE without a subject");
+    assert!(touched.is_empty());
+}
+
+#[test]
+fn a_drop_on_an_undefined_object_attributes_both_ends_once_each() {
+    let (kind, touched) = dropped(
+        "att-undefined.bin",
+        &[process(1, 4991), event("EVENT_WRITE", 1, 77, 4000, None)],
+    );
+    assert_eq!(kind, "EVENT_WRITE whose object was never defined");
+    assert_eq!(
+        touched,
+        vec![att(1, Severed::Outbound), att(77, Severed::Inbound)]
+    );
+}
+
+/// Both ends are resolved and `edge_for` succeeded, so the sides are the
+/// directional ones, not the conservative `Both`.
+#[test]
+fn a_non_positive_timestamp_drop_attributes_directional_sides() {
+    let (kind, touched) = dropped(
+        "att-ts.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 0, None),
+        ],
+    );
+    assert_eq!(kind, "EVENT_WRITE with a timestamp of zero or less");
+    assert_eq!(
+        touched,
+        vec![att(1, Severed::Outbound), att(2, Severed::Inbound)]
+    );
 }

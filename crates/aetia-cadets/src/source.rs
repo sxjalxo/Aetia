@@ -139,7 +139,7 @@ impl Iterator for EventIter<'_> {
 /// the direction an event implies does not depend on whether this model can
 /// represent the edge it would have produced. Covers exactly the types
 /// `edge_for` maps; anything else is `Both`.
-fn sides(event_type: &str) -> (Severed, Severed) {
+pub(crate) fn sides(event_type: &str) -> (Severed, Severed) {
     match event_type {
         // Subject acts on object.
         "EVENT_WRITE"
@@ -247,19 +247,20 @@ impl EventIter<'_> {
                 touched,
             ));
         };
-        let both = || attribution_for(ty, subject_id, object_id);
+        let attributed = || attribution_for(ty, subject_id, object_id);
 
-        let subject = self
-            .index
-            .entity(subject_id)
-            .ok_or_else(|| unsupported(format!("{ty} whose subject was never defined"), both()))?;
-        let object = self
-            .index
-            .entity(object_id)
-            .ok_or_else(|| unsupported(format!("{ty} whose object was never defined"), both()))?;
+        let subject = self.index.entity(subject_id).ok_or_else(|| {
+            unsupported(
+                format!("{ty} whose subject was never defined"),
+                attributed(),
+            )
+        })?;
+        let object = self.index.entity(object_id).ok_or_else(|| {
+            unsupported(format!("{ty} whose object was never defined"), attributed())
+        })?;
 
         let kind = edge_for(ty, object.kind)
-            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind), both()))?;
+            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind), attributed()))?;
 
         let ts = Timestamp(
             field(record, "timestampNanos")
@@ -276,7 +277,7 @@ impl EventIter<'_> {
         if ts.0 <= 0 {
             return Err(unsupported(
                 format!("{ty} with a timestamp of zero or less"),
-                both(),
+                attributed(),
             ));
         }
 
@@ -290,7 +291,7 @@ impl EventIter<'_> {
         } else {
             return Err(unsupported(
                 format!("{ty} from {:?} to {:?}", subject.kind, object.kind),
-                both(),
+                attributed(),
             ));
         };
 

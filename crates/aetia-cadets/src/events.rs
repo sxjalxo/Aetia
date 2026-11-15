@@ -170,6 +170,25 @@ mod tests {
         ("EVENT_READ", NodeKind::Pipe, EdgeKind::PipeRead),
     ];
 
+    /// `sides()` must agree with `edge_for` for every mapped event type: the
+    /// subject is the process end, so it lost an outbound edge when the edge
+    /// runs process-to-object and an inbound one otherwise. A new `edge_for`
+    /// arm missing from `sides()` would degrade to `Both` unnoticed; this fails
+    /// it instead.
+    #[test]
+    fn sides_agrees_with_edge_for_on_every_mapped_event_type() {
+        use crate::source::sides;
+        use aetia_model::Severed::{Inbound, Outbound};
+        for &(ev, _, edge) in EXPECTED {
+            let want = if edge.endpoints().0 == NodeKind::Process {
+                (Outbound, Inbound)
+            } else {
+                (Inbound, Outbound)
+            };
+            assert_eq!(sides(ev), want, "{ev} ({edge:?})");
+        }
+    }
+
     #[test]
     fn every_mapped_combination_yields_its_exact_edge() {
         for &(ev, kind, expected) in EXPECTED {
