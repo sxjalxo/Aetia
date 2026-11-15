@@ -878,9 +878,21 @@ expect_absent   = ["…"]
 
 ### Continuous integration
 
-GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`,
-golden fixture comparison, and `aetia bench --quick` against committed
-baselines in `bench/baselines/`.
+GitHub Actions on `ubuntu-latest`, on every push to `main`, every pull
+request, and on manual dispatch: `cargo fmt --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace`, then `aetia bench all
+--quick` compared against `bench/baselines/quick.json`. The toolchain comes
+from `rust-toolchain.toml`, so CI and local builds cannot drift. A missing
+baseline fails the run. `results.json` is uploaded as an artifact so the
+machine-dependent figures are inspectable without gating anything.
+
+Platform status: `bench/baselines/quick.json` was blessed on Windows. Whether
+the deterministic metrics reproduce on the Linux runner is unverified. The
+design expects them to (explicit widths, fixed alignment, insertion-ordered
+interning, no `usize` in any stored struct), but that has not been observed.
+The check is the first CI run, which can be started with `workflow_dispatch`.
+If a metric differs there, establish whether it is genuinely platform-dependent
+before moving it to the machine-dependent tier or re-blessing the baseline.
 
 There are two tiers, not three. Deterministic metrics — counts per kind,
 degree percentiles, duplicate-edge ratio, per-section bytes, every ingest
