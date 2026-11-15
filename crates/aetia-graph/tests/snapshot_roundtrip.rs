@@ -910,3 +910,51 @@ fn each_severed_node_keeps_its_own_reason_and_direction() {
         );
     }
 }
+
+#[test]
+fn degree_is_available_without_a_time_bound() {
+    let g = rich_sample();
+    // Degree is structural: every edge counts, no observation time involved.
+    let mut out_total = 0u64;
+    let mut in_total = 0u64;
+    for i in 0..g.counts().nodes as u32 {
+        out_total += g.out_degree(NodeId(i)) as u64;
+        in_total += g.in_degree(NodeId(i)) as u64;
+    }
+    assert_eq!(
+        out_total,
+        g.counts().edges,
+        "every edge leaves exactly one node"
+    );
+    assert_eq!(
+        in_total,
+        g.counts().edges,
+        "every edge enters exactly one node"
+    );
+}
+
+#[test]
+fn section_bytes_are_available_for_a_mapped_graph_only() {
+    let path = tmp("section_bytes_are_available_for_a_mapped_graph_only");
+    let built = rich_sample();
+    assert!(
+        built.section_bytes().is_none(),
+        "a built graph has no sections, so the answer is absent rather than zero"
+    );
+
+    built.write_snapshot(&path).expect("write");
+    let mapped = Graph::open(&path).expect("open");
+    let bytes = mapped.section_bytes().expect("a mapped graph has sections");
+
+    // Every section the format requires is present and non-empty where the
+    // graph has content for it.
+    assert!(
+        bytes.len() >= 33,
+        "all declared sections are reported: {bytes:?}"
+    );
+    let total: u64 = bytes.values().sum();
+    assert!(
+        total > 0 && total < std::fs::metadata(&path).unwrap().len(),
+        "section bodies sum to less than the file, which also holds header and table"
+    );
+}

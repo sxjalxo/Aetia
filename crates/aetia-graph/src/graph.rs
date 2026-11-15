@@ -242,6 +242,43 @@ col!(
 );
 
 impl Graph {
+    /// Structural out-degree: every edge leaving this node, with no
+    /// observation time involved. O(1) from the CSR offsets.
+    ///
+    /// This is deliberately not `outgoing(n, t).count()`: that is O(degree)
+    /// and answers a different question, namely how many edges are admissible
+    /// at time `t`.
+    pub fn out_degree(&self, id: NodeId) -> u32 {
+        let o = self.out_offsets_col();
+        let i = id.0 as usize;
+        o[i + 1] - o[i]
+    }
+
+    /// Structural in-degree. See `out_degree`.
+    pub fn in_degree(&self, id: NodeId) -> u32 {
+        let o = self.in_offsets_col();
+        let i = id.0 as usize;
+        o[i + 1] - o[i]
+    }
+
+    /// Body size in bytes of each section, keyed by section id, for a graph
+    /// that was opened from a snapshot.
+    ///
+    /// `None` for a graph that was built in memory: it has no sections, and
+    /// reporting zero would read as "measured, and empty" rather than "not
+    /// applicable".
+    pub fn section_bytes(&self) -> Option<std::collections::BTreeMap<u16, u64>> {
+        match &self.store {
+            Store::Owned(_) => None,
+            Store::Mapped(m) => Some(
+                m.sections
+                    .iter()
+                    .map(|(id, (_offset, len))| (*id, *len as u64))
+                    .collect(),
+            ),
+        }
+    }
+
     pub fn counts(&self) -> Counts {
         Counts {
             nodes: self.node_kind_col().len() as u64,
