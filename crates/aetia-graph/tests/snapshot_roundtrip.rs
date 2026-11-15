@@ -300,8 +300,9 @@ fn verify_all_detects_a_corrupted_section() {
     let path = tmp("corrupt.aetia");
     sample().write_snapshot(&path).expect("write");
     let mut bytes = std::fs::read(&path).unwrap();
-    // A byte of the Report section (60), not the file's last byte: the last
-    // sections in the file may be empty or padding.
+    // A byte of the Report section (60), not the file's last byte: an empty
+    // trailing section leaves the file ending in zero padding written by
+    // `resize` before its (empty) body, and no CRC covers that padding.
     let e = entry_of(&bytes, 60);
     let last = (u64_at(&bytes, e + 8) + u64_at(&bytes, e + 16)) as usize - 1;
     bytes[last] ^= 0xFF;
@@ -312,6 +313,24 @@ fn verify_all_detects_a_corrupted_section() {
         g.verify_all(),
         Err(SnapshotError::CorruptSection { .. })
     ));
+}
+
+/// `SectionId::NodeSevered`: non-empty for every graph, so `--verify` must
+/// catch a flipped byte in it.
+#[test]
+fn verify_all_detects_a_corrupted_severance_column() {
+    let path = tmp("corrupt-severed.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let off = u64_at(&bytes, entry_of(&bytes, 70) + 8) as usize;
+    bytes[off] ^= 0xFF;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("open does not hash bodies");
+    assert_eq!(
+        g.verify_all().unwrap_err(),
+        SnapshotError::CorruptSection { id: 70 }
+    );
 }
 
 const HEADER_LEN: usize = 40;

@@ -87,6 +87,7 @@ impl GraphBuilder {
         // here is its NodeId), which is what lets the accessor binary-search it.
         for (i, n) in nodes.iter().enumerate() {
             if let Some(reason) = &n.severance_reason {
+                debug_assert!(cols.severed_node.last().is_none_or(|&p| p < i as u32));
                 cols.severed_node.push(i as u32);
                 cols.severed_reason.push(strings.intern(reason).0);
             }
