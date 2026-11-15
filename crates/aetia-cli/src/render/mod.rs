@@ -251,4 +251,41 @@ mod tests {
         assert!(out.contains("INCOMPLETE: severed"), "{out}");
         assert!(out.contains("severed frontier"), "{out}");
     }
+
+    /// Both causes at once: node 2 is cut by the depth budget, node 4 is a
+    /// severed terminal, and the header must name each.
+    #[test]
+    fn dot_names_both_causes_when_truncated_and_severed() {
+        use aetia_model::{Attribution, Severed};
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        for (s, d) in [(1u128, 2u128), (2, 3), (4, 3)] {
+            b.push(Event {
+                ts: Timestamp(10),
+                kind: EdgeKind::Spawn,
+                src: EntityRef::new(EntityId(s), NodeKind::Process),
+                dst: EntityRef::new(EntityId(d), NodeKind::Process),
+                source_offset: (s * 10 + d) as u64,
+            });
+        }
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(4),
+                severed: Severed::Inbound,
+            }],
+            "dropped",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(3)).expect("node 3");
+        let budgets = aetia_query::Budgets {
+            max_depth: Some(1),
+            ..aetia_query::Budgets::default()
+        };
+        let sg = aetia_query::why(&g, target, Timestamp(100), budgets);
+        assert!(!sg.truncated_at.is_empty() && !sg.severed_at.is_empty());
+        let out = dot::render_dot_subgraph(&g, &sg);
+        assert!(
+            out.contains("INCOMPLETE: truncated (max-depth), severed"),
+            "{out}"
+        );
+    }
 }

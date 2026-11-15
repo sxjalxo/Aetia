@@ -24,9 +24,7 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
     }
     if !causes.is_empty() {
         out.push_str(&format!(
-            "  label=\"INCOMPLETE: {}\";
-  labelloc=t;
-",
+            "  label=\"INCOMPLETE: {}\";\n  labelloc=t;\n",
             causes.join(", ")
         ));
     }
