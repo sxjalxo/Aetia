@@ -115,6 +115,7 @@ impl Graph {
             (SectionId::PathIndexKey, SectionId::PathIndexNode),
             (SectionId::PidIndexKey, SectionId::PidIndexNode),
             (SectionId::EntityIndexKey, SectionId::EntityIndexNode),
+            (SectionId::SeveredNode, SectionId::SeveredReason),
         ] {
             let count = |id: SectionId| {
                 let (_, len) = sections[&(id as u16)];

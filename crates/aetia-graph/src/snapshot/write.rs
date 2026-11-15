@@ -72,6 +72,9 @@ impl Graph {
                 elem_count: 1,
                 bytes: bytes_of(&report).to_vec(),
             },
+            section(SectionId::NodeSevered, self.node_severed_col()),
+            section(SectionId::SeveredNode, self.severed_node_col()),
+            section(SectionId::SeveredReason, self.severed_reason_col()),
         ];
 
         let mut cursor = HEADER_LEN + sections.len() * ENTRY_LEN;

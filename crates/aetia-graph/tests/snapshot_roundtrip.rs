@@ -1,4 +1,5 @@
 use aetia_graph::{Graph, GraphBuilder, SnapshotError, FORMAT_VERSION};
+use aetia_model::{Attribution, Severed};
 use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
 fn sample() -> Graph {
@@ -299,7 +300,10 @@ fn verify_all_detects_a_corrupted_section() {
     let path = tmp("corrupt.aetia");
     sample().write_snapshot(&path).expect("write");
     let mut bytes = std::fs::read(&path).unwrap();
-    let last = bytes.len() - 1;
+    // A byte of the Report section (60), not the file's last byte: the last
+    // sections in the file may be empty or padding.
+    let e = entry_of(&bytes, 60);
+    let last = (u64_at(&bytes, e + 8) + u64_at(&bytes, e + 16)) as usize - 1;
     bytes[last] ^= 0xFF;
     std::fs::write(&path, &bytes).unwrap();
 
@@ -743,5 +747,76 @@ fn an_index_longer_than_the_node_count_is_rejected() {
         SnapshotError::CorruptSection {
             id: SECTION_PID_INDEX_NODE
         }
+    );
+}
+
+/// Severance must survive the snapshot, or a query over a mapped graph would
+/// silently see a complete graph where a freshly built one does not.
+#[test]
+fn severance_survives_a_snapshot_round_trip() {
+    let path = tmp("severance.aetia");
+
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(1), NodeKind::Process),
+        dst: EntityRef::new(EntityId(2), NodeKind::File),
+        source_offset: 1,
+    });
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(2),
+            severed: Severed::Inbound,
+        }],
+        "EVENT_CREATE_OBJECT on Pipe",
+    );
+    let built = b.freeze();
+    built.write_snapshot(&path).expect("write");
+
+    let mapped = Graph::open(&path).expect("open");
+    for g in [&built, &mapped] {
+        let n = g.node_by_entity(EntityId(2)).expect("node 2");
+        assert!(g.node(n).severed_inbound());
+        assert!(!g.node(n).severed_outbound());
+        assert_eq!(
+            g.node(n).severance_reason(),
+            Some("EVENT_CREATE_OBJECT on Pipe")
+        );
+        let other = g.node_by_entity(EntityId(1)).expect("node 1");
+        assert!(!g.node(other).severed_inbound());
+        assert_eq!(g.node(other).severance_reason(), None);
+    }
+}
+
+/// The severance table is one row per severed node, so the header cannot pin
+/// its length; its two arrays are indexed as one and must agree.
+#[test]
+fn a_severance_table_whose_arrays_disagree_is_rejected() {
+    let path = tmp("ragged-severance.aetia");
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(1), NodeKind::Process),
+        dst: EntityRef::new(EntityId(2), NodeKind::File),
+        source_offset: 1,
+    });
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(2),
+            severed: Severed::Inbound,
+        }],
+        "r",
+    );
+    b.freeze().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    shrink_by_one_element(&mut bytes, 72);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection { id: 72 }
     );
 }

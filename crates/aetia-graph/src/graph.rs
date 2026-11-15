@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use aetia_model::{EdgeId, EdgeKind, EntityId, IngestReport, NodeId, NodeKind, Timestamp};
 
+use crate::builder::{SEVERED_IN, SEVERED_OUT};
 use crate::snapshot::format::SectionId;
 use crate::StringId;
 
@@ -17,6 +18,9 @@ pub struct Counts {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Columns {
     pub(crate) node_kind: Vec<u8>,
+    pub(crate) node_severed: Vec<u8>,
+    pub(crate) severed_node: Vec<u32>,
+    pub(crate) severed_reason: Vec<u32>,
     pub(crate) node_first_ts: Vec<i64>,
     pub(crate) node_last_ts: Vec<i64>,
     pub(crate) node_entity: Vec<u128>,
@@ -161,6 +165,9 @@ macro_rules! col {
 }
 
 col!(node_kind_col, u8s, u8, NodeKind, node_kind);
+col!(node_severed_col, u8s, u8, NodeSevered, node_severed);
+col!(severed_node_col, u32s, u32, SeveredNode, severed_node);
+col!(severed_reason_col, u32s, u32, SeveredReason, severed_reason);
 col!(node_first_ts_col, i64s, i64, NodeFirstTs, node_first_ts);
 col!(node_last_ts_col, i64s, i64, NodeLastTs, node_last_ts);
 col!(node_entity_col, u128s, u128, NodeEntity, node_entity);
@@ -433,6 +440,31 @@ impl<'g> NodeView<'g> {
 
     pub fn path(&self) -> Option<&'g str> {
         self.s(self.graph.node_path_col())
+    }
+
+    /// This node lost an edge that would have pointed at it, so its ancestry
+    /// is incomplete. A backward query that terminates here is not seeing the
+    /// whole story.
+    pub fn severed_inbound(&self) -> bool {
+        self.graph.node_severed_col()[self.i()] & SEVERED_IN != 0
+    }
+
+    /// The mirror for descendants.
+    pub fn severed_outbound(&self) -> bool {
+        self.graph.node_severed_col()[self.i()] & SEVERED_OUT != 0
+    }
+
+    /// Why this node is severed, as the adapter reported it. `None` when the
+    /// node is not severed. Only the first reason recorded for a node is kept;
+    /// the ingest report's counts remain the complete record.
+    pub fn severance_reason(&self) -> Option<&'g str> {
+        let at = self
+            .graph
+            .severed_node_col()
+            .binary_search(&(self.i() as u32))
+            .ok()?;
+        self.graph
+            .string(StringId(self.graph.severed_reason_col()[at]))
     }
 
     pub fn cmdline(&self) -> Option<&'g str> {

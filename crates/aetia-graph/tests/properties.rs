@@ -71,6 +71,9 @@ proptest! {
             prop_assert_eq!(x.entity(), y.entity());
             prop_assert_eq!(x.first_ts(), y.first_ts());
             prop_assert_eq!(x.last_ts(), y.last_ts());
+            prop_assert_eq!(x.severed_inbound(), y.severed_inbound());
+            prop_assert_eq!(x.severed_outbound(), y.severed_outbound());
+            prop_assert_eq!(x.severance_reason(), y.severance_reason());
         }
         for e in 0..built.counts().edges as u32 {
             let (x, y) = (built.edge(EdgeId(e)), opened.edge(EdgeId(e)));

@@ -58,6 +58,7 @@ impl GraphBuilder {
 
         for n in nodes {
             cols.node_kind.push(n.kind as u8);
+            cols.node_severed.push(n.severed);
             cols.node_first_ts.push(n.first_ts.0);
             cols.node_last_ts.push(n.last_ts.0);
             cols.node_entity.push(n.entity.0);
@@ -80,6 +81,15 @@ impl GraphBuilder {
                 .push(strings.intern_opt(n.attrs.local_addr.as_deref()).0);
             cols.node_remote_addr
                 .push(strings.intern_opt(n.attrs.remote_addr.as_deref()).0);
+        }
+
+        // Sorted by node id because it is built in node order (a node's index
+        // here is its NodeId), which is what lets the accessor binary-search it.
+        for (i, n) in nodes.iter().enumerate() {
+            if let Some(reason) = &n.severance_reason {
+                cols.severed_node.push(i as u32);
+                cols.severed_reason.push(strings.intern(reason).0);
+            }
         }
 
         for e in edges {

@@ -98,13 +98,16 @@ pub enum SectionId {
     EntityIndexKey = 54,
     EntityIndexNode = 55,
     Report = 60,
+    NodeSevered = 70,
+    SeveredNode = 71,
+    SeveredReason = 72,
 }
 
 impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 33] = [
+    pub(crate) const ALL: [SectionId; 36] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -138,6 +141,9 @@ impl SectionId {
         SectionId::EntityIndexKey,
         SectionId::EntityIndexNode,
         SectionId::Report,
+        SectionId::NodeSevered,
+        SectionId::SeveredNode,
+        SectionId::SeveredReason,
     ];
 
     /// The element width each section is cast to when it is read. The
@@ -146,7 +152,10 @@ impl SectionId {
     /// steer an accessor into a ragged cast later.
     pub(crate) fn elem_size(self) -> u16 {
         match self {
-            SectionId::NodeKind | SectionId::EdgeKind | SectionId::StringBlob => 1,
+            SectionId::NodeKind
+            | SectionId::NodeSevered
+            | SectionId::EdgeKind
+            | SectionId::StringBlob => 1,
             SectionId::NodePid
             | SectionId::NodePpid
             | SectionId::NodeUid
@@ -169,7 +178,9 @@ impl SectionId {
             | SectionId::PathIndexNode
             | SectionId::PidIndexKey
             | SectionId::PidIndexNode
-            | SectionId::EntityIndexNode => 4,
+            | SectionId::EntityIndexNode
+            | SectionId::SeveredNode
+            | SectionId::SeveredReason => 4,
             SectionId::NodeFirstTs
             | SectionId::NodeLastTs
             | SectionId::EdgeTs
@@ -193,6 +204,7 @@ impl SectionId {
     pub(crate) fn expected_elem_count(self, node_count: u64, edge_count: u64) -> Option<u64> {
         Some(match self {
             SectionId::NodeKind
+            | SectionId::NodeSevered
             | SectionId::NodeFirstTs
             | SectionId::NodeLastTs
             | SectionId::NodeEntity
@@ -224,6 +236,10 @@ impl SectionId {
             // The path and pid indexes skip nodes carrying the absent
             // sentinel, so their length is a property of the data rather than
             // of the header. `open` bounds them pairwise instead.
+            // The severance table holds one row per SEVERED node, so its
+            // length is a property of the data rather than of the header.
+            // `open` bounds the pair against each other instead.
+            SectionId::SeveredNode | SectionId::SeveredReason => return None,
             SectionId::StringBlob
             | SectionId::StringOffsets
             | SectionId::PathIndexKey
