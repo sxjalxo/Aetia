@@ -426,6 +426,24 @@ admissible time window and must be re-expanded. Termination follows from
    **truncated frontier** (a budget was reached).
 3. Emit both, labeled distinctly, with `complete: bool`.
 
+A third terminal category, `severed_at`, holds nodes the walk stopped on whose
+edges in the direction of travel were dropped at ingest. It is disjoint from
+`roots` and `truncated_at` by construction, and a node in it is never reported
+as a root: the explanation stops there because data is missing, not because
+nothing came before.
+
+`complete` is false when a budget truncated the walk or when `severed_at` is
+non-empty. The rule is frontier-only: a drop on a node the walk passed
+*through* does not affect `complete`, because the explanation did not stop
+there and so nothing is missing from it. On a real trace unmapped events are
+everywhere, and a rule that flipped `complete` for any drop touching any node
+in the answer would make every answer incomplete and the flag worthless.
+`complete: false` means "this answer stops somewhere it should not", never
+"this file had drops".
+
+`severed_at` is computed whether or not the query labels roots: `ancestors` and
+`descendants` do not classify, but their `complete` must be honest too.
+
 **Honest statement of where the reduction comes from.** Under an exact closure
 every reached node already lies on a root-to-target path, so a "prune to
 root-anchored paths" step is degenerate. It has effect only under budget
@@ -471,6 +489,7 @@ pub struct Subgraph {
     target: NodeId,
     roots: Vec<NodeId>,
     truncated_at: Vec<NodeId>,
+    severed_at: Vec<NodeId>,
     truncation_reason: Option<TruncationReason>,  // MaxNodes | MaxEdges | MaxDepth
     complete: bool,
     stats: QueryStats,              // nodes visited, edges examined, depth, elapsed
