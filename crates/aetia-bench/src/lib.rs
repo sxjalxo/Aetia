@@ -1,7 +1,9 @@
 //! Measurement for Aetia: an instrumented ingest loop, graph statistics, a
 //! query benchmark, and the results document CI gates on.
 
+pub mod graph_stats;
 pub mod ingest;
+pub mod query_bench;
 pub mod results;
 pub mod rss;
 pub mod stats;

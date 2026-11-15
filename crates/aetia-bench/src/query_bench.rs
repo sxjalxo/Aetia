@@ -1,0 +1,148 @@
+use std::time::Instant;
+
+use aetia_fixtures::SyntheticTargets;
+use aetia_graph::Graph;
+use aetia_model::Timestamp;
+use aetia_query::{impact, why, Budgets, Subgraph};
+
+use crate::stats::percentile;
+use crate::{Deterministic, Measured};
+
+/// Run the fixed query set, recording the deterministic work counters and the
+/// machine-dependent latency percentiles into their separate tiers.
+///
+/// `QueryStats` distinguishes `nodes_in_result` (the size of the answer) from
+/// `frontier_pops` (the expansions actually performed). Both are recorded
+/// under their own names: a time-respecting traversal re-expands a node once
+/// per improving bound, so they are different numbers measuring different
+/// things.
+///
+/// A percentile that could not be computed is left out of the latency maps
+/// rather than recorded as zero.
+pub fn query_bench(
+    g: &Graph,
+    targets: &SyntheticTargets,
+    iterations: u32,
+    det: &mut Deterministic,
+    meas: &mut Measured,
+) {
+    let at = Timestamp(i64::MAX);
+    type Case<'a> = (&'a str, Box<dyn Fn() -> Subgraph + 'a>);
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "why_busiest_file",
+            Box::new(move || {
+                let n = g.node_by_entity(targets.busiest_file).expect("target");
+                why(g, n, at, Budgets::default())
+            }),
+        ),
+        (
+            "why_deepest_tail",
+            Box::new(move || {
+                let n = g.node_by_entity(targets.deepest_tail).expect("target");
+                why(g, n, at, Budgets::default())
+            }),
+        ),
+        (
+            "impact_mid_depth_process",
+            Box::new(move || {
+                let n = g.node_by_entity(targets.mid_depth_process).expect("target");
+                impact(g, n, Timestamp(0), Budgets::default())
+            }),
+        ),
+    ];
+
+    for (name, run) in cases {
+        // One run supplies the deterministic counters; the timed runs supply
+        // latency. The counters cannot vary between runs, so taking them once
+        // is not a sample of one, it is the value.
+        let first = run();
+        det.query_frontier_pops
+            .insert(name.to_string(), first.stats.frontier_pops);
+        det.query_edges_examined
+            .insert(name.to_string(), first.stats.edges_examined);
+        det.query_nodes_in_result
+            .insert(name.to_string(), first.stats.nodes_in_result);
+
+        let mut micros: Vec<u64> = Vec::with_capacity(iterations as usize);
+        for _ in 0..iterations {
+            let t = Instant::now();
+            let sg = run();
+            micros.push(t.elapsed().as_micros() as u64);
+            // Keep the result alive so the optimiser cannot delete the work.
+            std::hint::black_box(sg.nodes.len());
+        }
+        micros.sort_unstable();
+        for (map, p) in [
+            (&mut meas.query_p50_us, 0.50),
+            (&mut meas.query_p95_us, 0.95),
+            (&mut meas.query_p99_us, 0.99),
+        ] {
+            // `None` (no timed iterations) is skipped, never inserted as 0.
+            if let Some(v) = percentile(&micros, p) {
+                map.insert(name.to_string(), v);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_query_benchmark_records_work_counters_and_latency_separately() {
+        let dir = std::env::temp_dir().join("aetia-bench-query");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 2_000, 3).expect("trace");
+        let snap = dir.join("q.aetia");
+        crate::ingest::ingest(&input, &snap).expect("ingest");
+        let g = aetia_graph::Graph::open(&snap).expect("open");
+
+        let mut det = crate::Deterministic::default();
+        let mut meas = crate::Measured::default();
+        query_bench(&g, &targets, 5, &mut det, &mut meas);
+
+        // Work counters are deterministic and gated.
+        assert!(!det.query_frontier_pops.is_empty());
+        assert_eq!(
+            det.query_frontier_pops.len(),
+            det.query_edges_examined.len(),
+            "every query reports both work counters"
+        );
+        assert_eq!(
+            det.query_frontier_pops.len(),
+            det.query_nodes_in_result.len()
+        );
+
+        // Latency is machine-dependent and lives in the other tier only.
+        assert_eq!(meas.query_p50_us.len(), det.query_frontier_pops.len());
+        for name in det.query_frontier_pops.keys() {
+            assert!(
+                meas.query_p99_us.get(name) >= meas.query_p50_us.get(name),
+                "p99 cannot be below p50 for {name}"
+            );
+        }
+    }
+
+    /// The same graph and the same query must give the same work counters
+    /// every run, or they could not be gated.
+    #[test]
+    fn work_counters_are_stable_across_runs() {
+        let dir = std::env::temp_dir().join("aetia-bench-query-stable");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 2_000, 3).expect("trace");
+        let snap = dir.join("q.aetia");
+        crate::ingest::ingest(&input, &snap).expect("ingest");
+        let g = aetia_graph::Graph::open(&snap).expect("open");
+
+        let mut a = (crate::Deterministic::default(), crate::Measured::default());
+        let mut b = (crate::Deterministic::default(), crate::Measured::default());
+        query_bench(&g, &targets, 3, &mut a.0, &mut a.1);
+        query_bench(&g, &targets, 3, &mut b.0, &mut b.1);
+        assert_eq!(a.0.query_frontier_pops, b.0.query_frontier_pops);
+        assert_eq!(a.0.query_edges_examined, b.0.query_edges_examined);
+    }
+}

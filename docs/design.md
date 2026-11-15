@@ -776,8 +776,13 @@ percentiles, duplicate-edge ratio, and snapshot size **per section**, so
 storage cost is attributed rather than estimated.
 
 **Query** — a fixed query set over N iterations: p50/p95/p99 latency, plus
-nodes-visited and edges-examined. The latter two are deterministic and are the
-figures used for regression gating; latency is machine-dependent.
+the three deterministic counters `QueryStats` reports — `frontier_pops`
+(expansions performed, the work metric), `edges_examined`, and
+`nodes_in_result` (the size of the answer). All three are deterministic and
+gated; latency is machine-dependent and is reported only. An earlier draft of
+this section said "nodes-visited", which maps to neither field: a
+time-respecting traversal re-expands a node once per improving bound, so
+expansions and answer size are different numbers.
 
 **Evaluation** — see the next subsection.
 
