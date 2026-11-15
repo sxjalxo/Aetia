@@ -194,11 +194,61 @@ mod tests {
         assert_eq!(v["result"]["complete"], serde_json::json!(false));
         assert_eq!(v["severed_at"].as_array().expect("array").len(), 1);
         let s = &v["severed"][0];
+        assert_eq!(s["node"], v["severed_at"][0], "the two arrays must agree");
         assert_eq!(s["direction"], serde_json::json!("inbound"));
         // The first reason recorded for the node, not a list of every one.
         assert_eq!(
             s["reason"],
             serde_json::json!("EVENT_CREATE_OBJECT on Pipe")
         );
+    }
+
+    /// Forward from node 1: node 2 is severed outbound, node 3 both ways.
+    #[test]
+    fn json_reports_outbound_and_both_directions() {
+        use aetia_model::{Attribution, Severed};
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        for dst in [2u128, 3] {
+            b.push(Event {
+                ts: Timestamp(10),
+                kind: EdgeKind::Spawn,
+                src: EntityRef::new(EntityId(1), NodeKind::Process),
+                dst: EntityRef::new(EntityId(dst), NodeKind::Process),
+                source_offset: dst as u64,
+            });
+        }
+        for (e, severed) in [(2u128, Severed::Outbound), (3, Severed::Both)] {
+            b.note_drop(
+                &[Attribution {
+                    entity: EntityId(e),
+                    severed,
+                }],
+                "dropped",
+            );
+        }
+        let g = b.freeze();
+        let start = g.node_by_entity(EntityId(1)).expect("node 1");
+        let sg = aetia_query::impact(&g, start, Timestamp(0), aetia_query::Budgets::default());
+        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Impact, "x");
+        let direction_of = |entity: u128| {
+            let id = g.node_by_entity(EntityId(entity)).expect("node").0;
+            v["severed"]
+                .as_array()
+                .expect("array")
+                .iter()
+                .find(|s| s["node"] == serde_json::json!(id))
+                .map(|s| s["direction"].clone())
+        };
+        assert_eq!(direction_of(2), Some(serde_json::json!("outbound")));
+        assert_eq!(direction_of(3), Some(serde_json::json!("both")));
+    }
+
+    /// A severed answer must not draw as a clean, complete graph.
+    #[test]
+    fn dot_marks_a_severed_answer_as_incomplete() {
+        let (g, sg) = severed_scenario();
+        let out = dot::render_dot_subgraph(&g, &sg);
+        assert!(out.contains("INCOMPLETE: severed"), "{out}");
+        assert!(out.contains("severed frontier"), "{out}");
     }
 }

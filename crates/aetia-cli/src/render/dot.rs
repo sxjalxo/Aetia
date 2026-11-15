@@ -14,10 +14,20 @@ fn escape(s: &str) -> String {
 /// picture, not an interface.
 pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
     let mut out = String::from("digraph aetia {\n  rankdir=TB;\n  node [shape=box];\n");
+    // Name every cause: an answer can be truncated, severed, or both.
+    let mut causes: Vec<String> = Vec::new();
     if let Some(r) = sg.truncation_reason {
+        causes.push(format!("truncated ({})", reason_name(r)));
+    }
+    if !sg.severed_at.is_empty() {
+        causes.push("severed".to_string());
+    }
+    if !causes.is_empty() {
         out.push_str(&format!(
-            "  label=\"INCOMPLETE: truncated ({})\";\n  labelloc=t;\n",
-            reason_name(r)
+            "  label=\"INCOMPLETE: {}\";
+  labelloc=t;
+",
+            causes.join(", ")
         ));
     }
     for n in &sg.nodes {
@@ -34,6 +44,12 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
                 role.push_str(", style=dashed");
             }
             labels.push("truncated frontier");
+        }
+        if sg.severed_at.contains(n) {
+            if *n != sg.target && !sg.truncated_at.contains(n) {
+                role.push_str(", style=dashed");
+            }
+            labels.push("severed frontier");
         }
         if sg.roots.contains(n) {
             role.push_str(", peripheries=2");
