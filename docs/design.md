@@ -606,12 +606,20 @@ NetworkEndpoint 81.49.200.166:80                       [root]
          └─ Write ×3  11:32:18.401→11:32:18.442  rec#18_429_372 (+2)
             File /tmp/vUgefal                          [target]
 
-complete: true   roots: 1   truncated: 0   nodes: 5   edges: 6 (4 shown, 2 collapsed)
+complete: true   roots: 1   truncated: 0   severed: 0   nodes: 5   edges: 6 (4 shown, 2 collapsed)
 ```
 
 Terminal classification is visible in output: `[root]`,
-`[truncated frontier]`, `[target]`. Reporting a truncated frontier as a root
-would misrepresent an incomplete answer as a complete one.
+`[truncated frontier]`, `[severed frontier]`, `[target]`. Reporting a truncated
+frontier as a root would misrepresent an incomplete answer as a complete one.
+
+Roles are not exclusive, and the labels are joined with `+` when a node holds
+more than one: a `why` on a node whose only ancestry was dropped makes the
+target itself the severed frontier, and printing `[target]` alone would delete
+the only marker explaining `complete: false`. A severed frontier also carries
+its drop reason beside the label, in text and in DOT, so the operator reading
+`Reading the drop breakdown` in Appendix A can tell an expected gap from
+damage without re-running the query as JSON.
 
 **`json`** — the integration API, with its own `schema_version` that is
 independent of the internal Rust structures, so internals can change without

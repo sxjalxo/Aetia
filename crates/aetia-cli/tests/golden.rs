@@ -64,6 +64,49 @@ fn why_wget_drop_dot() {
     );
 }
 
+/// The second correctness claim, pinned in every format a reader might use.
+/// `severed-frontier` had no golden at all, so nothing held the renderers to
+/// saying WHY an answer is incomplete: the severed role, the reason beside it
+/// and the severed count all have to survive here.
+#[test]
+fn why_severed_frontier_text() {
+    check(
+        "why-severed-frontier.txt",
+        run(
+            "severed-frontier",
+            QueryKind::Why,
+            "/tmp/payload",
+            Format::Text,
+        ),
+    );
+}
+
+#[test]
+fn why_severed_frontier_json() {
+    check(
+        "why-severed-frontier.json",
+        run(
+            "severed-frontier",
+            QueryKind::Why,
+            "/tmp/payload",
+            Format::Json,
+        ),
+    );
+}
+
+#[test]
+fn why_severed_frontier_dot() {
+    check(
+        "why-severed-frontier.dot",
+        run(
+            "severed-frontier",
+            QueryKind::Why,
+            "/tmp/payload",
+            Format::Dot,
+        ),
+    );
+}
+
 #[test]
 fn why_false_dependency_text() {
     check(

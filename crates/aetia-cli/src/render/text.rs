@@ -30,18 +30,40 @@ pub fn describe_node(g: &Graph, id: NodeId) -> String {
     }
 }
 
-fn label(sg: &Subgraph, id: NodeId) -> &'static str {
+/// Every role this node holds, and the drop reason when it is severed.
+///
+/// Roles are not exclusive, the same rule `dot.rs` follows: a `why` on a node
+/// whose only ancestry was dropped makes the TARGET the severed frontier, and
+/// a single-label chain would print `[target]` and suppress the only marker
+/// saying why the answer is incomplete.
+///
+/// The reason rides along because text is the default format: Appendix A tells
+/// an operator to read the reason to tell an expected gap from damage, and
+/// until now only `--format json` carried it.
+fn label(g: &Graph, sg: &Subgraph, id: NodeId) -> String {
+    let mut roles: Vec<&str> = Vec::new();
     if id == sg.target {
-        " [target]"
-    } else if sg.truncated_at.contains(&id) {
-        " [truncated frontier]"
-    } else if sg.severed_at.contains(&id) {
-        " [severed frontier]"
-    } else if sg.roots.contains(&id) {
-        " [root]"
-    } else {
-        ""
+        roles.push("target");
     }
+    if sg.truncated_at.contains(&id) {
+        roles.push("truncated frontier");
+    }
+    if sg.severed_at.contains(&id) {
+        roles.push("severed frontier");
+    }
+    if sg.roots.contains(&id) {
+        roles.push("root");
+    }
+    if roles.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(" [{}]", roles.join(" + "));
+    if sg.severed_at.contains(&id) {
+        if let Some(reason) = g.node(id).severance_reason() {
+            out.push_str(&format!("   severance: {reason}"));
+        }
+    }
+    out
 }
 
 /// Render a closure result as an indented tree with evidence on every edge.
@@ -128,10 +150,11 @@ pub fn render_text_subgraph(
 
     out.push('\n');
     out.push_str(&format!(
-        "complete: {}   roots: {}   truncated: {}   nodes: {}   edges: {}",
+        "complete: {}   roots: {}   truncated: {}   severed: {}   nodes: {}   edges: {}",
         sg.complete,
         sg.roots.len(),
         sg.truncated_at.len(),
+        sg.severed_at.len(),
         sg.nodes.len(),
         sg.edges.len()
     ));
@@ -181,7 +204,7 @@ fn walk(
     out.push_str(&format!(
         "{pad}{}{}\n",
         describe_node(g, node),
-        label(sg, node)
+        label(g, sg, node)
     ));
 
     if seen.contains(&node) {

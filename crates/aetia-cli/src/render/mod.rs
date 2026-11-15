@@ -187,6 +187,43 @@ mod tests {
         );
     }
 
+    /// The target can BE the severed frontier: a `why` on a node whose only
+    /// ancestry was dropped. Roles are not exclusive, so both must show — a
+    /// single-label chain printed `[target]` and the one marker explaining
+    /// `complete: false` disappeared from the output entirely.
+    #[test]
+    fn a_target_that_is_also_the_severed_frontier_shows_both_roles() {
+        use aetia_model::{Attribution, Severed};
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(Event {
+            ts: Timestamp(10),
+            kind: EdgeKind::Spawn,
+            src: EntityRef::new(EntityId(1), NodeKind::Process),
+            dst: EntityRef::new(EntityId(2), NodeKind::Process),
+            source_offset: 10,
+        });
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(1),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_WRITE whose subject was never defined",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(1)).expect("node 1");
+        let sg = aetia_query::why(&g, target, Timestamp(100), aetia_query::Budgets::default());
+        assert_eq!(sg.severed_at, vec![target]);
+
+        let out = text::render_text_subgraph(&g, &sg, crate::query_cmd::QueryKind::Why, "x", 1);
+        assert!(out.contains("[target + severed frontier]"), "{out}");
+        assert!(
+            out.contains("severance: EVENT_WRITE whose subject was never defined"),
+            "the default format must say what was dropped: {out}"
+        );
+        assert!(out.contains("complete: false"), "{out}");
+        assert!(out.contains("severed: 1"), "the footer counts it: {out}");
+    }
+
     #[test]
     fn json_carries_the_severed_frontier_and_its_reason() {
         let (g, sg) = severed_scenario();

@@ -10,5 +10,5 @@ NetworkEndpoint 81.49.200.166:80 [root]
                      +- Write  00:00:00.000  rec#18429372
                         File /tmp/vUgefal [target]
 
-complete: true   roots: 1   truncated: 0   nodes: 5   edges: 4
+complete: true   roots: 1   truncated: 0   severed: 0   nodes: 5   edges: 4
 
