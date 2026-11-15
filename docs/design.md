@@ -880,9 +880,34 @@ expect_absent   = ["…"]
 
 GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`,
 golden fixture comparison, and `aetia bench --quick` against committed
-baselines in `bench/baselines/`. Correctness metrics are asserted exactly;
-performance metrics fail only past a regression threshold. Machine-dependent
-numbers never gate a merge.
+baselines in `bench/baselines/`.
+
+There are two tiers, not three. Deterministic metrics — counts per kind,
+degree percentiles, duplicate-edge ratio, per-section bytes, every ingest
+report counter, and the three query work counters — are asserted EXACTLY
+against committed baselines in `bench/baselines/`. Machine-dependent metrics —
+per-stage wall time, events per second, MB per second, query latency
+percentiles, peak RSS — are recorded in `results.json` and never gate a build.
+
+An earlier draft added a middle tier where performance metrics failed past a
+regression threshold. Nothing occupies it: the only metric that is both
+performance and deterministic is per-section bytes, and that is better
+asserted exactly, because a size change is intended or it is a bug and a
+threshold would let drift accumulate silently. A threshold tier arrives with a
+metric that needs one.
+
+The results document separates the tiers structurally and the comparator diffs
+the whole `deterministic` subtree, never a list of fields — so a new
+deterministic metric is gated as soon as it is added, and a baseline written
+before a metric existed is a mismatch, not a pass. Baselines are blessed with
+`UPDATE_BASELINE=1`, matching `UPDATE_GOLDEN=1` for the golden files, and are
+written when absent. A baseline belongs to the command that blessed it:
+`bench/baselines/quick.json` is blessed from `aetia bench all --quick`, so a
+`build` run does not match it.
+
+`quick.json` was blessed on Windows. That the deterministic metrics are
+platform-independent is a hypothesis, not an established fact; the first CI run
+on Linux is what tests it.
 
 ## 10. Real CADETS E3 Gate
 

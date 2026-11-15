@@ -1,0 +1,240 @@
+use std::io::{Error, ErrorKind};
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::Deterministic;
+
+#[derive(Debug)]
+pub enum BaselineOutcome {
+    Matched,
+    Blessed,
+    Mismatched(String),
+}
+
+/// Compare the deterministic tier against a committed baseline, or bless it.
+///
+/// The comparison is of the WHOLE serialized tree, never of a list of fields.
+/// That is deliberate: a list beside the thing it mirrors is the shape of every
+/// drift bug this project has had. Comparing wholesale means a new
+/// deterministic metric is gated the moment it is added and a machine-dependent
+/// one never is, with nothing to remember. The baseline is read as untyped
+/// JSON rather than deserialized into `Deterministic`, so a key missing from
+/// it is a difference to report, not a default to fill in.
+///
+/// Blesses when the baseline is absent, or when `UPDATE_BASELINE` is set in
+/// the environment, the same mechanism as `UPDATE_GOLDEN` for the golden
+/// files. A baseline that exists but cannot be read or parsed is an error: it
+/// is never silently replaced.
+pub fn compare_or_bless(actual: &Deterministic, path: &Path) -> std::io::Result<BaselineOutcome> {
+    compare_or_bless_with(actual, path, std::env::var_os("UPDATE_BASELINE").is_some())
+}
+
+fn compare_or_bless_with(
+    actual: &Deterministic,
+    path: &Path,
+    bless: bool,
+) -> std::io::Result<BaselineOutcome> {
+    let actual_tree = serde_json::to_value(actual).map_err(Error::other)?;
+
+    let existing = match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+
+    let text = match existing {
+        Some(text) if !bless => text,
+        _ => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut pretty = serde_json::to_string_pretty(&actual_tree).map_err(Error::other)?;
+            pretty.push('\n');
+            std::fs::write(path, pretty)?;
+            return Ok(BaselineOutcome::Blessed);
+        }
+    };
+
+    let expected: Value = serde_json::from_str(&text).map_err(|e| {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!("baseline {} is not valid JSON: {e}", path.display()),
+        )
+    })?;
+
+    let mut lines = Vec::new();
+    diff("", &expected, &actual_tree, &mut lines);
+    if lines.is_empty() {
+        return Ok(BaselineOutcome::Matched);
+    }
+    Ok(BaselineOutcome::Mismatched(format!(
+        "deterministic metrics moved:\n{}\nIf this change is intended, re-run with \
+         UPDATE_BASELINE=1 and commit the new baseline.",
+        lines.join("\n")
+    )))
+}
+
+/// Walk both trees together, reporting every leaf that differs. A key present
+/// on one side only is reported as absent on the other.
+fn diff(path: &str, expected: &Value, actual: &Value, out: &mut Vec<String>) {
+    if let (Value::Object(e), Value::Object(a)) = (expected, actual) {
+        let keys: std::collections::BTreeSet<&String> = e.keys().chain(a.keys()).collect();
+        for key in keys {
+            let child = if path.is_empty() {
+                key.to_string()
+            } else {
+                format!("{path}.{key}")
+            };
+            match (e.get(key), a.get(key)) {
+                (Some(x), Some(y)) => diff(&child, x, y, out),
+                (x, y) => out.push(line(&child, x, y)),
+            }
+        }
+    } else if expected != actual {
+        out.push(line(path, Some(expected), Some(actual)));
+    }
+}
+
+fn line(path: &str, expected: Option<&Value>, actual: Option<&Value>) -> String {
+    let show = |v: Option<&Value>| v.map_or("<absent>".to_string(), |v| v.to_string());
+    format!(
+        "  {path}: baseline {} != actual {}",
+        show(expected),
+        show(actual)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Deterministic;
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join("aetia-baseline").join(name);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("dir");
+        d
+    }
+
+    fn sample() -> Deterministic {
+        let mut d = Deterministic {
+            nodes: 10,
+            edges: 20,
+            ..Default::default()
+        };
+        d.report.insert("events_seen".into(), 100);
+        d
+    }
+
+    #[test]
+    fn a_matching_baseline_matches() {
+        let p = dir("a_matching_baseline_matches").join("b.json");
+        std::fs::write(&p, serde_json::to_string(&sample()).unwrap()).unwrap();
+        assert!(matches!(
+            compare_or_bless(&sample(), &p).unwrap(),
+            BaselineOutcome::Matched
+        ));
+    }
+
+    #[test]
+    fn a_mismatch_names_the_metric_that_moved() {
+        let p = dir("a_mismatch_names_the_metric_that_moved").join("b.json");
+        std::fs::write(&p, serde_json::to_string(&sample()).unwrap()).unwrap();
+        let mut changed = sample();
+        changed.edges = 21;
+        match compare_or_bless(&changed, &p).unwrap() {
+            BaselineOutcome::Mismatched(diff) => {
+                assert!(diff.contains("edges"), "the diff names the field: {diff}");
+                assert!(diff.contains("20"), "and the expected value: {diff}");
+                assert!(diff.contains("21"), "and the actual: {diff}");
+            }
+            other => panic!("expected a mismatch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_mismatch_inside_a_map_names_the_path() {
+        let p = dir("a_mismatch_inside_a_map_names_the_path").join("b.json");
+        std::fs::write(&p, serde_json::to_string(&sample()).unwrap()).unwrap();
+        let mut changed = sample();
+        changed.report.insert("events_seen".into(), 101);
+        changed.report.insert("brand_new_counter".into(), 1);
+        match compare_or_bless(&changed, &p).unwrap() {
+            BaselineOutcome::Mismatched(diff) => {
+                assert!(diff.contains("report.events_seen"), "{diff}");
+                assert!(diff.contains("report.brand_new_counter"), "{diff}");
+            }
+            other => panic!("expected a mismatch, got {other:?}"),
+        }
+    }
+
+    /// A new deterministic metric must be gated the moment it is added, with
+    /// no list to update. A baseline written before the field existed is a
+    /// mismatch, and the mismatch names the key.
+    #[test]
+    fn a_baseline_missing_a_new_field_is_a_mismatch_not_a_pass() {
+        let p = dir("a_baseline_missing_a_new_field_is_a_mismatch_not_a_pass").join("b.json");
+        // A baseline from before `degree_p99` existed.
+        let mut old = serde_json::to_value(sample()).unwrap();
+        assert!(old.as_object_mut().unwrap().remove("degree_p99").is_some());
+        std::fs::write(&p, old.to_string()).unwrap();
+        match compare_or_bless(&sample(), &p).unwrap() {
+            BaselineOutcome::Mismatched(diff) => {
+                assert!(diff.contains("degree_p99"), "names the missing key: {diff}");
+            }
+            other => panic!("expected a mismatch, got {other:?}"),
+        }
+    }
+
+    /// The converse: a baseline carrying a key the code no longer emits.
+    #[test]
+    fn a_baseline_with_a_retired_field_is_a_mismatch() {
+        let p = dir("a_baseline_with_a_retired_field_is_a_mismatch").join("b.json");
+        let mut old = serde_json::to_value(sample()).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .insert("retired_metric".into(), 7.into());
+        std::fs::write(&p, old.to_string()).unwrap();
+        match compare_or_bless(&sample(), &p).unwrap() {
+            BaselineOutcome::Mismatched(diff) => assert!(diff.contains("retired_metric")),
+            other => panic!("expected a mismatch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_absent_baseline_is_blessed_rather_than_failing() {
+        let p = dir("an_absent_baseline_is_blessed_rather_than_failing").join("b.json");
+        assert!(matches!(
+            compare_or_bless(&sample(), &p).unwrap(),
+            BaselineOutcome::Blessed
+        ));
+        assert!(p.exists(), "the baseline was written");
+        assert!(matches!(
+            compare_or_bless(&sample(), &p).unwrap(),
+            BaselineOutcome::Matched
+        ));
+    }
+
+    #[test]
+    fn blessing_on_request_overwrites_a_differing_baseline() {
+        let p = dir("blessing_on_request_overwrites_a_differing_baseline").join("b.json");
+        std::fs::write(&p, r#"{"nodes":1}"#).unwrap();
+        assert!(matches!(
+            compare_or_bless_with(&sample(), &p, true).unwrap(),
+            BaselineOutcome::Blessed
+        ));
+        assert!(matches!(
+            compare_or_bless_with(&sample(), &p, false).unwrap(),
+            BaselineOutcome::Matched
+        ));
+    }
+
+    #[test]
+    fn an_unparseable_baseline_is_an_error_not_a_bless() {
+        let p = dir("an_unparseable_baseline_is_an_error_not_a_bless").join("b.json");
+        std::fs::write(&p, "not json").unwrap();
+        assert!(compare_or_bless_with(&sample(), &p, false).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "not json");
+    }
+}

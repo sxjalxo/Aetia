@@ -245,5 +245,11 @@ pub enum Command {
         /// and --iterations.
         #[arg(long)]
         quick: bool,
+        /// Compare the deterministic tier against this committed baseline,
+        /// failing on any difference. Writes it if absent, or when
+        /// UPDATE_BASELINE is set. A baseline belongs to the command that
+        /// blessed it: a `build` run does not match an `all` baseline.
+        #[arg(long)]
+        baseline: Option<PathBuf>,
     },
 }

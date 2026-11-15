@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use aetia_bench::baseline::{compare_or_bless, BaselineOutcome};
 use aetia_bench::{graph_stats::graph_stats, query_bench::query_bench};
 use aetia_bench::{Config, Deterministic, Measured, Results, SCHEMA_VERSION};
 
@@ -24,6 +25,7 @@ pub fn run_bench(
     seed: u64,
     iterations: u32,
     quick: bool,
+    baseline: Option<&Path>,
 ) -> Result<String, CliError> {
     let (scale, iterations) = if quick {
         (QUICK_SCALE, QUICK_ITERATIONS)
@@ -75,6 +77,27 @@ pub fn run_bench(
     let json = serde_json::to_string_pretty(&results).map_err(|e| CliError::Io(e.to_string()))?;
     std::fs::write(out, &json).map_err(|e| CliError::Io(e.to_string()))?;
 
+    // Compared after the results are written, so a failing run still leaves
+    // its document behind to inspect.
+    let gate = match baseline {
+        None => String::new(),
+        Some(path) => match compare_or_bless(&results.deterministic, path)
+            .map_err(|e| CliError::Io(e.to_string()))?
+        {
+            BaselineOutcome::Matched => format!(
+                "baseline: matches {}
+",
+                path.display()
+            ),
+            BaselineOutcome::Blessed => format!(
+                "baseline: blessed {}
+",
+                path.display()
+            ),
+            BaselineOutcome::Mismatched(diff) => return Err(CliError::Ingest(diff)),
+        },
+    };
+
     let m = &results.measured;
     let events = m
         .events_per_sec
@@ -94,6 +117,7 @@ pub fn run_bench(
          nodes: {}   edges: {}\n\
          {events}   {mb}   peak rss: {rss}\n\
          wrote {}\n\
+         {gate}\
          work directory (generated trace and snapshot, kept): {}\n",
         results.deterministic.nodes,
         results.deterministic.edges,

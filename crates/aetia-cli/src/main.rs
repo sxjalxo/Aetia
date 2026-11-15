@@ -107,8 +107,17 @@ fn main() -> std::process::ExitCode {
             seed,
             iterations,
             quick,
-        } => run_bench(which, &out, scale, seed, iterations, quick)
-            .map(|rendered| (rendered, ExitCode::Ok)),
+            baseline,
+        } => run_bench(
+            which,
+            &out,
+            scale,
+            seed,
+            iterations,
+            quick,
+            baseline.as_deref(),
+        )
+        .map(|rendered| (rendered, ExitCode::Ok)),
         Command::Build {
             input,
             out,
