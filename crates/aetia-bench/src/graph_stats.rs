@@ -1,6 +1,7 @@
 use aetia_graph::Graph;
 use aetia_model::{EdgeKind, NodeId, NodeKind};
 
+use crate::stats::percentile;
 use crate::Deterministic;
 
 /// Fill the deterministic tier's structural figures.
@@ -27,15 +28,23 @@ pub fn graph_stats(g: &Graph, into: &mut Deterministic) {
             .insert(k.name().to_string(), report.edge_count_of(k));
     }
 
-    let mut degrees: Vec<u32> = (0..counts.nodes as u32)
-        .map(|i| g.out_degree(NodeId(i)) + g.in_degree(NodeId(i)))
+    let mut degrees: Vec<u64> = (0..counts.nodes as u32)
+        .map(|i| {
+            let id = NodeId(i);
+            u64::from(g.out_degree(id)) + u64::from(g.in_degree(id))
+        })
         .collect();
     degrees.sort_unstable();
-    into.degree_p50 = nth(&degrees, 0.50);
-    into.degree_p99 = nth(&degrees, 0.99);
+    // Here 0 does stand in for absence: there is no median degree of no
+    // nodes. That is safe because `nodes` sits in the same `deterministic`
+    // subtree, so a reader seeing `degree_p50: 0` can always tell an empty
+    // graph from a graph of isolated nodes.
+    into.degree_p50 = percentile(&degrees, 0.50).unwrap_or(0);
+    into.degree_p99 = percentile(&degrees, 0.99).unwrap_or(0);
 
-    // No edges means no duplicates to speak of; the gated tier is integer-only
-    // and cannot hold an absent ratio, so an empty graph reads 0.
+    // Unlike the degrees, 0 here is simply true: there are no duplicates
+    // among no edges. It is a correct statement, not a stand-in for a missing
+    // measurement.
     into.duplicate_edge_ratio_millionths = report
         .duplicate_edges
         .saturating_mul(1_000_000)
@@ -46,6 +55,10 @@ pub fn graph_stats(g: &Graph, into: &mut Deterministic) {
         into.section_bytes = bytes;
     }
 
+    // `limit_applied` is deliberately absent: this map is `BTreeMap<String,
+    // u64>` and cannot carry an `Option`, and the benchmark never passes
+    // `--limit`, so it is always `None` here. Do not "fix" the omission by
+    // inserting 0, which would read as a limit of zero.
     for (name, value) in [
         ("events_seen", report.events_seen),
         ("events_mapped", report.events_mapped),
@@ -62,14 +75,6 @@ pub fn graph_stats(g: &Graph, into: &mut Deterministic) {
     ] {
         into.report.insert(name.to_string(), value);
     }
-}
-
-fn nth(sorted: &[u32], p: f64) -> u32 {
-    if sorted.is_empty() {
-        return 0;
-    }
-    let rank = (p * sorted.len() as f64).ceil() as usize;
-    sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
 #[cfg(test)]

@@ -32,21 +32,38 @@ pub fn query_bench(
         (
             "why_busiest_file",
             Box::new(move || {
-                let n = g.node_by_entity(targets.busiest_file).expect("target");
+                let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
+                    panic!(
+                        "why_busiest_file: entity {:?} not in the graph",
+                        targets.busiest_file
+                    )
+                });
                 why(g, n, at, Budgets::default())
             }),
         ),
         (
             "why_deepest_tail",
             Box::new(move || {
-                let n = g.node_by_entity(targets.deepest_tail).expect("target");
+                let n = g.node_by_entity(targets.deepest_tail).unwrap_or_else(|| {
+                    panic!(
+                        "why_deepest_tail: entity {:?} not in the graph",
+                        targets.deepest_tail
+                    )
+                });
                 why(g, n, at, Budgets::default())
             }),
         ),
         (
             "impact_mid_depth_process",
             Box::new(move || {
-                let n = g.node_by_entity(targets.mid_depth_process).expect("target");
+                let n = g
+                    .node_by_entity(targets.mid_depth_process)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "impact_mid_depth_process: entity {:?} not in the graph",
+                            targets.mid_depth_process
+                        )
+                    });
                 impact(g, n, Timestamp(0), Budgets::default())
             }),
         ),
@@ -118,11 +135,18 @@ mod tests {
 
         // Latency is machine-dependent and lives in the other tier only.
         assert_eq!(meas.query_p50_us.len(), det.query_frontier_pops.len());
+        assert_eq!(meas.query_p95_us.len(), det.query_frontier_pops.len());
+        assert_eq!(meas.query_p99_us.len(), det.query_frontier_pops.len());
         for name in det.query_frontier_pops.keys() {
-            assert!(
-                meas.query_p99_us.get(name) >= meas.query_p50_us.get(name),
-                "p99 cannot be below p50 for {name}"
-            );
+            let p50 = *meas
+                .query_p50_us
+                .get(name)
+                .unwrap_or_else(|| panic!("p50 missing for {name}"));
+            let p99 = *meas
+                .query_p99_us
+                .get(name)
+                .unwrap_or_else(|| panic!("p99 missing for {name}"));
+            assert!(p99 >= p50, "p99 cannot be below p50 for {name}");
         }
     }
 
@@ -144,5 +168,6 @@ mod tests {
         query_bench(&g, &targets, 3, &mut b.0, &mut b.1);
         assert_eq!(a.0.query_frontier_pops, b.0.query_frontier_pops);
         assert_eq!(a.0.query_edges_examined, b.0.query_edges_examined);
+        assert_eq!(a.0.query_nodes_in_result, b.0.query_nodes_in_result);
     }
 }
