@@ -1,7 +1,8 @@
 use clap::Parser;
 
 use aetia_cli::{
-    build, inspect, run_closure_query, run_path_query, Cli, CliError, Command, ExitCode, QueryKind,
+    build, inspect, run_bench, run_closure_query, run_path_query, Cli, CliError, Command, ExitCode,
+    QueryKind,
 };
 
 fn main() -> std::process::ExitCode {
@@ -99,6 +100,15 @@ fn main() -> std::process::ExitCode {
             after,
             format,
         } => run_path_query(&snapshot, &from, &to, &after, format),
+        Command::Bench {
+            which,
+            out,
+            scale,
+            seed,
+            iterations,
+            quick,
+        } => run_bench(which, &out, scale, seed, iterations, quick)
+            .map(|rendered| (rendered, ExitCode::Ok)),
         Command::Build {
             input,
             out,

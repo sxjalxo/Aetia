@@ -8,4 +8,6 @@ pub mod results;
 pub mod rss;
 pub mod stats;
 
+pub use aetia_fixtures::synthetic_trace;
+
 pub use results::{Config, Deterministic, Measured, Results, SCHEMA_VERSION};

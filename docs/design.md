@@ -588,7 +588,7 @@ aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia descendants trace.aetia <selector> [--after TS] [budgets] [--format ...]
 aetia impact      trace.aetia <selector> [--after TS] [budgets] [--format ...]
 aetia path        trace.aetia <from-selector> <to-selector> --after TS [--format ...]
-aetia bench       <ingest|build|query|eval|all> --config bench.toml --out results.json [--quick]
+aetia bench       <ingest|build|query|all> --out results.json [--scale N] [--seed N] [--iterations N] [--quick]
 ```
 
 `--limit N` on `build` bounds both passes to the first N source records
@@ -762,7 +762,16 @@ beside it and the severed count cannot quietly stop being rendered.
 
 ## 9. Benchmark and Evaluation Harness (`aetia-bench`)
 
-`aetia bench <ingest|build|query|eval|all> --config bench.toml --out results.json`
+```
+aetia bench <ingest|build|query|all> --out results.json
+                                     [--scale N] [--seed N] [--iterations N] [--quick]
+```
+
+There is no config file. An earlier draft specified `--config bench.toml`,
+which is not implementable: the workspace has no TOML parser and adding one
+breaks the no-new-dependency rule. The configuration is three integers, so it
+is three flags. `--quick` sets a small scale and iteration count in one word
+and is what CI runs.
 
 ### Measurement paths
 
@@ -784,7 +793,7 @@ this section said "nodes-visited", which maps to neither field: a
 time-respecting traversal re-expands a node once per improving bound, so
 expansions and answer size are different numbers.
 
-**Evaluation** — see the next subsection.
+**Evaluation** — specified, not implemented; see the next subsection.
 
 ### Workload
 
@@ -803,6 +812,14 @@ stable, record order is the order the generator emits, and every deterministic
 metric is a function of content and read order.
 
 ### Evaluation: two distinct concepts
+
+**Status: specified, not implemented.** The retrieval metrics and the
+ground-truth loader below describe a design, not shipped behaviour: `aetia
+bench` has no `eval` subcommand. They need the DARPA TC E3 labels, which are
+not in hand — `README-E3.md` links a TA5.1 ground-truth report that could not
+be retrieved — and they get their own plan once those labels exist, designed
+against the real format rather than a guess at it. The separation of retrieval
+from causal correctness below is a binding requirement on that plan.
 
 The harness measures **retrieval** quality. It does not, and must not be
 described as, establishing **causal correctness**. These are kept separate in
@@ -827,6 +844,11 @@ combines them. Reporting node-set F1 as evidence of causal correctness would
 claim more than the benchmark establishes.
 
 ### Ground-truth format
+
+**Status: specified, not implemented.** There is no ground-truth loader and no
+label file in the repository. This format is a placeholder for the plan
+referred to under "Evaluation: two distinct concepts", which supersedes it
+once the real TC E3 labels have been read.
 
 Aetia-owned, expected to require one revision once the official TC E3
 ground-truth documentation has been read:

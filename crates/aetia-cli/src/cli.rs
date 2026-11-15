@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
+use crate::bench_cmd::BenchWhat;
+
 use crate::selector::{ResolveError, SelectorError};
 use crate::time::TimeParseError;
 
@@ -224,5 +226,24 @@ pub enum Command {
         /// Schema for a raw Avro datum stream. Not needed for a container file.
         #[arg(long)]
         schema: Option<PathBuf>,
+    },
+    /// Measure ingest, construction and query cost on a synthetic workload.
+    Bench {
+        #[arg(value_enum)]
+        which: BenchWhat,
+        /// Where to write the results document.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Event count. Entity counts derive from it at fixed ratios.
+        #[arg(long, default_value_t = 100_000)]
+        scale: u64,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long, default_value_t = 50)]
+        iterations: u32,
+        /// Small scale and few iterations: what CI runs. Overrides --scale
+        /// and --iterations.
+        #[arg(long)]
+        quick: bool,
     },
 }
