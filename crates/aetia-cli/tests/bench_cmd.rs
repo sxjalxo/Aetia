@@ -7,6 +7,16 @@ fn dir(name: &str) -> std::path::PathBuf {
     d
 }
 
+/// Stand in for blessing: run once without a gate and keep its deterministic
+/// tier as the baseline.
+fn write_baseline_from(out: &std::path::Path, base: &std::path::Path) {
+    run_bench(BenchWhat::All, out, 2_000, 17, 3, false, None).expect("bench");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out).expect("read")).expect("json");
+    std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+    std::fs::write(base, v["deterministic"].to_string()).expect("write baseline");
+}
+
 #[test]
 fn bench_all_writes_a_two_tier_results_document() {
     let d = dir("bench_all_writes_a_two_tier_results_document");
@@ -73,10 +83,12 @@ fn a_baseline_is_blessed_then_matched_then_a_drift_fails_the_run() {
     let out = d.join("results.json");
     let base = d.join("baselines").join("b.json");
 
-    // Absent: blessed, and the run succeeds.
-    let first = run_bench(BenchWhat::All, &out, 2_000, 17, 3, false, Some(&base)).expect("bless");
-    assert!(first.contains("blessed"), "{first}");
-    assert!(base.exists());
+    // Absent: the gate fails rather than blessing itself.
+    let err = run_bench(BenchWhat::All, &out, 2_000, 17, 3, false, Some(&base))
+        .expect_err("absent baseline");
+    assert!(err.to_string().contains("UPDATE_BASELINE=1"), "{err}");
+    assert!(!base.exists(), "nothing was written");
+    write_baseline_from(&out, &base);
 
     // Same inputs: matches.
     let second = run_bench(BenchWhat::All, &out, 2_000, 17, 3, false, Some(&base)).expect("match");
@@ -96,7 +108,7 @@ fn a_baseline_blessed_by_a_different_mode_is_a_mismatch() {
     let d = dir("a_baseline_blessed_by_a_different_mode_is_a_mismatch");
     let out = d.join("results.json");
     let base = d.join("b.json");
-    run_bench(BenchWhat::All, &out, 2_000, 17, 3, false, Some(&base)).expect("bless");
+    write_baseline_from(&out, &base);
     let err = run_bench(BenchWhat::Build, &out, 2_000, 17, 3, false, Some(&base))
         .expect_err("build against an all baseline");
     assert!(err.to_string().contains("query_frontier_pops"), "{err}");

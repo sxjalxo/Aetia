@@ -22,10 +22,12 @@ pub enum BaselineOutcome {
 /// JSON rather than deserialized into `Deterministic`, so a key missing from
 /// it is a difference to report, not a default to fill in.
 ///
-/// Blesses when the baseline is absent, or when `UPDATE_BASELINE` is set in
-/// the environment, the same mechanism as `UPDATE_GOLDEN` for the golden
-/// files. A baseline that exists but cannot be read or parsed is an error: it
-/// is never silently replaced.
+/// Blesses only when `UPDATE_BASELINE` is set in the environment, the same
+/// mechanism as `UPDATE_GOLDEN` for the golden files. An absent baseline is an
+/// error, not a bless: a gate that passes when its own reference is missing
+/// reports green for the one failure it most needs to catch. A baseline that
+/// exists but cannot be read or parsed is likewise an error and is never
+/// silently replaced.
 pub fn compare_or_bless(actual: &Deterministic, path: &Path) -> std::io::Result<BaselineOutcome> {
     compare_or_bless_with(actual, path, std::env::var_os("UPDATE_BASELINE").is_some())
 }
@@ -44,6 +46,15 @@ fn compare_or_bless_with(
     };
 
     let text = match existing {
+        None if !bless => {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!(
+                    "no baseline exists at {}; run with UPDATE_BASELINE=1 to create it",
+                    path.display()
+                ),
+            ));
+        }
         Some(text) if !bless => text,
         _ => {
             if let Some(parent) = path.parent() {
@@ -203,15 +214,28 @@ mod tests {
     }
 
     #[test]
-    fn an_absent_baseline_is_blessed_rather_than_failing() {
-        let p = dir("an_absent_baseline_is_blessed_rather_than_failing").join("b.json");
+    fn an_absent_baseline_is_an_error_not_a_bless() {
+        let p = dir("an_absent_baseline_is_an_error_not_a_bless").join("b.json");
+        let err = compare_or_bless_with(&sample(), &p, false).expect_err("must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("b.json"), "names the path: {msg}");
+        assert!(
+            msg.contains("UPDATE_BASELINE=1"),
+            "says how to create it: {msg}"
+        );
+        assert!(!p.exists(), "nothing was written");
+    }
+
+    #[test]
+    fn an_absent_baseline_is_blessed_when_asked() {
+        let p = dir("an_absent_baseline_is_blessed_when_asked").join("b.json");
         assert!(matches!(
-            compare_or_bless(&sample(), &p).unwrap(),
+            compare_or_bless_with(&sample(), &p, true).unwrap(),
             BaselineOutcome::Blessed
         ));
         assert!(p.exists(), "the baseline was written");
         assert!(matches!(
-            compare_or_bless(&sample(), &p).unwrap(),
+            compare_or_bless_with(&sample(), &p, false).unwrap(),
             BaselineOutcome::Matched
         ));
     }

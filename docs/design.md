@@ -900,8 +900,9 @@ The results document separates the tiers structurally and the comparator diffs
 the whole `deterministic` subtree, never a list of fields — so a new
 deterministic metric is gated as soon as it is added, and a baseline written
 before a metric existed is a mismatch, not a pass. Baselines are blessed with
-`UPDATE_BASELINE=1`, matching `UPDATE_GOLDEN=1` for the golden files, and are
-written when absent. A baseline belongs to the command that blessed it:
+`UPDATE_BASELINE=1`, matching `UPDATE_GOLDEN=1` for the golden files. A
+missing baseline is an error, never an implicit bless, so a deleted or
+mis-pathed file cannot turn the gate green. A baseline belongs to the command that blessed it:
 `bench/baselines/quick.json` is blessed from `aetia bench all --quick`, so a
 `build` run does not match it.
 
