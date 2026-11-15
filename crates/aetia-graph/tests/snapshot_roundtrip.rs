@@ -338,6 +338,8 @@ const ENTRY_LEN: usize = 40;
 /// `SectionId::OutEdges`, which the tests below forge by number because the
 /// enum itself is crate-private.
 const SECTION_OUT_EDGES: u16 = 31;
+/// `SectionId::OutOffsets`, likewise.
+const SECTION_OUT_OFFSETS: u16 = 30;
 /// `SectionId::StringBlob`, likewise.
 const SECTION_STRING_BLOB: u16 = 40;
 
@@ -955,12 +957,19 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
     built.write_snapshot(&path).expect("write");
     let mapped = Graph::open(&path).expect("open");
     let bytes = mapped.section_bytes().expect("a mapped graph has sections");
-
+    // Every section the format requires is present and reported.
     // Every section the format requires is present and non-empty where the
-    // graph has content for it.
-    assert!(
-        bytes.len() >= 33,
+    // 36 is the number of sections the format declares, a bare literal because
+    // `SectionId` is crate-private; adding a section deliberately fails this.
+    assert_eq!(
+        bytes.len(),
+        36,
         "all declared sections are reported: {bytes:?}"
+    );
+    assert_eq!(
+        bytes[&SECTION_OUT_OFFSETS],
+        (built.counts().nodes + 1) * 4,
+        "out-offsets is (node_count + 1) u32s, derived from the header"
     );
     let total: u64 = bytes.values().sum();
     assert!(
