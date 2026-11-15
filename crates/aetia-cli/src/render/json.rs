@@ -83,6 +83,28 @@ pub fn subgraph_json(
         "edges": sg.edges.iter().map(|e| edge_json(g, *e)).collect::<Vec<_>>(),
         "roots": sg.roots.iter().map(|n| n.0).collect::<Vec<_>>(),
         "truncated_at": sg.truncated_at.iter().map(|n| n.0).collect::<Vec<_>>(),
+        "severed_at": sg.severed_at.iter().map(|n| n.0).collect::<Vec<_>>(),
+        "severed": sg
+            .severed_at
+            .iter()
+            .map(|n| {
+                let v = g.node(*n);
+                serde_json::json!({
+                    "node": n.0,
+                    "direction": match (v.severed_inbound(), v.severed_outbound()) {
+                        (true, true) => "both",
+                        (true, false) => "inbound",
+                        (false, true) => "outbound",
+                        // Unreachable: a node only enters `severed_at` when it
+                        // is severed in the direction of travel. Kept so a
+                        // renderer can never panic.
+                        (false, false) => "none",
+                    },
+                    // The first reason recorded for the node, not all of them.
+                    "reason": v.severance_reason(),
+                })
+            })
+            .collect::<Vec<_>>(),
     })
 }
 

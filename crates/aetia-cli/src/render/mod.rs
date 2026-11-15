@@ -148,4 +148,57 @@ mod tests {
             (Timestamp(150), Timestamp(150))
         );
     }
+
+    /// Spawn 1 -> 2 with an inbound drop recorded against node 1, asked `why`
+    /// of node 2: the walk stops on node 1, which is severed, not a root.
+    fn severed_scenario() -> (aetia_graph::Graph, aetia_query::Subgraph) {
+        use aetia_model::{Attribution, Severed};
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(Event {
+            ts: Timestamp(10),
+            kind: EdgeKind::Spawn,
+            src: EntityRef::new(EntityId(1), NodeKind::Process),
+            dst: EntityRef::new(EntityId(2), NodeKind::Process),
+            source_offset: 10,
+        });
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(1),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(2)).expect("node 2");
+        let sg = aetia_query::why(&g, target, Timestamp(100), aetia_query::Budgets::default());
+        (g, sg)
+    }
+
+    /// The visible fix: the node that read `[root]` and was a lie now says why
+    /// the explanation stops there.
+    #[test]
+    fn a_severed_frontier_is_labelled_as_one_not_as_a_root() {
+        let (g, sg) = severed_scenario();
+        let out = text::render_text_subgraph(&g, &sg, crate::query_cmd::QueryKind::Why, "x", 1);
+        assert!(out.contains("[severed frontier]"), "{out}");
+        assert!(
+            !out.contains("[root]"),
+            "the severed node must not read as a root: {out}"
+        );
+    }
+
+    #[test]
+    fn json_carries_the_severed_frontier_and_its_reason() {
+        let (g, sg) = severed_scenario();
+        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Why, "x");
+        assert_eq!(v["result"]["complete"], serde_json::json!(false));
+        assert_eq!(v["severed_at"].as_array().expect("array").len(), 1);
+        let s = &v["severed"][0];
+        assert_eq!(s["direction"], serde_json::json!("inbound"));
+        // The first reason recorded for the node, not a list of every one.
+        assert_eq!(
+            s["reason"],
+            serde_json::json!("EVENT_CREATE_OBJECT on Pipe")
+        );
+    }
 }

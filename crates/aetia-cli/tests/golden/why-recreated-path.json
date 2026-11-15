@@ -78,6 +78,8 @@
       "roots": [
         0
       ],
+      "severed": [],
+      "severed_at": [],
       "truncated_at": []
     },
     {
@@ -157,6 +159,8 @@
       "roots": [
         0
       ],
+      "severed": [],
+      "severed_at": [],
       "truncated_at": []
     }
   ],

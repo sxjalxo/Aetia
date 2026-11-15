@@ -35,6 +35,8 @@ fn label(sg: &Subgraph, id: NodeId) -> &'static str {
         " [target]"
     } else if sg.truncated_at.contains(&id) {
         " [truncated frontier]"
+    } else if sg.severed_at.contains(&id) {
+        " [severed frontier]"
     } else if sg.roots.contains(&id) {
         " [root]"
     } else {
@@ -78,8 +80,8 @@ pub fn render_text_subgraph(
     // Where the drawn shape begins, derived from the edges actually being
     // drawn rather than from which query produced them.
     //
-    // `roots` and `truncated_at` are LABELS, not starting points, and using
-    // them as starting points is only accidentally right. For a backward
+    // `roots`, `truncated_at` and `severed_at` are LABELS, not starting points,
+    // and using them as starting points is only accidentally right. For a backward
     // closure the roots happen to be sources, so the tree walks down to the
     // target. For a FORWARD closure — `impact`, `descendants` — the roots are
     // the sinks where influence stopped, and walking src -> dst from a sink
@@ -89,7 +91,9 @@ pub fn render_text_subgraph(
     // Structural roots are right in every one of those cases, including a
     // truncated backward closure: the frontier node is a src whose own
     // parents were never traversed, so it is a structural root itself and
-    // still renders under its `[truncated frontier]` label.
+    // still renders under its `[truncated frontier]` label. A severed frontier
+    // is the same: a src whose parents were dropped at ingest, so it is a
+    // structural root and renders under `[severed frontier]`.
     let mut starts: Vec<NodeId> = structural_roots(sg, &collapsed);
     if starts.is_empty() {
         starts = sg.roots.clone();
