@@ -448,6 +448,16 @@ in the answer would make every answer incomplete and the flag worthless.
 `severed_at` is computed whether or not the query labels roots: `ancestors` and
 `descendants` do not classify, but their `complete` must be honest too.
 
+**Known limitation: severance carries no timestamp.** A drop is a property of a
+node, not of a point in time, so a record dropped at `ts 9000` makes
+`why(target, at=100)` incomplete even though the edge it lost could never have
+been admitted at that observation time. The error is one-sided — an answer is
+never falsely complete, only pessimistically incomplete — so it is not a
+correctness break, but it is the time-respecting standard the rest of the
+engine holds to, not yet applied to completeness. Carrying a timestamp per
+attribution and filtering severance by the observation time is post-v0.1 and
+deliberately not attempted here.
+
 **Honest statement of where the reduction comes from.** Under an exact closure
 every reached node already lies on a root-to-target path, so a "prune to
 root-anchored paths" step is degenerate. It has effect only under budget
@@ -467,6 +477,17 @@ v0.1:        no path count, no k-path enumeration
 
 `start_at` is **required**. `path` has two endpoints and no natural observation
 time, and inferring `now()` would be meaningless over a recorded trace.
+
+**Known limitation: `path` has no completeness concept.** "No path from X to Y"
+is a confident negative, and it is the answer a dropped record most easily
+falsifies, yet `path` carries no `complete` flag, honours no
+`--fail-on-truncated`, and says nothing about severance along the route it
+searched. The omission is deliberate in v0.1 and is not yet addressed:
+extending the flag means first deciding what a severed negative asserts —
+whether a route the data cannot show is reported as "no path" or as "unknown" —
+and that decision belongs with the work, not ahead of it. Until then a `path`
+negative must be read as "no route in this graph", never as "no route
+happened".
 
 The traversal state is `(node, arrival_time)`, not `node`. Given
 `A -10:00-> X`, `A -10:10-> X`, `X -10:05-> B`, marking `X` visited on the
