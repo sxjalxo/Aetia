@@ -38,6 +38,7 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
     );
     // The graph the bench returns in memory must match what it wrote.
     assert_eq!(ingested.graph.counts(), benched.counts());
+    assert_eq!(ingested.graph.report(), benched.report());
 }
 
 /// The synthetic trace has no unsupported or malformed records, so the error

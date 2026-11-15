@@ -767,7 +767,8 @@ beside it and the severed count cannot quietly stop being rendered.
 ### Measurement paths
 
 **Ingestion and construction** — events per second, MB/s, wall time per stage
-(parse, push, freeze, serialize), peak RSS via a thin platform shim
+(`open_and_index`, `decode_and_push`, `freeze`, `serialize`; parse is not separately
+measurable because the adapter decodes lazily inside the push loop), peak RSS via a thin platform shim
 (`GetProcessMemoryInfo` on Windows, `/proc/self/status` on Linux).
 
 **Graph statistics** — counts per node and edge kind, degree distribution

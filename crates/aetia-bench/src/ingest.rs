@@ -10,7 +10,12 @@ use crate::rss::peak_rss_bytes;
 
 pub struct Ingested {
     pub graph: Graph,
-    pub stage_ms: BTreeMap<String, u64>,
+    /// Wall time per stage in microseconds, so a zero means faster than a
+    /// microsecond, not unmeasured.
+    ///
+    /// Parse is not a separate stage: the adapter decodes lazily as the push
+    /// loop pulls from `events()`, so decoding is inside `decode_and_push`.
+    pub stage_us: BTreeMap<String, u64>,
     /// Absent when no time was measured to divide by, never zero.
     pub events_per_sec: Option<f64>,
     pub mb_per_sec: Option<f64>,
@@ -23,13 +28,13 @@ pub struct Ingested {
 /// step with it. The parity test in `aetia-cli` asserts that both produce an
 /// identical graph, report and section layout for the same input.
 pub fn ingest(input: &Path, snapshot_out: &Path) -> Result<Ingested, SourceError> {
-    let bytes = std::fs::metadata(input).map(|m| m.len()).unwrap_or(0);
-    let mut stage_ms = BTreeMap::new();
+    let bytes = std::fs::metadata(input).ok().map(|m| m.len());
+    let mut stage_us = BTreeMap::new();
     let mut total = Duration::ZERO;
     let mut stage = |name: &str, t: Instant| {
         let d = t.elapsed();
         total += d;
-        stage_ms.insert(name.to_string(), d.as_millis() as u64);
+        stage_us.insert(name.to_string(), d.as_micros() as u64);
     };
 
     let t = Instant::now();
@@ -54,7 +59,7 @@ pub fn ingest(input: &Path, snapshot_out: &Path) -> Result<Ingested, SourceError
             Err(_) => builder.record_malformed(),
         }
     }
-    stage("push", t);
+    stage("decode_and_push", t);
 
     let t = Instant::now();
     let graph = builder.freeze();
@@ -71,9 +76,9 @@ pub fn ingest(input: &Path, snapshot_out: &Path) -> Result<Ingested, SourceError
 
     Ok(Ingested {
         graph,
-        stage_ms,
+        stage_us,
         events_per_sec: rate(mapped as f64),
-        mb_per_sec: rate(bytes as f64 / 1_048_576.0),
+        mb_per_sec: bytes.and_then(|b| rate(b as f64 / 1_048_576.0)),
         peak_rss_bytes: peak_rss_bytes(),
     })
 }

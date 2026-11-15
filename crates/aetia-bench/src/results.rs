@@ -44,7 +44,7 @@ pub struct Deterministic {
 /// Machine-dependent. Recorded, never gating.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Measured {
-    pub stage_ms: std::collections::BTreeMap<String, u64>,
+    pub stage_us: std::collections::BTreeMap<String, u64>,
     pub events_per_sec: Option<f64>,
     pub mb_per_sec: Option<f64>,
     pub query_p50_us: std::collections::BTreeMap<String, u64>,
