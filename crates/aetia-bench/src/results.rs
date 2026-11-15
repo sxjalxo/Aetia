@@ -98,6 +98,10 @@ mod tests {
         }
     }
 
+    /// The struct literal below is exhaustive ON PURPOSE, with no
+    /// `..Default::default()`: it is the compile-time half of this guard, so a
+    /// new `Deterministic` field cannot be added without being populated here.
+    /// Do not simplify it to spread syntax.
     /// The gated tier must be integers only. Every field is populated, with
     /// at least one entry per map, so the walk has something to inspect: the
     /// default has empty maps and would prove nothing.
@@ -133,8 +137,12 @@ mod tests {
             ..Default::default()
         };
         let v = serde_json::to_value(m).expect("value");
-        assert!(v["peak_rss_bytes"].is_null());
-        assert!(v["events_per_sec"].is_null());
-        assert!(v["mb_per_sec"].is_null());
+        for key in ["peak_rss_bytes", "events_per_sec", "mb_per_sec"] {
+            // Indexing a missing key also yields Null, so presence is checked
+            // separately: a rename must fail this test.
+            let o = v.as_object().expect("object");
+            assert!(o.contains_key(key), "{key} must be present");
+            assert!(o[key].is_null(), "{key} must be null when unmeasured");
+        }
     }
 }
