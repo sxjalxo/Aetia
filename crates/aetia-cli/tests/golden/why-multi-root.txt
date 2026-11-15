@@ -12,5 +12,5 @@ NetworkEndpoint 10.0.0.9:443 [root]
             File /tmp/staged [target]
                (already shown above)
 
-complete: true   roots: 2   truncated: 0   nodes: 5   edges: 4
+complete: true   roots: 2   truncated: 0   severed: 0   nodes: 5   edges: 4
 

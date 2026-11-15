@@ -155,18 +155,47 @@ pub(crate) fn closure(
     stats.nodes_in_result = nodes.len() as u64;
     stats.elapsed = began.elapsed();
 
+    // A structural terminal: in the result, not truncated, and with nothing
+    // left to expand in this direction. `severed_at` and `roots` partition
+    // these by whether the data that would have continued the walk was
+    // dropped at ingest.
+    //
+    // The severance bit is checked FIRST so that a graph with no severance at
+    // all pays one byte load per node and never touches the adjacency.
+    let is_terminal = |n: NodeId| {
+        let bound = best.get(&n).copied().unwrap_or(at);
+        match dir {
+            Direction::Backward => g.incoming(n, bound).next().is_none(),
+            Direction::Forward => g.outgoing(n, bound).next().is_none(),
+        }
+    };
+    let is_severed = |n: NodeId| match dir {
+        Direction::Backward => g.node(n).severed_inbound(),
+        Direction::Forward => g.node(n).severed_outbound(),
+    };
+
+    // Computed regardless of `classify`: `complete` must be honest even when
+    // the caller did not ask for root labels.
+    let mut severed_at: Vec<NodeId> = nodes
+        .iter()
+        .copied()
+        // Belt-and-braces: a truncated node already fails `is_terminal`, since
+        // it is only pushed to `truncated_at` when the walk saw it still had
+        // an in-direction edge. Redundant today; it keeps the documented
+        // disjointness from depending on that two-step argument.
+        .filter(|n| !truncated_at.contains(n))
+        .filter(|n| is_severed(*n))
+        .filter(|n| is_terminal(*n))
+        .collect();
+    severed_at.sort_unstable();
+
     let roots = if classify {
         let mut roots: Vec<NodeId> = nodes
             .iter()
             .copied()
             .filter(|n| !truncated_at.contains(n))
-            .filter(|n| {
-                let bound = best.get(n).copied().unwrap_or(at);
-                match dir {
-                    Direction::Backward => g.incoming(*n, bound).next().is_none(),
-                    Direction::Forward => g.outgoing(*n, bound).next().is_none(),
-                }
-            })
+            .filter(|n| severed_at.binary_search(n).is_err())
+            .filter(|n| is_terminal(*n))
             .collect();
         roots.sort_unstable();
         roots
@@ -180,9 +209,10 @@ pub(crate) fn closure(
         target: start,
         at,
         roots,
-        complete: reason.is_none(),
+        complete: reason.is_none() && severed_at.is_empty(),
         truncation_reason: reason,
         truncated_at,
+        severed_at,
         stats,
     }
 }
@@ -202,6 +232,8 @@ pub fn descendants(g: &Graph, source: NodeId, at: Timestamp, budgets: Budgets) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aetia_graph::GraphBuilder;
+    use aetia_model::{Attribution, EdgeKind, EntityId, EntityRef, Event, NodeKind, Severed};
 
     /// `ancestors` always calls `closure` with `classify: false`, so the
     /// public integration tests in `tests/ancestors.rs` cannot see `roots`.
@@ -238,5 +270,178 @@ mod tests {
             sg.roots.contains(&net),
             "the true structural root must still be classified as a root"
         );
+    }
+
+    /// All edges are Process -> Process spawns: one kind that is legal between
+    /// any two nodes, so chains of arbitrary entities build without ceremony.
+    fn spawn_event(src: u128, dst: u128, ts: i64) -> Event {
+        Event {
+            ts: Timestamp(ts),
+            kind: EdgeKind::Spawn,
+            src: EntityRef::new(EntityId(src), NodeKind::Process),
+            dst: EntityRef::new(EntityId(dst), NodeKind::Process),
+            source_offset: ts as u64,
+        }
+    }
+
+    /// The frontier-only rule. A severed node the walk TERMINATED on is a
+    /// severed frontier, not a root, and the answer is not complete.
+    #[test]
+    fn a_severed_terminal_is_a_frontier_not_a_root() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(spawn_event(1, 2, 10));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(1),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(2)).expect("node 2");
+        let severed = g.node_by_entity(EntityId(1)).expect("node 1");
+
+        let sg = crate::why(&g, target, Timestamp(100), Budgets::default());
+
+        assert_eq!(sg.severed_at, vec![severed]);
+        assert!(
+            !sg.roots.contains(&severed),
+            "a severed terminal is not a root"
+        );
+        assert!(
+            !sg.complete,
+            "an answer that stops at a severed node is not complete"
+        );
+        assert_eq!(sg.truncation_reason, None, "no budget fired");
+    }
+
+    /// The other half of the rule, and the one most likely to be implemented
+    /// wrong: a drop on a node the walk continued PAST changes nothing. On a
+    /// real trace unmapped events are everywhere, so a rule that flipped
+    /// `complete` for any drop anywhere would make every answer incomplete and
+    /// the flag worthless.
+    #[test]
+    fn a_drop_on_an_interior_node_leaves_the_answer_complete() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        // 1 -> 2 -> 3, and the drop lands on the middle node.
+        b.push(spawn_event(1, 2, 10));
+        b.push(spawn_event(2, 3, 20));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(3)).expect("node 3");
+
+        let sg = crate::why(&g, target, Timestamp(100), Budgets::default());
+
+        assert!(sg.severed_at.is_empty(), "the walk did not stop at node 2");
+        assert!(sg.complete, "nothing is missing from this explanation");
+    }
+
+    /// Severance in the direction OPPOSITE to the walk is irrelevant: the node
+    /// is still a genuine root for this query.
+    #[test]
+    fn severance_in_the_other_direction_still_leaves_a_root() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(spawn_event(1, 2, 10));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(1),
+                severed: Severed::Outbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(2)).expect("node 2");
+        let root = g.node_by_entity(EntityId(1)).expect("node 1");
+
+        let sg = crate::why(&g, target, Timestamp(100), Budgets::default());
+
+        assert_eq!(sg.roots, vec![root]);
+        assert!(sg.severed_at.is_empty());
+        assert!(sg.complete);
+    }
+
+    /// `ancestors` does not label roots, but its `complete` must still be
+    /// honest — an incomplete answer presented as complete is a lie whether or
+    /// not the caller asked for labels.
+    #[test]
+    fn a_closure_without_classification_still_reports_incompleteness() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(spawn_event(1, 2, 10));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(1),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(2)).expect("node 2");
+
+        let sg = ancestors(&g, target, Timestamp(100), Budgets::default());
+
+        assert!(!sg.complete);
+        assert_eq!(sg.severed_at.len(), 1);
+    }
+
+    /// The Forward arm: `impact` walks outgoing edges, so it must read the
+    /// OUTBOUND bit. Pins against a swapped accessor.
+    #[test]
+    fn a_severed_forward_terminal_is_a_frontier_not_a_root() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(spawn_event(1, 2, 10));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Outbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let source = g.node_by_entity(EntityId(1)).expect("node 1");
+        let severed = g.node_by_entity(EntityId(2)).expect("node 2");
+
+        let sg = crate::impact(&g, source, Timestamp(0), Budgets::default());
+
+        assert_eq!(sg.severed_at, vec![severed]);
+        assert!(!sg.roots.contains(&severed));
+        assert!(!sg.complete);
+    }
+
+    /// Outcome regression: a node that is both truncated and severed lands in
+    /// `truncated_at` only, and the answer is incomplete. This asserts the
+    /// result, not the `severed_at` filter on `truncated_at`, which is
+    /// redundant while `is_terminal` already excludes truncated nodes.
+    #[test]
+    fn a_node_both_truncated_and_severed_is_reported_as_truncated_only() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(spawn_event(1, 2, 10));
+        b.push(spawn_event(2, 3, 20));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+        let g = b.freeze();
+        let target = g.node_by_entity(EntityId(3)).expect("node 3");
+        let mid = g.node_by_entity(EntityId(2)).expect("node 2");
+
+        let budgets = Budgets {
+            max_depth: Some(1),
+            ..Budgets::default()
+        };
+        let sg = crate::why(&g, target, Timestamp(100), budgets);
+
+        assert_eq!(sg.truncation_reason, Some(TruncationReason::MaxDepth));
+        assert!(sg.truncated_at.contains(&mid));
+        assert!(!sg.severed_at.contains(&mid));
+        assert!(!sg.complete);
     }
 }

@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use aetia_model::{EntityId, Event, NodeKind, Source, SourceError, Timestamp};
+use aetia_model::{
+    Attribution, EntityId, Event, NodeKind, Severed, Source, SourceError, Timestamp,
+};
 
 use crate::events::edge_for;
 use crate::index::{IndexCounts, KindIndex};
@@ -132,6 +134,73 @@ impl Iterator for EventIter<'_> {
     }
 }
 
+/// Which way an edge of this event type would have run, as
+/// `(subject_side, object_side)`. Derived from the event type alone, because
+/// the direction an event implies does not depend on whether this model can
+/// represent the edge it would have produced. Covers exactly the types
+/// `edge_for` maps; anything else is `Both`.
+pub(crate) fn sides(event_type: &str) -> (Severed, Severed) {
+    match event_type {
+        // Subject acts on object.
+        "EVENT_WRITE"
+        | "EVENT_TRUNCATE"
+        | "EVENT_SENDTO"
+        | "EVENT_SENDMSG"
+        | "EVENT_CONNECT"
+        | "EVENT_CREATE_OBJECT"
+        | "EVENT_UNLINK"
+        | "EVENT_FORK"
+        | "EVENT_CLONE" => (Severed::Outbound, Severed::Inbound),
+        // Object acts on subject.
+        "EVENT_READ"
+        | "EVENT_RECVFROM"
+        | "EVENT_RECVMSG"
+        | "EVENT_ACCEPT"
+        | "EVENT_EXECUTE"
+        | "EVENT_MMAP"
+        | "EVENT_LOADLIBRARY"
+        | "EVENT_CHANGE_PRINCIPAL" => (Severed::Inbound, Severed::Outbound),
+        _ => (Severed::Both, Severed::Both),
+    }
+}
+
+/// `sides`, or `None` when this adapter does not model the event type as
+/// influence at all.
+///
+/// `sides` returns a directional pair for exactly the types `edge_for` maps —
+/// pinned by `sides_agrees_with_edge_for_on_every_mapped_event_type` — so
+/// `(Both, Both)` is equivalent to "not a modelled flow": a bookkeeping event
+/// such as `EVENT_OPEN`, `EVENT_CLOSE` or `EVENT_LSEEK`, which describes access
+/// rather than influence. Dropping one loses no causal edge, so there is
+/// nothing to attribute, whatever the reason for the drop. Attributing it
+/// anyway would mark both endpoints severed on both sides, and on a real trace
+/// those events touch nearly every process and file: every terminal would
+/// become a severed frontier and `complete` would be false everywhere.
+fn modelled_sides(event_type: &str) -> Option<(Severed, Severed)> {
+    match sides(event_type) {
+        (Severed::Both, Severed::Both) => None,
+        directional => Some(directional),
+    }
+}
+
+/// The attribution list for a dropped event between two known entities, empty
+/// for an event type this adapter does not model as influence.
+fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec<Attribution> {
+    let Some((s, o)) = modelled_sides(event_type) else {
+        return Vec::new();
+    };
+    vec![
+        Attribution {
+            entity: subject,
+            severed: s,
+        },
+        Attribution {
+            entity: object,
+            severed: o,
+        },
+    ]
+}
+
 impl EventIter<'_> {
     /// Why an event could not be mapped, as a tally key. Mirrors the entity-side
     /// taxonomy on `unsupported_reason` in `entity.rs`; together the two cover
@@ -139,8 +208,9 @@ impl EventIter<'_> {
     /// no mapping; expected in v0.1, ignore it) or DAMAGE (the input is not what
     /// CDM says it should be; investigate it):
     /// - `<Type> on <Kind>`: GAP, no edge for that event type against that kind
-    ///   of object — bookkeeping events like `EVENT_OPEN`, and every event whose
-    ///   object is a `Pipe`, since no `EdgeKind` has a Pipe endpoint.
+    ///   of object — bookkeeping events like `EVENT_OPEN`, and pipe *creation*
+    ///   (`EVENT_CREATE_OBJECT` on a `Pipe`), since there is no `PipeCreate`
+    ///   edge. Pipe reads and writes do map, to `PipeRead` and `PipeWrite`.
     /// - `<Type> from <Kind> to <Kind>`: GAP, the edge exists but neither
     ///   orientation of its endpoints accepts these two kinds.
     /// - `<Type> without a subject` / `without a predicate object`: GAP, the
@@ -155,12 +225,45 @@ impl EventIter<'_> {
     ///   not a time. The graph's time model is what keeps a query from
     ///   manufacturing a dependency, and an edge at or below zero would be
     ///   admissible as an ancestor of everything, invisibly.
+    ///
+    /// Every drop is counted and reported, but severance is ATTRIBUTED only
+    /// for event types this adapter models as influence — the types `edge_for`
+    /// maps, which are exactly the types `sides` gives a direction. A
+    /// bookkeeping drop (`EVENT_OPEN`, `EVENT_CLOSE`, `EVENT_LSEEK`) lost no
+    /// causal edge, so it appears in the drop breakdown and marks no node, at
+    /// every site above. A modelled flow whose object kind this model cannot
+    /// represent — an `EVENT_WRITE` onto a `Process`, say — DOES attribute
+    /// both ends: that drop lost a real edge.
+    ///
+    /// KNOWN LIMITATION, parked deliberately. The discriminator is the event
+    /// TYPE, not the (type, object kind) combination, so one gap still marks
+    /// its endpoints: `EVENT_CREATE_OBJECT` on a `Pipe`, which loses nothing by
+    /// this model's own argument — the fork edge already carries the link
+    /// between processes sharing a pipe — but whose type is directional because
+    /// the same type maps to `Create` on a `File`. Three reasons it is left
+    /// alone rather than narrowed:
+    /// - The blast radius is small and the frontier-only rule absorbs most of
+    ///   it. A process that created a pipe almost always has outbound edges,
+    ///   and a pipe with a real `PipeWrite` has an inbound one, so neither is
+    ///   usually a terminal — unlike `EVENT_OPEN`, which touches nearly every
+    ///   entity on a real trace.
+    /// - Narrowing it means a hand-maintained table of excluded combinations.
+    ///   This project has been bitten three times by exactly that drift (the
+    ///   design's direction table against its executable test, `EXPECTED`
+    ///   against `edge_for`, `sides` against `edge_for`), and trading a small
+    ///   over-attribution for a new drift surface is the wrong trade today.
+    /// - The error is in the safe direction: it can only make an answer look
+    ///   less complete than it is, never more.
     fn map_event(
         &self,
         ordinal: u64,
         record: &apache_avro::types::Value,
     ) -> Result<Event, SourceError> {
-        let unsupported = |what: String| SourceError::UnsupportedRecord { kind: what };
+        let unsupported =
+            |what: String, touched: Vec<Attribution>| SourceError::UnsupportedRecord {
+                kind: what,
+                touched,
+            };
 
         let ty = field(record, "type")
             .and_then(as_enum)
@@ -169,26 +272,46 @@ impl EventIter<'_> {
                 reason: "event has no readable type".to_string(),
             })?;
 
-        let subject_id = field(record, "subject")
-            .and_then(as_uuid)
-            .map(EntityId)
-            .ok_or_else(|| unsupported(format!("{ty} without a subject")))?;
+        let subject_id = field(record, "subject").and_then(as_uuid).map(EntityId);
         let object_id = field(record, "predicateObject")
             .and_then(as_uuid)
-            .map(EntityId)
-            .ok_or_else(|| unsupported(format!("{ty} without a predicate object")))?;
+            .map(EntityId);
+        let Some(subject_id) = subject_id else {
+            // Only the object is known.
+            let touched = object_id
+                .zip(modelled_sides(ty))
+                .map(|(entity, (_, o))| vec![Attribution { entity, severed: o }])
+                .unwrap_or_default();
+            return Err(unsupported(format!("{ty} without a subject"), touched));
+        };
+        let Some(object_id) = object_id else {
+            let touched = modelled_sides(ty)
+                .map(|(s, _)| {
+                    vec![Attribution {
+                        entity: subject_id,
+                        severed: s,
+                    }]
+                })
+                .unwrap_or_default();
+            return Err(unsupported(
+                format!("{ty} without a predicate object"),
+                touched,
+            ));
+        };
+        let attributed = || attribution_for(ty, subject_id, object_id);
 
-        let subject = self
-            .index
-            .entity(subject_id)
-            .ok_or_else(|| unsupported(format!("{ty} whose subject was never defined")))?;
-        let object = self
-            .index
-            .entity(object_id)
-            .ok_or_else(|| unsupported(format!("{ty} whose object was never defined")))?;
+        let subject = self.index.entity(subject_id).ok_or_else(|| {
+            unsupported(
+                format!("{ty} whose subject was never defined"),
+                attributed(),
+            )
+        })?;
+        let object = self.index.entity(object_id).ok_or_else(|| {
+            unsupported(format!("{ty} whose object was never defined"), attributed())
+        })?;
 
         let kind = edge_for(ty, object.kind)
-            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind)))?;
+            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind), attributed()))?;
 
         let ts = Timestamp(
             field(record, "timestampNanos")
@@ -203,9 +326,10 @@ impl EventIter<'_> {
         // it would be admissible as an ancestor of anything: a false dependency
         // manufactured from damaged input. Drop it where it can be counted.
         if ts.0 <= 0 {
-            return Err(unsupported(format!(
-                "{ty} with a timestamp of zero or less"
-            )));
+            return Err(unsupported(
+                format!("{ty} with a timestamp of zero or less"),
+                attributed(),
+            ));
         }
 
         // The edge kind already says which end is the subject, so direction
@@ -216,10 +340,10 @@ impl EventIter<'_> {
         } else if src_kind == object.kind && dst_kind == subject.kind {
             false
         } else {
-            return Err(unsupported(format!(
-                "{ty} from {:?} to {:?}",
-                subject.kind, object.kind
-            )));
+            return Err(unsupported(
+                format!("{ty} from {:?} to {:?}", subject.kind, object.kind),
+                attributed(),
+            ));
         };
 
         let mut src = if subject_is_src {
@@ -250,5 +374,82 @@ impl EventIter<'_> {
             dst,
             source_offset: ordinal,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dropped event names the entities it would have joined, and which side
+    /// each one lost. An event type implies a direction even when the model
+    /// cannot represent the edge: a write is always subject-to-object, so the
+    /// subject lost an outbound edge and the object lost an inbound one.
+    #[test]
+    fn a_drop_with_a_derivable_direction_attributes_each_end() {
+        let touched = attribution_for("EVENT_WRITE", EntityId(1), EntityId(2));
+        assert_eq!(
+            touched,
+            vec![
+                Attribution {
+                    entity: EntityId(1),
+                    severed: Severed::Outbound
+                },
+                Attribution {
+                    entity: EntityId(2),
+                    severed: Severed::Inbound
+                },
+            ]
+        );
+    }
+
+    /// A read runs object-to-subject, so the sides swap.
+    #[test]
+    fn a_read_drop_attributes_the_opposite_sides() {
+        let touched = attribution_for("EVENT_READ", EntityId(1), EntityId(2));
+        assert_eq!(
+            touched,
+            vec![
+                Attribution {
+                    entity: EntityId(1),
+                    severed: Severed::Inbound
+                },
+                Attribution {
+                    entity: EntityId(2),
+                    severed: Severed::Outbound
+                },
+            ]
+        );
+    }
+
+    /// An event type this adapter does not model as influence attributes
+    /// NOTHING. Its drop is still counted and reported; it just lost no causal
+    /// edge, so there is no severance to place. `sides` returning `(Both, Both)`
+    /// is the discriminator, and the drift test in `events.rs` guarantees it
+    /// means "unmapped by `edge_for`".
+    #[test]
+    fn a_drop_of_an_unmodelled_event_type_attributes_nothing() {
+        for ty in ["EVENT_OPEN", "EVENT_CLOSE", "EVENT_LSEEK", "EVENT_OTHER"] {
+            assert!(
+                attribution_for(ty, EntityId(1), EntityId(2)).is_empty(),
+                "{ty}"
+            );
+            assert_eq!(modelled_sides(ty), None, "{ty}");
+        }
+    }
+
+    /// A modelled flow still attributes both ends, whatever the drop's reason:
+    /// `EVENT_WRITE` is influence even where `edge_for` has no edge for the
+    /// object kind it landed on, and that drop did lose an edge.
+    #[test]
+    fn a_modelled_event_type_keeps_its_directional_attribution() {
+        assert_eq!(
+            modelled_sides("EVENT_WRITE"),
+            Some((Severed::Outbound, Severed::Inbound))
+        );
+        assert_eq!(
+            attribution_for("EVENT_WRITE", EntityId(1), EntityId(2)).len(),
+            2
+        );
     }
 }

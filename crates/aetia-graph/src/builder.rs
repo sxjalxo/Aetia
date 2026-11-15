@@ -1,9 +1,13 @@
 use std::collections::HashMap;
 
 use aetia_model::{
-    EdgeKind, EntityId, EntityRef, Event, EventInvalid, IngestReport, NodeAttrs, NodeId, NodeKind,
-    Timestamp,
+    Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid, IngestReport, NodeAttrs,
+    NodeId, NodeKind, Severed, Timestamp,
 };
+
+/// Severance bits on a node, packed into one byte per node in the snapshot.
+pub const SEVERED_IN: u8 = 1;
+pub const SEVERED_OUT: u8 = 2;
 
 pub type EdgeIndex = u32;
 
@@ -26,6 +30,8 @@ pub(crate) struct BuilderNode {
     pub(crate) attrs: NodeAttrs,
     pub(crate) first_ts: Timestamp,
     pub(crate) last_ts: Timestamp,
+    pub(crate) severed: u8,
+    pub(crate) severance_reason: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +52,9 @@ pub struct GraphBuilder {
     pub(crate) edges: Vec<BuilderEdge>,
     report: IngestReport,
     limit: Option<u64>,
+    /// Attributions whose entity was not a node when the drop arrived. Resolved
+    /// at freeze, so marking does not depend on record order.
+    deferred: Vec<(Attribution, String)>,
 }
 
 impl GraphBuilder {
@@ -60,6 +69,7 @@ impl GraphBuilder {
                 ..IngestReport::default()
             },
             limit: None,
+            deferred: Vec::new(),
         }
     }
 
@@ -74,6 +84,46 @@ impl GraphBuilder {
         self.limit = Some(limit);
         self.report.limit_applied = Some(limit);
         self
+    }
+
+    /// Record that a dropped record would have joined these entities.
+    ///
+    /// A node named by an attribution may not exist yet: its first mapped edge
+    /// can arrive later in the file. Such an attribution is deferred and
+    /// resolved at freeze, so marking is independent of record order.
+    pub fn note_drop(&mut self, touched: &[Attribution], reason: &str) {
+        for a in touched {
+            match self.ids.get(&a.entity) {
+                Some(&id) => self.mark(id, a.severed, reason),
+                None => self.deferred.push((*a, reason.to_string())),
+            }
+        }
+    }
+
+    /// OR the severed side into the node; the first reason recorded wins.
+    fn mark(&mut self, id: NodeId, severed: Severed, reason: &str) {
+        let node = &mut self.nodes[id.0 as usize];
+        node.severed |= match severed {
+            Severed::Inbound => SEVERED_IN,
+            Severed::Outbound => SEVERED_OUT,
+            Severed::Both => SEVERED_IN | SEVERED_OUT,
+        };
+        if node.severance_reason.is_none() {
+            node.severance_reason = Some(reason.to_string());
+        }
+    }
+
+    /// Apply deferred attributions whose entity has since become a node, in
+    /// stream order, so a reason an in-stream drop already recorded is never
+    /// displaced. Those whose entity never became a node are counted in
+    /// `unattributable_drops`.
+    pub(crate) fn resolve_deferred(&mut self) {
+        for (a, reason) in std::mem::take(&mut self.deferred) {
+            match self.ids.get(&a.entity) {
+                Some(&id) => self.mark(id, a.severed, &reason),
+                None => self.report.unattributable_drops += 1,
+            }
+        }
     }
 
     pub fn report(&self) -> &IngestReport {
@@ -114,6 +164,33 @@ impl GraphBuilder {
 
         if let Err(invalid) = ev.validate() {
             self.report.events_dropped += 1;
+            // The best-attributed drop there is: both endpoints are known. The
+            // CADETS adapter cannot reach this today, but `push` is the
+            // reusable seam, and a second adapter landing here would otherwise
+            // get a silent severance hole.
+            //
+            // The edge kind says which end influences the other, so a record
+            // with its endpoints swapped — the likeliest way to arrive here,
+            // and what `validate` reports first — still marks the influencer
+            // outbound and the influenced inbound.
+            let (want_src, _) = ev.kind.endpoints();
+            let (from, to) = if ev.src.kind != want_src && ev.dst.kind == want_src {
+                (&ev.dst, &ev.src)
+            } else {
+                (&ev.src, &ev.dst)
+            };
+            let touched = [
+                Attribution {
+                    entity: from.id,
+                    severed: Severed::Outbound,
+                },
+                Attribution {
+                    entity: to.id,
+                    severed: Severed::Inbound,
+                },
+            ];
+            let reason = format!("{:?} edge with illegal endpoints", ev.kind);
+            self.note_drop(&touched, &reason);
             return PushOutcome::Rejected(RejectReason::InvalidEndpoints(invalid));
         }
 
@@ -166,6 +243,8 @@ impl GraphBuilder {
                     attrs: r.attrs.clone(),
                     first_ts: ts,
                     last_ts: ts,
+                    severed: 0,
+                    severance_reason: None,
                 });
                 self.ids.insert(r.id, id);
                 self.report.record_node(r.kind);
@@ -178,7 +257,9 @@ impl GraphBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
+    use aetia_model::{
+        Attribution, EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Severed, Timestamp,
+    };
 
     fn wget_writes_file(ts: i64, offset: u64) -> Event {
         let mut src = EntityRef::new(EntityId(1), NodeKind::Process);
@@ -279,6 +360,41 @@ mod tests {
         assert_eq!(b.report().events_seen, 1);
         assert_eq!(b.report().events_mapped, 0);
         assert_eq!(b.report().events_dropped, 1);
+    }
+
+    /// A rejected event marks the endpoints it named. The attribution is
+    /// deferred like any other naming a node that does not exist yet — a
+    /// rejected event creates none — and lands when a later valid event
+    /// interns them.
+    #[test]
+    fn a_rejected_event_attributes_both_of_its_known_endpoints() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        // A Write with its endpoints swapped. The process is the influencer
+        // whichever order the record put the two in.
+        b.push(Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(2), NodeKind::File),
+            dst: EntityRef::new(EntityId(1), NodeKind::Process),
+            source_offset: 0,
+        });
+        b.push(wget_writes_file(10, 1));
+
+        let g = b.freeze();
+        assert_eq!(g.report().events_dropped, 1);
+        assert_eq!(g.report().unattributable_drops, 0, "both ends are known");
+        let node = |e: u128| {
+            let id = g.node_by_entity(EntityId(e)).expect("node");
+            g.node(id)
+        };
+        assert!(node(1).severed_outbound(), "the writer lost its outbound");
+        assert!(!node(1).severed_inbound());
+        assert!(node(2).severed_inbound(), "the file lost its inbound");
+        assert!(!node(2).severed_outbound());
+        assert_eq!(
+            node(1).severance_reason(),
+            Some("Write edge with illegal endpoints")
+        );
     }
 
     #[test]
@@ -428,5 +544,193 @@ mod tests {
         );
         assert_eq!(b.edge_count(), 1);
         assert_eq!(b.report().limit_applied, Some(1));
+    }
+
+    /// A drop naming a node already in the graph marks that node on the side
+    /// it lost, and keeps the reason for an answer to quote later.
+    #[test]
+    fn a_drop_marks_a_known_node_on_the_side_it_lost() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        assert!(matches!(
+            b.push(wget_writes_file(10, 0)),
+            PushOutcome::Accepted(_)
+        ));
+
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severed, SEVERED_IN);
+        assert_eq!(
+            n.severance_reason.as_deref(),
+            Some("EVENT_CREATE_OBJECT on Pipe")
+        );
+        assert_eq!(b.report().unattributable_drops, 0);
+    }
+
+    /// `Both` sets both bits from one attribution.
+    #[test]
+    fn an_undecidable_drop_marks_both_sides() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(1),
+                severed: Severed::Both,
+            }],
+            "EVENT_OTHER from Process to Process",
+        );
+        let n = &b.nodes[b.ids[&EntityId(1)].0 as usize];
+        assert_eq!(n.severed, SEVERED_IN | SEVERED_OUT);
+    }
+
+    /// An attribution naming an entity no record ever defined has no node to
+    /// mark: the event that would have created it is the one that got
+    /// dropped. It is counted, never discarded: a feature built to stop
+    /// records vanishing must not itself leak records.
+    #[test]
+    fn an_attribution_for_an_unknown_entity_is_counted_not_discarded() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(99),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_READ whose object was never defined",
+        );
+        assert_eq!(b.report().unattributable_drops, 0, "deferred until freeze");
+        b.resolve_deferred();
+        assert_eq!(b.report().unattributable_drops, 1);
+        assert!(!b.ids.contains_key(&EntityId(99)));
+        assert!(b
+            .nodes
+            .iter()
+            .all(|n| n.severed == 0 && n.severance_reason.is_none()));
+    }
+
+    /// An unknown entity must not stop the attributions after it from being
+    /// applied: a `return` where a `continue` belongs would leak every later
+    /// attribution in the list. Exactly one is counted, per attribution.
+    #[test]
+    fn an_unknown_entity_does_not_stop_later_attributions() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[
+                Attribution {
+                    entity: EntityId(99),
+                    severed: Severed::Inbound,
+                },
+                Attribution {
+                    entity: EntityId(2),
+                    severed: Severed::Outbound,
+                },
+            ],
+            "mixed list",
+        );
+        b.resolve_deferred();
+        assert_eq!(b.report().unattributable_drops, 1);
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severed, SEVERED_OUT);
+        assert!(!b.ids.contains_key(&EntityId(99)));
+    }
+
+    /// A drop that arrives before its node's first edge is deferred, then
+    /// applied once the node exists: marking cannot depend on record order.
+    #[test]
+    fn a_drop_before_the_nodes_first_edge_still_marks_it() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "early drop",
+        );
+        b.push(wget_writes_file(10, 0));
+        let g = b.freeze();
+        assert_eq!(g.report().unattributable_drops, 0);
+        let n = (0..g.counts().nodes as u32)
+            .map(|i| g.node(NodeId(i)))
+            .find(|n| n.entity() == EntityId(2))
+            .expect("node");
+        assert!(n.severed_inbound());
+        assert_eq!(n.severance_reason(), Some("early drop"));
+    }
+
+    /// Deferral is a mechanism, not a reordering of the file: a reason an
+    /// in-stream drop already recorded is not displaced by a deferred one that
+    /// appeared earlier in the stream. The bits still accumulate.
+    #[test]
+    fn a_deferred_reason_does_not_displace_an_in_stream_one() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "deferred",
+        );
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Outbound,
+            }],
+            "in stream",
+        );
+        b.resolve_deferred();
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severance_reason.as_deref(), Some("in stream"));
+        assert_eq!(n.severed, SEVERED_IN | SEVERED_OUT);
+    }
+
+    /// An attribution naming an entity no event ever mentions survives freeze
+    /// in `unattributable_drops`; deferral must not swallow it.
+    #[test]
+    fn a_never_defined_entity_is_still_counted_after_freeze() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(99),
+                severed: Severed::Both,
+            }],
+            "dangling",
+        );
+        b.push(wget_writes_file(10, 0));
+        let g = b.freeze();
+        assert_eq!(g.report().unattributable_drops, 1);
+    }
+
+    /// First reason wins, matching how attribute merging already resolves a
+    /// first-seen conflict. Both sides still accumulate: the reason is for
+    /// explaining an answer, the bits are what the traversal reads.
+    #[test]
+    fn the_first_reason_recorded_for_a_node_is_the_one_kept() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "first reason",
+        );
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Outbound,
+            }],
+            "second reason",
+        );
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severance_reason.as_deref(), Some("first reason"));
+        assert_eq!(n.severed, SEVERED_IN | SEVERED_OUT);
     }
 }

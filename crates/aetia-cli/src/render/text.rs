@@ -30,16 +30,40 @@ pub fn describe_node(g: &Graph, id: NodeId) -> String {
     }
 }
 
-fn label(sg: &Subgraph, id: NodeId) -> &'static str {
+/// Every role this node holds, and the drop reason when it is severed.
+///
+/// Roles are not exclusive, the same rule `dot.rs` follows: a `why` on a node
+/// whose only ancestry was dropped makes the TARGET the severed frontier, and
+/// a single-label chain would print `[target]` and suppress the only marker
+/// saying why the answer is incomplete.
+///
+/// The reason rides along because text is the default format: Appendix A tells
+/// an operator to read the reason to tell an expected gap from damage, and
+/// until now only `--format json` carried it.
+fn label(g: &Graph, sg: &Subgraph, id: NodeId) -> String {
+    let mut roles: Vec<&str> = Vec::new();
     if id == sg.target {
-        " [target]"
-    } else if sg.truncated_at.contains(&id) {
-        " [truncated frontier]"
-    } else if sg.roots.contains(&id) {
-        " [root]"
-    } else {
-        ""
+        roles.push("target");
     }
+    if sg.truncated_at.contains(&id) {
+        roles.push("truncated frontier");
+    }
+    if sg.severed_at.contains(&id) {
+        roles.push("severed frontier");
+    }
+    if sg.roots.contains(&id) {
+        roles.push("root");
+    }
+    if roles.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(" [{}]", roles.join(" + "));
+    if sg.severed_at.contains(&id) {
+        if let Some(reason) = g.node(id).severance_reason() {
+            out.push_str(&format!("   severance: {reason}"));
+        }
+    }
+    out
 }
 
 /// Render a closure result as an indented tree with evidence on every edge.
@@ -78,8 +102,8 @@ pub fn render_text_subgraph(
     // Where the drawn shape begins, derived from the edges actually being
     // drawn rather than from which query produced them.
     //
-    // `roots` and `truncated_at` are LABELS, not starting points, and using
-    // them as starting points is only accidentally right. For a backward
+    // `roots`, `truncated_at` and `severed_at` are LABELS, not starting points,
+    // and using them as starting points is only accidentally right. For a backward
     // closure the roots happen to be sources, so the tree walks down to the
     // target. For a FORWARD closure — `impact`, `descendants` — the roots are
     // the sinks where influence stopped, and walking src -> dst from a sink
@@ -89,7 +113,9 @@ pub fn render_text_subgraph(
     // Structural roots are right in every one of those cases, including a
     // truncated backward closure: the frontier node is a src whose own
     // parents were never traversed, so it is a structural root itself and
-    // still renders under its `[truncated frontier]` label.
+    // still renders under its `[truncated frontier]` label. A severed frontier
+    // is the same: a src whose parents were dropped at ingest, so it is a
+    // structural root and renders under `[severed frontier]`.
     let mut starts: Vec<NodeId> = structural_roots(sg, &collapsed);
     if starts.is_empty() {
         starts = sg.roots.clone();
@@ -124,10 +150,11 @@ pub fn render_text_subgraph(
 
     out.push('\n');
     out.push_str(&format!(
-        "complete: {}   roots: {}   truncated: {}   nodes: {}   edges: {}",
+        "complete: {}   roots: {}   truncated: {}   severed: {}   nodes: {}   edges: {}",
         sg.complete,
         sg.roots.len(),
         sg.truncated_at.len(),
+        sg.severed_at.len(),
         sg.nodes.len(),
         sg.edges.len()
     ));
@@ -177,7 +204,7 @@ fn walk(
     out.push_str(&format!(
         "{pad}{}{}\n",
         describe_node(g, node),
-        label(sg, node)
+        label(g, sg, node)
     ));
 
     if seen.contains(&node) {

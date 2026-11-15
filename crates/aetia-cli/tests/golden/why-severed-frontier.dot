@@ -1,0 +1,12 @@
+digraph aetia {
+  rankdir=TB;
+  node [shape=box];
+  label="INCOMPLETE: severed";
+  labelloc=t;
+  n0 [label="Pipe", style=dashed, xlabel="severed frontier: EVENT_WRITE whose subject was never defined"];
+  n1 [label="Process 4991 payload-writer"];
+  n2 [label="File /tmp/payload", style=filled, fillcolor=lightgrey, xlabel="target"];
+  n0 -> n1 [label="PipeRead"];
+  n1 -> n2 [label="Write"];
+}
+

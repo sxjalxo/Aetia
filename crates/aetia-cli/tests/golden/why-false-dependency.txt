@@ -4,5 +4,5 @@ Process 4991 wget http://host/vUgefal [root]
    +- Write  00:00:00.000  rec#1
       File /tmp/vUgefal [target]
 
-complete: true   roots: 1   truncated: 0   nodes: 2   edges: 1
+complete: true   roots: 1   truncated: 0   severed: 0   nodes: 2   edges: 1
 

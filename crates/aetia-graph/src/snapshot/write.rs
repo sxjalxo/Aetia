@@ -72,6 +72,9 @@ impl Graph {
                 elem_count: 1,
                 bytes: bytes_of(&report).to_vec(),
             },
+            section(SectionId::NodeSevered, self.node_severed_col()),
+            section(SectionId::SeveredNode, self.severed_node_col()),
+            section(SectionId::SeveredReason, self.severed_reason_col()),
         ];
 
         let mut cursor = HEADER_LEN + sections.len() * ENTRY_LEN;
@@ -146,6 +149,10 @@ impl Graph {
             attr_conflicts: r.attr_conflicts,
             kind_collisions: r.kind_collisions,
             duplicate_edges: r.duplicate_edges,
+            unattributable_drops: r.unattributable_drops,
+            severed_nodes: r.severed_nodes,
+            severed_inbound: r.severed_inbound,
+            severed_outbound: r.severed_outbound,
             limit_applied: r.limit_applied.unwrap_or(0),
             limit_present: u64::from(r.limit_applied.is_some()),
             nodes_by_kind: r.nodes_by_kind,
