@@ -164,9 +164,31 @@ pub(crate) fn sides(event_type: &str) -> (Severed, Severed) {
     }
 }
 
-/// The attribution list for a dropped event between two known entities.
+/// `sides`, or `None` when this adapter does not model the event type as
+/// influence at all.
+///
+/// `sides` returns a directional pair for exactly the types `edge_for` maps —
+/// pinned by `sides_agrees_with_edge_for_on_every_mapped_event_type` — so
+/// `(Both, Both)` is equivalent to "not a modelled flow": a bookkeeping event
+/// such as `EVENT_OPEN`, `EVENT_CLOSE` or `EVENT_LSEEK`, which describes access
+/// rather than influence. Dropping one loses no causal edge, so there is
+/// nothing to attribute, whatever the reason for the drop. Attributing it
+/// anyway would mark both endpoints severed on both sides, and on a real trace
+/// those events touch nearly every process and file: every terminal would
+/// become a severed frontier and `complete` would be false everywhere.
+fn modelled_sides(event_type: &str) -> Option<(Severed, Severed)> {
+    match sides(event_type) {
+        (Severed::Both, Severed::Both) => None,
+        directional => Some(directional),
+    }
+}
+
+/// The attribution list for a dropped event between two known entities, empty
+/// for an event type this adapter does not model as influence.
 fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec<Attribution> {
-    let (s, o) = sides(event_type);
+    let Some((s, o)) = modelled_sides(event_type) else {
+        return Vec::new();
+    };
     vec![
         Attribution {
             entity: subject,
@@ -203,6 +225,15 @@ impl EventIter<'_> {
     ///   not a time. The graph's time model is what keeps a query from
     ///   manufacturing a dependency, and an edge at or below zero would be
     ///   admissible as an ancestor of everything, invisibly.
+    ///
+    /// Every drop is counted and reported, but severance is ATTRIBUTED only
+    /// for event types this adapter models as influence — the types `edge_for`
+    /// maps, which are exactly the types `sides` gives a direction. A
+    /// bookkeeping drop (`EVENT_OPEN`, `EVENT_CLOSE`, `EVENT_LSEEK`) lost no
+    /// causal edge, so it appears in the drop breakdown and marks no node, at
+    /// every site above. A modelled flow whose object kind this model cannot
+    /// represent — an `EVENT_WRITE` onto a `Process`, say — DOES attribute
+    /// both ends: that drop lost a real edge.
     fn map_event(
         &self,
         ordinal: u64,
@@ -228,20 +259,20 @@ impl EventIter<'_> {
         let Some(subject_id) = subject_id else {
             // Only the object is known.
             let touched = object_id
-                .map(|entity| {
-                    vec![Attribution {
-                        entity,
-                        severed: sides(ty).1,
-                    }]
-                })
+                .zip(modelled_sides(ty))
+                .map(|(entity, (_, o))| vec![Attribution { entity, severed: o }])
                 .unwrap_or_default();
             return Err(unsupported(format!("{ty} without a subject"), touched));
         };
         let Some(object_id) = object_id else {
-            let touched = vec![Attribution {
-                entity: subject_id,
-                severed: sides(ty).0,
-            }];
+            let touched = modelled_sides(ty)
+                .map(|(s, _)| {
+                    vec![Attribution {
+                        entity: subject_id,
+                        severed: s,
+                    }]
+                })
+                .unwrap_or_default();
             return Err(unsupported(
                 format!("{ty} without a predicate object"),
                 touched,
@@ -371,23 +402,34 @@ mod tests {
         );
     }
 
-    /// An event type whose direction this adapter does not know gets `Both`:
-    /// conservative, never silently wrong.
+    /// An event type this adapter does not model as influence attributes
+    /// NOTHING. Its drop is still counted and reported; it just lost no causal
+    /// edge, so there is no severance to place. `sides` returning `(Both, Both)`
+    /// is the discriminator, and the drift test in `events.rs` guarantees it
+    /// means "unmapped by `edge_for`".
     #[test]
-    fn a_drop_with_no_derivable_direction_attributes_both_sides() {
-        let touched = attribution_for("EVENT_OTHER", EntityId(1), EntityId(2));
+    fn a_drop_of_an_unmodelled_event_type_attributes_nothing() {
+        for ty in ["EVENT_OPEN", "EVENT_CLOSE", "EVENT_LSEEK", "EVENT_OTHER"] {
+            assert!(
+                attribution_for(ty, EntityId(1), EntityId(2)).is_empty(),
+                "{ty}"
+            );
+            assert_eq!(modelled_sides(ty), None, "{ty}");
+        }
+    }
+
+    /// A modelled flow still attributes both ends, whatever the drop's reason:
+    /// `EVENT_WRITE` is influence even where `edge_for` has no edge for the
+    /// object kind it landed on, and that drop did lose an edge.
+    #[test]
+    fn a_modelled_event_type_keeps_its_directional_attribution() {
         assert_eq!(
-            touched,
-            vec![
-                Attribution {
-                    entity: EntityId(1),
-                    severed: Severed::Both
-                },
-                Attribution {
-                    entity: EntityId(2),
-                    severed: Severed::Both
-                },
-            ]
+            modelled_sides("EVENT_WRITE"),
+            Some((Severed::Outbound, Severed::Inbound))
+        );
+        assert_eq!(
+            attribution_for("EVENT_WRITE", EntityId(1), EntityId(2)).len(),
+            2
         );
     }
 }

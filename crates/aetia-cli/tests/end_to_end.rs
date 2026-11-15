@@ -178,6 +178,30 @@ fn the_malformed_fixture_is_counted_not_silently_skipped() {
     assert_eq!(g.counts().edges, 1, "the one mappable event still landed");
     assert_eq!(g.report().events_unsupported, 2);
     assert_eq!(g.nodes_by_path("/tmp/vUgefal").len(), 1);
+
+    // Drop CLASS decides attribution. This fixture drops one of each class
+    // over the SAME two nodes: `EVENT_OPEN on File` is a GAP that lost no
+    // edge, so it marks nothing; `EVENT_READ whose object was never defined`
+    // is DAMAGE that lost one, so it marks the subject it named, inbound,
+    // because a read runs object-to-subject.
+    let file = g.nodes_by_path("/tmp/vUgefal")[0];
+    assert!(
+        !g.node(file).severed_inbound() && !g.node(file).severed_outbound(),
+        "a bookkeeping drop must not mark its endpoints: {:?}",
+        g.node(file).severance_reason()
+    );
+    let proc = g
+        .node_by_entity(aetia_model::EntityId(1))
+        .expect("the writing process");
+    assert!(g.node(proc).severed_inbound());
+    assert!(
+        !g.node(proc).severed_outbound(),
+        "only the side the read would have filled is lost"
+    );
+    assert_eq!(
+        g.node(proc).severance_reason(),
+        Some("EVENT_READ whose object was never defined")
+    );
 }
 
 #[test]

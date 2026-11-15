@@ -545,3 +545,58 @@ fn a_non_positive_timestamp_drop_attributes_directional_sides() {
         vec![att(1, Severed::Outbound), att(2, Severed::Inbound)]
     );
 }
+
+/// The GAP class. `EVENT_OPEN` describes access, not influence, so this
+/// adapter deliberately has no edge for it — the drop lost nothing and marks
+/// nothing. It is still counted and still names its reason: a bookkeeping gap
+/// that marked its endpoints would make nearly every terminal on a real trace
+/// a severed frontier.
+#[test]
+fn a_bookkeeping_drop_is_reported_but_attributes_nothing() {
+    let (kind, touched) = dropped(
+        "att-bookkeeping.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_OPEN", 1, 2, 3000, Some("/tmp/x")),
+        ],
+    );
+    assert_eq!(kind, "EVENT_OPEN on File");
+    assert!(touched.is_empty(), "{touched:?}");
+}
+
+/// Same rule at the missing-endpoint site: the class of the event decides,
+/// not which field was absent.
+#[test]
+fn a_bookkeeping_drop_with_one_endpoint_attributes_nothing_either() {
+    let (kind, touched) = dropped(
+        "att-bookkeeping-no-object.bin",
+        &[
+            process(1, 4991),
+            event_missing("EVENT_CLOSE", Some(1), None, 3000),
+        ],
+    );
+    assert_eq!(kind, "EVENT_CLOSE without a predicate object");
+    assert!(touched.is_empty(), "{touched:?}");
+}
+
+/// The DAMAGE-adjacent half of the same arm, and the reason the arm still
+/// attributes: `EVENT_WRITE` IS influence, so a write onto an object kind this
+/// model has no edge for lost a real causal edge. Both ends are marked, on the
+/// sides a write runs.
+#[test]
+fn a_modelled_flow_on_an_unrepresentable_object_kind_attributes_both_ends() {
+    let (kind, touched) = dropped(
+        "att-unrepresentable-kind.bin",
+        &[
+            process(1, 4991),
+            process(2, 4992),
+            event("EVENT_WRITE", 1, 2, 4000, None),
+        ],
+    );
+    assert_eq!(kind, "EVENT_WRITE on Process");
+    assert_eq!(
+        touched,
+        vec![att(1, Severed::Outbound), att(2, Severed::Inbound)]
+    );
+}
