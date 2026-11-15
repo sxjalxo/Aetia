@@ -524,6 +524,36 @@ mod tests {
         );
         assert_eq!(b.report().unattributable_drops, 1);
         assert!(!b.ids.contains_key(&EntityId(99)));
+        assert!(b
+            .nodes
+            .iter()
+            .all(|n| n.severed == 0 && n.severance_reason.is_none()));
+    }
+
+    /// An unknown entity must not stop the attributions after it from being
+    /// applied: a `return` where a `continue` belongs would leak every later
+    /// attribution in the list. Exactly one is counted, per attribution.
+    #[test]
+    fn an_unknown_entity_does_not_stop_later_attributions() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[
+                Attribution {
+                    entity: EntityId(99),
+                    severed: Severed::Inbound,
+                },
+                Attribution {
+                    entity: EntityId(2),
+                    severed: Severed::Outbound,
+                },
+            ],
+            "mixed list",
+        );
+        assert_eq!(b.report().unattributable_drops, 1);
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severed, SEVERED_OUT);
+        assert!(!b.ids.contains_key(&EntityId(99)));
     }
 
     /// First reason wins, matching how attribute merging already resolves a
