@@ -51,6 +51,10 @@ pub struct IngestReport {
     /// counter is the evidence that it happened at all.
     pub kind_collisions: u64,
     pub duplicate_edges: u64,
+    /// Drop attributions naming an entity that never became a node, so there
+    /// was nothing to mark. Counted rather than discarded: every record the
+    /// build cannot use must land in a counter.
+    pub unattributable_drops: u64,
     pub limit_applied: Option<u64>,
 }
 

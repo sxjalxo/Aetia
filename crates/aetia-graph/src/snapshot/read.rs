@@ -215,6 +215,7 @@ impl Graph {
             attr_conflicts: b.attr_conflicts,
             kind_collisions: b.kind_collisions,
             duplicate_edges: b.duplicate_edges,
+            unattributable_drops: b.unattributable_drops,
             limit_applied: (b.limit_present != 0).then_some(b.limit_applied),
             ..IngestReport::default()
         };

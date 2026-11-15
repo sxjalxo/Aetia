@@ -55,6 +55,7 @@ pub struct ReportBlock {
     pub attr_conflicts: u64,
     pub kind_collisions: u64,
     pub duplicate_edges: u64,
+    pub unattributable_drops: u64,
     pub limit_applied: u64,
     pub limit_present: u64,
     pub nodes_by_kind: [u64; 5],

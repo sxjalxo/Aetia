@@ -146,6 +146,7 @@ impl Graph {
             attr_conflicts: r.attr_conflicts,
             kind_collisions: r.kind_collisions,
             duplicate_edges: r.duplicate_edges,
+            unattributable_drops: r.unattributable_drops,
             limit_applied: r.limit_applied.unwrap_or(0),
             limit_present: u64::from(r.limit_applied.is_some()),
             nodes_by_kind: r.nodes_by_kind,

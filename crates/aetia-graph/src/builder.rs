@@ -1,9 +1,13 @@
 use std::collections::HashMap;
 
 use aetia_model::{
-    EdgeKind, EntityId, EntityRef, Event, EventInvalid, IngestReport, NodeAttrs, NodeId, NodeKind,
-    Timestamp,
+    Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid, IngestReport, NodeAttrs,
+    NodeId, NodeKind, Severed, Timestamp,
 };
+
+/// Severance bits on a node, packed into one byte per node in the snapshot.
+pub const SEVERED_IN: u8 = 1;
+pub const SEVERED_OUT: u8 = 2;
 
 pub type EdgeIndex = u32;
 
@@ -26,6 +30,8 @@ pub(crate) struct BuilderNode {
     pub(crate) attrs: NodeAttrs,
     pub(crate) first_ts: Timestamp,
     pub(crate) last_ts: Timestamp,
+    pub(crate) severed: u8,
+    pub(crate) severance_reason: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +80,30 @@ impl GraphBuilder {
         self.limit = Some(limit);
         self.report.limit_applied = Some(limit);
         self
+    }
+
+    /// Record that a dropped record would have joined these entities.
+    ///
+    /// The builder is mid-ingest here, so a node named by an attribution may
+    /// not exist yet: the event that would have created it was the one that
+    /// got dropped. Such an attribution is counted as unattributable rather
+    /// than discarded.
+    pub fn note_drop(&mut self, touched: &[Attribution], reason: &str) {
+        for a in touched {
+            let Some(&id) = self.ids.get(&a.entity) else {
+                self.report.unattributable_drops += 1;
+                continue;
+            };
+            let node = &mut self.nodes[id.0 as usize];
+            node.severed |= match a.severed {
+                Severed::Inbound => SEVERED_IN,
+                Severed::Outbound => SEVERED_OUT,
+                Severed::Both => SEVERED_IN | SEVERED_OUT,
+            };
+            if node.severance_reason.is_none() {
+                node.severance_reason = Some(reason.to_string());
+            }
+        }
     }
 
     pub fn report(&self) -> &IngestReport {
@@ -166,6 +196,8 @@ impl GraphBuilder {
                     attrs: r.attrs.clone(),
                     first_ts: ts,
                     last_ts: ts,
+                    severed: 0,
+                    severance_reason: None,
                 });
                 self.ids.insert(r.id, id);
                 self.report.record_node(r.kind);
@@ -178,7 +210,9 @@ impl GraphBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
+    use aetia_model::{
+        Attribution, EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Severed, Timestamp,
+    };
 
     fn wget_writes_file(ts: i64, offset: u64) -> Event {
         let mut src = EntityRef::new(EntityId(1), NodeKind::Process);
@@ -428,5 +462,93 @@ mod tests {
         );
         assert_eq!(b.edge_count(), 1);
         assert_eq!(b.report().limit_applied, Some(1));
+    }
+
+    /// A drop naming a node already in the graph marks that node on the side
+    /// it lost, and keeps the reason for an answer to quote later.
+    #[test]
+    fn a_drop_marks_a_known_node_on_the_side_it_lost() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        assert!(matches!(
+            b.push(wget_writes_file(10, 0)),
+            PushOutcome::Accepted(_)
+        ));
+
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_CREATE_OBJECT on Pipe",
+        );
+
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severed, SEVERED_IN);
+        assert_eq!(
+            n.severance_reason.as_deref(),
+            Some("EVENT_CREATE_OBJECT on Pipe")
+        );
+        assert_eq!(b.report().unattributable_drops, 0);
+    }
+
+    /// `Both` sets both bits from one attribution.
+    #[test]
+    fn an_undecidable_drop_marks_both_sides() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(1),
+                severed: Severed::Both,
+            }],
+            "EVENT_OTHER from Process to Process",
+        );
+        let n = &b.nodes[b.ids[&EntityId(1)].0 as usize];
+        assert_eq!(n.severed, SEVERED_IN | SEVERED_OUT);
+    }
+
+    /// An attribution naming an entity no record ever defined has no node to
+    /// mark: the event that would have created it is the one that got
+    /// dropped. It is counted, never discarded: a feature built to stop
+    /// records vanishing must not itself leak records.
+    #[test]
+    fn an_attribution_for_an_unknown_entity_is_counted_not_discarded() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(99),
+                severed: Severed::Inbound,
+            }],
+            "EVENT_READ whose object was never defined",
+        );
+        assert_eq!(b.report().unattributable_drops, 1);
+        assert!(!b.ids.contains_key(&EntityId(99)));
+    }
+
+    /// First reason wins, matching how attribute merging already resolves a
+    /// first-seen conflict. Both sides still accumulate: the reason is for
+    /// explaining an answer, the bits are what the traversal reads.
+    #[test]
+    fn the_first_reason_recorded_for_a_node_is_the_one_kept() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Inbound,
+            }],
+            "first reason",
+        );
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Outbound,
+            }],
+            "second reason",
+        );
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severance_reason.as_deref(), Some("first reason"));
+        assert_eq!(n.severed, SEVERED_IN | SEVERED_OUT);
     }
 }
