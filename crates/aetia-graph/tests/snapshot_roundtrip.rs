@@ -340,6 +340,10 @@ const ENTRY_LEN: usize = 40;
 const SECTION_OUT_EDGES: u16 = 31;
 /// `SectionId::OutOffsets`, likewise.
 const SECTION_OUT_OFFSETS: u16 = 30;
+/// `SectionId::NodeKind`, `NodeEntity` and `EdgeKind`, likewise.
+const SECTION_NODE_KIND: u16 = 1;
+const SECTION_NODE_ENTITY: u16 = 4;
+const SECTION_EDGE_KIND: u16 = 22;
 /// `SectionId::StringBlob`, likewise.
 const SECTION_STRING_BLOB: u16 = 40;
 
@@ -970,6 +974,17 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
         bytes[&SECTION_OUT_OFFSETS],
         (built.counts().nodes + 1) * 4,
         "out-offsets is (node_count + 1) u32s, derived from the header"
+    );
+    // For this fixture the four CSR sections are all the same size (5 nodes,
+    // 6 edges), so out-offsets alone cannot pin the id mapping. These three
+    // have sizes distinct from each other and from it: 5, 6 and 80.
+    let (nodes, edges) = (built.counts().nodes, built.counts().edges);
+    assert_eq!(bytes[&SECTION_NODE_KIND], nodes, "one byte per node");
+    assert_eq!(bytes[&SECTION_EDGE_KIND], edges, "one byte per edge");
+    assert_eq!(
+        bytes[&SECTION_NODE_ENTITY],
+        nodes * 16,
+        "sixteen bytes per node"
     );
     let total: u64 = bytes.values().sum();
     assert!(
