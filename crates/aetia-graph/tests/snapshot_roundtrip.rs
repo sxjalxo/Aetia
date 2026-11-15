@@ -839,3 +839,48 @@ fn a_severance_table_whose_arrays_disagree_is_rejected() {
         SnapshotError::CorruptSection { id: 72 }
     );
 }
+
+/// Several severed nodes with distinct reasons and an unsevered node between
+/// them: the reason table is sparse relative to node ids, so each lookup is a
+/// real binary search and each node must get its own row.
+#[test]
+fn each_severed_node_keeps_its_own_reason_and_direction() {
+    let path = tmp("severance-many.aetia");
+    let ev = |s: u128, d: u128, off: u64| Event {
+        ts: Timestamp(off as i64),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(s), NodeKind::Process),
+        dst: EntityRef::new(EntityId(d), NodeKind::File),
+        source_offset: off,
+    };
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    // Node ids follow first appearance: entities 10, 11, 12, 13 are 0..=3.
+    b.push(ev(10, 11, 1));
+    b.push(ev(12, 13, 2));
+    let sev = |e: u128, severed| Attribution {
+        entity: EntityId(e),
+        severed,
+    };
+    b.note_drop(&[sev(10, Severed::Outbound)], "reason-ten");
+    b.note_drop(&[sev(12, Severed::Both)], "reason-twelve");
+    b.note_drop(&[sev(13, Severed::Inbound)], "reason-thirteen");
+    let built = b.freeze();
+    built.write_snapshot(&path).expect("write");
+    let mapped = Graph::open(&path).expect("open");
+
+    for g in [&built, &mapped] {
+        // (entity, inbound, outbound, reason)
+        let want = [
+            (10, false, true, Some("reason-ten")),
+            (11, false, false, None),
+            (12, true, true, Some("reason-twelve")),
+            (13, true, false, Some("reason-thirteen")),
+        ];
+        for (e, i, o, r) in want {
+            let n = g.node(g.node_by_entity(EntityId(e)).expect("node"));
+            assert_eq!(n.severed_inbound(), i, "entity {e} inbound");
+            assert_eq!(n.severed_outbound(), o, "entity {e} outbound");
+            assert_eq!(n.severance_reason(), r, "entity {e} reason");
+        }
+    }
+}
