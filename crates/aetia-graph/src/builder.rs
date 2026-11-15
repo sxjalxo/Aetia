@@ -164,6 +164,33 @@ impl GraphBuilder {
 
         if let Err(invalid) = ev.validate() {
             self.report.events_dropped += 1;
+            // The best-attributed drop there is: both endpoints are known. The
+            // CADETS adapter cannot reach this today, but `push` is the
+            // reusable seam, and a second adapter landing here would otherwise
+            // get a silent severance hole.
+            //
+            // The edge kind says which end influences the other, so a record
+            // with its endpoints swapped — the likeliest way to arrive here,
+            // and what `validate` reports first — still marks the influencer
+            // outbound and the influenced inbound.
+            let (want_src, _) = ev.kind.endpoints();
+            let (from, to) = if ev.src.kind != want_src && ev.dst.kind == want_src {
+                (&ev.dst, &ev.src)
+            } else {
+                (&ev.src, &ev.dst)
+            };
+            let touched = [
+                Attribution {
+                    entity: from.id,
+                    severed: Severed::Outbound,
+                },
+                Attribution {
+                    entity: to.id,
+                    severed: Severed::Inbound,
+                },
+            ];
+            let reason = format!("{:?} edge with illegal endpoints", ev.kind);
+            self.note_drop(&touched, &reason);
             return PushOutcome::Rejected(RejectReason::InvalidEndpoints(invalid));
         }
 
@@ -333,6 +360,41 @@ mod tests {
         assert_eq!(b.report().events_seen, 1);
         assert_eq!(b.report().events_mapped, 0);
         assert_eq!(b.report().events_dropped, 1);
+    }
+
+    /// A rejected event marks the endpoints it named. The attribution is
+    /// deferred like any other naming a node that does not exist yet — a
+    /// rejected event creates none — and lands when a later valid event
+    /// interns them.
+    #[test]
+    fn a_rejected_event_attributes_both_of_its_known_endpoints() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        // A Write with its endpoints swapped. The process is the influencer
+        // whichever order the record put the two in.
+        b.push(Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(2), NodeKind::File),
+            dst: EntityRef::new(EntityId(1), NodeKind::Process),
+            source_offset: 0,
+        });
+        b.push(wget_writes_file(10, 1));
+
+        let g = b.freeze();
+        assert_eq!(g.report().events_dropped, 1);
+        assert_eq!(g.report().unattributable_drops, 0, "both ends are known");
+        let node = |e: u128| {
+            let id = g.node_by_entity(EntityId(e)).expect("node");
+            g.node(id)
+        };
+        assert!(node(1).severed_outbound(), "the writer lost its outbound");
+        assert!(!node(1).severed_inbound());
+        assert!(node(2).severed_inbound(), "the file lost its inbound");
+        assert!(!node(2).severed_outbound());
+        assert_eq!(
+            node(1).severance_reason(),
+            Some("Write edge with illegal endpoints")
+        );
     }
 
     #[test]
