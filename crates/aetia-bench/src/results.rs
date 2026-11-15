@@ -45,8 +45,8 @@ pub struct Deterministic {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Measured {
     pub stage_ms: std::collections::BTreeMap<String, u64>,
-    pub events_per_sec: f64,
-    pub mb_per_sec: f64,
+    pub events_per_sec: Option<f64>,
+    pub mb_per_sec: Option<f64>,
     pub query_p50_us: std::collections::BTreeMap<String, u64>,
     pub query_p95_us: std::collections::BTreeMap<String, u64>,
     pub query_p99_us: std::collections::BTreeMap<String, u64>,
@@ -73,7 +73,7 @@ mod tests {
                 ..Default::default()
             },
             measured: Measured {
-                events_per_sec: 1.5,
+                events_per_sec: Some(1.5),
                 ..Default::default()
             },
         };
@@ -87,9 +87,42 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json).expect("value");
         assert!(v["deterministic"]["nodes"].is_u64());
         assert!(v["measured"]["events_per_sec"].is_f64());
+    }
+
+    fn contains_float(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Number(n) => n.is_f64(),
+            serde_json::Value::Array(a) => a.iter().any(contains_float),
+            serde_json::Value::Object(o) => o.values().any(contains_float),
+            _ => false,
+        }
+    }
+
+    /// The gated tier must be integers only. Every field is populated, with
+    /// at least one entry per map, so the walk has something to inspect: the
+    /// default has empty maps and would prove nothing.
+    #[test]
+    fn the_gated_tier_holds_no_float() {
+        let m = |k: &str| std::collections::BTreeMap::from([(k.to_string(), 7u64)]);
+        let d = Deterministic {
+            nodes: 1,
+            edges: 2,
+            nodes_by_kind: m("a"),
+            edges_by_kind: m("b"),
+            degree_p50: 3,
+            degree_p99: 4,
+            duplicate_edge_ratio_millionths: 5,
+            section_bytes: std::collections::BTreeMap::from([(1u16, 8u64)]),
+            report: m("c"),
+            query_frontier_pops: m("d"),
+            query_edges_examined: m("e"),
+            query_nodes_in_result: m("f"),
+        };
+        let v = serde_json::to_value(&d).expect("value");
+        assert!(!contains_float(&v), "a float entered the gated tier: {v}");
         assert!(
-            v["deterministic"]["events_per_sec"].is_null(),
-            "a machine-dependent figure must never appear in the gated tier"
+            contains_float(&serde_json::json!({"x": {"y": 1.5}})),
+            "the walker must be able to see a float"
         );
     }
 
@@ -101,5 +134,7 @@ mod tests {
         };
         let v = serde_json::to_value(m).expect("value");
         assert!(v["peak_rss_bytes"].is_null());
+        assert!(v["events_per_sec"].is_null());
+        assert!(v["mb_per_sec"].is_null());
     }
 }
