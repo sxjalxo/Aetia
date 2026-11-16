@@ -135,6 +135,11 @@ pub fn synthetic_trace(
     let proc_id = |i: u64| 0x1000_0000_0000_0000u128 + i as u128;
     let file_id = |i: u64| 0x2000_0000_0000_0000u128 + i as u128;
     let event_id = |i: u64| 0x3000_0000_0000_0000u128 + i as u128;
+    // Entities that are never declared. A mappable event naming one is dropped
+    // with an attribution, which is what produces severance; an unsupported
+    // event TYPE would not, because `sides()` gives those `(Both, Both)` and the
+    // adapter deliberately attributes nothing to a bookkeeping drop.
+    let ghost_id = |i: u64| 0x9000_0000_0000_0000u128 + i as u128;
 
     // ponytail: every record is buffered before writing, which is gigabytes at
     // ten million events. Fine at the default 100_000 and `--quick` 5_000;
@@ -190,12 +195,28 @@ pub fn synthetic_trace(
     }
 
     let mut file_touches = vec![0u64; files as usize];
+    let mut first_read = vec![i64::MAX; files as usize];
+    let mut first_write = vec![i64::MAX; files as usize];
+    struct Ghost {
+        at: usize,
+        n: u64,
+        seq: u64,
+        ts: i64,
+        process: u64,
+    }
+    let mut ghost_slots: Vec<Ghost> = Vec::new();
     for n in 0..scale {
         let p = rng.skewed_index(processes) as usize;
         let a = &act[p];
         let f = a.files[(rng.next_u64() % a.files.len() as u64) as usize];
         let ts = a.start + (rng.next_u64() % a.len.max(1) as u64) as i64;
         file_touches[f as usize] += 1;
+        let first = if n % 2 == 0 {
+            &mut first_write
+        } else {
+            &mut first_read
+        };
+        first[f as usize] = first[f as usize].min(ts);
         // A path attaches only to a file object, which both of these touch.
         let (ty, path) = if n % 2 == 0 {
             ("EVENT_WRITE", Some(format!("/synth/{f}")))
@@ -211,6 +232,49 @@ pub fn synthetic_trace(
             ts,
             path.as_deref(),
         ));
+        // Roughly one record in fifty is unmappable, interleaved rather than
+        // appended so severance lands mid-trace where it affects traversals.
+        // The record's slot is reserved now and filled once the loop has seen
+        // which files were ever written (see below).
+        if n % 50 == 49 {
+            ev_seq += 1;
+            ghost_slots.push(Ghost {
+                at: records.len(),
+                n,
+                seq: ev_seq,
+                ts,
+                process: p as u64,
+            });
+            records.push(records[records.len() - 1].clone());
+        }
+    }
+
+    // A backward `why` reports a severed frontier only at a node that lost
+    // INBOUND data and has no inbound edge left at the time the walk arrives.
+    // A file that is only ever written after it is read has exactly that
+    // shape: a reader reaching it finds nothing earlier. Severing one is what an
+    // input whose writer was lost looks like, and it is where the frontier
+    // shows. Severing a file whose writers all precede every reader would change
+    // nothing a traversal could see.
+    let early_read: Vec<u64> = (0..files)
+        .filter(|f| first_read[*f as usize] < first_write[*f as usize])
+        .collect();
+    for g in &ghost_slots {
+        let (subject, object) = if g.n % 500 == 499 {
+            // Both ends never declared: nothing mapped ever named them, so this
+            // attribution cannot be placed and lands in unattributable_drops.
+            (ghost_id(g.n), ghost_id(g.n + 1))
+        } else if g.n % 100 == 49 || early_read.is_empty() {
+            // A real process writing to a file that was never declared: the
+            // severance is attributed to the process, on its OUTBOUND side.
+            (proc_id(g.process), ghost_id(g.n))
+        } else {
+            // A never-declared writer onto a file that was read before it was first written:
+            // the file loses the INBOUND edge a reader would have found.
+            let f = early_read[(g.n / 100) as usize % early_read.len()];
+            (ghost_id(g.n), file_id(f))
+        };
+        records[g.at] = envelope_event(event_id(g.seq), "EVENT_WRITE", subject, object, g.ts, None);
     }
 
     let busiest = file_touches
@@ -296,18 +360,30 @@ mod tests {
         );
     }
 
-    /// Every event the adapter yields. An adapter error fails the test rather
-    /// than reading as a shorter trace: a test about what the adapter produces
-    /// must not quietly drop what it refuses to produce.
+    /// Every event the adapter yields. The generator deliberately emits records
+    /// the adapter cannot map, so a helper that insisted every record mapped
+    /// would panic on its own fixture.
     fn read_events(
         path: &std::path::Path,
     ) -> (aetia_cadets::CadetsSource, Vec<aetia_model::Event>) {
+        let (src, events, _dropped) = read_events_and_drops(path);
+        (src, events)
+    }
+
+    /// Mapped events, plus a count of the records the adapter refused.
+    fn read_events_and_drops(
+        path: &std::path::Path,
+    ) -> (aetia_cadets::CadetsSource, Vec<aetia_model::Event>, u64) {
         let mut src = aetia_cadets::CadetsSource::open(path, None).expect("open");
         let mut out = Vec::new();
+        let mut dropped = 0u64;
         for ev in src.events() {
-            out.push(ev.expect("the adapter must read every generated event"));
+            match ev {
+                Ok(e) => out.push(e),
+                Err(_) => dropped += 1,
+            }
         }
-        (src, out)
+        (src, out, dropped)
     }
 
     /// The whole point of the skew. A uniform workload has a completely
@@ -353,11 +429,18 @@ mod tests {
         let d = dir("entity_counts_follow_the_fixed_ratios_at_every_scale");
         for scale in [10, 2_000, 20_000] {
             let (path, _) = synthetic_trace(&d.join(scale.to_string()), scale, 5).expect("trace");
-            let (src, events) = read_events(&path);
+            let (src, events, dropped) = read_events_and_drops(&path);
             let processes = (scale / 100).max(2);
             let files = (scale / 20).max(2);
             // One fork per process after the first pins the process count.
-            assert_eq!(events.len() as u64, scale + processes - 1, "scale {scale}");
+            assert_eq!(
+                events.len() as u64 + dropped,
+                scale + processes - 1 + scale / 50,
+                "scale {scale}: mapped events plus drops is every emitted event record"
+            );
+            if scale >= 50 {
+                assert!(dropped > 0, "scale {scale}: the workload contains drops");
+            }
             assert_eq!(
                 src.index_counts().entities,
                 processes + files,

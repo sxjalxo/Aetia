@@ -100,3 +100,59 @@ fn the_closure_fraction_falls_as_scale_grows() {
         "a 10x longer trace must shrink the closure fraction to at most {FALL} of it:          2k={sf:.4} 20k={lf:.4}. If this fails, check that the working-set width in          the fixtures generator is an absolute count rather than a share of the file count."
     );
 }
+
+/// Drop accounting is one of the two headline claims and no benchmark has
+/// ever exercised it: every drop and severance counter has been zero.
+#[test]
+fn the_workload_exercises_drop_accounting_and_severance() {
+    let d = dir("drops");
+    let (input, _) = aetia_bench::synthetic_trace(&d, 4_000, 5).expect("trace");
+    let snap = d.join("g.aetia");
+    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    let g = aetia_graph::Graph::open(&snap).expect("open");
+    let r = g.report();
+    eprintln!(
+        "drops: events_unsupported={} severed_nodes={} unattributable_drops={}",
+        r.events_unsupported, r.severed_nodes, r.unattributable_drops
+    );
+    assert!(
+        r.events_unsupported > 0,
+        "the workload contains unmappable records"
+    );
+    // Measured at 4,000 / seed 5: 80 unsupported (72 attributable plus 8 with both
+    // ends undeclared), 51 severed nodes, 88 unattributable drops.
+    assert!(
+        r.severed_nodes > 0,
+        "a mappable event naming a never-defined entity must mark severance"
+    );
+    assert!(
+        r.unattributable_drops > 0,
+        "an attribution naming an entity no mapped edge named must be counted"
+    );
+}
+
+/// The severed-frontier path must actually run, not merely be reachable.
+///
+/// Run at 20k / seed 7, the closure-fraction test's own large point, not at the
+/// 4k / seed 5 the drop-counter test uses. Measured: at 4k / seed 5 the busiest
+/// file's closure is 3 nodes and reaches no severed node, so the assertion would
+/// test the seed rather than the mechanism. At 20k / seed 7 the closure is 249
+/// nodes with 12 severed terminals (seed 5: 256 and 12; 4k / seed 1: 77 and 6).
+#[test]
+fn a_query_reports_a_severed_frontier() {
+    let d = dir("severed");
+    let (input, targets) = aetia_bench::synthetic_trace(&d, 20_000, 7).expect("trace");
+    let snap = d.join("g.aetia");
+    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    let g = aetia_graph::Graph::open(&snap).expect("open");
+    let n = g.node_by_entity(targets.busiest_file).expect("target");
+    let sg = why(&g, n, Timestamp(i64::MAX), Budgets::default());
+    assert!(
+        !sg.severed_at.is_empty(),
+        "severed drops in the workload must surface as a severed frontier"
+    );
+    assert!(
+        !sg.complete,
+        "an answer that stops at a severed node is not complete"
+    );
+}
