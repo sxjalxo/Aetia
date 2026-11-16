@@ -8,8 +8,14 @@ fn dir(name: &str) -> std::path::PathBuf {
     d
 }
 
-/// The fraction of the graph that a `why` on the busiest file reaches.
-fn closure_fraction(name: &str, scale: u64, seed: u64) -> f64 {
+struct Closure {
+    fraction: f64,
+    nodes: u64,
+    reached: u64,
+}
+
+/// What a `why` on the busiest file reaches, and how big the graph is.
+fn closure_fraction(name: &str, scale: u64, seed: u64) -> Closure {
     let d = dir(name);
     let (input, targets) = aetia_bench::synthetic_trace(&d, scale, seed).expect("trace");
     let snap = d.join("g.aetia");
@@ -19,7 +25,13 @@ fn closure_fraction(name: &str, scale: u64, seed: u64) -> f64 {
         .node_by_entity(targets.busiest_file)
         .expect("the busiest file is in the graph");
     let sg = why(&g, n, Timestamp(i64::MAX), Budgets::default());
-    sg.stats.nodes_in_result as f64 / g.counts().nodes as f64
+    let nodes = g.counts().nodes;
+    let reached = sg.stats.nodes_in_result as u64;
+    Closure {
+        fraction: reached as f64 / nodes as f64,
+        nodes,
+        reached,
+    }
 }
 
 /// The headline property of this plan, and it is a TREND, not a threshold.
@@ -40,14 +52,51 @@ fn closure_fraction(name: &str, scale: u64, seed: u64) -> f64 {
 #[test]
 fn the_closure_fraction_falls_as_scale_grows() {
     const FALL: f64 = 0.50;
+    // The small scale must not be saturated, or the ratio below means nothing.
+    // Measured 0.6374. A ratio alone rewards saturation: doubling the
+    // generator's neighbourhood width makes locality objectively WORSE, drives
+    // the 2k point to 0.9787, and thereby improves the ratio to 0.284, passing
+    // more comfortably than the real thing. This ceiling rejects that.
+    const SMALL_CEILING: f64 = 0.70;
+    // Non-triviality floors, so a degenerate closure (only the start node) or a
+    // lossy ingest cannot pass on a 1/N ratio. Measured: 2k has 91 nodes and a
+    // closure of 58; 20k has 815 nodes and a closure of 249 (the fix brief
+    // quoted 200/127 and 1,240/379, which were not the graph's node counts). Generous
+    // headroom, because later work adds record drops that move these somewhat.
+    const MIN_NODES_SMALL: u64 = 50;
+    const MIN_NODES_LARGE: u64 = 400;
+    const MIN_CLOSURE: u64 = 10;
+
     let small = closure_fraction("frac_small", 2_000, 7);
     let large = closure_fraction("frac_large", 20_000, 7);
+    let (sf, lf) = (small.fraction, large.fraction);
     eprintln!(
-        "closure fraction: 2k={small:.4}  20k={large:.4}  ratio={:.4}",
-        large / small
+        "closure fraction: 2k={sf:.4} ({}/{})  20k={lf:.4} ({}/{})  ratio={:.4}",
+        small.reached,
+        small.nodes,
+        large.reached,
+        large.nodes,
+        lf / sf
+    );
+
+    assert!(
+        small.nodes >= MIN_NODES_SMALL && large.nodes >= MIN_NODES_LARGE,
+        "the graphs are too small to mean anything: 2k has {} nodes, 20k has {}",
+        small.nodes,
+        large.nodes
     );
     assert!(
-        large <= small * FALL,
-        "a 10x longer trace must shrink the closure fraction to at most {FALL} of it:          2k={small:.4} 20k={large:.4}"
+        small.reached >= MIN_CLOSURE && large.reached >= MIN_CLOSURE,
+        "the closure is degenerate (ingest lost edges, or why returned little):          2k reached {}, 20k reached {}",
+        small.reached,
+        large.reached
+    );
+    assert!(
+        sf <= SMALL_CEILING,
+        "the small scale is saturated ({sf:.4} > {SMALL_CEILING}), so the trend proves nothing"
+    );
+    assert!(
+        lf <= sf * FALL,
+        "a 10x longer trace must shrink the closure fraction to at most {FALL} of it:          2k={sf:.4} 20k={lf:.4}. If this fails, check that the working-set width in          the fixtures generator is an absolute count rather than a share of the file count."
     );
 }
