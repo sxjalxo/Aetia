@@ -221,22 +221,24 @@ fn the_budget_truncates_the_walk() {
     }
 }
 
-/// The typical file is the median by touch count, a different node from the
+/// The median-touched file is the median by touch count, a different node from the
 /// hub. Its closure is NOT assumed smaller: touch count and closure size are
 /// different things, and measured at seed 42 the median file's closure is 83
 /// against the hub's 82 at 5,000 events, and 142 against 38 at 8,000. So this
 /// pins both exactly rather than asserting an ordering the workload does not
 /// have.
 #[test]
-fn the_typical_file_is_a_distinct_target() {
-    let d = dir("typical");
+fn the_median_touched_file_is_a_distinct_target() {
+    let d = dir("median");
     let (input, targets) = aetia_bench::synthetic_trace(&d, 8_000, 42).expect("trace");
     let snap = d.join("g.aetia");
     aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
     let g = aetia_graph::Graph::open(&snap).expect("open");
-    assert_ne!(targets.typical_file, targets.busiest_file);
+    assert_ne!(targets.median_touched_file, targets.busiest_file);
     let hub = g.node_by_entity(targets.busiest_file).expect("hub");
-    let typ = g.node_by_entity(targets.typical_file).expect("typical");
+    let typ = g
+        .node_by_entity(targets.median_touched_file)
+        .expect("median");
     let h = why(&g, hub, Timestamp(i64::MAX), Budgets::default());
     let t = why(&g, typ, Timestamp(i64::MAX), Budgets::default());
     assert_eq!(h.stats.nodes_in_result, 38);

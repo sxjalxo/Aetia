@@ -17,6 +17,14 @@ use crate::{Deterministic, Measured};
 /// per improving bound, so they are different numbers measuring different
 /// things.
 ///
+/// Of the cases at `--quick`, every unbounded `why` reaches 30-42% of the
+/// graph (`why_busiest_file` 41.0%, `why_median_touched_file` 41.5%,
+/// `why_deepest_tail` 30.0%; `impact_mid_depth_process` 70.0%), while
+/// `why_busiest_file_at_mid` reaches 8 nodes, 4%. The time bound, not the
+/// choice of target, is what produces a closure resembling a real scoped
+/// provenance query. `why_median_touched_file` is a second structurally
+/// different target; it is not a typical or small-closure case.
+///
 /// A percentile that could not be computed is left out of the latency maps
 /// rather than recorded as zero.
 pub fn query_bench(
@@ -42,14 +50,16 @@ pub fn query_bench(
             }),
         ),
         (
-            "why_typical_file",
+            "why_median_touched_file",
             Box::new(move || {
-                let n = g.node_by_entity(targets.typical_file).unwrap_or_else(|| {
-                    panic!(
-                        "why_typical_file: entity {:?} not in the graph",
-                        targets.typical_file
-                    )
-                });
+                let n = g
+                    .node_by_entity(targets.median_touched_file)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "why_median_touched_file: entity {:?} not in the graph",
+                            targets.median_touched_file
+                        )
+                    });
                 why(g, n, at, Budgets::default())
             }),
         ),
@@ -175,7 +185,7 @@ mod tests {
 
         for name in [
             "why_busiest_file",
-            "why_typical_file",
+            "why_median_touched_file",
             "why_busiest_file_at_mid",
             "why_busiest_file_budgeted",
             "why_deepest_tail",
