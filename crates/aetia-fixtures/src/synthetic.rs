@@ -97,9 +97,10 @@ fn working_set(rng: &mut Rng, files: u64) -> Vec<u64> {
 /// these a benchmark would either hardcode ids that drift with the generator
 /// or pick arbitrary nodes whose latency means nothing.
 ///
-/// `busiest_file` is file index 0 by construction of the skew, which peaks
-/// there, not by measurement, so it barely varies with the seed. The seed test
-/// is therefore carried by `deepest_tail`. `mid_depth_process` is a process at
+/// Each process works in a file neighbourhood and the skew is local to it, so
+/// `busiest_file` is wherever the neighbourhoods overlap most: a measured
+/// outcome that varies with the seed, not a structural constant. The seed test
+/// is carried by it and by `deepest_tail`. `mid_depth_process` is a process at
 /// half the deepest process's fork depth, rounded up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyntheticTargets {
@@ -267,6 +268,20 @@ mod tests {
         assert_eq!(ta.busiest_file, tb.busiest_file);
         assert_eq!(ta.deepest_tail, tb.deepest_tail);
         assert_eq!(ta.mid_depth_process, tb.mid_depth_process);
+        assert_eq!(ta.mid_time, tb.mid_time);
+        // Windows, fork starts and working sets decide the content, and none of
+        // them shows in the file size or the targets, so compare the full
+        // decoded sequence in record order.
+        let seq = |p: &std::path::Path| -> Vec<(EntityId, EntityId, i64)> {
+            read_events(p)
+                .1
+                .iter()
+                .map(|e| (e.src.id, e.dst.id, e.ts.0))
+                .collect()
+        };
+        let (sa, sb) = (seq(&a), seq(&b));
+        assert!(!sa.is_empty());
+        assert_eq!(sa, sb, "same seed, same event sequence");
     }
 
     #[test]
@@ -412,20 +427,35 @@ mod tests {
         assert_eq!(mid, deep.div_ceil(2), "mid-depth is half the deepest depth");
     }
 
-    /// Event uuids were derived from the timestamp. Once timestamps come from a
-    /// per-process window they are no longer unique, so that scheme would emit
-    /// colliding uuids and the adapter would report spurious kind conflicts.
+    /// Every `Event` record must carry its own uuid. The adapter ignores event
+    /// uuids entirely (it skips events when indexing and never reads the field),
+    /// so nothing else in the workspace would catch a collision, which is why
+    /// this reads the container directly. The `ev_seq` counter is data hygiene
+    /// for any other CDM consumer, not a fix for observable breakage: events
+    /// once took their uuid from the timestamp, which windows make non-unique.
     #[test]
-    fn every_emitted_record_has_a_distinct_uuid() {
-        let d = dir("every_emitted_record_has_a_distinct_uuid");
+    fn every_event_record_has_a_distinct_uuid() {
+        let d = dir("every_event_record_has_a_distinct_uuid");
         let (path, _) = synthetic_trace(&d, 4_000, 11).expect("trace");
-        let src = aetia_cadets::CadetsSource::open(&path, None).expect("open");
-        let index = src.index_counts();
-        assert_eq!(
-            index.kind_conflicts, 0,
-            "a uuid collision shows up here first"
-        );
-        assert_eq!(index.duplicates, 0, "no entity is defined twice");
+        let mut uuids = std::collections::HashSet::new();
+        let mut events = 0usize;
+        for rec in aetia_cadets::RecordStream::open(&path, None).expect("open") {
+            let value = rec.expect("record").1;
+            let Some(("Event", inner)) = aetia_cadets::variant(&value) else {
+                continue;
+            };
+            let apache_avro::types::Value::Record(fields) = inner else {
+                panic!("an Event decodes to a record: {inner:?}");
+            };
+            let (_, uuid) = fields
+                .iter()
+                .find(|(k, _)| k == "uuid")
+                .expect("an Event has a uuid");
+            events += 1;
+            uuids.insert(format!("{uuid:?}"));
+        }
+        assert!(events > 0, "the trace has events");
+        assert_eq!(uuids.len(), events, "every Event needs its own uuid");
     }
 
     /// `mid_time` is what the benchmark's time-bounded query case uses. If it did
