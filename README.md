@@ -11,8 +11,9 @@ tools built on top can argue about detection instead of about plumbing.
 **Status: v0.1, in development.** The model, the graph, the query engine, a DARPA
 Transparent Computing CDM18 adapter and the CLI all exist and are tested. What
 does not exist yet is listed under [Limitations](#limitations) — including any
-published performance figure, because the benchmark harness is still being built
-and this project does not publish numbers it has not measured.
+published performance figure. The benchmark harness now exists and is gated in
+CI, but its synthetic workload is not yet representative of a real trace, and
+this project does not publish numbers whose meaning it cannot defend.
 
 ## The two claims
 
@@ -56,7 +57,7 @@ aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]
 aetia ancestors | descendants | path
-aetia bench    <build|all> -o results.json [--scale N] [--seed N] [--iterations N] [--quick]
+aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
 ```
 
 `aetia build` ingests a CDM18 Avro trace into a snapshot — an mmap-backed file
@@ -103,7 +104,7 @@ traces programmatically, including a scalable synthetic one.
 | `aetia-cadets` | The DARPA TC CDM18 adapter, in two passes over the input |
 | `aetia-fixtures` | Scenario and CDM trace fixtures, including a seeded synthetic generator |
 | `aetia-cli` | The `aetia` binary |
-| `aetia-bench` | Measurement — **in progress** |
+| `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate |
 
 `docs/design.md` is the specification. It is binding: where this README and the
 specification disagree, the specification is right and the README is a bug.
@@ -112,9 +113,20 @@ specification disagree, the specification is right and the README is a bug.
 
 Stated here rather than discovered later.
 
-- **No published performance figures.** The benchmark harness is mid-flight. No
-  throughput, latency or memory number has been measured on a real trace, so
-  none is claimed.
+- **No published performance figures.** The harness measures, and CI gates its
+  deterministic metrics, but no throughput, latency or memory number has been
+  measured on a real trace, so none is claimed.
+- **The synthetic workload is not representative, and its query figures do not
+  transfer.** Measured rather than supposed: mean degree is about 34 at every
+  scale and all three benchmark queries reach 98-99% of the graph, because each
+  event picks its process and file independently across the whole trace. The
+  power-law degree skew does not fix this — closure size is governed by
+  correlation, not by the marginal degree distribution. Every measured query
+  also runs with unbounded budgets, so neither the time bound as a selectivity
+  mechanism nor the truncated-frontier path is exercised. What is measured
+  today is near-full-graph traversal. Recorded in §9; representative query
+  benchmarking waits on temporal locality in the generator and a bounded case
+  in the query set.
 - **The real-dataset gate has not been executed.** `docs/design.md` §10 makes the
   DARPA TC E3 run a documented manual gate. Until it has been run, no figure
   derived from fixtures may be presented as a CADETS result.

@@ -5,6 +5,19 @@ use serde_json::Value;
 
 use crate::Deterministic;
 
+/// `UPDATE_BASELINE` grants consent only as `1` or `true`, case-insensitively.
+///
+/// Testing for the variable's mere presence made `UPDATE_BASELINE=0` and
+/// `UPDATE_BASELINE=` bless, which is the opposite of what either spelling
+/// means. Blessing rewrites the gate's own reference and still exits zero, so
+/// consent for it has to be explicit rather than incidental.
+fn bless_from(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1") | Some("true")
+    )
+}
+
 #[derive(Debug)]
 pub enum BaselineOutcome {
     Matched,
@@ -29,7 +42,19 @@ pub enum BaselineOutcome {
 /// exists but cannot be read or parsed is likewise an error and is never
 /// silently replaced.
 pub fn compare_or_bless(actual: &Deterministic, path: &Path) -> std::io::Result<BaselineOutcome> {
-    compare_or_bless_with(actual, path, std::env::var_os("UPDATE_BASELINE").is_some())
+    let requested = bless_from(std::env::var("UPDATE_BASELINE").ok().as_deref());
+    // Blessing in CI would overwrite the gate instead of running it, and exit
+    // zero having asserted nothing. Refuse loudly rather than quietly ignoring
+    // the request: an operator who set the variable deserves to know it was
+    // the wrong place to set it.
+    if requested && std::env::var_os("CI").is_some() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "UPDATE_BASELINE is set in a CI environment; blessing there would overwrite the \
+             gate instead of running it. Bless locally and commit the new baseline.",
+        ));
+    }
+    compare_or_bless_with(actual, path, requested)
 }
 
 fn compare_or_bless_with(
@@ -126,6 +151,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("dir");
         d
+    }
+
+    /// Presence is not consent. `UPDATE_BASELINE=0` blessing a differing
+    /// baseline, exiting zero and rewriting the gate's reference was a real
+    /// reproduction, not a hypothetical.
+    #[test]
+    fn only_an_explicit_yes_blesses() {
+        for yes in ["1", "true", "TRUE", " true "] {
+            assert!(bless_from(Some(yes)), "{yes:?} means yes");
+        }
+        for no in ["0", "", "false", "no", "yes", "2", "null"] {
+            assert!(!bless_from(Some(no)), "{no:?} does not mean yes");
+        }
+        assert!(!bless_from(None), "an unset variable does not mean yes");
     }
 
     fn sample() -> Deterministic {

@@ -63,8 +63,24 @@ pub fn peak_rss_bytes() -> Option<u64> {
 mod tests {
     use super::*;
 
-    /// Peak RSS is monotonic by definition, so `after >= before` is always
-    /// safe. Asserting it rose by roughly the amount allocated would be flaky.
+    /// Asserting the rise was *roughly* the amount allocated would be flaky,
+    /// but a loose floor is not: peak working set and `VmHWM` are monotonic
+    /// and must include pages just written, so touching 128 MiB has to move
+    /// the figure by at least 64 MiB on both supported platforms.
+    ///
+    /// Monotonicity alone asserted nothing about the shim: `after >= before`
+    /// survived both returning a constant `Some(1)` and reading
+    /// `working_set_size` instead of `peak_working_set_size` — the adjacent
+    /// field in a hand-declared `#[repr(C)]` struct, and so the likeliest real
+    /// bug here.
+    ///
+    /// It takes both assertions below to kill both mutations, which was
+    /// measured rather than assumed. The floor catches the constant but NOT
+    /// the wrong field, because the live working set also rises by 128 MiB.
+    /// Only releasing the allocation separates them: a high-water mark keeps
+    /// the figure, while the live set falls back (observed: 6.1 MB -> 140.7 MB
+    /// -> 6.5 MB under the mutation). So the 128 MiB buys the struct offset
+    /// only in combination with the `drop`.
     #[test]
     #[cfg(any(windows, target_os = "linux"))]
     fn peak_rss_is_present_and_never_decreases() {
@@ -80,6 +96,23 @@ mod tests {
         assert!(acc > 0, "the allocation was genuinely touched");
 
         let after = peak_rss_bytes().expect("still supported");
-        assert!(after >= before, "peak is monotonic: {after} < {before}");
+        assert!(
+            after >= before + 64 * 1024 * 1024,
+            "touching 128 MiB must raise the peak by at least 64 MiB: \
+             {before} -> {after}"
+        );
+
+        // Release it and look again. A high-water mark retains the figure; the
+        // *live* working set does not have to, which is what separates
+        // `peak_working_set_size` from the `working_set_size` sitting next to
+        // it in the struct. Without this, reading the adjacent field passes
+        // every assertion above, since the live set also rose by 128 MiB.
+        drop(big);
+        let settled = peak_rss_bytes().expect("still supported");
+        assert!(
+            settled >= before + 64 * 1024 * 1024,
+            "a peak must survive the allocation being freed, or it is not a \
+             peak: {before} -> {after} -> {settled}"
+        );
     }
 }

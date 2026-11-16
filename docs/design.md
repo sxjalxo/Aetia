@@ -808,9 +808,31 @@ Benchmarks run on a seeded synthetic CDM trace from `aetia-fixtures`:
 counts derive from it at fixed ratios — one process per hundred events, one
 file per twenty — so the graph's shape is constant as scale grows and figures
 at different scales stay comparable. Entity selection is power-law skewed,
-because real telemetry is heavy-tailed and a uniform workload's degree
-distribution would make query figures untransferable; the skew is asserted as
-a property of the generated trace rather than assumed.
+because real telemetry is heavy-tailed; the skew is asserted as a property of
+the generated trace rather than assumed.
+
+**The query figures this workload produces do not transfer to a real trace,
+and must not be quoted as though they did.** Measured, not supposed: mean
+degree is about 34 at every scale (`degree_p50` is 13 at both 300 and 5,998
+nodes), and all three benchmark queries reach 98-99% of the graph. Each event
+picks its process and its file independently across the whole entity
+population and the whole timeline, which gives one dense component in which
+the backward closure is essentially everything. Degree skew cannot fix that:
+skew shapes the marginal degree distribution, while closure size is governed
+by *correlation* — who touches whom, and when — and concentrating traffic on
+hub files shortens paths and makes the saturation worse. Two further
+consequences: every measured query runs `Budgets::default()` with degenerate
+time bounds (`why` at `i64::MAX`, `impact` at `Timestamp(0)`), so neither the
+time bound as a selectivity mechanism nor the truncated-frontier path is
+exercised at all; and only three of fourteen edge kinds and two of five node
+kinds ever occur, with every drop and severance counter at zero, so the
+drop-accounting machinery's cost is unmeasured. What the harness measures today
+is near-full-graph traversal under unbounded budgets. Representative query
+benchmarking waits on a generator with temporal and relational locality and on
+a query set containing a bounded case; until both exist, no latency figure from
+this workload describes a provenance query. `query_nodes_in_result` is also a
+poor gated metric for the same reason — confined to 98-100% of node count it
+has almost no dynamic range, and `edges_examined` carries the signal.
 
 The emitted Avro container is not byte-identical between runs — `apache-avro`
 writes a random sync marker — but no metric depends on that. File size is
@@ -827,7 +849,7 @@ be retrieved — and they get their own plan once those labels exist, designed
 against the real format rather than a guess at it. The separation of retrieval
 from causal correctness below is a binding requirement on that plan.
 
-The harness measures **retrieval** quality. It does not, and must not be
+The harness will measure **retrieval** quality. It will not, and must not be
 described as, establishing **causal correctness**. These are kept separate in
 every report and every claim.
 
@@ -845,7 +867,7 @@ model's direction invariants, the fixture suite (particularly
 timestamp-monotonicity property test, and the `source_offset` evidence chain
 that lets any individual edge be traced to the originating telemetry record.
 
-`aetia-bench` reports the two under separate headings, and no summary figure
+`aetia-bench` must report the two under separate headings, and no summary figure
 combines them. Reporting node-set F1 as evidence of causal correctness would
 claim more than the benchmark establishes.
 
@@ -881,9 +903,15 @@ expect_absent   = ["…"]
 GitHub Actions on `ubuntu-latest`, on every push to `main`, every pull
 request, and on manual dispatch: `cargo fmt --check`, `cargo clippy --workspace
 --all-targets -- -D warnings`, `cargo test --workspace`, then `aetia bench all
---quick` compared against `bench/baselines/quick.json`. The toolchain comes
-from `rust-toolchain.toml`, so CI and local builds cannot drift. A missing
-baseline fails the run. `results.json` is uploaded as an artifact so the
+--quick` compared against `bench/baselines/quick.json`, with the step required
+to print `baseline: matches` — exiting zero is not evidence a comparison
+happened, since a run given no `--baseline` also exits zero. The toolchain
+comes from `rust-toolchain.toml`, which pins the channel (`stable`) and the
+components but **not** a fixed version: CI and local builds each use whatever
+stable they have, so a new stable carrying a new lint can fail
+`clippy -D warnings` with nothing in this repository having changed. A missing
+baseline fails the run, and `UPDATE_BASELINE` is refused outright when `CI` is
+set, because blessing there would overwrite the gate instead of running it. `results.json` is uploaded as an artifact so the
 machine-dependent figures are inspectable without gating anything.
 
 Platform status: `bench/baselines/quick.json` was blessed on Windows. Whether
@@ -894,12 +922,15 @@ The check is the first CI run, which can be started with `workflow_dispatch`.
 If a metric differs there, establish whether it is genuinely platform-dependent
 before moving it to the machine-dependent tier or re-blessing the baseline.
 
-There are two tiers, not three. Deterministic metrics — counts per kind,
-degree percentiles, duplicate-edge ratio, per-section bytes, every ingest
-report counter, and the three query work counters — are asserted EXACTLY
-against committed baselines in `bench/baselines/`. Machine-dependent metrics —
-per-stage wall time, events per second, MB per second, query latency
-percentiles, peak RSS — are recorded in `results.json` and never gate a build.
+There are two tiers, not three, and they are the two structs. The gated tier
+is every field of `Deterministic`, asserted EXACTLY against committed
+baselines in `bench/baselines/`; the recorded tier is every field of
+`Measured`, written to `results.json` and never gating a build. This
+specification deliberately does not enumerate the members: the comparator
+holds no list of fields, and a prose list here would reintroduce exactly the
+hand-maintained copy that the design exists to abolish — and would be wrong
+already, since an earlier draft of this paragraph omitted the `nodes` and
+`edges` totals. Read the structs.
 
 An earlier draft added a middle tier where performance metrics failed past a
 regression threshold. Nothing occupies it: the only metric that is both
@@ -916,11 +947,12 @@ before a metric existed is a mismatch, not a pass. Baselines are blessed with
 missing baseline is an error, never an implicit bless, so a deleted or
 mis-pathed file cannot turn the gate green. A baseline belongs to the command that blessed it:
 `bench/baselines/quick.json` is blessed from `aetia bench all --quick`, so a
-`build` run does not match it.
+`build` run does not match it. `UPDATE_BASELINE` is honoured only as `1` or
+`true`: testing for the variable's presence made `UPDATE_BASELINE=0` bless,
+rewriting the gate's own reference and exiting zero.
 
-`quick.json` was blessed on Windows. That the deterministic metrics are
-platform-independent is a hypothesis, not an established fact; the first CI run
-on Linux is what tests it.
+The platform question is recorded above, under the CI subsection; it is not
+restated here.
 
 ## 10. Real CADETS E3 Gate
 

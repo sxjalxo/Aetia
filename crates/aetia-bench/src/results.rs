@@ -23,6 +23,25 @@ pub struct Config {
     pub quick: bool,
 }
 
+/// Is there a float anywhere in this tree? Recurses through arrays and object
+/// values, so a float inside a map is caught, not only a top-level field.
+///
+/// Public because the unit guard further down cannot see the document the
+/// binary actually writes. A field typed `Option<f64>` satisfies the
+/// exhaustive literal with `None`, serializes as `null`, and passes that guard
+/// while shipping a float the moment production populates it — demonstrated,
+/// with a green workspace suite and `33.66` sitting in the gated tier. So the
+/// gated tier is also walked at the integration boundary, against the real
+/// file.
+pub fn contains_float(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Number(n) => n.is_f64(),
+        serde_json::Value::Array(a) => a.iter().any(contains_float),
+        serde_json::Value::Object(o) => o.values().any(contains_float),
+        _ => false,
+    }
+}
+
 /// Functions of content and read order, both fixed by the seed. Asserted
 /// exactly against a committed baseline.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -87,15 +106,6 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json).expect("value");
         assert!(v["deterministic"]["nodes"].is_u64());
         assert!(v["measured"]["events_per_sec"].is_f64());
-    }
-
-    fn contains_float(v: &serde_json::Value) -> bool {
-        match v {
-            serde_json::Value::Number(n) => n.is_f64(),
-            serde_json::Value::Array(a) => a.iter().any(contains_float),
-            serde_json::Value::Object(o) => o.values().any(contains_float),
-            _ => false,
-        }
     }
 
     /// The struct literal below is exhaustive ON PURPOSE, with no

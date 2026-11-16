@@ -80,7 +80,11 @@ pub fn run_bench(
     // Compared after the results are written, so a failing run still leaves
     // its document behind to inspect.
     let gate = match baseline {
-        None => String::new(),
+        // Said rather than left silent. Without this line a run with no
+        // baseline is textually indistinguishable from one that compared and
+        // matched, so a workflow that loses `--baseline` reads as a passing
+        // gate. An absent comparison is an absent measurement.
+        None => "baseline: not compared (no --baseline given)\n".to_string(),
         Some(path) => match compare_or_bless(&results.deterministic, path)
             .map_err(|e| CliError::Io(e.to_string()))?
         {

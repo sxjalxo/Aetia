@@ -36,10 +36,36 @@ fn bench_all_writes_a_two_tier_results_document() {
         .unwrap()
         .is_empty());
     assert!(v["measured"]["events_per_sec"].as_f64().unwrap() > 0.0);
+    // The gated tier, walked as the binary actually wrote it. The previous
+    // version of this assertion read `v["deterministic"]["events_per_sec"]
+    // .is_null()`, and `events_per_sec` is a field of `Measured` — so it was
+    // `Null` by construction and could not fail. It would have passed with
+    // `deterministic` serialized as `{}`, with every field renamed, or with a
+    // float present under any other name, which is the one thing it claimed
+    // to forbid.
+    let det = &v["deterministic"];
+    let obj = det.as_object().expect("the gated tier is an object");
+    assert!(!obj.is_empty(), "the gated tier is populated");
     assert!(
-        v["deterministic"]["events_per_sec"].is_null(),
-        "machine-dependent figures never enter the gated tier"
+        obj.contains_key("nodes") && obj.contains_key("report"),
+        "a rename must fail this test, not pass it silently: {det}"
     );
+    assert!(
+        !aetia_bench::contains_float(det),
+        "a float in the gated tier would make CI flake against an exact baseline: {det}"
+    );
+    for k in [
+        "events_per_sec",
+        "mb_per_sec",
+        "peak_rss_bytes",
+        "stage_us",
+        "query_p50_us",
+    ] {
+        assert!(
+            !obj.contains_key(k),
+            "machine-dependent {k} entered the gated tier"
+        );
+    }
 }
 
 #[test]
