@@ -4,9 +4,27 @@ use std::path::Path;
 
 use aetia_cadets::{CadetsSource, ADAPTER_VERSION};
 use aetia_graph::{GraphBuilder, PushOutcome};
-use aetia_model::{Event, Source, SourceError};
+use aetia_model::{EdgeKind, Event, NodeKind, Source, SourceError};
 
 use crate::cli::CliError;
+
+/// `Kind n` for each kind that occurs, or `none`.
+///
+/// The per-kind counters travel inside every snapshot and were printed by
+/// nothing, so there was no way to see how many `PipeWrite` edges a build
+/// produced. Zero-count kinds are left out: fourteen zeroes would bury the
+/// numbers that matter.
+fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
+    let parts: Vec<String> = counts
+        .filter(|(_, n)| *n > 0)
+        .map(|(name, n)| format!("{name} {n}"))
+        .collect();
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts.join("   ")
+    }
+}
 
 /// Ingest a telemetry file into a snapshot, returning the summary printed.
 ///
@@ -63,13 +81,29 @@ pub fn build(
         s,
         "wrote {}\n\
          nodes: {}   edges: {}\n\
+         node kinds: {}\n\
+         edge kinds: {}\n\
          pass one: records: {}   entities: {}   unsupported: {}   malformed: {}   \
          duplicates: {}   kind conflicts: {}\n\
          events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
-         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n",
+         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
+         severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
+         and in each direction)\n\
+         unattributable drops: {} (attributions naming an entity no mapped edge ever named, \
+         so the severance could not be placed on a node)\n",
         out.display(),
         c.nodes,
         c.edges,
+        kind_breakdown(
+            (1..=NodeKind::COUNT as u8)
+                .filter_map(NodeKind::from_u8)
+                .map(|k| (k.name(), r.node_count_of(k)))
+        ),
+        kind_breakdown(
+            EdgeKind::ALL
+                .into_iter()
+                .map(|k| (k.name(), r.edge_count_of(k)))
+        ),
         index.records,
         index.entities,
         index.unsupported,
@@ -84,6 +118,10 @@ pub fn build(
         r.attr_conflicts,
         r.kind_collisions,
         r.duplicate_edges,
+        r.severed_nodes,
+        r.severed_inbound,
+        r.severed_outbound,
+        r.unattributable_drops,
     );
     // The two count lines describe two passes over the same file, and a reader
     // takes them for independent totals. Rather than restructure the counters,
@@ -154,7 +192,8 @@ fn ingest(
                     }
                 }
             }
-            Err(SourceError::UnsupportedRecord { kind }) => {
+            Err(SourceError::UnsupportedRecord { kind, touched }) => {
+                builder.note_drop(&touched, &kind);
                 *reasons.entry(kind).or_default() += 1;
                 builder.record_unsupported();
             }

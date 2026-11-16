@@ -18,7 +18,7 @@ fn snapshot(name: &str) -> std::path::PathBuf {
 #[test]
 fn text_output_reports_shape_and_provenance_of_the_graph() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
-    assert!(out.contains("format version: 1"), "{out}");
+    assert!(out.contains("format version: 2"), "{out}");
     assert!(out.contains("nodes: 5"), "{out}");
     assert!(out.contains("edges: 4"), "{out}");
     assert!(out.contains("source: fixture"), "{out}");
@@ -44,6 +44,27 @@ fn duplicate_edges_are_reported_not_hidden() {
     let out = inspect(&snapshot("read-storm"), false, InspectFormat::Text).unwrap();
     assert!(out.contains("edges: 40000"), "{out}");
     assert!(out.contains("duplicate edges: 39999"), "{out}");
+}
+
+/// A snapshot outlives the build summary that announced its drops, so
+/// `inspect` has to be able to say what the graph lost. Both halves of
+/// "counted AND reported" live here: the severance marks the traversal reads,
+/// and the attributions that landed on no node at all.
+#[test]
+fn severance_and_unattributable_drops_are_visible_in_a_snapshot() {
+    let out = inspect(&snapshot("severed-frontier"), false, InspectFormat::Text).unwrap();
+    assert!(
+        out.contains("severed nodes: 1 (inbound 1, outbound 0;"),
+        "{out}"
+    );
+    assert!(out.contains("unattributable drops: 0"), "{out}");
+
+    let json = inspect(&snapshot("severed-frontier"), false, InspectFormat::Json).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["severance"]["nodes"], 1);
+    assert_eq!(v["severance"]["inbound"], 1);
+    assert_eq!(v["severance"]["outbound"], 0);
+    assert_eq!(v["report"]["unattributable_drops"], 0);
 }
 
 #[test]

@@ -22,7 +22,7 @@
       ],
       "graph": {
         "edge_count": 4,
-        "format_version": 1,
+        "format_version": 2,
         "node_count": 3,
         "source": "fixture"
       },
@@ -78,6 +78,8 @@
       "roots": [
         0
       ],
+      "severed": [],
+      "severed_at": [],
       "truncated_at": []
     },
     {
@@ -101,7 +103,7 @@
       ],
       "graph": {
         "edge_count": 4,
-        "format_version": 1,
+        "format_version": 2,
         "node_count": 3,
         "source": "fixture"
       },
@@ -157,6 +159,8 @@
       "roots": [
         0
       ],
+      "severed": [],
+      "severed_at": [],
       "truncated_at": []
     }
   ],

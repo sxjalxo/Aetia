@@ -33,6 +33,17 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(&format!("attribute conflicts: {}\n", r.attr_conflicts));
     out.push_str(&format!("kind collisions: {}\n", r.kind_collisions));
     out.push_str(&format!("duplicate edges: {}\n", r.duplicate_edges));
+    // Read from the report, never derived from the nodes: without `--verify`
+    // this command is specified to be O(1), and counting the marks in the
+    // severance column would make it O(nodes).
+    out.push_str(&format!(
+        "severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here and in each direction)\n",
+        r.severed_nodes, r.severed_inbound, r.severed_outbound
+    ));
+    out.push_str(&format!(
+        "unattributable drops: {}\n",
+        r.unattributable_drops
+    ));
     if let Some(limit) = r.limit_applied {
         out.push_str(&format!("limit applied: {limit} source records\n"));
     }
@@ -63,7 +74,13 @@ fn json(g: &Graph) -> String {
             "attr_conflicts": r.attr_conflicts,
             "kind_collisions": r.kind_collisions,
             "duplicate_edges": r.duplicate_edges,
+            "unattributable_drops": r.unattributable_drops,
             "limit_applied": r.limit_applied,
+        },
+        "severance": {
+            "nodes": r.severed_nodes,
+            "inbound": r.severed_inbound,
+            "outbound": r.severed_outbound,
         }
     });
     format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))

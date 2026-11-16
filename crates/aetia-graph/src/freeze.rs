@@ -1,6 +1,6 @@
 use aetia_model::IngestReport;
 
-use crate::builder::{BuilderEdge, GraphBuilder};
+use crate::builder::{BuilderEdge, GraphBuilder, SEVERED_IN, SEVERED_OUT};
 use crate::graph::{Columns, Graph, Store, NONE_U32};
 use crate::StringInterner;
 
@@ -45,7 +45,8 @@ fn offsets_from(edges: &[BuilderEdge], node_count: usize, by_source: bool) -> Ve
 impl GraphBuilder {
     /// One-way transition from construction to query representation. After
     /// this returns, every identifier, index, and adjacency list is stable.
-    pub fn freeze(self) -> Graph {
+    pub fn freeze(mut self) -> Graph {
+        self.resolve_deferred();
         let GraphBuilder { nodes, edges, .. } = &self;
         let node_count = nodes.len();
 
@@ -56,8 +57,15 @@ impl GraphBuilder {
         strings.intern(&self.report().adapter_version);
         let mut cols = Columns::default();
 
+        // Counted here, where the nodes are walked anyway, so `inspect` can
+        // report how much was lost without scanning the severance column.
+        let mut severance = (0u64, 0u64, 0u64);
         for n in nodes {
+            severance.0 += u64::from(n.severed != 0);
+            severance.1 += u64::from(n.severed & SEVERED_IN != 0);
+            severance.2 += u64::from(n.severed & SEVERED_OUT != 0);
             cols.node_kind.push(n.kind as u8);
+            cols.node_severed.push(n.severed);
             cols.node_first_ts.push(n.first_ts.0);
             cols.node_last_ts.push(n.last_ts.0);
             cols.node_entity.push(n.entity.0);
@@ -80,6 +88,16 @@ impl GraphBuilder {
                 .push(strings.intern_opt(n.attrs.local_addr.as_deref()).0);
             cols.node_remote_addr
                 .push(strings.intern_opt(n.attrs.remote_addr.as_deref()).0);
+        }
+
+        // Sorted by node id because it is built in node order (a node's index
+        // here is its NodeId), which is what lets the accessor binary-search it.
+        for (i, n) in nodes.iter().enumerate() {
+            if let Some(reason) = &n.severance_reason {
+                debug_assert!(cols.severed_node.last().is_none_or(|&p| p < i as u32));
+                cols.severed_node.push(i as u32);
+                cols.severed_reason.push(strings.intern(reason).0);
+            }
         }
 
         for e in edges {
@@ -109,6 +127,11 @@ impl GraphBuilder {
         // (src, dst, kind) internally to find them.
         let mut report: IngestReport = self.report().clone();
         report.duplicate_edges = count_duplicates(edges);
+        (
+            report.severed_nodes,
+            report.severed_inbound,
+            report.severed_outbound,
+        ) = severance;
 
         Graph {
             store: Store::Owned(Box::new(cols)),

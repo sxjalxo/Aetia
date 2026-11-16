@@ -1,0 +1,158 @@
+use serde::{Deserialize, Serialize};
+
+/// The results document. The two tiers are separated STRUCTURALLY, which is
+/// what lets the baseline comparator diff `deterministic` wholesale instead of
+/// holding a list of fields to check. A new deterministic metric is therefore
+/// gated the moment it is added, and a machine-dependent one never is, with no
+/// list that can drift out of step with the code.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Results {
+    pub schema_version: u32,
+    pub config: Config,
+    pub deterministic: Deterministic,
+    pub measured: Measured,
+}
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    pub scale: u64,
+    pub seed: u64,
+    pub iterations: u32,
+    pub quick: bool,
+}
+
+/// Is there a float anywhere in this tree? Recurses through arrays and object
+/// values, so a float inside a map is caught, not only a top-level field.
+///
+/// Public because the unit guard further down cannot see the document the
+/// binary actually writes. A field typed `Option<f64>` satisfies the
+/// exhaustive literal with `None`, serializes as `null`, and passes that guard
+/// while shipping a float the moment production populates it — demonstrated,
+/// with a green workspace suite and `33.66` sitting in the gated tier. So the
+/// gated tier is also walked at the integration boundary, against the real
+/// file.
+pub fn contains_float(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Number(n) => n.is_f64(),
+        serde_json::Value::Array(a) => a.iter().any(contains_float),
+        serde_json::Value::Object(o) => o.values().any(contains_float),
+        _ => false,
+    }
+}
+
+/// Functions of content and read order, both fixed by the seed. Asserted
+/// exactly against a committed baseline.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Deterministic {
+    pub nodes: u64,
+    pub edges: u64,
+    pub nodes_by_kind: std::collections::BTreeMap<String, u64>,
+    pub edges_by_kind: std::collections::BTreeMap<String, u64>,
+    pub degree_p50: u64,
+    pub degree_p99: u64,
+    pub duplicate_edge_ratio_millionths: u64,
+    pub section_bytes: std::collections::BTreeMap<u16, u64>,
+    pub report: std::collections::BTreeMap<String, u64>,
+    pub query_frontier_pops: std::collections::BTreeMap<String, u64>,
+    pub query_edges_examined: std::collections::BTreeMap<String, u64>,
+    pub query_nodes_in_result: std::collections::BTreeMap<String, u64>,
+}
+
+/// Machine-dependent. Recorded, never gating.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Measured {
+    pub stage_us: std::collections::BTreeMap<String, u64>,
+    pub events_per_sec: Option<f64>,
+    pub mb_per_sec: Option<f64>,
+    pub query_p50_us: std::collections::BTreeMap<String, u64>,
+    pub query_p95_us: std::collections::BTreeMap<String, u64>,
+    pub query_p99_us: std::collections::BTreeMap<String, u64>,
+    pub peak_rss_bytes: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_tiers_round_trip_and_stay_separate() {
+        let r = Results {
+            schema_version: SCHEMA_VERSION,
+            config: Config {
+                scale: 10,
+                seed: 1,
+                iterations: 2,
+                quick: true,
+            },
+            deterministic: Deterministic {
+                nodes: 3,
+                edges: 4,
+                ..Default::default()
+            },
+            measured: Measured {
+                events_per_sec: Some(1.5),
+                ..Default::default()
+            },
+        };
+        let json = serde_json::to_string(&r).expect("serialize");
+        let back: Results = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.deterministic, r.deterministic);
+        assert_eq!(back.schema_version, SCHEMA_VERSION);
+
+        // The tiers are separate subtrees, which is what makes the wholesale
+        // comparison in `baseline` possible.
+        let v: serde_json::Value = serde_json::from_str(&json).expect("value");
+        assert!(v["deterministic"]["nodes"].is_u64());
+        assert!(v["measured"]["events_per_sec"].is_f64());
+    }
+
+    /// The struct literal below is exhaustive ON PURPOSE, with no
+    /// `..Default::default()`: it is the compile-time half of this guard, so a
+    /// new `Deterministic` field cannot be added without being populated here.
+    /// Do not simplify it to spread syntax.
+    /// The gated tier must be integers only. Every field is populated, with
+    /// at least one entry per map, so the walk has something to inspect: the
+    /// default has empty maps and would prove nothing.
+    #[test]
+    fn the_gated_tier_holds_no_float() {
+        let m = |k: &str| std::collections::BTreeMap::from([(k.to_string(), 7u64)]);
+        let d = Deterministic {
+            nodes: 1,
+            edges: 2,
+            nodes_by_kind: m("a"),
+            edges_by_kind: m("b"),
+            degree_p50: 3,
+            degree_p99: 4,
+            duplicate_edge_ratio_millionths: 5,
+            section_bytes: std::collections::BTreeMap::from([(1u16, 8u64)]),
+            report: m("c"),
+            query_frontier_pops: m("d"),
+            query_edges_examined: m("e"),
+            query_nodes_in_result: m("f"),
+        };
+        let v = serde_json::to_value(&d).expect("value");
+        assert!(!contains_float(&v), "a float entered the gated tier: {v}");
+        assert!(
+            contains_float(&serde_json::json!({"x": {"y": 1.5}})),
+            "the walker must be able to see a float"
+        );
+    }
+
+    #[test]
+    fn a_missing_rss_measurement_serialises_as_null_not_zero() {
+        let m = Measured {
+            peak_rss_bytes: None,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(m).expect("value");
+        for key in ["peak_rss_bytes", "events_per_sec", "mb_per_sec"] {
+            // Indexing a missing key also yields Null, so presence is checked
+            // separately: a rename must fail this test.
+            let o = v.as_object().expect("object");
+            assert!(o.contains_key(key), "{key} must be present");
+            assert!(o[key].is_null(), "{key} must be null when unmeasured");
+        }
+    }
+}

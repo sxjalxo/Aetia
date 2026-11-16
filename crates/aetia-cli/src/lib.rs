@@ -1,5 +1,6 @@
 //! The `aetia` command-line interface, as a library so its parts are testable.
 
+pub mod bench_cmd;
 pub mod build;
 pub mod cli;
 pub mod inspect;
@@ -8,6 +9,7 @@ pub mod render;
 pub mod selector;
 pub mod time;
 
+pub use bench_cmd::{run_bench, BenchWhat};
 pub use build::build;
 pub use cli::{BudgetArgs, Cli, CliError, Command, ExitCode, Format, InspectFormat};
 pub use inspect::inspect;

@@ -1,0 +1,153 @@
+# Aetia
+
+A provenance substrate for security telemetry: it turns a stream of system events
+into an immutable graph you can ask causal questions of, and it is explicit about
+what it could not use.
+
+Aetia is **not** an attack detector. It is the layer underneath one — a
+dependable, reusable way to construct and query security provenance, so that
+tools built on top can argue about detection instead of about plumbing.
+
+**Status: v0.1, in development.** The model, the graph, the query engine, a DARPA
+Transparent Computing CDM18 adapter and the CLI all exist and are tested. What
+does not exist yet is listed under [Limitations](#limitations) — including any
+published performance figure. The benchmark harness now exists and is gated in
+CI, but its synthetic workload is not yet representative of a real trace, and
+this project does not publish numbers whose meaning it cannot defend.
+
+## The two claims
+
+Everything here follows from two properties, and both are enforced by tests
+rather than asserted in prose.
+
+**A traversal respects time.** An edge may only extend a path if it happened
+after the edge that reached its source. A process that wrote a file at 10:00 and
+read a secret at 10:05 did not leak that secret into the file, and `why` on the
+file will not say it did. The decisive test is a fixture called
+`false-dependency`, which is defined by an edge that must be *absent*: it passes
+under a time-respecting walk and fails under a time-blind one.
+
+**A dropped record is counted and reported, never silently discarded.** Real
+telemetry contains records an adapter cannot map — unknown entity types,
+bookkeeping events, damaged rows. Dropping one silently produces a confidently
+wrong answer, which is worse than a missing feature. So every record that cannot
+be used lands in a counter, every counter reaches a human, and a query answer
+that stops because data was missing says so: it reports a *severed frontier*
+rather than calling that node a root.
+
+## Build and test
+
+Requires a stable Rust toolchain; `rust-toolchain.toml` pins the channel and
+components, so `rustup` will fetch what is needed.
+
+```bash
+cargo build --release
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+```
+
+The binary is `target/release/aetia`.
+
+## Using it
+
+```
+aetia build    <input> -o snapshot.aetia [--strict] [--limit N] [--schema S]
+aetia inspect  snapshot.aetia [--verify] [--format text|json]
+aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
+aetia impact   snapshot.aetia <selector> [--at T]
+aetia ancestors | descendants | path
+aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
+```
+
+`aetia build` ingests a CDM18 Avro trace into a snapshot — an mmap-backed file
+whose adjacency is read without parsing anything at query time. Its summary is
+the drop-accounting report, and it is meant to be read rather than skimmed:
+
+```
+nodes: 120   edges: 2019
+node kinds: Process 20   File 100
+edge kinds: Spawn 19   Write 1000   Read 1000
+pass one: records: 2139   entities: 120   unsupported: 0   malformed: 0   duplicates: 0   kind conflicts: 0
+events seen: 2019   mapped: 2019   dropped: 0   malformed: 0   unsupported: 0
+attribute conflicts: 0   kind collisions: 0   duplicate edges: 1003
+severed nodes: 0 (inbound 0, outbound 0; ...)
+unattributable drops: 0 (...)
+read: complete
+```
+
+Then ask a question:
+
+```bash
+aetia why snapshot.aetia path:/tmp/payload
+```
+
+`why` returns the backward closure over a time-respecting walk, with every
+terminal classified: a genuine `[root]`, a `[truncated frontier]` where a budget
+stopped the walk, or a `[severed frontier]` where records the adapter could not
+use would have continued it. `complete: false` means this answer stops somewhere
+it should not — never merely that the input had drops.
+
+**You will need an input.** No sample trace is committed: the DARPA TC E3 data is
+tens of gigabytes behind a third-party download, and vendoring it is neither
+legal nor useful. `docs/design.md` Appendix A is the runbook for obtaining it and
+running this pipeline against it. For development, `aetia-fixtures` generates CDM
+traces programmatically, including a scalable synthetic one.
+
+## Layout
+
+| Crate | Responsibility |
+|---|---|
+| `aetia-model` | The canonical event model: entities, edge kinds, the direction table, the ingest report |
+| `aetia-graph` | Construction and storage: the builder, the frozen CSR graph, the mmap snapshot format |
+| `aetia-query` | Traversal: `why`, `impact`, `ancestors`, `descendants`, `path`, with budgets |
+| `aetia-cadets` | The DARPA TC CDM18 adapter, in two passes over the input |
+| `aetia-fixtures` | Scenario and CDM trace fixtures, including a seeded synthetic generator |
+| `aetia-cli` | The `aetia` binary |
+| `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate |
+
+`docs/design.md` is the specification. It is binding: where this README and the
+specification disagree, the specification is right and the README is a bug.
+
+## Limitations
+
+Stated here rather than discovered later.
+
+- **No published performance figures.** The harness measures, and CI gates its
+  deterministic metrics, but no throughput, latency or memory number has been
+  measured on a real trace, so none is claimed.
+- **The synthetic workload is not representative, and its query figures do not
+  transfer.** Measured rather than supposed: mean degree is about 34 at every
+  scale and all three benchmark queries reach 98-99% of the graph, because each
+  event picks its process and file independently across the whole trace. The
+  power-law degree skew does not fix this — closure size is governed by
+  correlation, not by the marginal degree distribution. Every measured query
+  also runs with unbounded budgets, so neither the time bound as a selectivity
+  mechanism nor the truncated-frontier path is exercised. What is measured
+  today is near-full-graph traversal. Recorded in §9; representative query
+  benchmarking waits on temporal locality in the generator and a bounded case
+  in the query set.
+- **The real-dataset gate has not been executed.** `docs/design.md` §10 makes the
+  DARPA TC E3 run a documented manual gate. Until it has been run, no figure
+  derived from fixtures may be presented as a CADETS result.
+- **Retrieval evaluation is specified, not implemented.** Precision, recall and
+  F1 against a labelled attack-entity set need the E3 ground truth, which is not
+  in hand. §9 marks those subsections accordingly. Note that retrieval quality
+  and causal correctness are kept strictly separate: node-set F1 says nothing
+  about whether the edges joining those nodes describe real causality.
+- **Pipe creation is not an edge.** `PipeWrite` and `PipeRead` are modelled;
+  `EVENT_CREATE_OBJECT` on a pipe is an accounted gap, because the fork edge
+  already carries the causal link. It over-attributes severance in one narrow
+  case, documented in §6.
+- **Severance marking is best-effort in one respect.** It no longer depends on
+  record order, but an attribution naming an entity no mapped edge ever named
+  cannot be placed on a node; those are counted in `unattributable_drops`.
+- **`aetia path` has no completeness concept.** "No path from X to Y" is a
+  confident negative and the answer most easily falsified by a dropped record. It
+  carries no severance note today. Recorded in §6 as a deliberate omission.
+- **One adapter.** The claim that `Source` is a reusable seam is unproven until a
+  second, structurally different adapter exists.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

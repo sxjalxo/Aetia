@@ -115,6 +115,7 @@ impl Graph {
             (SectionId::PathIndexKey, SectionId::PathIndexNode),
             (SectionId::PidIndexKey, SectionId::PidIndexNode),
             (SectionId::EntityIndexKey, SectionId::EntityIndexNode),
+            (SectionId::SeveredNode, SectionId::SeveredReason),
         ] {
             let count = |id: SectionId| {
                 let (_, len) = sections[&(id as u16)];
@@ -215,6 +216,10 @@ impl Graph {
             attr_conflicts: b.attr_conflicts,
             kind_collisions: b.kind_collisions,
             duplicate_edges: b.duplicate_edges,
+            unattributable_drops: b.unattributable_drops,
+            severed_nodes: b.severed_nodes,
+            severed_inbound: b.severed_inbound,
+            severed_outbound: b.severed_outbound,
             limit_applied: (b.limit_present != 0).then_some(b.limit_applied),
             ..IngestReport::default()
         };

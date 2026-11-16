@@ -7,7 +7,7 @@ Process 4991 wget http://host/vUgefal [root]
       File /tmp/vUgefal [target]
          (already shown above)
 
-complete: true   roots: 1   truncated: 0   nodes: 2   edges: 2
+complete: true   roots: 1   truncated: 0   severed: 0   nodes: 2   edges: 2
 
 why /tmp/vUgefal   (2 matches: 00000000000000000000000000000007, at 1970-01-01T00:00:00.000004000Z)
 
@@ -18,5 +18,5 @@ Process 4991 wget http://host/vUgefal [root]
       File /tmp/vUgefal [target]
          (already shown above)
 
-complete: true   roots: 1   truncated: 0   nodes: 2   edges: 2
+complete: true   roots: 1   truncated: 0   severed: 0   nodes: 2   edges: 2
 

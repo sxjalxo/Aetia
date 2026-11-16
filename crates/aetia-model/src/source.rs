@@ -1,4 +1,25 @@
-use crate::Event;
+use crate::{EntityId, Event};
+
+/// Which side of an entity a dropped edge would have attached to.
+///
+/// `Inbound` means the entity lost an edge that would have pointed AT it, so
+/// its ancestry is incomplete and a backward query terminating there is not
+/// seeing the whole story. `Outbound` is the mirror for descendants. `Both` is
+/// what an adapter reports when it cannot derive the direction — conservative
+/// rather than silently wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severed {
+    Inbound,
+    Outbound,
+    Both,
+}
+
+/// One entity a dropped record would have joined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attribution {
+    pub entity: EntityId,
+    pub severed: Severed,
+}
 
 /// Source-agnostic ingestion failures. Adapter-specific error types
 /// (`CadetsError` and friends) stay in their own crates.
@@ -9,7 +30,14 @@ pub enum SourceError {
     #[error("malformed record at offset {offset}: {reason}")]
     Malformed { offset: u64, reason: String },
     #[error("unsupported record kind: {kind}")]
-    UnsupportedRecord { kind: String },
+    UnsupportedRecord {
+        kind: String,
+        /// The entities this record would have joined. Empty means the adapter
+        /// cannot say — a `Source` that knows nothing about its own drops
+        /// degrades to reporting the count alone, which is what keeps this
+        /// contract a reusable seam rather than a CADETS-shaped hole.
+        touched: Vec<Attribution>,
+    },
 }
 
 /// A telemetry adapter. The associated iterator type keeps dispatch static,

@@ -14,30 +14,53 @@ fn escape(s: &str) -> String {
 /// picture, not an interface.
 pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
     let mut out = String::from("digraph aetia {\n  rankdir=TB;\n  node [shape=box];\n");
+    // Name every cause: an answer can be truncated, severed, or both.
+    let mut causes: Vec<String> = Vec::new();
     if let Some(r) = sg.truncation_reason {
+        causes.push(format!("truncated ({})", reason_name(r)));
+    }
+    if !sg.severed_at.is_empty() {
+        causes.push("severed".to_string());
+    }
+    if !causes.is_empty() {
         out.push_str(&format!(
-            "  label=\"INCOMPLETE: truncated ({})\";\n  labelloc=t;\n",
-            reason_name(r)
+            "  label=\"INCOMPLETE: {}\";\n  labelloc=t;\n",
+            causes.join(", ")
         ));
     }
     for n in &sg.nodes {
         // Roles are not exclusive: a target that is also a budget frontier
         // must show both, or its incompleteness disappears.
-        let mut labels: Vec<&str> = Vec::new();
+        let mut labels: Vec<String> = Vec::new();
         let mut role = String::new();
         if *n == sg.target {
             role.push_str(", style=filled, fillcolor=lightgrey");
-            labels.push("target");
+            labels.push("target".to_string());
         }
         if sg.truncated_at.contains(n) {
             if *n != sg.target {
                 role.push_str(", style=dashed");
             }
-            labels.push("truncated frontier");
+            labels.push("truncated frontier".to_string());
+        }
+        if sg.severed_at.contains(n) {
+            // No `truncated_at` test here: the closure partitions the two, so
+            // a node in `severed_at` is never in `truncated_at` and the arm
+            // above cannot have set a style.
+            if *n != sg.target {
+                role.push_str(", style=dashed");
+            }
+            // With the reason, because a picture of an incomplete answer that
+            // cannot say whether the gap is expected or damage is not much of
+            // an explanation.
+            labels.push(match g.node(*n).severance_reason() {
+                Some(reason) => format!("severed frontier: {}", escape(reason)),
+                None => "severed frontier".to_string(),
+            });
         }
         if sg.roots.contains(n) {
             role.push_str(", peripheries=2");
-            labels.push("root");
+            labels.push("root".to_string());
         }
         if !labels.is_empty() {
             role.push_str(&format!(", xlabel=\"{}\"", labels.join(" + ")));

@@ -177,6 +177,14 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `Recv` | NetworkEndpoint → Process | inbound data |
 | `Mmap` | File → Process | mapped content |
 | `RunsAs` | User → Process | authority |
+| `PipeWrite` | Process → Pipe | process content into pipe |
+| `PipeRead` | Pipe → Process | pipe content into process |
+
+Pipe-mediated flow is representable: a process writing to a pipe is a
+`PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
+no `PipeCreate` — pipe creation carries no causal information the fork edge
+does not already supply, so a pipe-create event is an accounted gap and a
+candidate severance rather than an edge.
 
 The motivating scenario resolves under these rules without special cases:
 `NetworkEndpoint -Recv-> nginx -Spawn-> sh -Spawn-> wget -Write-> /tmp/vUgefal`.
@@ -418,6 +426,59 @@ admissible time window and must be re-expanded. Termination follows from
    **truncated frontier** (a budget was reached).
 3. Emit both, labeled distinctly, with `complete: bool`.
 
+A third terminal category, `severed_at`, holds nodes the walk stopped on whose
+edges in the direction of travel were dropped at ingest. It is disjoint from
+`roots` and `truncated_at` by construction, and a node in it is never reported
+as a root: the explanation stops there because data is missing, not because
+nothing came before.
+Severance marking does not depend on record order: a drop whose attribution
+arrives before its node's first event is deferred and applied when the graph is
+frozen. `unattributable_drops` counts only attributions naming entities no
+mapped edge ever named, so the severance could not be placed on a node.
+
+`complete` is false when a budget truncated the walk or when `severed_at` is
+non-empty. The rule is frontier-only: a drop on a node the walk passed
+*through* does not affect `complete`, because the explanation did not stop
+there and so nothing is missing from it. On a real trace unmapped events are
+everywhere, and a rule that flipped `complete` for any drop touching any node
+in the answer would make every answer incomplete and the flag worthless.
+`complete: false` means "this answer stops somewhere it should not", never
+"this file had drops".
+
+`severed_at` is computed whether or not the query labels roots: `ancestors` and
+`descendants` do not classify, but their `complete` must be honest too.
+
+**Known limitation: one gap class still attributes severance.** Severance is
+attributed only for event types the adapter models as influence, so a dropped
+bookkeeping event marks nothing. The discriminator is the event TYPE, not the
+(type, object kind) combination, and one combination therefore over-attributes:
+`EVENT_CREATE_OBJECT` on a `Pipe`. It loses nothing by this design's own
+argument — the fork edge already carries the link between processes sharing a
+pipe, which is why there is no `PipeCreate` — yet its type is directional,
+because the same type maps to `Create` on a `File`. It is parked rather than
+fixed, for three reasons. The blast radius is small and the frontier-only rule
+absorbs most of it: a process that created a pipe almost always has outbound
+edges, and a pipe with a real `PipeWrite` has an inbound one, so neither is
+usually a terminal — unlike `EVENT_OPEN`, which touches nearly every entity on
+E3. Narrowing it would require a hand-maintained table of excluded
+(type, kind) combinations, and this project has been bitten three times by
+exactly that kind of drift (section 4's direction table against its executable
+test, the adapter's `EXPECTED` table against `edge_for`, and `sides` against
+`edge_for`); trading a small over-attribution for a new drift surface is the
+wrong trade today. And the error is in the safe direction: it can only make an
+answer look less complete than it is, never more. A later reader is welcome to
+overrule this with the per-combination table, knowing the cost.
+
+**Known limitation: severance carries no timestamp.** A drop is a property of a
+node, not of a point in time, so a record dropped at `ts 9000` makes
+`why(target, at=100)` incomplete even though the edge it lost could never have
+been admitted at that observation time. The error is one-sided — an answer is
+never falsely complete, only pessimistically incomplete — so it is not a
+correctness break, but it is the time-respecting standard the rest of the
+engine holds to, not yet applied to completeness. Carrying a timestamp per
+attribution and filtering severance by the observation time is post-v0.1 and
+deliberately not attempted here.
+
 **Honest statement of where the reduction comes from.** Under an exact closure
 every reached node already lies on a root-to-target path, so a "prune to
 root-anchored paths" step is degenerate. It has effect only under budget
@@ -437,6 +498,17 @@ v0.1:        no path count, no k-path enumeration
 
 `start_at` is **required**. `path` has two endpoints and no natural observation
 time, and inferring `now()` would be meaningless over a recorded trace.
+
+**Known limitation: `path` has no completeness concept.** "No path from X to Y"
+is a confident negative, and it is the answer a dropped record most easily
+falsifies, yet `path` carries no `complete` flag, honours no
+`--fail-on-truncated`, and says nothing about severance along the route it
+searched. The omission is deliberate in v0.1 and is not yet addressed:
+extending the flag means first deciding what a severed negative asserts —
+whether a route the data cannot show is reported as "no path" or as "unknown" —
+and that decision belongs with the work, not ahead of it. Until then a `path`
+negative must be read as "no route in this graph", never as "no route
+happened".
 
 The traversal state is `(node, arrival_time)`, not `node`. Given
 `A -10:00-> X`, `A -10:10-> X`, `X -10:05-> B`, marking `X` visited on the
@@ -463,6 +535,7 @@ pub struct Subgraph {
     target: NodeId,
     roots: Vec<NodeId>,
     truncated_at: Vec<NodeId>,
+    severed_at: Vec<NodeId>,
     truncation_reason: Option<TruncationReason>,  // MaxNodes | MaxEdges | MaxDepth
     complete: bool,
     stats: QueryStats,              // nodes visited, edges examined, depth, elapsed
@@ -515,7 +588,7 @@ aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia descendants trace.aetia <selector> [--after TS] [budgets] [--format ...]
 aetia impact      trace.aetia <selector> [--after TS] [budgets] [--format ...]
 aetia path        trace.aetia <from-selector> <to-selector> --after TS [--format ...]
-aetia bench       <ingest|build|query|eval|all> --config bench.toml --out results.json [--quick]
+aetia bench       <build|all> --out results.json [--scale N] [--seed N] [--iterations N] [--quick]
 ```
 
 `--limit N` on `build` bounds both passes to the first N source records
@@ -575,12 +648,20 @@ NetworkEndpoint 81.49.200.166:80                       [root]
          └─ Write ×3  11:32:18.401→11:32:18.442  rec#18_429_372 (+2)
             File /tmp/vUgefal                          [target]
 
-complete: true   roots: 1   truncated: 0   nodes: 5   edges: 6 (4 shown, 2 collapsed)
+complete: true   roots: 1   truncated: 0   severed: 0   nodes: 5   edges: 6 (4 shown, 2 collapsed)
 ```
 
 Terminal classification is visible in output: `[root]`,
-`[truncated frontier]`, `[target]`. Reporting a truncated frontier as a root
-would misrepresent an incomplete answer as a complete one.
+`[truncated frontier]`, `[severed frontier]`, `[target]`. Reporting a truncated
+frontier as a root would misrepresent an incomplete answer as a complete one.
+
+Roles are not exclusive, and the labels are joined with `+` when a node holds
+more than one: a `why` on a node whose only ancestry was dropped makes the
+target itself the severed frontier, and printing `[target]` alone would delete
+the only marker explaining `complete: false`. A severed frontier also carries
+its drop reason beside the label, in text and in DOT, so the operator reading
+`Reading the drop breakdown` in Appendix A can tell an expected gap from
+damage without re-running the query as JSON.
 
 **`json`** — the integration API, with its own `schema_version` that is
 independent of the internal Rust structures, so internals can change without
@@ -595,7 +676,9 @@ breaking consumers:
   "nodes":  [],
   "edges":  [],
   "roots":  [],
-  "truncated_at": []
+  "truncated_at": [],
+  "severed_at": [],
+  "severed": []
 }
 ```
 
@@ -622,10 +705,11 @@ backward into query semantics.
 | 0 | success (including an incomplete result, when `--fail-on-truncated` is absent) |
 | 1 | operational or internal error |
 | 2 | selector matched nothing |
-| 3 | result incomplete / budget truncated — emitted only with `--fail-on-truncated` |
+| 3 | result incomplete — budget truncated or a severed frontier; emitted only with `--fail-on-truncated` |
 
 This distinguishes "the query worked and found nothing", "the query worked but
-was incomplete", and "the query failed".
+was incomplete" (a budget truncated it, or a frontier was severed by records the
+adapter could not use), and "the query failed".
 
 ## 8. Test Strategy
 
@@ -646,10 +730,21 @@ written, tens of lines), `expected/*.json` (byte-exact CLI output), and
 | `cycle` | mutual influence P→F→P; traversal terminates without duplicate nodes |
 | `malformed` | drop and malformed accounting exact; `--strict` fails, default does not |
 | `multi-root` | two independent entry points; both classified as roots, neither dropped |
+| `severed-frontier` | a severed frontier is reported as such and never as a root; `complete` is false; an interior drop leaves it true |
+| `pipe-flow` | pipe-mediated flow reaches the writer through the pipe node, with both pipe edge directions and the time filter respected |
 
 `false-dependency` is the decisive test. It fails under a time-blind traversal.
 If it ever passes without the time filter, the time model — and the design's
 central correctness claim — is broken.
+
+`severed-frontier` is its counterpart for the second correctness claim: it
+fails under a severance-blind traversal. If it ever passes with
+`complete: true`, drop accounting has stopped reaching the answer. It severs on
+a DAMAGE-class drop — a write into the pipe whose subject no record in the file
+defines — because only a drop that lost a real edge can prove anything here: a
+GAP-class drop loses none and is deliberately not attributed. Its `why` output
+is pinned by golden in text, JSON and DOT, so the severed role, the drop reason
+beside it and the severed count cannot quietly stop being rendered.
 
 ### Layers
 
@@ -667,12 +762,28 @@ central correctness claim — is broken.
 
 ## 9. Benchmark and Evaluation Harness (`aetia-bench`)
 
-`aetia bench <ingest|build|query|eval|all> --config bench.toml --out results.json`
+```
+aetia bench <build|all> --out results.json
+                                     [--scale N] [--seed N] [--iterations N] [--quick]
+```
+
+There is no config file. An earlier draft specified `--config bench.toml`,
+which is not implementable: the workspace has no TOML parser and adding one
+breaks the no-new-dependency rule. The configuration is three integers, so it
+is three flags. `--quick` sets a small scale and iteration count in one word
+and is what CI runs.
+
+`ingest` and `query` are not values of the positional. Building the graph is
+the ingest, and its phases are already rows in `stage_us`; the query benchmark
+cannot run without a graph. Those two words would each have named one existing
+mode. `build` measures ingest and graph statistics; `all` adds the query
+benchmark, which at large scale is the slow part and can be skipped.
 
 ### Measurement paths
 
 **Ingestion and construction** — events per second, MB/s, wall time per stage
-(parse, push, freeze, serialize), peak RSS via a thin platform shim
+(`open_and_index`, `decode_and_push`, `freeze`, `serialize`; parse is not separately
+measurable because the adapter decodes lazily inside the push loop), peak RSS via a thin platform shim
 (`GetProcessMemoryInfo` on Windows, `/proc/self/status` on Linux).
 
 **Graph statistics** — counts per node and edge kind, degree distribution
@@ -680,14 +791,65 @@ percentiles, duplicate-edge ratio, and snapshot size **per section**, so
 storage cost is attributed rather than estimated.
 
 **Query** — a fixed query set over N iterations: p50/p95/p99 latency, plus
-nodes-visited and edges-examined. The latter two are deterministic and are the
-figures used for regression gating; latency is machine-dependent.
+the three deterministic counters `QueryStats` reports — `frontier_pops`
+(expansions performed, the work metric), `edges_examined`, and
+`nodes_in_result` (the size of the answer). All three are deterministic and
+gated; latency is machine-dependent and is reported only. An earlier draft of
+this section said "nodes-visited", which maps to neither field: a
+time-respecting traversal re-expands a node once per improving bound, so
+expansions and answer size are different numbers.
 
-**Evaluation** — see the next subsection.
+**Evaluation** — specified, not implemented; see the next subsection.
+
+### Workload
+
+Benchmarks run on a seeded synthetic CDM trace from `aetia-fixtures`:
+`synthetic_trace(dir, scale, seed)`. `scale` is the event count, and entity
+counts derive from it at fixed ratios — one process per hundred events, one
+file per twenty — so the graph's shape is constant as scale grows and figures
+at different scales stay comparable. Entity selection is power-law skewed,
+because real telemetry is heavy-tailed; the skew is asserted as a property of
+the generated trace rather than assumed.
+
+**The query figures this workload produces do not transfer to a real trace,
+and must not be quoted as though they did.** Measured, not supposed: mean
+degree is about 34 at every scale (`degree_p50` is 13 at both 300 and 5,998
+nodes), and all three benchmark queries reach 98-99% of the graph. Each event
+picks its process and its file independently across the whole entity
+population and the whole timeline, which gives one dense component in which
+the backward closure is essentially everything. Degree skew cannot fix that:
+skew shapes the marginal degree distribution, while closure size is governed
+by *correlation* — who touches whom, and when — and concentrating traffic on
+hub files shortens paths and makes the saturation worse. Two further
+consequences: every measured query runs `Budgets::default()` with degenerate
+time bounds (`why` at `i64::MAX`, `impact` at `Timestamp(0)`), so neither the
+time bound as a selectivity mechanism nor the truncated-frontier path is
+exercised at all; and only three of fourteen edge kinds and two of five node
+kinds ever occur, with every drop and severance counter at zero, so the
+drop-accounting machinery's cost is unmeasured. What the harness measures today
+is near-full-graph traversal under unbounded budgets. Representative query
+benchmarking waits on a generator with temporal and relational locality and on
+a query set containing a bounded case; until both exist, no latency figure from
+this workload describes a provenance query. `query_nodes_in_result` is also a
+poor gated metric for the same reason — confined to 98-100% of node count it
+has almost no dynamic range, and `edges_examined` carries the signal.
+
+The emitted Avro container is not byte-identical between runs — `apache-avro`
+writes a random sync marker — but no metric depends on that. File size is
+stable, record order is the order the generator emits, and every deterministic
+metric is a function of content and read order.
 
 ### Evaluation: two distinct concepts
 
-The harness measures **retrieval** quality. It does not, and must not be
+**Status: specified, not implemented.** The retrieval metrics and the
+ground-truth loader below describe a design, not shipped behaviour: `aetia
+bench` has no `eval` subcommand. They need the DARPA TC E3 labels, which are
+not in hand — `README-E3.md` links a TA5.1 ground-truth report that could not
+be retrieved — and they get their own plan once those labels exist, designed
+against the real format rather than a guess at it. The separation of retrieval
+from causal correctness below is a binding requirement on that plan.
+
+The harness will measure **retrieval** quality. It will not, and must not be
 described as, establishing **causal correctness**. These are kept separate in
 every report and every claim.
 
@@ -705,11 +867,16 @@ model's direction invariants, the fixture suite (particularly
 timestamp-monotonicity property test, and the `source_offset` evidence chain
 that lets any individual edge be traced to the originating telemetry record.
 
-`aetia-bench` reports the two under separate headings, and no summary figure
+`aetia-bench` must report the two under separate headings, and no summary figure
 combines them. Reporting node-set F1 as evidence of causal correctness would
 claim more than the benchmark establishes.
 
 ### Ground-truth format
+
+**Status: specified, not implemented.** There is no ground-truth loader and no
+label file in the repository. This format is a placeholder for the plan
+referred to under "Evaluation: two distinct concepts", which supersedes it
+once the real TC E3 labels have been read.
 
 Aetia-owned, expected to require one revision once the official TC E3
 ground-truth documentation has been read:
@@ -733,11 +900,59 @@ expect_absent   = ["…"]
 
 ### Continuous integration
 
-GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`,
-golden fixture comparison, and `aetia bench --quick` against committed
-baselines in `bench/baselines/`. Correctness metrics are asserted exactly;
-performance metrics fail only past a regression threshold. Machine-dependent
-numbers never gate a merge.
+GitHub Actions on `ubuntu-latest`, on every push to `main`, every pull
+request, and on manual dispatch: `cargo fmt --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace`, then `aetia bench all
+--quick` compared against `bench/baselines/quick.json`, with the step required
+to print `baseline: matches` — exiting zero is not evidence a comparison
+happened, since a run given no `--baseline` also exits zero. The toolchain
+comes from `rust-toolchain.toml`, which pins the channel (`stable`) and the
+components but **not** a fixed version: CI and local builds each use whatever
+stable they have, so a new stable carrying a new lint can fail
+`clippy -D warnings` with nothing in this repository having changed. A missing
+baseline fails the run, and `UPDATE_BASELINE` is refused outright when `CI` is
+set, because blessing there would overwrite the gate instead of running it. `results.json` is uploaded as an artifact so the
+machine-dependent figures are inspectable without gating anything.
+
+Platform status: `bench/baselines/quick.json` was blessed on Windows. Whether
+the deterministic metrics reproduce on the Linux runner is unverified. The
+design expects them to (explicit widths, fixed alignment, insertion-ordered
+interning, no `usize` in any stored struct), but that has not been observed.
+The check is the first CI run, which can be started with `workflow_dispatch`.
+If a metric differs there, establish whether it is genuinely platform-dependent
+before moving it to the machine-dependent tier or re-blessing the baseline.
+
+There are two tiers, not three, and they are the two structs. The gated tier
+is every field of `Deterministic`, asserted EXACTLY against committed
+baselines in `bench/baselines/`; the recorded tier is every field of
+`Measured`, written to `results.json` and never gating a build. This
+specification deliberately does not enumerate the members: the comparator
+holds no list of fields, and a prose list here would reintroduce exactly the
+hand-maintained copy that the design exists to abolish — and would be wrong
+already, since an earlier draft of this paragraph omitted the `nodes` and
+`edges` totals. Read the structs.
+
+An earlier draft added a middle tier where performance metrics failed past a
+regression threshold. Nothing occupies it: the only metric that is both
+performance and deterministic is per-section bytes, and that is better
+asserted exactly, because a size change is intended or it is a bug and a
+threshold would let drift accumulate silently. A threshold tier arrives with a
+metric that needs one.
+
+The results document separates the tiers structurally and the comparator diffs
+the whole `deterministic` subtree, never a list of fields — so a new
+deterministic metric is gated as soon as it is added, and a baseline written
+before a metric existed is a mismatch, not a pass. Baselines are blessed with
+`UPDATE_BASELINE=1`, matching `UPDATE_GOLDEN=1` for the golden files. A
+missing baseline is an error, never an implicit bless, so a deleted or
+mis-pathed file cannot turn the gate green. A baseline belongs to the command that blessed it:
+`bench/baselines/quick.json` is blessed from `aetia bench all --quick`, so a
+`build` run does not match it. `UPDATE_BASELINE` is honoured only as `1` or
+`true`: testing for the variable's presence made `UPDATE_BASELINE=0` bless,
+rewriting the gate's own reference and exiting zero.
+
+The platform question is recorded above, under the CI subsection; it is not
+restated here.
 
 ## 10. Real CADETS E3 Gate
 
@@ -854,6 +1069,17 @@ Record these from the summary. Pass one is the line starting `pass one:`:
 - `records`, `entities`, `unsupported`, `malformed`, `duplicates`,
   `kind conflicts`, and whether the read was truncated (the last line).
 
+Also record the `severed nodes` and `unattributable drops` lines. They do not
+sum to anything and are not two halves of the drop total: `severed nodes`
+counts NODES, `unattributable drops` counts ATTRIBUTIONS, one drop can mark two
+nodes and many drops can mark one node, and a node marked in both directions is
+counted once in the total and once in each direction. Read each on its own —
+`severed nodes` says how much of the graph has a known gap at its edge, and
+`unattributable drops` says how many attributions named an entity no mapped
+edge ever named, so the gap could not be placed on a node at all. Reconciling
+either against `dropped` will not balance, and nothing is missing when it does
+not.
+
 Pass two is the line starting `events seen:`:
 
 - `events seen`, `mapped`, `dropped`, `malformed`, `unsupported`.
@@ -869,7 +1095,8 @@ both lines as they are printed, and read them with that in mind; the summary
 itself says so in its `note:` line.
 
 Then the `attribute conflicts`, `kind collisions` and `duplicate edges` line,
-`nodes` and `edges` from the second line, and every
+`nodes` and `edges` from the second line, the `node kinds:` and `edge kinds:`
+breakdowns under it, and every
 `unsupported entity records: N x <reason>` and
 `unsupported events: N x <reason>` line. Those numbers are the ingest result.
 The reason lines say what the unsupported counts are made of; see "Known
@@ -895,6 +1122,10 @@ judges only the records read.
 `--verify` checksums every section and is slow by design; the plain form is
 O(1) and is what you would use routinely. `--format json` is also accepted.
 
+`inspect` also reports `severed nodes` (how many nodes lost an edge at ingest,
+and in which direction) and `unattributable drops`, so a snapshot can describe
+its own drops long after the build summary has scrolled away.
+
 ### 4. Ask the question the project exists to answer
 
 The TA5.1 ground-truth report for E3, under `ground truth/` in the same
@@ -913,6 +1144,12 @@ entities, `why` can be narrowed with `--node <id>`.
 Expect the path to resolve to more than one entity — a path that is created,
 deleted and recreated is several objects in CDM, and Aetia explains all of
 them rather than collapsing them.
+
+A node marked `[severed frontier]` is where an explanation stops because
+records the adapter could not use would have continued it. The reason beside it
+is the drop reason, so "Reading the drop breakdown" says whether it is an
+expected gap or damage. `--fail-on-truncated` exits 3 for this as well as for a
+budget cap.
 
 ### 5. Record the result
 
@@ -947,8 +1184,9 @@ Entity-side reasons (`unsupported entity records`):
 Event-side reasons (`unsupported events`):
 
 - `<Type> on <Kind>`: GAP, no edge for that event type against that kind of
-  object. These are bookkeeping events like `EVENT_OPEN`, and every event whose
-  object is a `Pipe`, since no `EdgeKind` has a Pipe endpoint.
+  object. These are bookkeeping events like `EVENT_OPEN`, and pipe *creation*
+  (`EVENT_CREATE_OBJECT` on a `Pipe`), since there is no `PipeCreate` edge.
+  Pipe reads and writes do map, to `PipeRead` and `PipeWrite`.
 - `<Type> from <Kind> to <Kind>`: GAP, the edge exists but neither orientation
   of its endpoints accepts these two kinds.
 - `<Type> without a subject` and `<Type> without a predicate object`: GAP, the
@@ -965,6 +1203,17 @@ Event-side reasons (`unsupported events`):
   manufactured from damaged input. The event is dropped rather than emitted.
   Wrong time *units* (seconds or microseconds where nanos are expected) are a
   different problem and are not detected.
+
+**Drops are all counted; only some are attributed.** A node is marked severed —
+and so can turn an answer's terminal into a `[severed frontier]` — only for
+event types this adapter models as influence. A dropped bookkeeping event
+(`EVENT_OPEN`, `EVENT_CLOSE`, `EVENT_LSEEK`) lost no causal edge, so it appears
+in the breakdown above and marks nothing. Pipe creation is the same: the fork
+edge already carries the link. A drop that does attribute is one that lost a
+real edge, which includes a modelled flow whose object kind this model has no
+edge for. Without that restriction, events that touch nearly every process and
+file on a real trace would make nearly every terminal a severed frontier and
+`complete: false` the answer to every query.
 
 Separately from the breakdown, the `malformed` and `kind conflicts` counts are
 damage, and `--strict` rejects them.

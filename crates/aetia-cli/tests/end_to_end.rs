@@ -1,6 +1,6 @@
 use aetia_cli::build;
 use aetia_graph::Graph;
-use aetia_model::{EdgeKind, NodeKind};
+use aetia_model::{EdgeKind, NodeKind, Timestamp};
 use aetia_query::{why, Budgets};
 
 /// A directory private to one test, removed first so no stale snapshot from an
@@ -178,6 +178,30 @@ fn the_malformed_fixture_is_counted_not_silently_skipped() {
     assert_eq!(g.counts().edges, 1, "the one mappable event still landed");
     assert_eq!(g.report().events_unsupported, 2);
     assert_eq!(g.nodes_by_path("/tmp/vUgefal").len(), 1);
+
+    // Drop CLASS decides attribution. This fixture drops one of each class
+    // over the SAME two nodes: `EVENT_OPEN on File` is a GAP that lost no
+    // edge, so it marks nothing; `EVENT_READ whose object was never defined`
+    // is DAMAGE that lost one, so it marks the subject it named, inbound,
+    // because a read runs object-to-subject.
+    let file = g.nodes_by_path("/tmp/vUgefal")[0];
+    assert!(
+        !g.node(file).severed_inbound() && !g.node(file).severed_outbound(),
+        "a bookkeeping drop must not mark its endpoints: {:?}",
+        g.node(file).severance_reason()
+    );
+    let proc = g
+        .node_by_entity(aetia_model::EntityId(1))
+        .expect("the writing process");
+    assert!(g.node(proc).severed_inbound());
+    assert!(
+        !g.node(proc).severed_outbound(),
+        "only the side the read would have filled is lost"
+    );
+    assert_eq!(
+        g.node(proc).severance_reason(),
+        Some("EVENT_READ whose object was never defined")
+    );
 }
 
 #[test]
@@ -188,4 +212,179 @@ fn the_malformed_fixture_fails_a_strict_build() {
     let err = build(&input, &out, true, None, None).unwrap_err();
     assert!(err.to_string().contains("malformed = 1"), "{err}");
     assert!(!out.exists(), "a strict failure leaves no snapshot");
+}
+
+/// `docs/design.md` §8 calls `false-dependency` its decisive test because it
+/// fails under a time-blind traversal. This is its counterpart: it must fail
+/// under a severance-blind traversal. Before this plan, `why` returned a
+/// confident answer labelling the severed node a root.
+#[test]
+fn a_severed_ancestor_chain_is_reported_not_presented_as_complete() {
+    let name = "a_severed_ancestor_chain_is_reported_not_presented_as_complete";
+    let input_of = aetia_fixtures::severed_frontier_trace;
+    assert_severed_frontier(name, input_of);
+}
+
+/// Same trace, dropped event last in the file: severance must not depend on
+/// record order.
+#[test]
+fn the_severed_frontier_does_not_depend_on_record_order() {
+    assert_severed_frontier(
+        "the_severed_frontier_does_not_depend_on_record_order",
+        aetia_fixtures::severed_frontier_trace_drop_last,
+    );
+}
+
+fn assert_severed_frontier(
+    test: &str,
+    fixture: fn(&std::path::Path) -> std::io::Result<std::path::PathBuf>,
+) {
+    let dir = fresh(test);
+    let input = fixture(&dir).expect("fixture");
+    let out = dir.join("severed.aetia");
+
+    let summary = build(&input, &out, false, None, None).expect("lenient build");
+    // DAMAGE, not a gap: a write is a flow this model represents, so this drop
+    // really did lose a causal edge. A bookkeeping drop would lose none and
+    // would leave the answer complete, which is why it cannot be used here.
+    assert!(
+        summary.contains("unsupported events: 1 x EVENT_WRITE whose subject was never defined"),
+        "{summary}"
+    );
+    // One mark, inbound, on the pipe: the stored counts the snapshot carries
+    // and `inspect` reads without scanning.
+    assert!(
+        summary.contains("severed nodes: 1 (inbound 1, outbound 0;"),
+        "{summary}"
+    );
+    // The writing process is defined by no record, so its half of the drop
+    // cannot be placed on a node; the user must be told.
+    assert!(summary.contains("unattributable drops: 1 "), "{summary}");
+
+    // The summary scrolls away; the snapshot does not. `inspect` must be able
+    // to describe its own drops.
+    let described =
+        aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Text).expect("inspect");
+    assert!(
+        described.contains("severed nodes: 1 (inbound 1, outbound 0;"),
+        "{described}"
+    );
+    assert!(described.contains("unattributable drops: 1"), "{described}");
+
+    let g = Graph::open(&out).expect("open");
+    let target = g.nodes_by_path("/tmp/payload")[0];
+    let sg = why(&g, target, Timestamp(i64::MAX), Budgets::default());
+
+    assert!(
+        !sg.complete,
+        "the chain is severed, so this answer is not complete"
+    );
+    assert_eq!(sg.severed_at.len(), 1, "exactly one frontier was severed");
+    assert!(
+        !sg.roots.contains(&sg.severed_at[0]),
+        "the severed frontier must not also be reported as a root"
+    );
+    assert_eq!(g.node(sg.severed_at[0]).kind(), NodeKind::Pipe);
+
+    // Exit 3 comes from `complete`, not from a budget: no budget is set here.
+    let (_, code) = aetia_cli::run_closure_query(
+        &out,
+        aetia_cli::QueryKind::Why,
+        "/tmp/payload",
+        None,
+        None,
+        aetia_cli::BudgetArgs {
+            max_nodes: None,
+            max_edges: None,
+            max_depth: None,
+        },
+        aetia_cli::Format::Text,
+        true,
+        false,
+    )
+    .expect("query");
+    assert_eq!(code.code(), 3);
+}
+
+/// A drop on an interior node changes nothing. Without this, the frontier-only
+/// rule drifts into "any drop anywhere" and the flag stops carrying
+/// information on real data.
+#[test]
+fn an_interior_drop_leaves_the_end_to_end_answer_complete() {
+    let dir = fresh("an_interior_drop_leaves_the_end_to_end_answer_complete");
+    let input = aetia_fixtures::pipe_flow_trace(&dir).expect("fixture");
+    let out = dir.join("pipe.aetia");
+    let summary = build(&input, &out, false, None, None).expect("build");
+    // Per-kind counts travel in the snapshot and reached no human until now:
+    // nothing could say how many of the new pipe edges a build produced.
+    assert!(
+        summary.contains("node kinds: Process 2   File 1   Pipe 1"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("edge kinds: Write 1   PipeWrite 1   PipeRead 1"),
+        "{summary}"
+    );
+    // The fixture really drops a record, and one of a class that loses an
+    // edge, or this test proves nothing.
+    assert!(
+        summary.contains("unsupported events: 1 x EVENT_WRITE whose subject was never defined"),
+        "{summary}"
+    );
+
+    let g = Graph::open(&out).expect("open");
+    let target = g.nodes_by_path("/tmp/out")[0];
+    let sg = why(&g, target, Timestamp(i64::MAX), Budgets::default());
+
+    // The drop is attributed to a node the walk passes THROUGH.
+    let pipe = *sg
+        .nodes
+        .iter()
+        .find(|n| g.node(**n).kind() == NodeKind::Pipe)
+        .expect("pipe in the answer");
+    assert!(
+        g.node(pipe).severed_inbound(),
+        "the pipe carries the drop's mark"
+    );
+    assert!(
+        g.incoming(pipe, Timestamp(i64::MAX)).next().is_some(),
+        "and was walked past"
+    );
+
+    assert!(sg.severed_at.is_empty(), "{:?}", sg.severed_at);
+    assert!(
+        sg.complete,
+        "pipe flow is now represented, so nothing is missing"
+    );
+}
+
+/// Pipe flow reaches the writer through the pipe node, with both pipe edges and
+/// the time filter respected.
+#[test]
+fn why_reaches_a_pipe_writer_through_the_pipe() {
+    let dir = fresh("why_reaches_a_pipe_writer_through_the_pipe");
+    let input = aetia_fixtures::pipe_flow_trace(&dir).expect("fixture");
+    let out = dir.join("pipe.aetia");
+    build(&input, &out, false, None, None).expect("build");
+
+    let g = Graph::open(&out).expect("open");
+    let target = g.nodes_by_path("/tmp/out")[0];
+    let sg = why(&g, target, Timestamp(i64::MAX), Budgets::default());
+
+    let kinds: std::collections::BTreeSet<&str> =
+        sg.edges.iter().map(|e| g.edge(*e).kind().name()).collect();
+    assert!(kinds.contains("PipeWrite"), "{kinds:?}");
+    assert!(kinds.contains("PipeRead"), "{kinds:?}");
+    assert!(
+        sg.nodes.iter().any(|n| g.node(*n).kind() == NodeKind::Pipe),
+        "the pipe itself is in the explanation"
+    );
+
+    // Before the write at ts 1000 the writer cannot have influenced anything;
+    // reversed pipe directions would let it through.
+    let early = why(&g, target, Timestamp(999), Budgets::default());
+    assert!(
+        !early.nodes.iter().any(|n| g.node(*n).pid() == Some(100)),
+        "the writer must not be reached before it wrote"
+    );
 }

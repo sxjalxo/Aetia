@@ -1,0 +1,73 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Lets the workflow be run by hand from the Actions tab, on any branch.
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins the channel and components. The runner's
+      # rustup reads it; the fallback installs it when it is not yet present.
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache cargo registry and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+      # The deterministic metrics are asserted exactly against the committed
+      # baseline. Machine-dependent figures are written to results.json and
+      # ignored here: a shared runner's wall time means nothing. A missing
+      # baseline fails the step; that is intended.
+      # The step's exit code is not sufficient evidence that a comparison
+      # happened: a run with no `--baseline` also exits 0. So the output is
+      # required to say it matched. This guards against a later edit losing
+      # the flag and leaving a gate that reports green without asserting.
+      - name: Benchmark against the committed baseline
+        run: |
+          # Without pipefail the pipeline reports tee's status, so a failing
+          # gate would be masked by a successful write.
+          set -o pipefail
+          cargo run --release -p aetia-cli -- \
+            bench all --quick \
+            --out bench/results.json \
+            --baseline bench/baselines/quick.json | tee bench/summary.txt
+          grep -q '^baseline: matches ' bench/summary.txt || {
+            echo "::error::the bench step did not report a baseline comparison"
+            exit 1
+          }
+
+      - name: Keep the results for inspection
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: bench/results.json
+          if-no-files-found: ignore

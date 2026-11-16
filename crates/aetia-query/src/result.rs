@@ -70,6 +70,11 @@ pub struct Subgraph {
     /// an incomplete answer presented as a complete one is a lie. This list
     /// is disjoint from `roots` by construction.
     pub truncated_at: Vec<NodeId>,
+    /// Terminals the walk stopped on whose edges in this direction were
+    /// dropped at ingest. Never reported as roots: the explanation stops here
+    /// because data is missing, not because nothing came before. Disjoint from
+    /// both `roots` and `truncated_at` by construction.
+    pub severed_at: Vec<NodeId>,
     pub truncation_reason: Option<TruncationReason>,
     pub complete: bool,
     pub stats: QueryStats,
@@ -145,6 +150,7 @@ mod tests {
             at: Timestamp(500),
             roots: vec![NodeId(1)],
             truncated_at: Vec::new(),
+            severed_at: Vec::new(),
             truncation_reason: None,
             complete: true,
             stats: QueryStats::default(),

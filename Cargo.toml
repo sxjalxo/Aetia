@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aetia-model", "crates/aetia-graph", "crates/aetia-fixtures", "crates/aetia-query", "crates/aetia-cli", "crates/aetia-cadets"]
+members = ["crates/aetia-model", "crates/aetia-graph", "crates/aetia-fixtures", "crates/aetia-query", "crates/aetia-cli", "crates/aetia-cadets", "crates/aetia-bench"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ aetia-graph = { path = "crates/aetia-graph" }
 aetia-fixtures = { path = "crates/aetia-fixtures" }
 aetia-query = { path = "crates/aetia-query" }
 aetia-cadets = { path = "crates/aetia-cadets" }
+aetia-bench = { path = "crates/aetia-bench" }
 apache-avro = "0.17"
 thiserror = "2"
 bytemuck = { version = "1", features = ["derive"] }

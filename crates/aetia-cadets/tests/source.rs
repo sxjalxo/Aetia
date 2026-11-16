@@ -1,5 +1,5 @@
 use aetia_cadets::{write_ocf, CadetsSource};
-use aetia_model::{EdgeKind, EntityId, NodeKind, Source, SourceError};
+use aetia_model::{Attribution, EdgeKind, EntityId, NodeKind, Severed, Source, SourceError};
 use apache_avro::types::Value;
 
 use aetia_fixtures::{cdm_schema as schema, cdm_uuid as uuid, datum};
@@ -157,7 +157,7 @@ fn an_event_whose_object_was_never_defined_is_unsupported_not_dropped_silently()
     assert_eq!(results.len(), 1);
     assert!(matches!(
         &results[0],
-        Err(SourceError::UnsupportedRecord { kind })
+        Err(SourceError::UnsupportedRecord { kind, .. })
             if kind.contains("object was never defined")
     ));
 }
@@ -255,7 +255,7 @@ fn every_emitted_event_satisfies_the_models_direction_table() {
 
 fn unsupported_reason(r: &Result<aetia_model::Event, SourceError>) -> &str {
     match r {
-        Err(SourceError::UnsupportedRecord { kind }) => kind,
+        Err(SourceError::UnsupportedRecord { kind, .. }) => kind,
         other => panic!("expected UnsupportedRecord, got {other:?}"),
     }
 }
@@ -278,21 +278,60 @@ fn a_fork_runs_from_the_parent_to_the_child() {
 }
 
 #[test]
-fn a_pipe_object_is_unsupported_not_malformed() {
+fn a_pipe_write_maps_from_the_process_to_the_pipe() {
     let path = write(
-        "pipe.bin",
+        "pipe_write.bin",
         &[
-            process(1, 100),
+            process(1, 4991),
             datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
-            event("EVENT_WRITE", 1, 2, 10, None),
+            event("EVENT_WRITE", 1, 2, 3000, None),
         ],
     );
     let mut src = CadetsSource::open(&path, None).expect("open");
     let results: Vec<_> = src.events().collect();
     assert_eq!(results.len(), 1);
+    let e = results[0].as_ref().expect("the pipe write maps");
+    assert_eq!(e.kind, EdgeKind::PipeWrite);
+    assert_eq!(e.src.id, EntityId(1), "the process is the source");
+    assert_eq!(e.dst.id, EntityId(2), "the pipe is the destination");
+    assert_eq!(e.dst.kind, NodeKind::Pipe);
+    e.validate().expect("endpoints satisfy the direction table");
+}
+
+#[test]
+fn a_pipe_read_reverses_the_direction() {
+    let path = write(
+        "pipe_read.bin",
+        &[
+            process(1, 4991),
+            datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
+            event("EVENT_READ", 1, 2, 3000, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    let e = results[0].as_ref().expect("the pipe read maps");
+    assert_eq!(e.kind, EdgeKind::PipeRead);
+    assert_eq!(e.src.id, EntityId(2), "the pipe is the source");
+    assert_eq!(e.dst.id, EntityId(1), "the process is the destination");
+}
+
+#[test]
+fn creating_a_pipe_is_still_an_accounted_gap() {
+    let path = write(
+        "pipe_create.bin",
+        &[
+            process(1, 4991),
+            datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
+            event("EVENT_CREATE_OBJECT", 1, 2, 3000, None),
+        ],
+    );
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
     assert!(
-        unsupported_reason(&results[0]).contains("Pipe"),
-        "reason names the pipe object"
+        unsupported_reason(&results[0]).contains("EVENT_CREATE_OBJECT on Pipe"),
+        "{:?}",
+        results[0]
     );
 }
 
@@ -401,4 +440,163 @@ fn a_limit_bounds_both_passes_to_the_same_prefix() {
 
     let src = CadetsSource::open_limited(&path, None, Some(4)).expect("open");
     assert!(!src.index_counts().cut_short, "nothing is left unread");
+}
+
+/// An event with either endpoint omitted (CDM18 allows null on both).
+fn event_missing(ty: &str, subject: Option<u8>, object: Option<u8>, ts: i64) -> Value {
+    let mut fields = vec![
+        ("uuid", uuid(200)),
+        ("type", Value::String(ty.into())),
+        ("timestampNanos", Value::Long(ts)),
+    ];
+    if let Some(s) = subject {
+        fields.push(("subject", uuid(s)));
+    }
+    if let Some(o) = object {
+        fields.push(("predicateObject", uuid(o)));
+    }
+    datum("Event", fields)
+}
+
+fn dropped(name: &str, records: &[Value]) -> (String, Vec<Attribution>) {
+    let path = write(name, records);
+    let mut src = CadetsSource::open(&path, None).expect("open");
+    let results: Vec<_> = src.events().collect();
+    assert_eq!(results.len(), 1);
+    match results.into_iter().next().unwrap() {
+        Err(SourceError::UnsupportedRecord { kind, touched }) => (kind, touched),
+        other => panic!("expected UnsupportedRecord, got {other:?}"),
+    }
+}
+
+fn att(n: u8, severed: Severed) -> Attribution {
+    Attribution {
+        entity: EntityId(n as u128),
+        severed,
+    }
+}
+
+/// The hoisted lookup's reason for existing: with no subject, the object is
+/// still known and still lost an edge.
+#[test]
+fn a_drop_without_a_subject_attributes_the_object_alone() {
+    let (kind, touched) = dropped(
+        "att-no-subject.bin",
+        &[
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event_missing("EVENT_WRITE", None, Some(2), 4000),
+        ],
+    );
+    assert_eq!(kind, "EVENT_WRITE without a subject");
+    assert_eq!(touched, vec![att(2, Severed::Inbound)]);
+}
+
+#[test]
+fn a_drop_without_a_predicate_object_attributes_the_subject_alone() {
+    let (kind, touched) = dropped(
+        "att-no-object.bin",
+        &[
+            process(1, 4991),
+            event_missing("EVENT_WRITE", Some(1), None, 4000),
+        ],
+    );
+    assert_eq!(kind, "EVENT_WRITE without a predicate object");
+    assert_eq!(touched, vec![att(1, Severed::Outbound)]);
+}
+
+#[test]
+fn a_drop_with_neither_endpoint_attributes_nothing_and_blames_the_subject() {
+    let (kind, touched) = dropped(
+        "att-neither.bin",
+        &[event_missing("EVENT_WRITE", None, None, 4000)],
+    );
+    assert_eq!(kind, "EVENT_WRITE without a subject");
+    assert!(touched.is_empty());
+}
+
+#[test]
+fn a_drop_on_an_undefined_object_attributes_both_ends_once_each() {
+    let (kind, touched) = dropped(
+        "att-undefined.bin",
+        &[process(1, 4991), event("EVENT_WRITE", 1, 77, 4000, None)],
+    );
+    assert_eq!(kind, "EVENT_WRITE whose object was never defined");
+    assert_eq!(
+        touched,
+        vec![att(1, Severed::Outbound), att(77, Severed::Inbound)]
+    );
+}
+
+/// Both ends are resolved and `edge_for` succeeded, so the sides are the
+/// directional ones, not the conservative `Both`.
+#[test]
+fn a_non_positive_timestamp_drop_attributes_directional_sides() {
+    let (kind, touched) = dropped(
+        "att-ts.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_WRITE", 1, 2, 0, None),
+        ],
+    );
+    assert_eq!(kind, "EVENT_WRITE with a timestamp of zero or less");
+    assert_eq!(
+        touched,
+        vec![att(1, Severed::Outbound), att(2, Severed::Inbound)]
+    );
+}
+
+/// The GAP class. `EVENT_OPEN` describes access, not influence, so this
+/// adapter deliberately has no edge for it — the drop lost nothing and marks
+/// nothing. It is still counted and still names its reason: a bookkeeping gap
+/// that marked its endpoints would make nearly every terminal on a real trace
+/// a severed frontier.
+#[test]
+fn a_bookkeeping_drop_is_reported_but_attributes_nothing() {
+    let (kind, touched) = dropped(
+        "att-bookkeeping.bin",
+        &[
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            event("EVENT_OPEN", 1, 2, 3000, Some("/tmp/x")),
+        ],
+    );
+    assert_eq!(kind, "EVENT_OPEN on File");
+    assert!(touched.is_empty(), "{touched:?}");
+}
+
+/// Same rule at the missing-endpoint site: the class of the event decides,
+/// not which field was absent.
+#[test]
+fn a_bookkeeping_drop_with_one_endpoint_attributes_nothing_either() {
+    let (kind, touched) = dropped(
+        "att-bookkeeping-no-object.bin",
+        &[
+            process(1, 4991),
+            event_missing("EVENT_CLOSE", Some(1), None, 3000),
+        ],
+    );
+    assert_eq!(kind, "EVENT_CLOSE without a predicate object");
+    assert!(touched.is_empty(), "{touched:?}");
+}
+
+/// The DAMAGE-adjacent half of the same arm, and the reason the arm still
+/// attributes: `EVENT_WRITE` IS influence, so a write onto an object kind this
+/// model has no edge for lost a real causal edge. Both ends are marked, on the
+/// sides a write runs.
+#[test]
+fn a_modelled_flow_on_an_unrepresentable_object_kind_attributes_both_ends() {
+    let (kind, touched) = dropped(
+        "att-unrepresentable-kind.bin",
+        &[
+            process(1, 4991),
+            process(2, 4992),
+            event("EVENT_WRITE", 1, 2, 4000, None),
+        ],
+    );
+    assert_eq!(kind, "EVENT_WRITE on Process");
+    assert_eq!(
+        touched,
+        vec![att(1, Severed::Outbound), att(2, Severed::Inbound)]
+    );
 }

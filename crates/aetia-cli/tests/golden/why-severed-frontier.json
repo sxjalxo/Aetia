@@ -1,0 +1,111 @@
+{
+  "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
+  "results": [
+    {
+      "edges": [
+        {
+          "dst": 1,
+          "id": 0,
+          "kind": "PipeRead",
+          "source_offset": 1,
+          "src": 0,
+          "ts": "1970-01-01T00:00:00.000002000Z"
+        },
+        {
+          "dst": 2,
+          "id": 1,
+          "kind": "Write",
+          "source_offset": 2,
+          "src": 1,
+          "ts": "1970-01-01T00:00:00.000003000Z"
+        }
+      ],
+      "graph": {
+        "edge_count": 2,
+        "format_version": 2,
+        "node_count": 3,
+        "source": "fixture"
+      },
+      "nodes": [
+        {
+          "cmdline": null,
+          "entity": "0000000000000000000000000000000e",
+          "exe_path": null,
+          "first_ts": "1970-01-01T00:00:00.000002000Z",
+          "id": 0,
+          "kind": "Pipe",
+          "last_ts": "1970-01-01T00:00:00.000002000Z",
+          "local_addr": null,
+          "local_port": null,
+          "path": null,
+          "pid": null,
+          "ppid": null,
+          "remote_addr": null,
+          "remote_port": null,
+          "uid": null,
+          "username": null
+        },
+        {
+          "cmdline": "payload-writer",
+          "entity": "00000000000000000000000000000004",
+          "exe_path": "/usr/bin/payload-writer",
+          "first_ts": "1970-01-01T00:00:00.000002000Z",
+          "id": 1,
+          "kind": "Process",
+          "last_ts": "1970-01-01T00:00:00.000003000Z",
+          "local_addr": null,
+          "local_port": null,
+          "path": null,
+          "pid": 4991,
+          "ppid": null,
+          "remote_addr": null,
+          "remote_port": null,
+          "uid": null,
+          "username": null
+        },
+        {
+          "cmdline": null,
+          "entity": "00000000000000000000000000000005",
+          "exe_path": null,
+          "first_ts": "1970-01-01T00:00:00.000003000Z",
+          "id": 2,
+          "kind": "File",
+          "last_ts": "1970-01-01T00:00:00.000003000Z",
+          "local_addr": null,
+          "local_port": null,
+          "path": "/tmp/payload",
+          "pid": null,
+          "ppid": null,
+          "remote_addr": null,
+          "remote_port": null,
+          "uid": null,
+          "username": null
+        }
+      ],
+      "query": {
+        "at": "1970-01-01T00:00:00.000003000Z",
+        "entity": "00000000000000000000000000000005",
+        "kind": "why",
+        "selector": "/tmp/payload",
+        "target": 2
+      },
+      "result": {
+        "complete": false,
+        "truncation_reason": null
+      },
+      "roots": [],
+      "severed": [
+        {
+          "direction": "inbound",
+          "node": 0,
+          "reason": "EVENT_WRITE whose subject was never defined"
+        }
+      ],
+      "severed_at": [
+        0
+      ],
+      "truncated_at": []
+    }
+  ],
+  "schema_version": 1
+}

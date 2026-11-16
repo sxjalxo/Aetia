@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
+use crate::bench_cmd::BenchWhat;
+
 use crate::selector::{ResolveError, SelectorError};
 use crate::time::TimeParseError;
 
@@ -119,7 +121,9 @@ pub enum Command {
         budgets: BudgetArgs,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
-        /// Exit 3 when the result is incomplete.
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         /// Write timings to stderr. They never enter the output itself.
@@ -138,6 +142,9 @@ pub enum Command {
         budgets: BudgetArgs,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         #[arg(long)]
@@ -156,6 +163,9 @@ pub enum Command {
         budgets: BudgetArgs,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         #[arg(long)]
@@ -173,6 +183,9 @@ pub enum Command {
         budgets: BudgetArgs,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
         #[arg(long)]
@@ -213,5 +226,30 @@ pub enum Command {
         /// Schema for a raw Avro datum stream. Not needed for a container file.
         #[arg(long)]
         schema: Option<PathBuf>,
+    },
+    /// Measure ingest, construction and query cost on a synthetic workload.
+    Bench {
+        #[arg(value_enum)]
+        which: BenchWhat,
+        /// Where to write the results document.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Event count. Entity counts derive from it at fixed ratios.
+        #[arg(long, default_value_t = 100_000)]
+        scale: u64,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long, default_value_t = 50)]
+        iterations: u32,
+        /// Small scale and few iterations: what CI runs. Overrides --scale
+        /// and --iterations.
+        #[arg(long)]
+        quick: bool,
+        /// Compare the deterministic tier against this committed baseline,
+        /// failing on any difference. A missing baseline is an error;
+        /// set UPDATE_BASELINE=1 to write or overwrite it. A baseline belongs to the command that
+        /// blessed it: a `build` run does not match an `all` baseline.
+        #[arg(long)]
+        baseline: Option<PathBuf>,
     },
 }

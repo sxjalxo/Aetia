@@ -1,0 +1,16 @@
+[package]
+name = "aetia-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aetia-model = { workspace = true }
+aetia-graph = { workspace = true }
+aetia-query = { workspace = true }
+aetia-cadets = { workspace = true }
+aetia-fixtures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

@@ -19,6 +19,7 @@ aetia-model = { workspace = true }
 aetia-cadets = { workspace = true }
 aetia-graph = { workspace = true }
 aetia-query = { workspace = true }
+aetia-bench = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

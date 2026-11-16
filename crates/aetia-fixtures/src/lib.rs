@@ -5,7 +5,12 @@
 //! they stay independent of any adapter.
 
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
-use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
+use aetia_model::{
+    Attribution, EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Severed, Timestamp,
+};
+
+pub mod synthetic;
+pub use synthetic::{synthetic_trace, SyntheticTargets};
 
 pub const NET: u128 = 0x01;
 pub const NGINX: u128 = 0x02;
@@ -20,6 +25,7 @@ pub const OPERATOR: u128 = 0x0a;
 pub const SECOND_NET: u128 = 0x0b;
 pub const SECOND_PROC: u128 = 0x0c;
 pub const SHARED_FILE: u128 = 0x0d;
+pub const PIPE: u128 = 0x0e;
 
 fn process(id: u128, pid: u32, cmdline: &str, exe: &str) -> EntityRef {
     let mut r = EntityRef::new(EntityId(id), NodeKind::Process);
@@ -194,6 +200,33 @@ pub fn multi_root() -> Graph {
     b.freeze()
 }
 
+/// The counterpart to `false_dependency` for the second correctness claim: an
+/// explanation that stops because data is missing must say so. The pipe's only
+/// inbound edge was lost to a dropped write whose subject no record defined,
+/// so `why(/tmp/payload)` ends on the pipe and must report it as a severed
+/// frontier, never as a root, with `complete: false`.
+///
+/// The same scenario as `severed_frontier_trace`, built through the builder
+/// rather than read from CDM, so the rendered output can be pinned by golden
+/// without an adapter in the loop.
+pub fn severed_frontier() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "severed-frontier");
+    let pipe = || EntityRef::new(EntityId(PIPE), NodeKind::Pipe);
+    let writer = || process(WGET, 4991, "payload-writer", "/usr/bin/payload-writer");
+    let payload = || file(DROPPED, "/tmp/payload");
+
+    push(&mut b, 2_000, EdgeKind::PipeRead, pipe(), writer(), 1);
+    push(&mut b, 3_000, EdgeKind::Write, writer(), payload(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(PIPE),
+            severed: Severed::Inbound,
+        }],
+        "EVENT_WRITE whose subject was never defined",
+    );
+    b.freeze()
+}
+
 pub fn all() -> Vec<(&'static str, Graph)> {
     vec![
         ("wget-drop", wget_drop()),
@@ -202,6 +235,7 @@ pub fn all() -> Vec<(&'static str, Graph)> {
         ("read-storm", read_storm()),
         ("cycle", cycle()),
         ("multi-root", multi_root()),
+        ("severed-frontier", severed_frontier()),
     ]
 }
 
@@ -255,9 +289,13 @@ pub fn datum(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
 
 /// A 16-byte CDM UUID whose last byte is `n`.
 pub fn cdm_uuid(n: u8) -> Value {
-    let mut b = vec![0u8; 16];
-    b[15] = n;
-    Value::Fixed(16, b)
+    uuid128(n as u128)
+}
+
+/// A 16-byte CDM UUID carrying `n` big-endian, which is how the adapter reads
+/// it back. `cdm_uuid` is this for the small ids the hand-built fixtures use.
+pub(crate) fn uuid128(n: u128) -> Value {
+    Value::Fixed(16, n.to_be_bytes().to_vec())
 }
 
 fn process_record(n: u8, pid: i64, start: i64) -> Value {
@@ -401,7 +439,7 @@ const ENVELOPE_SCHEMA_JSON: &str = r#"{
       {"type": "record", "name": "Event", "fields": [
         {"name": "uuid", "type": "UUID"},
         {"name": "type", "type": {"type": "enum", "name": "EventType",
-          "symbols": ["EVENT_FORK", "EVENT_OPEN", "EVENT_READ", "EVENT_RECVFROM", "EVENT_WRITE"]}},
+          "symbols": ["EVENT_FORK", "EVENT_OPEN", "EVENT_READ", "EVENT_RECVFROM", "EVENT_WRITE", "EVENT_CREATE_OBJECT"]}},
         {"name": "subject", "type": ["null", "UUID"]},
         {"name": "predicateObject", "type": ["null", "UUID"]},
         {"name": "predicateObjectPath", "type": ["null", "string"]},
@@ -429,17 +467,18 @@ fn sym(symbols: &[&str], name: &str) -> Value {
     Value::Enum(i as u32, name.to_string())
 }
 
-const EVENT_TYPES: [&str; 5] = [
+const EVENT_TYPES: [&str; 6] = [
     "EVENT_FORK",
     "EVENT_OPEN",
     "EVENT_READ",
     "EVENT_RECVFROM",
     "EVENT_WRITE",
+    "EVENT_CREATE_OBJECT",
 ];
 
 /// One `TCCDMDatum`. Fields are given in schema order, and `datum` carries the
 /// branch's index in `DATUM_BRANCHES`, which is how a reader names it.
-fn envelope(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
+pub(crate) fn envelope(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
     let index = aetia_cadets::DATUM_BRANCHES
         .iter()
         .position(|b| *b == type_name)
@@ -478,11 +517,11 @@ fn opt(v: Option<Value>) -> Value {
     }
 }
 
-fn envelope_process(n: u8, pid: i32, start: i64, cmdline: &str) -> Value {
+pub(crate) fn envelope_process(n: u128, pid: i32, start: i64, cmdline: &str) -> Value {
     envelope(
         "Subject",
         vec![
-            ("uuid", cdm_uuid(n)),
+            ("uuid", uuid128(n)),
             (
                 "type",
                 sym(
@@ -502,14 +541,21 @@ fn envelope_process(n: u8, pid: i32, start: i64, cmdline: &str) -> Value {
     )
 }
 
-fn envelope_event(n: u8, ty: &str, subject: u8, object: u8, ts: i64, path: Option<&str>) -> Value {
+pub(crate) fn envelope_event(
+    n: u128,
+    ty: &str,
+    subject: u128,
+    object: u128,
+    ts: i64,
+    path: Option<&str>,
+) -> Value {
     envelope(
         "Event",
         vec![
-            ("uuid", cdm_uuid(n)),
+            ("uuid", uuid128(n)),
             ("type", sym(&EVENT_TYPES, ty)),
-            ("subject", opt(Some(cdm_uuid(subject)))),
-            ("predicateObject", opt(Some(cdm_uuid(object)))),
+            ("subject", opt(Some(uuid128(subject)))),
+            ("predicateObject", opt(Some(uuid128(object)))),
             (
                 "predicateObjectPath",
                 opt(path.map(|p| Value::String(p.to_string()))),
@@ -547,6 +593,93 @@ pub fn envelope_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathB
     std::fs::create_dir_all(dir)?;
     let path = dir.join("wget-drop-envelope.bin");
     aetia_cadets::write_ocf(&path, &records, &envelope_schema())
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(path)
+}
+
+/// A `why` whose ancestor chain runs into a DAMAGED record: an `EVENT_WRITE`
+/// into the pipe whose subject UUID no record in the file defines.
+///
+/// The drop class matters. A write IS a flow this model represents, so this
+/// drop genuinely lost a causal edge: the pipe lost its only inbound edge and
+/// the process that filled it cannot be placed on any node. The pipe is the
+/// walk's last node, and `why(/tmp/payload)` must report it as a severed
+/// frontier rather than call it a root. A GAP drop — a bookkeeping event, or a
+/// pipe *creation*, which carries nothing the fork edge does not already give —
+/// would prove nothing here, because it loses no edge and marks nothing.
+///
+/// The dropped event comes FIRST in the file, before any edge has created its
+/// endpoints, which is what a real time-ordered trace does. The builder defers
+/// such an attribution to freeze. `severed_frontier_trace_drop_last` is the
+/// same trace with the drop at the end; both orders must give the same answer.
+pub fn severed_frontier_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    severed_frontier_envelope(dir, "severed-frontier-envelope.bin", true)
+}
+
+/// `severed_frontier_trace` with the dropped event last in the file.
+pub fn severed_frontier_trace_drop_last(
+    dir: &std::path::Path,
+) -> std::io::Result<std::path::PathBuf> {
+    severed_frontier_envelope(dir, "severed-frontier-drop-last-envelope.bin", false)
+}
+
+fn severed_frontier_envelope(
+    dir: &std::path::Path,
+    name: &str,
+    drop_first: bool,
+) -> std::io::Result<std::path::PathBuf> {
+    // Entity 77 is defined by no record at all: that is the damage. Its half of
+    // the attribution lands on no node and is counted unattributable.
+    let dropped = envelope_event(90, "EVENT_WRITE", 77, 2, 1000, None);
+    let mut records = vec![
+        envelope("UnnamedPipeObject", vec![("uuid", cdm_uuid(2))]),
+        envelope("FileObject", vec![("uuid", cdm_uuid(3))]),
+        envelope_process(4, 200, 20, "payload-writer"),
+    ];
+    let events = [
+        envelope_event(91, "EVENT_READ", 4, 2, 2000, None),
+        envelope_event(92, "EVENT_WRITE", 4, 3, 3000, Some("/tmp/payload")),
+    ];
+    if drop_first {
+        records.push(dropped);
+        records.extend(events);
+    } else {
+        records.extend(events);
+        records.push(dropped);
+    }
+    write_envelope(dir, name, &records)
+}
+
+/// Two processes talking through a pipe, ending in a file. It also carries one
+/// dropped write into the pipe from a subject no record defines, attributed to
+/// the pipe, which the walk passes through on its way to the writer: an
+/// interior drop, so the answer stays complete.
+///
+/// The drop is a DAMAGE class for the same reason the severed-frontier fixture
+/// uses one: a drop that loses no edge attributes nothing, and the pipe would
+/// carry no mark at all, leaving this test vacuous.
+pub fn pipe_flow_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let records = vec![
+        envelope_process(1, 100, 10, "writer"),
+        envelope("UnnamedPipeObject", vec![("uuid", cdm_uuid(2))]),
+        envelope_process(3, 200, 20, "reader"),
+        envelope("FileObject", vec![("uuid", cdm_uuid(4))]),
+        envelope_event(91, "EVENT_WRITE", 1, 2, 1000, None),
+        envelope_event(92, "EVENT_READ", 3, 2, 2000, None),
+        envelope_event(93, "EVENT_WRITE", 3, 4, 3000, Some("/tmp/out")),
+        envelope_event(90, "EVENT_WRITE", 77, 2, 500, None),
+    ];
+    write_envelope(dir, "pipe-flow-envelope.bin", &records)
+}
+
+pub(crate) fn write_envelope(
+    dir: &std::path::Path,
+    name: &str,
+    records: &[Value],
+) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(name);
+    aetia_cadets::write_ocf(&path, records, &envelope_schema())
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(path)
 }
@@ -591,6 +724,31 @@ mod tests {
         );
     }
 
+    /// The second decisive fixture. Under a severance-blind traversal the pipe
+    /// comes back as a root and the answer as complete, so the mark has to be
+    /// on the pipe and on nothing else.
+    #[test]
+    fn severed_frontier_marks_the_pipe_that_lost_its_inbound_edge() {
+        let g = severed_frontier();
+        let pipe = g.node_by_entity(EntityId(PIPE)).expect("pipe");
+        assert!(g.node(pipe).severed_inbound());
+        assert!(!g.node(pipe).severed_outbound());
+        assert_eq!(
+            g.node(pipe).severance_reason(),
+            Some("EVENT_WRITE whose subject was never defined"),
+            "the reason is what tells an operator damage from an expected gap"
+        );
+        assert_eq!(
+            g.incoming(pipe, aetia_model::Timestamp(i64::MAX)).count(),
+            0,
+            "the lost edge is the only one that would have come in"
+        );
+        for other in [WGET, DROPPED] {
+            let n = g.node_by_entity(EntityId(other)).expect("node");
+            assert!(!g.node(n).severed_inbound() && !g.node(n).severed_outbound());
+        }
+    }
+
     #[test]
     fn recreated_path_maps_one_path_to_two_nodes() {
         let g = recreated_path();
@@ -633,7 +791,8 @@ mod tests {
                 "recreated-path",
                 "read-storm",
                 "cycle",
-                "multi-root"
+                "multi-root",
+                "severed-frontier"
             ]
         );
     }
@@ -835,6 +994,9 @@ mod tests {
         for (path, records) in [
             (wget_drop_trace(&dir).expect("wget-drop"), 9),
             (malformed_trace(&dir).expect("malformed"), 10),
+            (severed_frontier_trace(&dir).expect("severed"), 6),
+            (severed_frontier_trace_drop_last(&dir).expect("severed"), 6),
+            (pipe_flow_trace(&dir).expect("pipe"), 8),
         ] {
             let n = aetia_cadets::RecordStream::open(&path, None)
                 .expect("open")

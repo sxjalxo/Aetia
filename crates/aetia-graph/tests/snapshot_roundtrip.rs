@@ -1,4 +1,5 @@
 use aetia_graph::{Graph, GraphBuilder, SnapshotError, FORMAT_VERSION};
+use aetia_model::{Attribution, Severed};
 use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
 fn sample() -> Graph {
@@ -299,7 +300,11 @@ fn verify_all_detects_a_corrupted_section() {
     let path = tmp("corrupt.aetia");
     sample().write_snapshot(&path).expect("write");
     let mut bytes = std::fs::read(&path).unwrap();
-    let last = bytes.len() - 1;
+    // A byte of the Report section (60), not the file's last byte: an empty
+    // trailing section leaves the file ending in zero padding written by
+    // `resize` before its (empty) body, and no CRC covers that padding.
+    let e = entry_of(&bytes, 60);
+    let last = (u64_at(&bytes, e + 8) + u64_at(&bytes, e + 16)) as usize - 1;
     bytes[last] ^= 0xFF;
     std::fs::write(&path, &bytes).unwrap();
 
@@ -310,11 +315,35 @@ fn verify_all_detects_a_corrupted_section() {
     ));
 }
 
+/// `SectionId::NodeSevered`: non-empty for every graph, so `--verify` must
+/// catch a flipped byte in it.
+#[test]
+fn verify_all_detects_a_corrupted_severance_column() {
+    let path = tmp("corrupt-severed.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let off = u64_at(&bytes, entry_of(&bytes, 70) + 8) as usize;
+    bytes[off] ^= 0xFF;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("open does not hash bodies");
+    assert_eq!(
+        g.verify_all().unwrap_err(),
+        SnapshotError::CorruptSection { id: 70 }
+    );
+}
+
 const HEADER_LEN: usize = 40;
 const ENTRY_LEN: usize = 40;
 /// `SectionId::OutEdges`, which the tests below forge by number because the
 /// enum itself is crate-private.
 const SECTION_OUT_EDGES: u16 = 31;
+/// `SectionId::OutOffsets`, likewise.
+const SECTION_OUT_OFFSETS: u16 = 30;
+/// `SectionId::NodeKind`, `NodeEntity` and `EdgeKind`, likewise.
+const SECTION_NODE_KIND: u16 = 1;
+const SECTION_NODE_ENTITY: u16 = 4;
+const SECTION_EDGE_KIND: u16 = 22;
 /// `SectionId::StringBlob`, likewise.
 const SECTION_STRING_BLOB: u16 = 40;
 
@@ -743,5 +772,223 @@ fn an_index_longer_than_the_node_count_is_rejected() {
         SnapshotError::CorruptSection {
             id: SECTION_PID_INDEX_NODE
         }
+    );
+}
+
+/// Severance must survive the snapshot, or a query over a mapped graph would
+/// silently see a complete graph where a freshly built one does not.
+#[test]
+fn severance_survives_a_snapshot_round_trip() {
+    let path = tmp("severance.aetia");
+
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(1), NodeKind::Process),
+        dst: EntityRef::new(EntityId(2), NodeKind::File),
+        source_offset: 1,
+    });
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(2),
+            severed: Severed::Inbound,
+        }],
+        "EVENT_CREATE_OBJECT on Pipe",
+    );
+    let built = b.freeze();
+    built.write_snapshot(&path).expect("write");
+
+    let mapped = Graph::open(&path).expect("open");
+    for g in [&built, &mapped] {
+        let n = g.node_by_entity(EntityId(2)).expect("node 2");
+        assert!(g.node(n).severed_inbound());
+        assert!(!g.node(n).severed_outbound());
+        assert_eq!(
+            g.node(n).severance_reason(),
+            Some("EVENT_CREATE_OBJECT on Pipe")
+        );
+        let other = g.node_by_entity(EntityId(1)).expect("node 1");
+        assert!(!g.node(other).severed_inbound());
+        assert_eq!(g.node(other).severance_reason(), None);
+    }
+}
+
+/// The severance table is one row per severed node, so the header cannot pin
+/// its length; its two arrays are indexed as one and must agree.
+#[test]
+fn a_severance_table_whose_arrays_disagree_is_rejected() {
+    let path = tmp("ragged-severance.aetia");
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(1), NodeKind::Process),
+        dst: EntityRef::new(EntityId(2), NodeKind::File),
+        source_offset: 1,
+    });
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(2),
+            severed: Severed::Inbound,
+        }],
+        "r",
+    );
+    b.freeze().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    shrink_by_one_element(&mut bytes, 72);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection { id: 72 }
+    );
+}
+
+/// Several severed nodes with distinct reasons and an unsevered node between
+/// them: the reason table is sparse relative to node ids, so each lookup is a
+/// real binary search and each node must get its own row.
+#[test]
+fn each_severed_node_keeps_its_own_reason_and_direction() {
+    let path = tmp("severance-many.aetia");
+    let ev = |s: u128, d: u128, off: u64| Event {
+        ts: Timestamp(off as i64),
+        kind: EdgeKind::Write,
+        src: EntityRef::new(EntityId(s), NodeKind::Process),
+        dst: EntityRef::new(EntityId(d), NodeKind::File),
+        source_offset: off,
+    };
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    // Node ids follow first appearance: entities 10, 11, 12, 13 are 0..=3.
+    b.push(ev(10, 11, 1));
+    b.push(ev(12, 13, 2));
+    let sev = |e: u128, severed| Attribution {
+        entity: EntityId(e),
+        severed,
+    };
+    b.note_drop(&[sev(10, Severed::Outbound)], "reason-ten");
+    b.note_drop(&[sev(12, Severed::Both)], "reason-twelve");
+    b.note_drop(&[sev(13, Severed::Inbound)], "reason-thirteen");
+    let built = b.freeze();
+    built.write_snapshot(&path).expect("write");
+    let mapped = Graph::open(&path).expect("open");
+
+    for g in [&built, &mapped] {
+        // (entity, inbound, outbound, reason)
+        let want = [
+            (10, false, true, Some("reason-ten")),
+            (11, false, false, None),
+            (12, true, true, Some("reason-twelve")),
+            (13, true, false, Some("reason-thirteen")),
+        ];
+        for (e, i, o, r) in want {
+            let n = g.node(g.node_by_entity(EntityId(e)).expect("node"));
+            assert_eq!(n.severed_inbound(), i, "entity {e} inbound");
+            assert_eq!(n.severed_outbound(), o, "entity {e} outbound");
+            assert_eq!(n.severance_reason(), r, "entity {e} reason");
+        }
+
+        // The report's severance counts are stored, not derived, so that
+        // `inspect` stays O(1). A stored number is only as good as the thing
+        // keeping it honest: it must equal what a scan of the marks finds,
+        // before and after a round trip.
+        let scan = (0..g.counts().nodes as u32)
+            .map(|i| g.node(NodeId(i)))
+            .fold((0u64, 0u64, 0u64), |(t, i, o), n| {
+                let (si, so) = (n.severed_inbound(), n.severed_outbound());
+                (
+                    t + u64::from(si || so),
+                    i + u64::from(si),
+                    o + u64::from(so),
+                )
+            });
+        let stored = (
+            g.report().severed_nodes,
+            g.report().severed_inbound,
+            g.report().severed_outbound,
+        );
+        assert_eq!(stored, scan);
+        assert_eq!(
+            stored,
+            (3, 2, 2),
+            "three marked nodes, one of them both ways"
+        );
+    }
+}
+
+#[test]
+fn degree_is_available_without_a_time_bound() {
+    let g = rich_sample();
+    // Degree is structural: every edge counts, no observation time involved.
+    let mut out_total = 0u64;
+    let mut in_total = 0u64;
+    for i in 0..g.counts().nodes as u32 {
+        out_total += g.out_degree(NodeId(i)) as u64;
+        in_total += g.in_degree(NodeId(i)) as u64;
+    }
+    assert_eq!(
+        out_total,
+        g.counts().edges,
+        "every edge leaves exactly one node"
+    );
+    // Totals cannot tell the two directions apart, so pin one asymmetric node
+    // each way: the parent process (3 out: two writes and a spawn; 2 in: a
+    // recv and a runs-as) and the file (0 out, 3 in: three writes).
+    let p = g.node_by_entity(EntityId(1)).unwrap();
+    let f = g.node_by_entity(EntityId(2)).unwrap();
+    assert_eq!((g.out_degree(p), g.in_degree(p)), (3, 2));
+    assert_eq!((g.out_degree(f), g.in_degree(f)), (0, 3));
+    // An id outside the graph is empty, as for `outgoing`, not a panic.
+    assert_eq!(g.out_degree(NodeId(u32::MAX)), 0);
+    assert_eq!(g.in_degree(NodeId(u32::MAX)), 0);
+    assert_eq!(
+        in_total,
+        g.counts().edges,
+        "every edge enters exactly one node"
+    );
+}
+
+#[test]
+fn section_bytes_are_available_for_a_mapped_graph_only() {
+    let path = tmp("section_bytes_are_available_for_a_mapped_graph_only");
+    let built = rich_sample();
+    assert!(
+        built.section_bytes().is_none(),
+        "a built graph has no sections, so the answer is absent rather than zero"
+    );
+
+    built.write_snapshot(&path).expect("write");
+    let mapped = Graph::open(&path).expect("open");
+    let bytes = mapped.section_bytes().expect("a mapped graph has sections");
+    // Every section the format requires is present and reported.
+    // Every section the format requires is present and non-empty where the
+    // 36 is the number of sections the format declares, a bare literal because
+    // `SectionId` is crate-private; adding a section deliberately fails this.
+    assert_eq!(
+        bytes.len(),
+        36,
+        "all declared sections are reported: {bytes:?}"
+    );
+    assert_eq!(
+        bytes[&SECTION_OUT_OFFSETS],
+        (built.counts().nodes + 1) * 4,
+        "out-offsets is (node_count + 1) u32s, derived from the header"
+    );
+    // For this fixture the four CSR sections are all the same size (5 nodes,
+    // 6 edges), so out-offsets alone cannot pin the id mapping. These three
+    // have sizes distinct from each other and from it: 5, 6 and 80.
+    let (nodes, edges) = (built.counts().nodes, built.counts().edges);
+    assert_eq!(bytes[&SECTION_NODE_KIND], nodes, "one byte per node");
+    assert_eq!(bytes[&SECTION_EDGE_KIND], edges, "one byte per edge");
+    assert_eq!(
+        bytes[&SECTION_NODE_ENTITY],
+        nodes * 16,
+        "sixteen bytes per node"
+    );
+    let total: u64 = bytes.values().sum();
+    assert!(
+        total > 0 && total < std::fs::metadata(&path).unwrap().len(),
+        "section bodies sum to less than the file, which also holds header and table"
     );
 }

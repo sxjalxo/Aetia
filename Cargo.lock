@@ -9,6 +9,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aae1277d39aeec15cb388266ecc24b11c80469deae6067e17a1a7aa9e5c1f234"
 
 [[package]]
+name = "aetia-bench"
+version = "0.1.0"
+dependencies = [
+ "aetia-cadets",
+ "aetia-fixtures",
+ "aetia-graph",
+ "aetia-model",
+ "aetia-query",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "aetia-cadets"
 version = "0.1.0"
 dependencies = [
@@ -22,6 +36,7 @@ dependencies = [
 name = "aetia-cli"
 version = "0.1.0"
 dependencies = [
+ "aetia-bench",
  "aetia-cadets",
  "aetia-fixtures",
  "aetia-graph",
