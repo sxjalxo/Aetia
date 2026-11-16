@@ -914,13 +914,22 @@ baseline fails the run, and `UPDATE_BASELINE` is refused outright when `CI` is
 set, because blessing there would overwrite the gate instead of running it. `results.json` is uploaded as an artifact so the
 machine-dependent figures are inspectable without gating anything.
 
-Platform status: `bench/baselines/quick.json` was blessed on Windows. Whether
-the deterministic metrics reproduce on the Linux runner is unverified. The
-design expects them to (explicit widths, fixed alignment, insertion-ordered
-interning, no `usize` in any stored struct), but that has not been observed.
-The check is the first CI run, which can be started with `workflow_dispatch`.
-If a metric differs there, establish whether it is genuinely platform-dependent
-before moving it to the machine-dependent tier or re-blessing the baseline.
+Platform status: **observed, not assumed.** `bench/baselines/quick.json` was
+blessed on Windows and reproduced exactly on `ubuntu-latest` in the first CI
+run (PR #1, run 43924041343): the step printed `baseline: matches`, with the
+same 300 nodes and 5,049 edges and no metric differing anywhere in the
+`deterministic` subtree. The machine-dependent tier differed as it should —
+323,704 events/sec and 11.9 MB peak RSS on the runner against 214,893 and
+14.4 MB on the blessing machine — which is the two-tier split doing exactly
+what it was built to do. The reasons the design expected this (explicit
+widths, fixed 64-byte alignment, insertion-ordered interning, no `usize` in
+any stored struct) are now supported by a run rather than by argument.
+
+This is one observation on one Linux runner, not a proof. If a metric ever
+differs on another platform, establish whether it is genuinely
+platform-dependent and move it to the machine-dependent tier with the reason
+recorded. Do not re-bless until it passes: that converts the gate into a
+no-op while leaving it green.
 
 There are two tiers, not three, and they are the two structs. The gated tier
 is every field of `Deterministic`, asserted EXACTLY against committed
