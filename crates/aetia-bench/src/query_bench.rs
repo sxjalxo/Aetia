@@ -42,6 +42,46 @@ pub fn query_bench(
             }),
         ),
         (
+            "why_typical_file",
+            Box::new(move || {
+                let n = g.node_by_entity(targets.typical_file).unwrap_or_else(|| {
+                    panic!(
+                        "why_typical_file: entity {:?} not in the graph",
+                        targets.typical_file
+                    )
+                });
+                why(g, n, at, Budgets::default())
+            }),
+        ),
+        (
+            "why_busiest_file_at_mid",
+            Box::new(move || {
+                let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
+                    panic!(
+                        "why_busiest_file_at_mid: entity {:?} not in the graph",
+                        targets.busiest_file
+                    )
+                });
+                why(g, n, Timestamp(targets.mid_time), Budgets::default())
+            }),
+        ),
+        (
+            "why_busiest_file_budgeted",
+            Box::new(move || {
+                let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
+                    panic!(
+                        "why_busiest_file_budgeted: entity {:?} not in the graph",
+                        targets.busiest_file
+                    )
+                });
+                let budgets = Budgets {
+                    max_nodes: Some(8),
+                    ..Default::default()
+                };
+                why(g, n, at, budgets)
+            }),
+        ),
+        (
             "why_deepest_tail",
             Box::new(move || {
                 let n = g.node_by_entity(targets.deepest_tail).unwrap_or_else(|| {
@@ -132,6 +172,20 @@ mod tests {
             det.query_frontier_pops.len(),
             det.query_nodes_in_result.len()
         );
+
+        for name in [
+            "why_busiest_file",
+            "why_typical_file",
+            "why_busiest_file_at_mid",
+            "why_busiest_file_budgeted",
+            "why_deepest_tail",
+            "impact_mid_depth_process",
+        ] {
+            assert!(
+                det.query_frontier_pops.contains_key(name),
+                "{name} missing from the gated work counters"
+            );
+        }
 
         // Latency is machine-dependent and lives in the other tier only.
         assert_eq!(meas.query_p50_us.len(), det.query_frontier_pops.len());

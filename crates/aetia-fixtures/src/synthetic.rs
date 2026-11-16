@@ -105,6 +105,10 @@ fn working_set(rng: &mut Rng, files: u64) -> Vec<u64> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyntheticTargets {
     pub busiest_file: EntityId,
+    /// The median of the touched files by touch count, ties broken on file
+    /// index. `busiest_file` is the hub by construction and so measures the
+    /// worst case; this is the case a typical file sees.
+    pub typical_file: EntityId,
     pub deepest_tail: EntityId,
     pub mid_depth_process: EntityId,
     /// The middle of the generated timeline. The generator owns the timeline,
@@ -283,6 +287,15 @@ pub fn synthetic_trace(
         .max_by_key(|(_, c)| **c)
         .map(|(i, _)| i as u64)
         .unwrap_or(0);
+    let mut touched: Vec<(u64, u64)> = file_touches
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c > 0)
+        .map(|(i, c)| (*c, i as u64))
+        .collect();
+    touched.sort_unstable();
+    // Falls back to the busiest file only when nothing was touched at all.
+    let typical = touched.get(touched.len() / 2).map_or(busiest, |(_, i)| *i);
     let max_depth = depth.iter().copied().max().unwrap_or(0);
     let deepest = depth.iter().position(|d| *d == max_depth).unwrap_or(0) as u64;
     // The first process at half the deepest depth, rounded up. Every depth from
@@ -296,6 +309,7 @@ pub fn synthetic_trace(
         path,
         SyntheticTargets {
             busiest_file: EntityId(file_id(busiest)),
+            typical_file: EntityId(file_id(typical)),
             deepest_tail: EntityId(proc_id(deepest)),
             mid_depth_process: EntityId(proc_id(mid)),
             mid_time: 1 + span / 2,

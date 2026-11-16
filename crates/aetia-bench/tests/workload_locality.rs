@@ -162,3 +162,83 @@ fn a_query_reports_a_severed_frontier() {
         "an answer that stops at a severed node is not complete"
     );
 }
+
+/// The time bound must prune. Keeping the unbounded case alongside is
+/// deliberate: the comparison within one run is the evidence, and a bounded
+/// case on its own would prove nothing about selectivity.
+#[test]
+fn the_time_bound_prunes_the_closure() {
+    let d = dir("bounded");
+    let (input, targets) = aetia_bench::synthetic_trace(&d, 8_000, 42).expect("trace");
+    let snap = d.join("g.aetia");
+    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    let g = aetia_graph::Graph::open(&snap).expect("open");
+    let n = g.node_by_entity(targets.busiest_file).expect("target");
+
+    let open = why(&g, n, Timestamp(i64::MAX), Budgets::default());
+    let at_mid = why(&g, n, Timestamp(targets.mid_time), Budgets::default());
+    eprintln!(
+        "unbounded={} at_mid={}",
+        open.stats.nodes_in_result, at_mid.stats.nodes_in_result
+    );
+    // Measured at 8,000 events, seed 42 (the benchmark's seed): 38 unbounded,
+    // 33 at mid_time. The generator is deterministic, so these are exact.
+    assert_eq!(open.stats.nodes_in_result, 38);
+    assert_eq!(at_mid.stats.nodes_in_result, 33);
+}
+
+/// The budget path must execute, which a small result does not prove. A
+/// truncation reason does. Checked at the test's scale and at the benchmark's
+/// own `--quick` scale, because the published case is what CI gates on.
+#[test]
+fn the_budget_truncates_the_walk() {
+    for (name, scale) in [("budgeted_8k", 8_000u64), ("budgeted_5k", 5_000)] {
+        let d = dir(name);
+        let (input, targets) = aetia_bench::synthetic_trace(&d, scale, 42).expect("trace");
+        let snap = d.join("g.aetia");
+        aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+        let g = aetia_graph::Graph::open(&snap).expect("open");
+        let n = g.node_by_entity(targets.busiest_file).expect("target");
+
+        let budgets = Budgets {
+            max_nodes: Some(8),
+            ..Default::default()
+        };
+        let sg = why(&g, n, Timestamp(i64::MAX), budgets);
+        eprintln!("scale={scale} nodes_in_result={}", sg.stats.nodes_in_result);
+        // The unbudgeted closure is 82 at 5,000 and 38 at 8,000 (seed 42); a
+        // budget of 8 is well under both, so the walk must stop on it.
+        assert_eq!(
+            sg.truncation_reason,
+            Some(aetia_query::TruncationReason::MaxNodes),
+            "the node budget must be what stopped the walk at {scale}"
+        );
+        assert!(
+            !sg.truncated_at.is_empty(),
+            "a truncated walk reports its frontier"
+        );
+        assert!(!sg.complete, "a truncated answer is not complete");
+    }
+}
+
+/// The typical file is the median by touch count, a different node from the
+/// hub. Its closure is NOT assumed smaller: touch count and closure size are
+/// different things, and measured at seed 42 the median file's closure is 83
+/// against the hub's 82 at 5,000 events, and 142 against 38 at 8,000. So this
+/// pins both exactly rather than asserting an ordering the workload does not
+/// have.
+#[test]
+fn the_typical_file_is_a_distinct_target() {
+    let d = dir("typical");
+    let (input, targets) = aetia_bench::synthetic_trace(&d, 8_000, 42).expect("trace");
+    let snap = d.join("g.aetia");
+    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    let g = aetia_graph::Graph::open(&snap).expect("open");
+    assert_ne!(targets.typical_file, targets.busiest_file);
+    let hub = g.node_by_entity(targets.busiest_file).expect("hub");
+    let typ = g.node_by_entity(targets.typical_file).expect("typical");
+    let h = why(&g, hub, Timestamp(i64::MAX), Budgets::default());
+    let t = why(&g, typ, Timestamp(i64::MAX), Budgets::default());
+    assert_eq!(h.stats.nodes_in_result, 38);
+    assert_eq!(t.stats.nodes_in_result, 142);
+}
