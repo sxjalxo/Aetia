@@ -380,7 +380,12 @@ mod tests {
         for ev in src.events() {
             match ev {
                 Ok(e) => out.push(e),
-                Err(_) => dropped += 1,
+                Err(aetia_model::SourceError::UnsupportedRecord { .. }) => dropped += 1,
+                // A malformed record in a generated fixture is a generator bug,
+                // not a drop.
+                Err(other) => {
+                    panic!("the generator emitted a record the adapter calls damage: {other:?}")
+                }
             }
         }
         (src, out, dropped)
@@ -433,14 +438,14 @@ mod tests {
             let processes = (scale / 100).max(2);
             let files = (scale / 20).max(2);
             // One fork per process after the first pins the process count.
+            // Two independently known quantities, asserted separately so a lost
+            // normal event cannot be masked by a mapped ghost.
             assert_eq!(
-                events.len() as u64 + dropped,
-                scale + processes - 1 + scale / 50,
-                "scale {scale}: mapped events plus drops is every emitted event record"
+                events.len() as u64,
+                scale + processes - 1,
+                "scale {scale}: every normal event maps"
             );
-            if scale >= 50 {
-                assert!(dropped > 0, "scale {scale}: the workload contains drops");
-            }
+            assert_eq!(dropped, scale / 50, "scale {scale}: every ghost is dropped");
             assert_eq!(
                 src.index_counts().entities,
                 processes + files,

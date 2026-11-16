@@ -119,16 +119,19 @@ fn the_workload_exercises_drop_accounting_and_severance() {
         r.events_unsupported > 0,
         "the workload contains unmappable records"
     );
-    // Measured at 4,000 / seed 5: 80 unsupported (72 attributable plus 8 with both
-    // ends undeclared), 51 severed nodes, 88 unattributable drops.
-    assert!(
-        r.severed_nodes > 0,
-        "a mappable event naming a never-defined entity must mark severance"
-    );
-    assert!(
-        r.unattributable_drops > 0,
-        "an attribution naming an entity no mapped edge named must be counted"
-    );
+    // Deterministic, so asserted exactly. At 4,000 / seed 5 there are 80 ghost
+    // records: 40 outbound-shape (real process to an undeclared file), 32
+    // inbound-shape (undeclared writer onto a real file) and 8 with both ends
+    // undeclared. All 80 are unsupported. Unattributable attributions: 40 + 32
+    // (the undeclared end of each single-ghost record) + 16 (both ends of the 8
+    // double-ghosts) = 88, because one record can attribute both endpoints.
+    // Pinning the inbound/outbound split is what requires BOTH shapes; a ghost at
+    // ts=0 would be malformed rather than unsupported and move the first number.
+    assert_eq!(r.events_unsupported, 80);
+    assert_eq!(r.severed_nodes, 51);
+    assert_eq!(r.severed_inbound, 32, "the inbound-shape ghosts");
+    assert_eq!(r.severed_outbound, 19, "the outbound-shape ghosts");
+    assert_eq!(r.unattributable_drops, 88);
 }
 
 /// The severed-frontier path must actually run, not merely be reachable.
@@ -138,6 +141,9 @@ fn the_workload_exercises_drop_accounting_and_severance() {
 /// file's closure is 3 nodes and reaches no severed node, so the assertion would
 /// test the seed rather than the mechanism. At 20k / seed 7 the closure is 249
 /// nodes with 12 severed terminals (seed 5: 256 and 12; 4k / seed 1: 77 and 6).
+/// The count is exact because `> 0` only proves an inbound-severed node is in
+/// the closure: deleting the `is_terminal` filter from `severed_at` admits every
+/// inbound-severed node reached, the number rises, and this fails.
 #[test]
 fn a_query_reports_a_severed_frontier() {
     let d = dir("severed");
