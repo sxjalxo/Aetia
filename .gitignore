@@ -7,9 +7,6 @@
 /docs/ta3-java-consumer.tar.gz
 /docs/CDM18.avdl
 /docs/TCCDMDatum.avsc
-# Design docs for work that is not yet implemented.
-# Deleted or folded into the specification once the work has shipped.
-/docs/bench-design.md
 
 # Created by `aetia bench`: the generated trace and snapshot it measured.
 /bench-work/
