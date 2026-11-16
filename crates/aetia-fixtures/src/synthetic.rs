@@ -58,6 +58,18 @@ struct Activity {
     files: Vec<u64>,
 }
 
+/// Files are not shared globally. Each process works in a neighbourhood of the
+/// file range, so processes far apart never touch the same file, and the skew
+/// applies INSIDE a neighbourhood — giving each one its own small hub instead
+/// of one global hub that every process shares.
+///
+/// The width is an absolute count, deliberately NOT a fraction of `files`.
+/// Writers per file is `P·W/F = (scale/100)·16/(scale/20) = 3.2`, constant in
+/// scale, so the local structure stays fixed while the graph grows and a
+/// closure becomes a shrinking fraction of it. A width proportional to `files`
+/// would hold the fraction constant, which is the bug this replaces.
+const NEIGHBOURHOOD: u64 = 16;
+
 /// Most processes touch two or three files; a few touch many. Skewing the
 /// working-set SIZE rather than fixing it is what real process behaviour looks
 /// like, and it keeps the heavy-tailed degree distribution as a consequence of
@@ -65,8 +77,14 @@ struct Activity {
 fn working_set(rng: &mut Rng, files: u64) -> Vec<u64> {
     const MIN: u64 = 2;
     const MAX: u64 = 32;
+    let width = NEIGHBOURHOOD.min(files);
+    let home = if files > width {
+        rng.next_u64() % (files - width + 1)
+    } else {
+        0
+    };
     let w = MIN + rng.skewed_index(MAX - MIN + 1);
-    let mut set: Vec<u64> = (0..w).map(|_| rng.skewed_index(files)).collect();
+    let mut set: Vec<u64> = (0..w).map(|_| home + rng.skewed_index(width)).collect();
     // Deduplicated so a process's distinct file count is its real working set.
     // The dedup can shrink it, which is deterministic and fine.
     set.sort_unstable();
