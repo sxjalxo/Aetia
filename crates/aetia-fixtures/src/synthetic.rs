@@ -48,6 +48,32 @@ impl Rng {
     }
 }
 
+/// What a process does and when. These two fields are what bound a backward
+/// closure; the degree skew does not. Skew shapes the marginal degree
+/// distribution, while closure size is governed by the correlation structure —
+/// which process touches which file, and when.
+struct Activity {
+    start: i64,
+    len: i64,
+    files: Vec<u64>,
+}
+
+/// Most processes touch two or three files; a few touch many. Skewing the
+/// working-set SIZE rather than fixing it is what real process behaviour looks
+/// like, and it keeps the heavy-tailed degree distribution as a consequence of
+/// the locality model instead of a second mechanism tuned on its own.
+fn working_set(rng: &mut Rng, files: u64) -> Vec<u64> {
+    const MIN: u64 = 2;
+    const MAX: u64 = 32;
+    let w = MIN + rng.skewed_index(MAX - MIN + 1);
+    let mut set: Vec<u64> = (0..w).map(|_| rng.skewed_index(files)).collect();
+    // Deduplicated so a process's distinct file count is its real working set.
+    // The dedup can shrink it, which is deterministic and fine.
+    set.sort_unstable();
+    set.dedup();
+    set
+}
+
 /// The entity identities the generator chose for the cases a query benchmark
 /// needs stable targets for. A synthetic trace has no named paths, so without
 /// these a benchmark would either hardcode ids that drift with the generator
@@ -62,6 +88,9 @@ pub struct SyntheticTargets {
     pub busiest_file: EntityId,
     pub deepest_tail: EntityId,
     pub mid_depth_process: EntityId,
+    /// The middle of the generated timeline. The generator owns the timeline,
+    /// so it reports this rather than leaving the benchmark to infer one.
+    pub mid_time: i64,
 }
 
 /// A CDM trace of `scale` events through the real `TCCDMDatum` envelope.
@@ -103,26 +132,50 @@ pub fn synthetic_trace(
     // is a skewed pick, so the process tree is deep in a few places and flat
     // in most, like a real one. Timestamps start at 1 and never hit 0, which
     // the adapter would drop as damage.
-    let mut ts: i64 = 1;
+    let span = scale.max(1) as i64;
+    let mut act: Vec<Activity> = Vec::with_capacity(processes as usize);
+    act.push(Activity {
+        start: 1,
+        len: span,
+        files: working_set(&mut rng, files),
+    });
+
+    // A monotonic counter for event uuids. Timestamps are no longer unique once
+    // they come from a window, so they cannot serve as identity.
+    let mut ev_seq: u64 = 0;
     let mut depth = vec![0u32; processes as usize];
     for child in 1..processes {
-        let parent = rng.skewed_index(child);
-        depth[child as usize] = depth[parent as usize] + 1;
+        let parent = rng.skewed_index(child) as usize;
+        depth[child as usize] = depth[parent] + 1;
+        // The fork lands inside the parent's window, so ancestry is
+        // time-respecting by construction: the parent's earlier events precede
+        // the fork and the child's follow it.
+        let start = act[parent].start + (rng.next_u64() % act[parent].len.max(1) as u64) as i64;
+        // Skewed, so most children are short-lived and a few are not.
+        let remaining = (span + 1 - start).max(1) as u64;
+        let len = 1 + rng.skewed_index(remaining) as i64;
+        act.push(Activity {
+            start,
+            len,
+            files: working_set(&mut rng, files),
+        });
+        ev_seq += 1;
         records.push(envelope_event(
-            event_id(ts as u64),
+            event_id(ev_seq),
             "EVENT_FORK",
-            proc_id(parent),
+            proc_id(parent as u64),
             proc_id(child),
-            ts,
+            start,
             None,
         ));
-        ts += 1;
     }
 
     let mut file_touches = vec![0u64; files as usize];
     for n in 0..scale {
-        let p = rng.skewed_index(processes);
-        let f = rng.skewed_index(files);
+        let p = rng.skewed_index(processes) as usize;
+        let a = &act[p];
+        let f = a.files[(rng.next_u64() % a.files.len() as u64) as usize];
+        let ts = a.start + (rng.next_u64() % a.len.max(1) as u64) as i64;
         file_touches[f as usize] += 1;
         // A path attaches only to a file object, which both of these touch.
         let (ty, path) = if n % 2 == 0 {
@@ -130,15 +183,15 @@ pub fn synthetic_trace(
         } else {
             ("EVENT_READ", None)
         };
+        ev_seq += 1;
         records.push(envelope_event(
-            event_id(ts as u64),
+            event_id(ev_seq),
             ty,
-            proc_id(p),
+            proc_id(p as u64),
             file_id(f),
             ts,
             path.as_deref(),
         ));
-        ts += 1;
     }
 
     let busiest = file_touches
@@ -162,6 +215,7 @@ pub fn synthetic_trace(
             busiest_file: EntityId(file_id(busiest)),
             deepest_tail: EntityId(proc_id(deepest)),
             mid_depth_process: EntityId(proc_id(mid)),
+            mid_time: 1 + span / 2,
         },
     ))
 }
@@ -338,5 +392,66 @@ mod tests {
         let (deep, mid) = (depth(t.deepest_tail), depth(t.mid_depth_process));
         assert!(deep >= 2, "the tree has depth, got {deep}");
         assert_eq!(mid, deep.div_ceil(2), "mid-depth is half the deepest depth");
+    }
+
+    /// Event uuids were derived from the timestamp. Once timestamps come from a
+    /// per-process window they are no longer unique, so that scheme would emit
+    /// colliding uuids and the adapter would report spurious kind conflicts.
+    #[test]
+    fn every_emitted_record_has_a_distinct_uuid() {
+        let d = dir("every_emitted_record_has_a_distinct_uuid");
+        let (path, _) = synthetic_trace(&d, 4_000, 11).expect("trace");
+        let src = aetia_cadets::CadetsSource::open(&path, None).expect("open");
+        let index = src.index_counts();
+        assert_eq!(
+            index.kind_conflicts, 0,
+            "a uuid collision shows up here first"
+        );
+        assert_eq!(index.duplicates, 0, "no entity is defined twice");
+    }
+
+    /// `mid_time` is what the benchmark's time-bounded query case uses. If it did
+    /// not sit near the middle of the timeline, an `--at` bound there would prune
+    /// everything or nothing, and the case would prove neither.
+    #[test]
+    fn mid_time_splits_the_trace_roughly_in_half() {
+        let d = dir("mid_time_splits_the_trace_roughly_in_half");
+        let (path, targets) = synthetic_trace(&d, 4_000, 11).expect("trace");
+        let (_, events) = read_events(&path);
+        let before = events.iter().filter(|e| e.ts.0 <= targets.mid_time).count();
+        let frac = before as f64 / events.len() as f64;
+        eprintln!("events at or before mid_time: {frac:.3}");
+        assert!(
+            (0.25..=0.75).contains(&frac),
+            "mid_time must split the trace, got {frac:.3} before it"
+        );
+    }
+
+    /// A child is forked while its parent is alive, so the fork edge's timestamp
+    /// is inside the parent's window. Without this, ancestry chains would not be
+    /// time-respecting and `why` could not walk them.
+    #[test]
+    fn a_fork_happens_while_the_parent_is_active() {
+        let d = dir("a_fork_happens_while_the_parent_is_active");
+        let (path, _) = synthetic_trace(&d, 4_000, 11).expect("trace");
+        let (_, events) = read_events(&path);
+        let forks: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == aetia_model::EdgeKind::Spawn)
+            .collect();
+        assert!(!forks.is_empty(), "the trace has a process tree");
+        for f in &forks {
+            let child_first = events
+                .iter()
+                .filter(|e| e.src == f.dst || e.dst == f.dst)
+                .map(|e| e.ts.0)
+                .min()
+                .expect("the child appears at least in its own fork");
+            assert!(
+                child_first >= f.ts.0,
+                "a child's first appearance {child_first} precedes its fork {}",
+                f.ts.0
+            );
+        }
     }
 }
