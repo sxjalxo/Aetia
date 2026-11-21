@@ -822,9 +822,15 @@ therefore a plain counter, since timestamps are no longer unique. Working sets
 are drawn from a *neighbourhood* of the file range, not from the whole of it:
 each process gets a home offset and picks from a window of `W = 16` files, with
 the skew applied inside the neighbourhood so each one has its own small hub.
-`W` is an absolute constant rather than a fraction of the file count, which
-makes the expected writers per file `P·W/F = 3.2` at every scale, so the local
-structure stays fixed while the graph grows. The first attempt drew working sets
+`W` is an absolute constant rather than a fraction of the file count, so the
+local structure stays fixed while the graph grows. `P·W/F` is 3.2, but that
+counts processes whose neighbourhood *covers* a file, not processes that
+*touch* it, and it overcounts: working-set sizes are skewed and deduped, the
+pick inside a neighbourhood is skewed again, and only about 61% of declared
+files are touched at all. Measured distinct process-to-file pairs per touched
+file are 1.80 at 2,000 events, 1.78 at 5,000, 1.58 at 20,000 and 1.58 at
+100,000: about half of 3.2, and drifting 12% across scale rather than
+constant. The first attempt drew working sets
 from the whole range with the global skew and was measured to fail: closure
 fraction 86.6% at scale 5,000 and 90.3% at 50,000, rising with scale, because
 the low-index files landed in nearly every working set and one shared hub
@@ -833,13 +839,34 @@ Degree skew alone was never the fix: skew shapes the marginal degree
 distribution, while closure size is governed by *correlation* — who touches
 whom, and when.
 
-Measured, for `why` on the busiest file at seed 7: 58 of 91 nodes at scale
-2,000 (0.6374) and 249 of 815 at scale 20,000 (0.3055), a ratio of 0.4794, so
-roughly a 2x fall per 10x of scale. **That fall is sub-linear.** Real
-provenance closures are expected to fall roughly like 1/scale; this workload
-does not. The closure still grows with the graph, only more slowly than it,
-and the benchmark asserts the trend at both scales rather than a threshold at
-one.
+**The property is about system size, not trace length.** As the system grows,
+a typical closure covers a smaller fraction of it. Measured as the median
+closure fraction over about twelve sampled File nodes (every
+`(files / 12)`-th in id order), `why` from each, between 2,000 and 20,000
+events, at three seeds:
+
+| seed | median fraction at 2k | at 20k | ratio | median closure at 20k |
+|---|---|---|---|---|
+| 5 | 0.3295 | 0.1738 | 0.527 | 146 |
+| 7 | 0.6374 | 0.1779 | 0.279 | 145 |
+| 42 | 0.3659 | 0.0857 | 0.234 | 70 |
+
+The fall comes from the entity population growing with scale (one file per
+twenty events), not from locality bounding closures as a trace lengthens. With
+the file count held constant, the fraction rises, to 0.9465. The statistic is
+the median because a single node is not usable: the busiest file's ratio
+ranged from 0.059 to 8.940 across ten seeds, and rose ninefold at seed 5. Six
+sampled nodes were still unstable (seed 7's small-scale median reached
+0.7033); twelve settle. No rate is claimed. The fall is sub-linear in any case,
+and real provenance closures are expected to fall faster. The test also floors
+the large median closure at 40 nodes, so a collapse of connectivity cannot
+register as improved locality (at seed 7, scales 10,000 and 100,000, the
+closure once collapsed to 32 of 4,031 nodes and every ratio check still
+passed).
+
+**Stated limitation: with the entity population held constant, a longer trace
+still saturates (0.9465).** That is the honest boundary of what the locality
+work achieved, and what a future generator plan would attack.
 
 At `--quick` (scale 5,000, seed 42, 200 nodes) `nodes_in_result` is 82 (41.0%)
 for `why_busiest_file`, 83 (41.5%) for `why_median_touched_file`, 60 (30.0%) for
@@ -877,7 +904,7 @@ telemetry does; and `degree_p50` went from 13 to 24 and `degree_p99` from 260 to
 **What is still unproven.** The neighbourhood width, the working-set sizes and
 the window lengths were picked and then measured; none is derived from real
 telemetry. Asserting that a closure fraction falls is not asserting that it
-falls at the right rate, and about 2x per 10x is not 1/scale. These figures
+falls at the right rate, and a fixed population still saturates. These figures
 await the DARPA TC E3 run (§10) before they can be called representative, and
 no latency figure from this workload should be quoted as describing a
 provenance query. `query_nodes_in_result` now has real dynamic range (4% to
@@ -963,10 +990,11 @@ baseline fails the run, and `UPDATE_BASELINE` is refused outright when `CI` is
 set, because blessing there would overwrite the gate instead of running it. `results.json` is uploaded as an artifact so the
 machine-dependent figures are inspectable without gating anything.
 
-Platform status: **observed, not assumed.** `bench/baselines/quick.json` was
-blessed on Windows and reproduced exactly on `ubuntu-latest` in the first CI
-run (PR #1, run 43924041343): the step printed `baseline: matches`, with the
-same 300 nodes and 5,049 edges and no metric differing anywhere in the
+Platform status: **the current baseline awaits its first CI run.** The
+*previous* `bench/baselines/quick.json` was blessed on Windows and observed to
+reproduce exactly on `ubuntu-latest` (PR #1, run 43924041343): the step printed
+`baseline: matches`, with 300 nodes and 5,049 edges and no metric differing
+anywhere in the
 `deterministic` subtree. The machine-dependent tier differed as it should —
 323,704 events/sec and 11.9 MB peak RSS on the runner against 214,893 and
 14.4 MB on the blessing machine — which is the two-tier split doing exactly
@@ -974,7 +1002,10 @@ what it was built to do. The reasons the design expected this (explicit
 widths, fixed 64-byte alignment, insertion-ordered interning, no `usize` in
 any stored struct) are now supported by a run rather than by argument.
 
-This is one observation on one Linux runner, not a proof. If a metric ever
+That observation does not carry over. Commit `e7c2120` replaced the baseline
+(200 nodes, six query cases, non-zero severance) and blessed it on Windows
+only; it has not yet been run on Linux. The earlier result is one observation
+of an older baseline on one Linux runner, not a proof. If a metric ever
 differs on another platform, establish whether it is genuinely
 platform-dependent and move it to the machine-dependent tier with the reason
 recorded. Do not re-bless until it passes: that converts the gate into a

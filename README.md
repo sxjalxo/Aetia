@@ -120,9 +120,12 @@ Stated here rather than discovered later.
 - **The synthetic workload has locality, but its parameters are not shown to
   resemble real telemetry.** It now has temporal and relational locality (skewed
   per-process activity windows and file working sets), time-bounded and budgeted
-  query cases, and unmappable records so drop accounting is under test. The
-  closure fraction falls as the graph grows, but only about 2x per 10x of scale,
-  which is sub-linear; real provenance is expected to fall nearer 1/scale. Every
+  query cases, and unmappable records so drop accounting is under test. As the
+  system grows, a typical closure covers a smaller fraction of it (median over
+  sampled files at three seeds, ratios 0.23 to 0.53 between 2,000 and 20,000
+  events), because the entity population grows with scale. With the population
+  held constant, a longer trace still saturates (0.9465), so this is a claim
+  about system size, not trace length. Every
   unbounded `why` still reaches 30-42% of the graph at `--quick`, `impact`
   reaches 70%, and it is the time bound that brings a query down to 4%. The
   neighbourhood width, working-set sizes and window lengths were chosen and then

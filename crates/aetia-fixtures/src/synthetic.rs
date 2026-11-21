@@ -63,11 +63,16 @@ struct Activity {
 /// applies INSIDE a neighbourhood — giving each one its own small hub instead
 /// of one global hub that every process shares.
 ///
-/// The width is an absolute count, deliberately NOT a fraction of `files`.
-/// Writers per file is `P·W/F = (scale/100)·16/(scale/20) = 3.2`, constant in
-/// scale, so the local structure stays fixed while the graph grows and a
-/// closure becomes a shrinking fraction of it. A width proportional to `files`
-/// would hold the fraction constant, which is the bug this replaces.
+/// The width is an absolute count, deliberately NOT a fraction of `files`, so
+/// the local structure stays fixed while the graph grows. `P·W/F = 3.2` counts
+/// the processes whose neighbourhood COVERS a file, not the ones that TOUCH it,
+/// and it overcounts: working-set sizes are skewed and deduped, the pick inside
+/// a neighbourhood is skewed again, and only about 61% of declared files are
+/// touched at all. Measured distinct process-to-file pairs per touched file are
+/// 1.80 at 2k events, 1.78 at 5k, 1.58 at 20k and 1.58 at 100k: about half of
+/// 3.2, and drifting 12% across scale rather than constant. A width
+/// proportional to `files` would hold the closure fraction constant, which is
+/// the bug this replaces.
 const NEIGHBOURHOOD: u64 = 16;
 
 /// Most processes touch two or three files; a few touch many. Skewing the
