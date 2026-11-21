@@ -17,6 +17,14 @@ use crate::{Deterministic, Measured};
 /// per improving bound, so they are different numbers measuring different
 /// things.
 ///
+/// Of the cases at `--quick`, every unbounded `why` reaches 30-42% of the
+/// graph (`why_busiest_file` 41.0%, `why_median_touched_file` 41.5%,
+/// `why_deepest_tail` 30.0%; `impact_mid_depth_process` 70.0%), while
+/// `why_busiest_file_at_mid` reaches 8 nodes, 4%. The time bound, not the
+/// choice of target, is what produces a closure resembling a real scoped
+/// provenance query. `why_median_touched_file` is a second structurally
+/// different target; it is not a typical or small-closure case.
+///
 /// A percentile that could not be computed is left out of the latency maps
 /// rather than recorded as zero.
 pub fn query_bench(
@@ -39,6 +47,48 @@ pub fn query_bench(
                     )
                 });
                 why(g, n, at, Budgets::default())
+            }),
+        ),
+        (
+            "why_median_touched_file",
+            Box::new(move || {
+                let n = g
+                    .node_by_entity(targets.median_touched_file)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "why_median_touched_file: entity {:?} not in the graph",
+                            targets.median_touched_file
+                        )
+                    });
+                why(g, n, at, Budgets::default())
+            }),
+        ),
+        (
+            "why_busiest_file_at_mid",
+            Box::new(move || {
+                let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
+                    panic!(
+                        "why_busiest_file_at_mid: entity {:?} not in the graph",
+                        targets.busiest_file
+                    )
+                });
+                why(g, n, Timestamp(targets.mid_time), Budgets::default())
+            }),
+        ),
+        (
+            "why_busiest_file_budgeted",
+            Box::new(move || {
+                let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
+                    panic!(
+                        "why_busiest_file_budgeted: entity {:?} not in the graph",
+                        targets.busiest_file
+                    )
+                });
+                let budgets = Budgets {
+                    max_nodes: Some(8),
+                    ..Default::default()
+                };
+                why(g, n, at, budgets)
             }),
         ),
         (
@@ -133,6 +183,20 @@ mod tests {
             det.query_nodes_in_result.len()
         );
 
+        for name in [
+            "why_busiest_file",
+            "why_median_touched_file",
+            "why_busiest_file_at_mid",
+            "why_busiest_file_budgeted",
+            "why_deepest_tail",
+            "impact_mid_depth_process",
+        ] {
+            assert!(
+                det.query_frontier_pops.contains_key(name),
+                "{name} missing from the gated work counters"
+            );
+        }
+
         // Latency is machine-dependent and lives in the other tier only.
         assert_eq!(meas.query_p50_us.len(), det.query_frontier_pops.len());
         assert_eq!(meas.query_p95_us.len(), det.query_frontier_pops.len());
@@ -147,6 +211,48 @@ mod tests {
                 .get(name)
                 .unwrap_or_else(|| panic!("p99 missing for {name}"));
             assert!(p99 >= p50, "p99 cannot be below p50 for {name}");
+        }
+    }
+
+    /// The published cases must measure what their names say. Key presence
+    /// cannot tell a budget that truncates from one that does not, or a time
+    /// bound that prunes from one that does not, so each result size is pinned
+    /// exactly at the benchmark's own `--quick` scale and seed.
+    ///
+    /// Measured at 5,000 events, seed 42: busiest 82, median-touched 83,
+    /// at_mid 8, budgeted 8, deepest_tail 60, impact 140. The budgeted value
+    /// must equal the budget (a larger budget gives 82); at_mid must differ
+    /// from the unbounded 82 and from the ~1 a `Timestamp(0)` bound would
+    /// give. An inequality alone would not reject that last mutation.
+    #[test]
+    fn the_published_cases_are_pinned_exactly() {
+        let dir = std::env::temp_dir().join("aetia-bench-query-pinned");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 5_000, 42).expect("trace");
+        let snap = dir.join("q.aetia");
+        crate::ingest::ingest(&input, &snap).expect("ingest");
+        let g = aetia_graph::Graph::open(&snap).expect("open");
+
+        let mut det = crate::Deterministic::default();
+        let mut meas = crate::Measured::default();
+        query_bench(&g, &targets, 1, &mut det, &mut meas);
+
+        let expected = [
+            ("why_busiest_file", 82),
+            ("why_median_touched_file", 83),
+            ("why_busiest_file_at_mid", 8),
+            ("why_busiest_file_budgeted", 8),
+            ("why_deepest_tail", 60),
+            ("impact_mid_depth_process", 140),
+        ];
+        assert_eq!(det.query_nodes_in_result.len(), expected.len());
+        for (name, n) in expected {
+            assert_eq!(
+                det.query_nodes_in_result.get(name),
+                Some(&n),
+                "{name} nodes_in_result"
+            );
         }
     }
 
