@@ -221,12 +221,11 @@ fn the_budget_truncates_the_walk() {
     }
 }
 
-/// The median-touched file is the median by touch count, a different node from the
-/// hub. Its closure is NOT assumed smaller: touch count and closure size are
-/// different things, and measured at seed 42 the median file's closure is 83
-/// against the hub's 82 at 5,000 events, and 142 against 38 at 8,000. So this
-/// pins both exactly rather than asserting an ordering the workload does not
-/// have.
+/// The median-touched file is a different node from the hub. Its closure is
+/// NOT assumed smaller: touch count and closure size are different things, and
+/// measured at seed 42 the median file's closure is 83 against the hub's 82 at
+/// 5,000 events, and 142 against 38 at 8,000. So this pins both exactly rather
+/// than asserting an ordering the workload does not have.
 #[test]
 fn the_median_touched_file_is_a_distinct_target() {
     let d = dir("median");
@@ -236,11 +235,11 @@ fn the_median_touched_file_is_a_distinct_target() {
     let g = aetia_graph::Graph::open(&snap).expect("open");
     assert_ne!(targets.median_touched_file, targets.busiest_file);
     let hub = g.node_by_entity(targets.busiest_file).expect("hub");
-    let typ = g
+    let median = g
         .node_by_entity(targets.median_touched_file)
         .expect("median");
-    let h = why(&g, hub, Timestamp(i64::MAX), Budgets::default());
-    let t = why(&g, typ, Timestamp(i64::MAX), Budgets::default());
-    assert_eq!(h.stats.nodes_in_result, 38);
-    assert_eq!(t.stats.nodes_in_result, 142);
+    let hub_closure = why(&g, hub, Timestamp(i64::MAX), Budgets::default());
+    let median_closure = why(&g, median, Timestamp(i64::MAX), Budgets::default());
+    assert_eq!(hub_closure.stats.nodes_in_result, 38);
+    assert_eq!(median_closure.stats.nodes_in_result, 142);
 }

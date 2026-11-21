@@ -100,7 +100,7 @@ fn working_set(rng: &mut Rng, files: u64) -> Vec<u64> {
 /// Each process works in a file neighbourhood and the skew is local to it, so
 /// `busiest_file` is wherever the neighbourhoods overlap most: a measured
 /// outcome that varies with the seed, not a structural constant. The seed test
-/// is carried by it and by `deepest_tail`. `mid_depth_process` is a process at
+/// is carried by it, by `deepest_tail` and by `median_touched_file`. `mid_depth_process` is a process at
 /// half the deepest process's fork depth, rounded up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyntheticTargets {
@@ -347,6 +347,7 @@ mod tests {
             "same seed, same size"
         );
         assert_eq!(ta.busiest_file, tb.busiest_file);
+        assert_eq!(ta.median_touched_file, tb.median_touched_file);
         assert_eq!(ta.deepest_tail, tb.deepest_tail);
         assert_eq!(ta.mid_depth_process, tb.mid_depth_process);
         assert_eq!(ta.mid_time, tb.mid_time);

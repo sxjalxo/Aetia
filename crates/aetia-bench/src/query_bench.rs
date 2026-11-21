@@ -214,6 +214,48 @@ mod tests {
         }
     }
 
+    /// The published cases must measure what their names say. Key presence
+    /// cannot tell a budget that truncates from one that does not, or a time
+    /// bound that prunes from one that does not, so each result size is pinned
+    /// exactly at the benchmark's own `--quick` scale and seed.
+    ///
+    /// Measured at 5,000 events, seed 42: busiest 82, median-touched 83,
+    /// at_mid 8, budgeted 8, deepest_tail 60, impact 140. The budgeted value
+    /// must equal the budget (a larger budget gives 82); at_mid must differ
+    /// from the unbounded 82 and from the ~1 a `Timestamp(0)` bound would
+    /// give. An inequality alone would not reject that last mutation.
+    #[test]
+    fn the_published_cases_are_pinned_exactly() {
+        let dir = std::env::temp_dir().join("aetia-bench-query-pinned");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 5_000, 42).expect("trace");
+        let snap = dir.join("q.aetia");
+        crate::ingest::ingest(&input, &snap).expect("ingest");
+        let g = aetia_graph::Graph::open(&snap).expect("open");
+
+        let mut det = crate::Deterministic::default();
+        let mut meas = crate::Measured::default();
+        query_bench(&g, &targets, 1, &mut det, &mut meas);
+
+        let expected = [
+            ("why_busiest_file", 82),
+            ("why_median_touched_file", 83),
+            ("why_busiest_file_at_mid", 8),
+            ("why_busiest_file_budgeted", 8),
+            ("why_deepest_tail", 60),
+            ("impact_mid_depth_process", 140),
+        ];
+        assert_eq!(det.query_nodes_in_result.len(), expected.len());
+        for (name, n) in expected {
+            assert_eq!(
+                det.query_nodes_in_result.get(name),
+                Some(&n),
+                "{name} nodes_in_result"
+            );
+        }
+    }
+
     /// The same graph and the same query must give the same work counters
     /// every run, or they could not be gated.
     #[test]
