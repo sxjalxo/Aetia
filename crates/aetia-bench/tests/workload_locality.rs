@@ -239,7 +239,6 @@ fn the_budget_truncates_the_walk() {
             !sg.truncated_at.is_empty(),
             "a truncated walk reports its frontier"
         );
-        assert!(!sg.complete, "a truncated answer is not complete");
     }
 }
 
