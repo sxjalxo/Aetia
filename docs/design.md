@@ -811,28 +811,77 @@ at different scales stay comparable. Entity selection is power-law skewed,
 because real telemetry is heavy-tailed; the skew is asserted as a property of
 the generated trace rather than assumed.
 
-**The query figures this workload produces do not transfer to a real trace,
-and must not be quoted as though they did.** Measured, not supposed: mean
-degree is about 34 at every scale (`degree_p50` is 13 at both 300 and 5,998
-nodes), and all three benchmark queries reach 98-99% of the graph. Each event
-picks its process and its file independently across the whole entity
-population and the whole timeline, which gives one dense component in which
-the backward closure is essentially everything. Degree skew cannot fix that:
-skew shapes the marginal degree distribution, while closure size is governed
-by *correlation* — who touches whom, and when — and concentrating traffic on
-hub files shortens paths and makes the saturation worse. Two further
-consequences: every measured query runs `Budgets::default()` with degenerate
-time bounds (`why` at `i64::MAX`, `impact` at `Timestamp(0)`), so neither the
-time bound as a selectivity mechanism nor the truncated-frontier path is
-exercised at all; and only three of fourteen edge kinds and two of five node
-kinds ever occur, with every drop and severance counter at zero, so the
-drop-accounting machinery's cost is unmeasured. What the harness measures today
-is near-full-graph traversal under unbounded budgets. Representative query
-benchmarking waits on a generator with temporal and relational locality and on
-a query set containing a bounded case; until both exist, no latency figure from
-this workload describes a provenance query. `query_nodes_in_result` is also a
-poor gated metric for the same reason — confined to 98-100% of node count it
-has almost no dynamic range, and `edges_examined` carries the signal.
+**The workload now has locality, and its parameters are chosen, not measured
+from real telemetry.** Each process has a skewed activity window and a skewed
+file working set. A child's window opens inside its parent's and the `Spawn`
+edge carries the child's start, so ancestry is time-respecting by construction;
+an event takes its timestamp from inside its process's window, so timestamps
+are no longer monotonic in record order (the CSR sorts adjacency by timestamp,
+and no deterministic metric depends on emission order). Event uuids are
+therefore a plain counter, since timestamps are no longer unique. Working sets
+are drawn from a *neighbourhood* of the file range, not from the whole of it:
+each process gets a home offset and picks from a window of `W = 16` files, with
+the skew applied inside the neighbourhood so each one has its own small hub.
+`W` is an absolute constant rather than a fraction of the file count, which
+makes the expected writers per file `P·W/F = 3.2` at every scale, so the local
+structure stays fixed while the graph grows. The first attempt drew working sets
+from the whole range with the global skew and was measured to fail: closure
+fraction 86.6% at scale 5,000 and 90.3% at 50,000, rising with scale, because
+the low-index files landed in nearly every working set and one shared hub
+reconnected everything. Small sets drawn globally are sampling, not locality.
+Degree skew alone was never the fix: skew shapes the marginal degree
+distribution, while closure size is governed by *correlation* — who touches
+whom, and when.
+
+Measured, for `why` on the busiest file at seed 7: 58 of 91 nodes at scale
+2,000 (0.6374) and 249 of 815 at scale 20,000 (0.3055), a ratio of 0.4794, so
+roughly a 2x fall per 10x of scale. **That fall is sub-linear.** Real
+provenance closures are expected to fall roughly like 1/scale; this workload
+does not. The closure still grows with the graph, only more slowly than it,
+and the benchmark asserts the trend at both scales rather than a threshold at
+one.
+
+At `--quick` (scale 5,000, seed 42, 200 nodes) `nodes_in_result` is 82 (41.0%)
+for `why_busiest_file`, 83 (41.5%) for `why_median_touched_file`, 60 (30.0%) for
+`why_deepest_tail`, 140 (70.0%) for `impact_mid_depth_process`, and 8 (4.0%) for
+`why_busiest_file_at_mid`. **The time bound, not the choice of target, is what
+produces a realistic closure:** every unbounded `why` still reaches 30-42% of
+the graph and `impact` reaches 70%, while the bounded case reaches 4%. The query
+set also now contains `why_busiest_file_budgeted`, so the truncated-frontier
+path (`max_nodes` of 8, `truncation_reason == MaxNodes`) is exercised; its 8
+nodes is its cap, not an independent measurement. `mid_time`, the midpoint of
+the generated timeline, is reported by the generator as part of
+`SyntheticTargets` rather than inferred by the benchmark.
+
+There is no typical case to claim. `why_median_touched_file` is selected as the
+median of touched files by touch count and is a second, structurally different
+target, but touch count does not predict closure size: 83 nodes against the
+hub's 82 at `--quick`, and 142 against 38 at 8,000 events. `busiest_file` is
+therefore not a worst case and the median-touched file is not a typical one, and
+no ordering between them may be asserted.
+
+Roughly one record in fifty is unmappable, interleaved so severance lands
+mid-trace. Most name a process and file that mapped edges also name, so drops
+attribute to real nodes; a few name an entity nothing else references, which
+exercises `unattributable_drops`. Queries then legitimately report `complete:
+false` with a non-empty `severed_at`. At `--quick` this changes the baseline
+from zero to `events_unsupported` 100, `unattributable_drops` 110 and
+`severed_nodes` 67 (40 inbound, 27 outbound), so drop accounting and severance
+are measured rather than idle. The baseline also moved from 300 nodes to 200
+(files 250 to 150, processes unchanged at 50) with edges unchanged at 5,049;
+`duplicate_edge_ratio_millionths` rose from 379,283 to 896,613, because a
+process making many events over a few files repeats pairs constantly, as real
+telemetry does; and `degree_p50` went from 13 to 24 and `degree_p99` from 260 to
+468. Only three of fourteen edge kinds and two of five node kinds occur.
+
+**What is still unproven.** The neighbourhood width, the working-set sizes and
+the window lengths were picked and then measured; none is derived from real
+telemetry. Asserting that a closure fraction falls is not asserting that it
+falls at the right rate, and about 2x per 10x is not 1/scale. These figures
+await the DARPA TC E3 run (§10) before they can be called representative, and
+no latency figure from this workload should be quoted as describing a
+provenance query. `query_nodes_in_result` now has real dynamic range (4% to
+70% across the cases) and is a usable gated metric alongside `edges_examined`.
 
 The emitted Avro container is not byte-identical between runs — `apache-avro`
 writes a random sync marker — but no metric depends on that. File size is

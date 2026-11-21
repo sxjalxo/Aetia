@@ -12,8 +12,9 @@ tools built on top can argue about detection instead of about plumbing.
 Transparent Computing CDM18 adapter and the CLI all exist and are tested. What
 does not exist yet is listed under [Limitations](#limitations) — including any
 published performance figure. The benchmark harness now exists and is gated in
-CI, but its synthetic workload is not yet representative of a real trace, and
-this project does not publish numbers whose meaning it cannot defend.
+CI, but its synthetic workload, though it now has locality, is not shown to
+resemble a real trace, and this project does not publish numbers whose meaning
+it cannot defend.
 
 ## The two claims
 
@@ -116,17 +117,17 @@ Stated here rather than discovered later.
 - **No published performance figures.** The harness measures, and CI gates its
   deterministic metrics, but no throughput, latency or memory number has been
   measured on a real trace, so none is claimed.
-- **The synthetic workload is not representative, and its query figures do not
-  transfer.** Measured rather than supposed: mean degree is about 34 at every
-  scale and all three benchmark queries reach 98-99% of the graph, because each
-  event picks its process and file independently across the whole trace. The
-  power-law degree skew does not fix this — closure size is governed by
-  correlation, not by the marginal degree distribution. Every measured query
-  also runs with unbounded budgets, so neither the time bound as a selectivity
-  mechanism nor the truncated-frontier path is exercised. What is measured
-  today is near-full-graph traversal. Recorded in §9; representative query
-  benchmarking waits on temporal locality in the generator and a bounded case
-  in the query set.
+- **The synthetic workload has locality, but its parameters are not shown to
+  resemble real telemetry.** It now has temporal and relational locality (skewed
+  per-process activity windows and file working sets), time-bounded and budgeted
+  query cases, and unmappable records so drop accounting is under test. The
+  closure fraction falls as the graph grows, but only about 2x per 10x of scale,
+  which is sub-linear; real provenance is expected to fall nearer 1/scale. Every
+  unbounded `why` still reaches 30-42% of the graph at `--quick`, `impact`
+  reaches 70%, and it is the time bound that brings a query down to 4%. The
+  neighbourhood width, working-set sizes and window lengths were chosen and then
+  measured, not derived from real telemetry, so whether they resemble it needs
+  the E3 gate below. Recorded in §9.
 - **The real-dataset gate has not been executed.** `docs/design.md` §10 makes the
   DARPA TC E3 run a documented manual gate. Until it has been run, no figure
   derived from fixtures may be presented as a CADETS result.
