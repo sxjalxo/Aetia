@@ -8,6 +8,10 @@
 /docs/CDM18.avdl
 /docs/TCCDMDatum.avsc
 
+# Design docs for work that is not yet implemented.
+# Deleted or folded into the specification once the work has shipped.
+/docs/auditd-adapter-design.md
+
 # Created by `aetia bench`: the generated trace and snapshot it measured.
 /bench-work/
 /bench/results.json
