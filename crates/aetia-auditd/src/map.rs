@@ -95,20 +95,53 @@ fn path_name(rest: &str) -> Option<String> {
     Some(v.to_string())
 }
 
-/// `saddr` is a hex-encoded raw sockaddr. Only AF_INET becomes an endpoint; a
-/// unix socket has no address this model can hold, so it is a gap.
-fn inet_from_saddr(hex: &str) -> Option<(String, u16)> {
-    if !hex.is_ascii() {
-        return None;
+enum Sock {
+    Inet(String, u16),
+    /// A well-formed sockaddr of a family with no endpoint here (AF_UNIX,
+    /// AF_UNSPEC, anything unrecognised).
+    Other(u16),
+}
+
+/// `saddr` is a hex-encoded raw sockaddr whose first two bytes are the
+/// little-endian family. AF_INET and AF_INET6 become endpoints; IPv6 is
+/// rendered as eight uncompressed groups of four lowercase hex digits. `Err`
+/// means the record claimed an address and did not deliver one.
+fn decode_saddr(hex: &str) -> Result<Sock, &'static str> {
+    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
+        return Err("saddr is not whole hex bytes");
     }
     let b: Vec<u8> = (0..hex.len() / 2)
         .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok())
-        .collect::<Option<_>>()?;
-    if b.len() < 8 || b[0] != 0x02 || b[1] != 0x00 {
-        return None;
+        .collect::<Option<_>>()
+        .ok_or("saddr is not hex")?;
+    if b.len() < 2 {
+        return Err("saddr is shorter than a family");
     }
-    let port = u16::from_be_bytes([b[2], b[3]]);
-    Some((format!("{}.{}.{}.{}", b[4], b[5], b[6], b[7]), port))
+    match u16::from_le_bytes([b[0], b[1]]) {
+        2 => {
+            if b.len() < 8 {
+                return Err("AF_INET saddr is truncated");
+            }
+            let port = u16::from_be_bytes([b[2], b[3]]);
+            Ok(Sock::Inet(
+                format!("{}.{}.{}.{}", b[4], b[5], b[6], b[7]),
+                port,
+            ))
+        }
+        10 => {
+            // sockaddr_in6: family 2, port 2, flowinfo 4, address 16.
+            if b.len() < 24 {
+                return Err("AF_INET6 saddr is truncated");
+            }
+            let port = u16::from_be_bytes([b[2], b[3]]);
+            let groups: Vec<String> = b[8..24]
+                .chunks(2)
+                .map(|c| format!("{:02x}{:02x}", c[0], c[1]))
+                .collect();
+            Ok(Sock::Inet(groups.join(":"), port))
+        }
+        f => Ok(Sock::Other(f)),
+    }
 }
 
 fn process_ref(ids: &mut Identities, pid: u32) -> EntityRef {
@@ -210,8 +243,25 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
                     lost(ids, pid, Severed::Outbound),
                 );
             };
-            let Some((addr, port)) = inet_from_saddr(saddr) else {
-                return gap("connect to a non-AF_INET or undecodable sockaddr");
+            // A connect happened in every arm below. Anything that is not an
+            // endpoint is therefore a lost edge on the caller, never a gap: a
+            // unix-socket connect is a real IPC flow the model has no node
+            // kind for (195 of 290 measured connects), and a gap would tell a
+            // reader nothing was lost.
+            let (addr, port) = match decode_saddr(saddr) {
+                Ok(Sock::Inet(a, p)) => (a, p),
+                Ok(Sock::Other(f)) => {
+                    return unsupported(
+                        format!("connect to sockaddr family {f} has no endpoint kind"),
+                        lost(ids, pid, Severed::Outbound),
+                    )
+                }
+                Err(why) => {
+                    return unsupported(
+                        format!("connect with a malformed saddr: {why}"),
+                        lost(ids, pid, Severed::Outbound),
+                    )
+                }
             };
             let mut ep =
                 EntityRef::new(Identities::endpoint(&addr, port), NodeKind::NetworkEndpoint);
@@ -250,7 +300,14 @@ fn map_open(
             lost(ids, pid, Severed::Both),
         );
     }
-    let write = flags & O_ACCMODE != 0;
+    // Every edge derived here is access INTENT, not observed I/O: read and
+    // write cannot be audited by path, and auditing them unconditionally is
+    // unusable (read occurred zero times in the measured capture). A Read edge
+    // is not evidence that bytes moved. Given that, an O_RDWR open (179
+    // measured, against 836 O_WRONLY and 23,309 O_RDONLY) declares both
+    // directions, and emitting only one half would be arbitrary.
+    let acc = flags & O_ACCMODE;
+    let write = acc != 0;
     let Some(p) = target_path(g) else {
         let side = if write {
             Severed::Outbound
@@ -274,15 +331,18 @@ fn map_open(
     let proc = process_ref(ids, pid);
     let mut out = Vec::new();
     // Create only when the PATH record says the file was created. O_CREAT on
-    // an existing file is nametype=NORMAL and creates nothing.
+    // an existing file is nametype=NORMAL and creates nothing: of 411 measured
+    // O_CREAT opens only 308 had a CREATE record, so gating on the flag alone
+    // would invent 103 false Create edges.
     let created = flags & O_CREAT != 0 && field(p, "nametype") == Some("CREATE");
     if created {
         out.push(ev(EdgeKind::Create, proc.clone(), file.clone()));
     }
+    if acc == 2 || (acc == 0 && !created) {
+        out.push(ev(EdgeKind::Read, file.clone(), proc.clone()));
+    }
     if write {
         out.push(ev(EdgeKind::Write, proc, file));
-    } else if !created {
-        out.push(ev(EdgeKind::Read, file, proc));
     }
     Mapped::Events(out)
 }
@@ -398,6 +458,22 @@ mod tests {
         ]);
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].kind, EdgeKind::Write);
+    }
+
+    /// O_RDWR (a2=2) declares both directions: Read then Write, same file.
+    #[test]
+    fn a_read_write_open_is_a_read_and_a_write() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=2 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/rw\" inode=9 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0].kind, EdgeKind::Read);
+        assert_eq!(e[0].src.kind, NodeKind::File);
+        assert_eq!(e[1].kind, EdgeKind::Write);
+        assert_eq!(e[1].dst.kind, NodeKind::File);
+        assert_eq!(e[0].src.id, e[1].dst.id, "same file");
+        assert_eq!(e[0].dst.id, e[1].src.id, "same process");
     }
 
     /// O_RDONLY|O_CREAT on an existing file reads it.
@@ -556,18 +632,67 @@ mod tests {
         );
     }
 
-    /// A unix-socket connect has no address this model can hold.
-    #[test]
-    fn a_non_inet_connect_is_a_gap() {
-        assert!(is_gap(&[
+    fn connect_drop(saddr: &str) -> String {
+        let mut ids = Identities::new();
+        let line = format!("type=SOCKADDR msg=audit(5.0:1): saddr={saddr}");
+        let g = group(&[
             "type=SYSCALL msg=audit(5.0:1): syscall=42 success=yes pid=10 ppid=1",
-            "type=SOCKADDR msg=audit(5.0:1): saddr=01002F746D702F73",
-        ]));
+            &line,
+        ]);
+        match map_group(&g, &mut ids) {
+            Mapped::Unsupported { reason, touched } => {
+                assert_eq!(
+                    touched,
+                    vec![Attribution {
+                        entity: ids.process(10),
+                        severed: Severed::Outbound
+                    }]
+                );
+                reason
+            }
+            Mapped::Gap { reason } => panic!("a connect is never a gap: {reason}"),
+            Mapped::Events(_) => panic!("expected a drop"),
+        }
+    }
+
+    /// 195 of 290 measured connects were AF_UNIX. A real IPC flow the model
+    /// cannot hold: unsupported and attributed, not a gap.
+    #[test]
+    fn a_unix_connect_is_unsupported_and_attributed_outbound() {
+        let r = connect_drop("01002F746D702F73");
+        assert!(r.contains("family 1"), "{r}");
     }
 
     #[test]
-    fn a_non_ascii_saddr_does_not_panic() {
-        assert!(inet_from_saddr("0200é050A0B0C0D0").is_none());
+    fn an_unrecognised_family_is_unsupported_and_attributed_outbound() {
+        let r = connect_drop("00000000");
+        assert!(r.contains("family 0"), "{r}");
+    }
+
+    #[test]
+    fn a_malformed_saddr_is_damage_and_attributed_outbound() {
+        for bad in ["0200\u{e9}050A0B0C0D0", "020", "zz00", "02", "0200005"] {
+            let r = connect_drop(bad);
+            assert!(r.contains("malformed"), "{bad}: {r}");
+        }
+        let r = connect_drop("0200");
+        assert!(r.contains("truncated"), "{r}");
+    }
+
+    /// sockaddr_in6: family, port, flowinfo, 16 address bytes, scope id.
+    #[test]
+    fn an_inet6_connect_is_a_connect_edge_with_an_uncompressed_address() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=42 success=yes pid=10 ppid=1",
+            "type=SOCKADDR msg=audit(5.0:1): saddr=0A0001BB0000000020010DB8000000000000000000000001",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Connect);
+        assert_eq!(e[0].dst.attrs.remote_port, Some(443));
+        assert_eq!(
+            e[0].dst.attrs.remote_addr.as_deref(),
+            Some("2001:0db8:0000:0000:0000:0000:0000:0001")
+        );
     }
 
     #[test]
