@@ -9,3 +9,6 @@ pub mod group;
 pub mod identity;
 pub mod map;
 pub mod parse;
+pub mod source;
+
+pub use source::{AuditdCounts, AuditdSource, ADAPTER_VERSION};
