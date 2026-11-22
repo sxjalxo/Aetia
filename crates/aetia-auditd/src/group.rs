@@ -107,7 +107,10 @@ impl Grouper {
         self.unparseable
     }
 
-    pub fn reopened_serials(&self) -> u64 {
+    /// Counts reopen events, not distinct serials: a serial split into N
+    /// fragments contributes N-1. In the measured capture 212 distinct serials
+    /// produced 343 events.
+    pub fn reopened_groups(&self) -> u64 {
         self.reopened
     }
 }
@@ -161,6 +164,10 @@ mod tests {
         assert!(g.first("SYSCALL").expect("has one").contains("syscall=257"));
         assert_eq!(g.all("PATH").count(), 2);
         assert!(g.first("EXECVE").is_none());
+        assert!(
+            g.first("PATH").expect("has PATH").contains("/a"),
+            "first() returns the first matching record, not the last"
+        );
     }
 
     /// 1.1% of serials in the real capture were non-contiguous. A reopened
@@ -174,7 +181,53 @@ mod tests {
             "type=PATH msg=audit(1.0:1): item=0 name=\"/late\"",
         ]);
         assert_eq!(groups.len(), 3, "the reopened serial is its own group");
-        assert_eq!(g.reopened_serials(), 1);
+        assert_eq!(g.reopened_groups(), 1);
+    }
+
+    /// A serial split into three fragments reopens twice. The counter measures
+    /// reopen events, not distinct serials: in the real capture 212 distinct
+    /// serials produced 343 events, with one serial split six ways.
+    #[test]
+    fn a_serial_reopened_twice_counts_two_events() {
+        let (groups, g) = feed(&[
+            "type=SYSCALL msg=audit(1.0:1): syscall=257 pid=5",
+            "type=SYSCALL msg=audit(1.0:2): syscall=257 pid=6",
+            "type=PATH msg=audit(1.0:1): item=0 name=\"/a\"",
+            "type=SYSCALL msg=audit(1.0:2): syscall=257 pid=6",
+            "type=CWD msg=audit(1.0:1): cwd=\"/tmp\"",
+        ]);
+        assert_eq!(groups.len(), 5, "five fragments, five groups");
+        assert_eq!(
+            g.reopened_groups(),
+            3,
+            "serial 1 reopens twice, serial 2 once"
+        );
+    }
+
+    /// A group's timestamp is its FIRST line's. Later records in the same group
+    /// may carry a later millisecond, and the edge-mapping task uses this value
+    /// for every event the group produces.
+    #[test]
+    fn a_group_takes_the_timestamp_of_its_first_line() {
+        let (groups, _) = feed(&[
+            "type=SYSCALL msg=audit(7.100:1): syscall=257 pid=5",
+            "type=PATH msg=audit(7.250:1): item=0 name=\"/a\"",
+            "type=CWD msg=audit(7.900:1): cwd=\"/tmp\"",
+        ]);
+        assert_eq!(groups[0].ts_secs, 7);
+        assert_eq!(groups[0].ts_millis, 100, "not 250 or 900");
+    }
+
+    #[test]
+    fn an_empty_group_has_no_records_to_find() {
+        let g = Group {
+            serial: 1,
+            ts_secs: 0,
+            ts_millis: 0,
+            records: Vec::new(),
+        };
+        assert!(g.first("SYSCALL").is_none());
+        assert_eq!(g.all("SYSCALL").count(), 0);
     }
 
     #[test]
@@ -206,6 +259,6 @@ mod tests {
         let (groups, g) = feed(&[]);
         assert!(groups.is_empty());
         assert_eq!(g.unparseable_lines(), 0);
-        assert_eq!(g.reopened_serials(), 0);
+        assert_eq!(g.reopened_groups(), 0);
     }
 }
