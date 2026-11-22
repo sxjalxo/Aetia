@@ -8,6 +8,11 @@ pub struct Line<'a> {
     pub rest: &'a str,
 }
 
+/// `ts_millis` is the digits after the dot parsed as a number, not scaled: `.5`
+/// would read as 5 ms rather than 500. auditd pads the field to three digits;
+/// that held on all 135,842 lines of a real capture, so no normalisation is
+/// done. If a format ever dropped the padding, timestamps would be wrong by up
+/// to 495 ms with nothing failing.
 pub fn parse_line(line: &str) -> Option<Line<'_>> {
     let rest = line.strip_prefix("type=")?;
     let (rtype, rest) = rest.split_once(' ')?;
@@ -24,32 +29,55 @@ pub fn parse_line(line: &str) -> Option<Line<'_>> {
     })
 }
 
-/// The value for `key`, with surrounding double quotes stripped.
+/// The value for `key`, with surrounding quotes (`"..."` or `'...'`) stripped.
 ///
-/// Matching is whole-key: a scan for `pid` must not land inside `ppid`, which
-/// would attribute every event to its parent. So a candidate match counts only
-/// when it starts the string or follows a space.
+/// The record is scanned token by token, `key=value` separated by spaces, and
+/// a quoted value is consumed whole. Two consequences, both deliberate:
 ///
-/// Assumption: auditd never escapes a quote inside a quoted value. The format
-/// hex-encodes any value containing special characters (quotes, spaces in
-/// unquoted fields, control bytes) instead, so a quoted value ends at the next
-/// `"`. This holds for auditd but it is an assumption, not something the code
-/// verifies.
+/// - Matching is whole-key: a scan for `pid` cannot land inside `ppid`, nor
+///   `a1` inside `a10`, which would attribute every event to its parent.
+/// - A key inside a quoted value is never a field of the record. Double-quoted
+///   values never contain a space or a key-like token (measured zero in
+///   539,172 quoted fields of a real capture; auditd hex-encodes values with
+///   special characters instead). Single-quoted `msg='...'` regions on `USER_*`,
+///   `CRED_*` and `SERVICE_*` records do: 118 of 118 contain spaces and
+///   key-like tokens, and they hold their own `op=`, `acct=`, `res=` pairs. The
+///   scan skips quoted spans for that reason.
+///
+/// Assumption: auditd never escapes a quote inside a quoted value, so a quoted
+/// value ends at the next matching quote. This holds for auditd but it is an
+/// assumption, not something the code verifies.
 pub fn field<'a>(rest: &'a str, key: &str) -> Option<&'a str> {
-    let mut from = 0usize;
-    while let Some(rel) = rest[from..].find(key) {
-        let at = from + rel;
-        let starts_token = at == 0 || rest.as_bytes()[at - 1] == b' ';
-        let after = at + key.len();
-        if starts_token && rest.as_bytes().get(after) == Some(&b'=') {
-            let value = &rest[after + 1..];
-            return Some(if let Some(q) = value.strip_prefix('"') {
-                q.split_once('"').map(|(v, _)| v).unwrap_or(q)
-            } else {
-                value.split(' ').next().unwrap_or(value)
-            });
+    if key.is_empty() {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b' ' {
+            i += 1;
+            continue;
         }
-        from = at + key.len();
+        let tok_end = rest[i..].find(' ').map_or(rest.len(), |r| i + r);
+        let Some(eq) = rest[i..tok_end].find('=').map(|r| i + r) else {
+            i = tok_end;
+            continue;
+        };
+        let vstart = eq + 1;
+        let (value, next) = match bytes.get(vstart) {
+            Some(&q) if q == b'"' || q == b'\'' => {
+                let body = &rest[vstart + 1..];
+                match body.find(q as char) {
+                    Some(close) => (&body[..close], vstart + 1 + close + 1),
+                    None => (body, rest.len()),
+                }
+            }
+            _ => (&rest[vstart..tok_end], tok_end),
+        };
+        if &rest[i..eq] == key {
+            return Some(value);
+        }
+        i = next;
     }
     None
 }
@@ -107,23 +135,47 @@ mod tests {
         assert_eq!(hex_field(l.rest, "a2"), Some(0x80000));
     }
 
-    /// The parser reads a quoted value whole, deliberately, so a space inside
-    /// quotes cannot truncate it. auditd itself hex-encodes values containing
-    /// special characters instead of quoting them: this case occurred zero times
-    /// in 539,172 quoted fields of a real capture. The behaviour is therefore
-    /// defensive rather than required, and this test pins it so a future
-    /// simplification to "split on the first space" fails loudly.
+    /// The parser reads a quoted value whole, so a space inside quotes cannot
+    /// truncate it. For double-quoted values auditd never produces one: it
+    /// hex-encodes values with special characters, and this occurred zero times
+    /// in 539,172 double-quoted fields of a real capture. So for double quotes
+    /// the behaviour is defensive rather than required, and this test pins it
+    /// so a simplification to "split on the first space" fails loudly.
     ///
-    /// No guard is added against a key-like token (`pid=5`) inside quotes. It
-    /// cannot arise in auditd output (a quoted value has no space, so no
-    /// ` key=` sequence), and a guard for unreachable input is speculative
-    /// complexity. If the format ever changes, this test is what fails.
+    /// Single-quoted `msg='...'` regions are different: they do contain spaces
+    /// and key-like tokens (118 of 118), which is why `field` skips quoted
+    /// spans. See `a_key_inside_a_quoted_region_is_not_a_field_of_the_record`.
     #[test]
     fn a_quoted_value_is_read_whole_rather_than_to_the_first_space() {
         let line = "type=USER_CMD msg=audit(1.0:2): cmd=\"ls -l /etc\" res=success";
         let l = parse_line(line).expect("parses");
         assert_eq!(field(l.rest, "cmd"), Some("ls -l /etc"));
         assert_eq!(field(l.rest, "res"), Some("success"));
+    }
+
+    #[test]
+    fn an_empty_key_is_none_rather_than_an_infinite_loop() {
+        assert_eq!(field("pid=3 x=1", ""), None);
+    }
+
+    #[test]
+    fn a_key_must_be_followed_by_equals_not_more_name() {
+        assert_eq!(field("pidx=7 pid=3", "pid"), Some("3"));
+        assert_eq!(field("a10=ff a2=80000", "a1"), None);
+    }
+
+    /// `USER_*` records carry a single-quoted `msg='...'` holding its own
+    /// key=value pairs, with spaces. Measured: 118 of 118 single-quoted fields in
+    /// a real capture contain a key-like token. A scan that does not skip quoted
+    /// spans returns the inner value, which is a different fact about a different
+    /// thing.
+    #[test]
+    fn a_key_inside_a_quoted_region_is_not_a_field_of_the_record() {
+        let rest = "pid=10 uid=0 auid=1000 msg='op=login acct=\"root\" res=success'";
+        assert_eq!(field(rest, "auid"), Some("1000"));
+        assert_eq!(field(rest, "op"), None, "op is inside the quoted msg");
+        assert_eq!(field(rest, "acct"), None, "acct is inside the quoted msg");
+        assert_eq!(field(rest, "res"), None, "res is inside the quoted msg");
     }
 
     #[test]
