@@ -5,4 +5,5 @@
 //! audit serial; there is no schema, only string-keyed fields; and auditd
 //! carries NO entity identifiers, so every `EntityId` is synthesised.
 
+pub mod group;
 pub mod parse;

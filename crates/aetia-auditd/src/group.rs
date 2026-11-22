@@ -1,0 +1,211 @@
+//! One logical audit event spans several lines sharing a serial. There is no
+//! terminator: a group ends when the serial changes.
+
+use crate::parse::parse_line;
+use std::collections::HashSet;
+
+pub struct Record {
+    pub rtype: String,
+    pub rest: String,
+}
+
+pub struct Group {
+    pub serial: u64,
+    pub ts_secs: i64,
+    pub ts_millis: u32,
+    pub records: Vec<Record>,
+}
+
+impl Group {
+    pub fn first(&self, rtype: &str) -> Option<&str> {
+        self.records
+            .iter()
+            .find(|r| r.rtype == rtype)
+            .map(|r| r.rest.as_str())
+    }
+
+    pub fn all<'a>(&'a self, rtype: &'a str) -> impl Iterator<Item = &'a str> {
+        self.records
+            .iter()
+            .filter(move |r| r.rtype == rtype)
+            .map(|r| r.rest.as_str())
+    }
+}
+
+pub enum Push {
+    Buffered,
+    Completed(Group),
+    Unparseable,
+}
+
+#[derive(Default)]
+pub struct Grouper {
+    open: Option<Group>,
+    // Known limitation, accepted: this holds one entry per serial ever seen,
+    // so it grows without bound. At the measured 31,893 serials that is
+    // trivial; on a multi-gigabyte log it is millions of entries. A bounded
+    // structure (a window or a filter) would cap memory but would make the
+    // reopened count inexact, and that count is what makes the cost of
+    // closing groups early visible. The accuracy was chosen over the bound.
+    closed: HashSet<u64>,
+    unparseable: u64,
+    reopened: u64,
+}
+
+impl Grouper {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Feed one line. Returns a completed group when the serial changed.
+    pub fn push(&mut self, line: &str) -> Push {
+        let Some(l) = parse_line(line) else {
+            self.unparseable += 1;
+            return Push::Unparseable;
+        };
+        let record = Record {
+            rtype: l.rtype.to_string(),
+            rest: l.rest.to_string(),
+        };
+        match &mut self.open {
+            Some(g) if g.serial == l.serial => {
+                g.records.push(record);
+                Push::Buffered
+            }
+            _ => {
+                // A serial seen again after its group closed starts a new
+                // group rather than reopening the old one: holding groups
+                // open to end of input would be unbounded, and 1.1% of real
+                // serials are non-contiguous.
+                if self.closed.contains(&l.serial) {
+                    self.reopened += 1;
+                }
+                let done = self.open.take();
+                if let Some(d) = &done {
+                    self.closed.insert(d.serial);
+                }
+                self.open = Some(Group {
+                    serial: l.serial,
+                    ts_secs: l.ts_secs,
+                    ts_millis: l.ts_millis,
+                    records: vec![record],
+                });
+                match done {
+                    Some(d) => Push::Completed(d),
+                    None => Push::Buffered,
+                }
+            }
+        }
+    }
+
+    /// Flush the final group at end of input.
+    pub fn finish(&mut self) -> Option<Group> {
+        self.open.take()
+    }
+
+    pub fn unparseable_lines(&self) -> u64 {
+        self.unparseable
+    }
+
+    pub fn reopened_serials(&self) -> u64 {
+        self.reopened
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(lines: &[&str]) -> (Vec<Group>, Grouper) {
+        let mut g = Grouper::new();
+        let mut out = Vec::new();
+        for l in lines {
+            if let Push::Completed(grp) = g.push(l) {
+                out.push(grp);
+            }
+        }
+        if let Some(grp) = g.finish() {
+            out.push(grp);
+        }
+        (out, g)
+    }
+
+    /// The measured capture's dominant shape: 26,585 of 31,893 groups were
+    /// exactly CWD+PATH+PROCTITLE+SYSCALL, the openat shape.
+    #[test]
+    fn records_sharing_a_serial_become_one_group() {
+        let (groups, _) = feed(&[
+            "type=SYSCALL msg=audit(1.100:10): syscall=257 pid=5",
+            "type=CWD msg=audit(1.100:10): cwd=\"/tmp\"",
+            "type=PATH msg=audit(1.100:10): item=0 name=\"/tmp/a\" inode=7 dev=08:01",
+            "type=PROCTITLE msg=audit(1.100:10): proctitle=61",
+            "type=SYSCALL msg=audit(1.200:11): syscall=59 pid=6",
+        ]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].serial, 10);
+        assert_eq!(groups[0].records.len(), 4);
+        assert_eq!(groups[0].ts_secs, 1);
+        assert_eq!(groups[0].ts_millis, 100);
+        assert_eq!(groups[1].serial, 11);
+        assert_eq!(groups[1].records.len(), 1);
+    }
+
+    #[test]
+    fn a_group_exposes_its_records_by_type() {
+        let (groups, _) = feed(&[
+            "type=SYSCALL msg=audit(1.0:1): syscall=257 pid=5",
+            "type=PATH msg=audit(1.0:1): item=0 name=\"/a\"",
+            "type=PATH msg=audit(1.0:1): item=1 name=\"/b\"",
+        ]);
+        let g = &groups[0];
+        assert!(g.first("SYSCALL").expect("has one").contains("syscall=257"));
+        assert_eq!(g.all("PATH").count(), 2);
+        assert!(g.first("EXECVE").is_none());
+    }
+
+    /// 1.1% of serials in the real capture were non-contiguous. A reopened
+    /// serial must become its own group and be counted, not merged backwards
+    /// and not buffered indefinitely.
+    #[test]
+    fn a_reopened_serial_is_a_new_group_and_is_counted() {
+        let (groups, g) = feed(&[
+            "type=SYSCALL msg=audit(1.0:1): syscall=257 pid=5",
+            "type=SYSCALL msg=audit(1.0:2): syscall=257 pid=6",
+            "type=PATH msg=audit(1.0:1): item=0 name=\"/late\"",
+        ]);
+        assert_eq!(groups.len(), 3, "the reopened serial is its own group");
+        assert_eq!(g.reopened_serials(), 1);
+    }
+
+    #[test]
+    fn an_unparseable_line_is_counted_and_does_not_break_the_group() {
+        let mut g = Grouper::new();
+        assert!(matches!(
+            g.push("type=SYSCALL msg=audit(1.0:1): pid=5"),
+            Push::Buffered
+        ));
+        assert!(matches!(
+            g.push("this is not an audit line"),
+            Push::Unparseable
+        ));
+        assert!(matches!(
+            g.push("type=PATH msg=audit(1.0:1): name=\"/a\""),
+            Push::Buffered
+        ));
+        let done = g.finish().expect("one group");
+        assert_eq!(
+            done.records.len(),
+            2,
+            "the garbage line did not split the group"
+        );
+        assert_eq!(g.unparseable_lines(), 1);
+    }
+
+    #[test]
+    fn empty_input_yields_nothing() {
+        let (groups, g) = feed(&[]);
+        assert!(groups.is_empty());
+        assert_eq!(g.unparseable_lines(), 0);
+        assert_eq!(g.reopened_serials(), 0);
+    }
+}
