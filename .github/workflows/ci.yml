@@ -64,6 +64,47 @@ jobs:
             exit 1
           }
 
+      # docs/design.md section 9 claims this baseline was observed to reproduce
+      # on ubuntu-latest. That claim is about one artifact's content, so it goes
+      # stale the moment the baseline is re-blessed — and nothing but a human
+      # remembering would have caught that. This step enforces the claim's
+      # validity condition rather than the claim itself: it checks that the
+      # recorded evidence still names the committed baseline.
+      #
+      # It runs AFTER the gate deliberately. A legitimate re-bless then produces
+      # a passing gate and a failing evidence check, and that same log is the
+      # proof needed to update the record.
+      #
+      # Digests are taken with carriage returns stripped so a Windows checkout
+      # (CRLF) and a Linux runner (LF) agree; hashing the bytes as-is differs
+      # between them and the check would never pass.
+      - name: Platform evidence is current
+        run: |
+          set -o pipefail
+          BASELINE=bench/baselines/quick.json
+          EVIDENCE=bench/baselines/quick.platform-verified
+          MARKER='Platform status: \*\*observed, for this baseline'
+
+          if [ ! -f "$EVIDENCE" ]; then
+            # No recorded evidence means no claim to keep honest. But the
+            # inverse gap is real too: the file can be deleted while the
+            # paragraph still asserts the observation.
+            if grep -q "$MARKER" docs/design.md; then
+              echo "::error::docs/design.md still claims the baseline was observed on Linux, but $EVIDENCE is missing. Re-establish the evidence or remove the claim."
+              exit 1
+            fi
+            echo "no platform evidence recorded, and section 9 makes no claim"
+            exit 0
+          fi
+
+          ACTUAL=$(tr -d '\r' < "$BASELINE" | sha256sum | cut -d' ' -f1)
+          RECORDED=$(grep '^digest:' "$EVIDENCE" | cut -d' ' -f2)
+          if [ "$ACTUAL" != "$RECORDED" ]; then
+            echo "::error::the platform evidence names a different baseline. Recorded $RECORDED, committed $ACTUAL. The section 9 observation is stale: re-establish it from this run's bench log, or delete $EVIDENCE and the claim together."
+            exit 1
+          fi
+          echo "platform evidence matches the committed baseline ($ACTUAL)"
+
       - name: Keep the results for inspection
         if: always()
         uses: actions/upload-artifact@v4

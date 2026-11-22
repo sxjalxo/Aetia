@@ -1009,8 +1009,24 @@ by runs rather than by argument alone, but a third platform is untested. If a
 metric ever differs on another platform, establish whether it is genuinely
 platform-dependent and move it to the machine-dependent tier with the reason
 recorded. Do not re-bless until it passes: that converts the gate into a
-no-op while leaving it green. Note that a re-bless resets this paragraph's
-evidence — it describes a specific blessed file, not the format in general.
+no-op while leaving it green.
+
+**A re-bless resets this paragraph's evidence**, because the paragraph
+describes a specific blessed file rather than the format in general. That
+condition is machine-checked rather than left to whoever re-blesses:
+`bench/baselines/quick.platform-verified` records the digest of the baseline
+these figures were observed against, and CI's "Platform evidence is current"
+step fails when the committed baseline no longer matches it. The check runs
+after the gate, so a deliberate re-bless yields a passing gate and a failing
+evidence check — and that run's own log is the proof needed to re-establish
+the record. Deleting the evidence file together with this claim is an equally
+valid resolution, and CI checks that too: the file may not be removed while
+this paragraph still asserts the observation.
+
+The check enforces the claim's validity condition, not the claim. It
+establishes that the evidence names the committed artifact; only a CI run
+establishes that the evidence is true. The digest is taken with carriage
+returns stripped, so a Windows checkout and a Linux runner agree on it.
 
 There are two tiers, not three, and they are the two structs. The gated tier
 is every field of `Deterministic`, asserted EXACTLY against committed
