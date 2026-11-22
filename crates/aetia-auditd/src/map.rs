@@ -17,6 +17,10 @@ use aetia_model::{Attribution, EdgeKind, EntityRef, Event, NodeKind, Severed, Ti
 const O_CREAT: u64 = 0o100;
 const O_DIRECTORY: u64 = 0o200_000;
 const O_ACCMODE: u64 = 3;
+/// `O_TMPFILE` contains the `O_DIRECTORY` bit, so it must be tested first.
+const O_TMPFILE: u64 = 0o20_200_000;
+/// `exit` of a non-blocking connect that is still in progress.
+const EINPROGRESS: i64 = -115;
 
 const SYS_OPEN: u64 = 2;
 const SYS_CONNECT: u64 = 42;
@@ -87,8 +91,10 @@ fn path_name(rest: &str) -> Option<String> {
     }
     let quoted = rest.starts_with("name=\"") || rest.contains(" name=\"");
     if !quoted && !v.is_empty() && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        // Every byte pair is already checked to be ASCII hex, so `ok()` never
+        // drops one; it is used instead of a fabricated 0 byte.
         let bytes: Vec<u8> = (0..v.len() / 2)
-            .map(|i| u8::from_str_radix(&v[i * 2..i * 2 + 2], 16).unwrap_or(0))
+            .filter_map(|i| u8::from_str_radix(&v[i * 2..i * 2 + 2], 16).ok())
             .collect();
         return Some(String::from_utf8_lossy(&bytes).into_owned());
     }
@@ -182,16 +188,30 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
         // in another group, so no entity is known here.
         return unsupported("group has no SYSCALL record", Vec::new());
     };
+    // Read before the checks below so a damaged record still attributes its
+    // caller when the pid is readable.
+    let pid = u64_field(sys, "pid").and_then(|p| u32::try_from(p).ok());
+    let both = |ids: &mut Identities| match pid {
+        Some(p) => lost(ids, p, Severed::Both),
+        None => Vec::new(),
+    };
     let Some(nr) = u64_field(sys, "syscall") else {
-        return unsupported("SYSCALL record has no syscall number", Vec::new());
+        return unsupported("SYSCALL record has no syscall number", both(ids));
     };
     match field(sys, "success") {
         Some("yes") => {}
-        // A failed syscall caused no influence: nothing was lost.
+        // A connect still in progress audits as success=no while the
+        // connection proceeds. Measured over 290 connects: success=no exit=-2
+        // (ENOENT) 146, genuinely failed; success=yes exit=0 136, mapped;
+        // success=no exit=-115 (EINPROGRESS) 8, real connections.
+        Some("no")
+            if nr == SYS_CONNECT
+                && field(sys, "exit").and_then(|e| e.parse::<i64>().ok()) == Some(EINPROGRESS) => {}
+        // Any other failed syscall caused no influence: nothing was lost.
         Some("no") => return gap(format!("syscall {nr} failed (success=no)")),
-        _ => return unsupported("SYSCALL record has no success field", Vec::new()),
+        _ => return unsupported("SYSCALL record has no success field", both(ids)),
     }
-    let Some(pid) = u64_field(sys, "pid").and_then(|p| u32::try_from(p).ok()) else {
+    let Some(pid) = pid else {
         return unsupported(format!("syscall {nr} has no pid"), Vec::new());
     };
 
@@ -285,12 +305,24 @@ fn map_open(
     ids: &mut Identities,
     ev: &dyn Fn(EdgeKind, EntityRef, EntityRef) -> Event,
 ) -> Mapped {
-    let Some(flags) = hex_field(sys, "a2") else {
+    // openat(dirfd, path, flags, mode) keeps its flags in a2, but
+    // open(path, flags, mode) keeps them in a1 and a2 is the creation mode:
+    // reading a2 there would take mode 0666 for O_RDWR and invent a Write.
+    let reg = if nr == SYS_OPEN { "a1" } else { "a2" };
+    let Some(flags) = hex_field(sys, reg) else {
         return unsupported(
-            format!("open syscall {nr} has no a2 flags"),
+            format!("open syscall {nr} has no {reg} flags"),
             lost(ids, pid, Severed::Both),
         );
     };
+    if flags & O_TMPFILE == O_TMPFILE {
+        // An anonymous file: created and written, but with no path no File
+        // node can be built. Not a directory, so not a gap.
+        return unsupported(
+            format!("open syscall {nr} with O_TMPFILE has no nameable file"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    }
     if flags & O_DIRECTORY != 0 {
         return gap("open of a directory");
     }
@@ -333,12 +365,16 @@ fn map_open(
     // Create only when the PATH record says the file was created. O_CREAT on
     // an existing file is nametype=NORMAL and creates nothing: of 411 measured
     // O_CREAT opens only 308 had a CREATE record, so gating on the flag alone
-    // would invent 103 false Create edges.
+    // would invent 103 false Create edges. (The 321 CREATE PATH records seen
+    // across ALL syscalls answer a different question and are not this ratio.)
     let created = flags & O_CREAT != 0 && field(p, "nametype") == Some("CREATE");
     if created {
         out.push(ev(EdgeKind::Create, proc.clone(), file.clone()));
     }
-    if acc == 2 || (acc == 0 && !created) {
+    // Read requires !created for every access mode: a file this open created
+    // has no prior content, so an edge saying it influenced the process would
+    // invent a flow. O_RDONLY and O_RDWR are the access modes that read.
+    if (acc == 0 || acc == 2) && !created {
         out.push(ev(EdgeKind::Read, file.clone(), proc.clone()));
     }
     if write {
@@ -356,10 +392,21 @@ fn map_user(
         return unsupported("USER record has no pid", Vec::new());
     };
     let Some(auid) = u64_field(rest, "auid").and_then(|a| u32::try_from(a).ok()) else {
-        return unsupported("USER record has no auid", Vec::new());
+        // The process is the destination of the RunsAs edge that was lost.
+        return unsupported("USER record has no auid", lost(ids, pid, Severed::Inbound));
     };
     if auid == AUID_UNSET {
         return gap("auid unset: no login user to attribute");
+    }
+    // The outcome sits inside the single-quoted msg, which `field` skips, so
+    // it is read by a second lookup on the msg text. Where it says anything
+    // but success there was no session, so no edge was lost: a gap. Where it
+    // says nothing the record does not say, and inventing a refusal would be
+    // as wrong as inventing a session.
+    if let Some(res) = field(rest, "msg").and_then(|m| field(m, "res")) {
+        if res != "success" {
+            return gap(format!("USER record refused: res={res}"));
+        }
     }
     let mut user = EntityRef::new(Identities::user(auid), NodeKind::User);
     user.attrs.uid = Some(auid);
@@ -448,8 +495,9 @@ mod tests {
     }
 
     /// O_CREAT on a file that already existed is nametype=NORMAL: nothing was
-    /// created, so a Create edge would be invented. 411 real opens carried
-    /// O_CREAT but only 321 PATH records were CREATE across all syscalls.
+    /// created, so a Create edge would be invented. Of 411 real O_CREAT opens
+    /// only 308 had a CREATE record (321 CREATE records exist across all
+    /// syscalls, which is a different count).
     #[test]
     fn o_creat_on_an_existing_file_is_only_a_write() {
         let e = events(&[
@@ -786,5 +834,255 @@ mod tests {
             ),
             _ => panic!("expected unsupported"),
         }
+    }
+
+    fn lost_side(lines: &[&str]) -> (String, Vec<Attribution>, Identities) {
+        let mut ids = Identities::new();
+        match map_group(&group(lines), &mut ids) {
+            Mapped::Unsupported { reason, touched } => (reason, touched, ids),
+            Mapped::Gap { reason } => panic!("expected unsupported, got gap: {reason}"),
+            Mapped::Events(_) => panic!("expected a drop"),
+        }
+    }
+
+    fn assert_pid10_lost(lines: &[&str], side: Severed) -> String {
+        let (reason, touched, mut ids) = lost_side(lines);
+        assert_eq!(
+            touched,
+            vec![Attribution {
+                entity: ids.process(10),
+                severed: side
+            }],
+            "{reason}"
+        );
+        reason
+    }
+
+    /// open(path, flags, mode): flags are a1, and a2 is the creation mode.
+    /// 0x1b6 is mode 0666, which as flags would read as O_RDWR.
+    #[test]
+    fn open_2_reads_its_flags_from_a1_not_a2() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=2 success=yes a1=0 a2=1b6 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/etc/x\" inode=7 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(
+            e.len(),
+            1,
+            "a read-only open, not Read plus an invented Write"
+        );
+        assert_eq!(e[0].kind, EdgeKind::Read);
+    }
+
+    #[test]
+    fn open_2_directory_flag_comes_from_a1() {
+        assert!(is_gap(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=2 success=yes a1=10000 a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/etc\" inode=1 dev=08:01 nametype=NORMAL",
+        ]));
+    }
+
+    /// A newly created file has no prior content, whatever the access mode.
+    #[test]
+    fn a_created_read_only_open_is_only_a_create() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=40 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/new\" inode=9 dev=08:01 nametype=CREATE",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Create);
+    }
+
+    #[test]
+    fn a_created_read_write_open_is_create_and_write_but_no_read() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=42 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/new\" inode=9 dev=08:01 nametype=CREATE",
+        ]);
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0].kind, EdgeKind::Create);
+        assert_eq!(e[1].kind, EdgeKind::Write);
+    }
+
+    /// Resolved once across Read and Write too, not just Create and Write.
+    #[test]
+    fn a_read_write_open_counts_a_path_only_file_once() {
+        let mut ids = Identities::new();
+        let g = group(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=2 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/rw\" nametype=NORMAL",
+        ]);
+        let Mapped::Events(e) = map_group(&g, &mut ids) else {
+            panic!("expected events");
+        };
+        assert_eq!(e.len(), 2);
+        assert_eq!(ids.path_only_files(), 1);
+    }
+
+    /// A read-only open also resolves its file exactly once.
+    #[test]
+    fn a_read_only_open_counts_a_path_only_file_once() {
+        let mut ids = Identities::new();
+        let g = group(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/r\" nametype=NORMAL",
+        ]);
+        assert!(matches!(map_group(&g, &mut ids), Mapped::Events(_)));
+        assert_eq!(ids.path_only_files(), 1);
+    }
+
+    /// O_TMPFILE (0o20200000) contains the O_DIRECTORY bit but is a file.
+    #[test]
+    fn an_o_tmpfile_open_is_unsupported_not_a_directory_gap() {
+        let reason = assert_pid10_lost(
+            &["type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=410001 pid=10 ppid=1"],
+            Severed::Outbound,
+        );
+        assert!(reason.contains("O_TMPFILE"), "{reason}");
+    }
+
+    #[test]
+    fn a_failed_authentication_is_a_gap_not_a_session() {
+        let lines = [
+            "type=USER_AUTH msg=audit(5.0:1): pid=10 uid=0 auid=1000 msg='op=PAM:authentication res=failed'",
+        ];
+        assert!(is_gap(&lines));
+        assert!(drop_reason(&lines).contains("failed"));
+    }
+
+    #[test]
+    fn a_successful_inner_res_still_maps() {
+        let e = events(&[
+            "type=USER_AUTH msg=audit(5.0:1): pid=10 uid=0 auid=1000 msg='op=PAM:authentication res=success'",
+        ]);
+        assert_eq!(e[0].kind, EdgeKind::RunsAs);
+    }
+
+    #[test]
+    fn a_user_record_with_no_inner_msg_maps_as_before() {
+        let e = events(&["type=USER_START msg=audit(5.0:1): pid=10 uid=0 auid=1000"]);
+        assert_eq!(e[0].kind, EdgeKind::RunsAs);
+    }
+
+    #[test]
+    fn a_user_record_with_no_auid_loses_the_inbound_side_of_the_process() {
+        assert_pid10_lost(
+            &["type=USER_START msg=audit(5.0:1): pid=10 uid=0 res=success"],
+            Severed::Inbound,
+        );
+    }
+
+    /// success=no exit=-115 is a connection in progress: 8 of 290 measured.
+    #[test]
+    fn a_connect_in_progress_is_a_connect_edge() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=42 success=no exit=-115 pid=10 ppid=1",
+            "type=SOCKADDR msg=audit(5.0:1): saddr=02000050A0B0C0D00000000000000000",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Connect);
+    }
+
+    /// 146 of 290 measured connects were ENOENT and genuinely failed.
+    #[test]
+    fn a_failed_connect_is_still_a_gap() {
+        assert!(is_gap(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=42 success=no exit=-2 pid=10 ppid=1",
+            "type=SOCKADDR msg=audit(5.0:1): saddr=02000050A0B0C0D00000000000000000",
+        ]));
+    }
+
+    /// -115 is an exception for connect only.
+    #[test]
+    fn exit_minus_115_on_another_syscall_is_still_a_gap() {
+        assert!(is_gap(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=no exit=-115 a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/x\" inode=1 dev=08:01 nametype=NORMAL",
+        ]));
+    }
+
+    #[test]
+    fn a_syscall_with_no_success_field_attributes_the_caller_both_ways() {
+        assert_pid10_lost(
+            &["type=SYSCALL msg=audit(5.0:1): syscall=257 a2=0 pid=10 ppid=1"],
+            Severed::Both,
+        );
+    }
+
+    #[test]
+    fn a_syscall_with_no_number_attributes_the_caller_both_ways() {
+        assert_pid10_lost(
+            &["type=SYSCALL msg=audit(5.0:1): success=yes pid=10 ppid=1"],
+            Severed::Both,
+        );
+    }
+
+    /// Exec and read lose an edge INTO the process; write loses one OUT of it.
+    #[test]
+    fn an_open_with_no_path_record_attributes_by_access_direction() {
+        assert_pid10_lost(
+            &["type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=0 pid=10 ppid=1"],
+            Severed::Inbound,
+        );
+        assert_pid10_lost(
+            &["type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=1 pid=10 ppid=1"],
+            Severed::Outbound,
+        );
+    }
+
+    #[test]
+    fn an_open_with_no_flags_register_attributes_both_ways() {
+        assert_pid10_lost(
+            &["type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes pid=10 ppid=1"],
+            Severed::Both,
+        );
+    }
+
+    #[test]
+    fn an_exec_whose_path_has_no_name_loses_the_inbound_side() {
+        assert_pid10_lost(
+            &[
+                "type=SYSCALL msg=audit(5.0:1): syscall=59 success=yes pid=10 ppid=1",
+                "type=PATH msg=audit(5.0:1): item=0 name=(null) inode=3 dev=08:01 nametype=NORMAL",
+            ],
+            Severed::Inbound,
+        );
+    }
+
+    #[test]
+    fn a_spawn_with_no_child_pid_loses_the_outbound_side() {
+        assert_pid10_lost(
+            &["type=SYSCALL msg=audit(5.0:1): syscall=56 success=yes exit=0 pid=10 ppid=1"],
+            Severed::Outbound,
+        );
+    }
+
+    #[test]
+    fn a_connect_with_no_sockaddr_loses_the_outbound_side() {
+        assert_pid10_lost(
+            &["type=SYSCALL msg=audit(5.0:1): syscall=42 success=yes pid=10 ppid=1"],
+            Severed::Outbound,
+        );
+    }
+
+    /// A weakened bound would slice out of range and panic rather than error.
+    #[test]
+    fn every_truncated_inet_and_inet6_buffer_is_an_error_not_a_panic() {
+        for n in 2..8 {
+            let hex = format!("0200{}", "00".repeat(n - 2));
+            assert!(
+                matches!(decode_saddr(&hex), Err(m) if m.contains("truncated")),
+                "AF_INET with {n} bytes"
+            );
+        }
+        for n in 2..24 {
+            let hex = format!("0A00{}", "00".repeat(n - 2));
+            assert!(
+                matches!(decode_saddr(&hex), Err(m) if m.contains("truncated")),
+                "AF_INET6 with {n} bytes"
+            );
+        }
+        assert!(decode_saddr(&format!("0200{}", "00".repeat(6))).is_ok());
+        assert!(decode_saddr(&format!("0A00{}", "00".repeat(22))).is_ok());
     }
 }
