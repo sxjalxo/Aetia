@@ -6,4 +6,5 @@
 //! carries NO entity identifiers, so every `EntityId` is synthesised.
 
 pub mod group;
+pub mod identity;
 pub mod parse;

@@ -1,0 +1,191 @@
+//! auditd carries no entity identifiers, so every `EntityId` here is
+//! synthesised. That is the point of this adapter: CDM hands the other one a
+//! uuid per entity, so the identity abstraction has never been tested.
+
+use aetia_model::EntityId;
+use std::collections::{HashMap, HashSet};
+
+/// auditd writes an unset login uid as `u32::MAX`.
+pub const AUID_UNSET: u32 = 4_294_967_295;
+
+/// FNV-1a, run twice over the same bytes with different offset bases to fill
+/// 128 bits. No dependency, deterministic on every platform, and a collision
+/// would surface as a kind conflict rather than a silent merge.
+fn hash128(domain: &str, parts: &[&[u8]]) -> u128 {
+    const PRIME: u64 = 0x100_0000_01b3;
+    let mut h: [u64; 2] = [0xcbf2_9ce4_8422_2325, 0x9e37_79b9_7f4a_7c15];
+    for (i, h) in h.iter_mut().enumerate() {
+        for b in domain.as_bytes().iter().chain(std::iter::once(&(i as u8))) {
+            *h ^= u64::from(*b);
+            *h = h.wrapping_mul(PRIME);
+        }
+        for part in parts {
+            for b in part.iter().chain(std::iter::once(&0xffu8)) {
+                *h ^= u64::from(*b);
+                *h = h.wrapping_mul(PRIME);
+            }
+        }
+    }
+    (u128::from(h[0]) << 64) | u128::from(h[1])
+}
+
+/// Process identity is `(pid, generation)`. Generations are a mitigation for
+/// pid reuse, not a cure: a reused pid whose creation was never observed stays
+/// collapsed, and `exe` cannot detect it because a process legitimately changes
+/// `exe` at every `execve`. That residual is a stated limitation.
+#[derive(Default)]
+pub struct Identities {
+    generation: HashMap<u32, u32>,
+    seen: HashSet<u32>,
+    path_only: u64,
+    generations: u64,
+}
+
+impl Identities {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn process(&mut self, pid: u32) -> EntityId {
+        self.seen.insert(pid);
+        let generation = self.generation.get(&pid).copied().unwrap_or(0);
+        EntityId(hash128(
+            "proc",
+            &[&pid.to_be_bytes(), &generation.to_be_bytes()],
+        ))
+    }
+
+    pub fn note_spawn(&mut self, child: u32) {
+        // A pid we have already seen being created again is reuse. The first
+        // creation of a pid is not: nothing preceded it.
+        if self.seen.contains(&child) {
+            *self.generation.entry(child).or_insert(0) += 1;
+            self.generations += 1;
+        }
+        self.seen.insert(child);
+    }
+
+    pub fn file(&mut self, dev: Option<&str>, inode: Option<u64>, name: &str) -> EntityId {
+        match (dev, inode) {
+            (Some(d), Some(i)) => EntityId(hash128("file", &[d.as_bytes(), &i.to_be_bytes()])),
+            _ => {
+                // 0.5% of real PATH records lack these. Counted, because a
+                // reader deserves to know how much of the graph used the
+                // weaker key.
+                self.path_only += 1;
+                EntityId(hash128("path", &[name.as_bytes()]))
+            }
+        }
+    }
+
+    pub fn endpoint(addr: &str, port: u16) -> EntityId {
+        EntityId(hash128("net", &[addr.as_bytes(), &port.to_be_bytes()]))
+    }
+
+    pub fn user(auid: u32) -> EntityId {
+        EntityId(hash128("user", &[&auid.to_be_bytes()]))
+    }
+
+    pub fn path_only_files(&self) -> u64 {
+        self.path_only
+    }
+
+    pub fn pid_generations(&self) -> u64 {
+        self.generations
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_pid_is_the_same_entity_until_it_is_respawned() {
+        let mut ids = Identities::new();
+        let a = ids.process(1234);
+        assert_eq!(ids.process(1234), a, "no spawn seen, same entity");
+        ids.note_spawn(1234);
+        let b = ids.process(1234);
+        assert_ne!(a, b, "a respawned pid is a different process");
+        assert_eq!(ids.process(1234), b, "and is stable afterwards");
+        assert_eq!(ids.pid_generations(), 1);
+    }
+
+    /// The first spawn of a pid is not a reuse: nothing was seen before it.
+    #[test]
+    fn a_first_spawn_does_not_advance_a_generation() {
+        let mut ids = Identities::new();
+        ids.note_spawn(99);
+        assert_eq!(ids.pid_generations(), 0);
+        let a = ids.process(99);
+        ids.note_spawn(99);
+        assert_ne!(ids.process(99), a);
+        assert_eq!(ids.pid_generations(), 1);
+    }
+
+    /// (dev, inode) is available on 99.5% of real PATH records, so it is the
+    /// primary key. Two names for one inode are one file; the same name on a
+    /// different inode is not.
+    #[test]
+    fn a_file_is_identified_by_device_and_inode_when_available() {
+        let mut ids = Identities::new();
+        let a = ids.file(Some("08:01"), Some(7), "/tmp/a");
+        let same = ids.file(Some("08:01"), Some(7), "/tmp/hardlink");
+        let other = ids.file(Some("08:01"), Some(8), "/tmp/a");
+        assert_eq!(a, same, "one inode is one file whatever it is called");
+        assert_ne!(a, other, "a different inode is a different file");
+        assert_eq!(ids.path_only_files(), 0);
+    }
+
+    #[test]
+    fn a_file_without_an_inode_falls_back_to_its_path_and_is_counted() {
+        let mut ids = Identities::new();
+        let a = ids.file(None, None, "/tmp/unknown");
+        assert_eq!(ids.file(None, None, "/tmp/unknown"), a);
+        assert_ne!(ids.file(None, None, "/tmp/other"), a);
+        assert_eq!(ids.path_only_files(), 3, "every fallback use is counted");
+    }
+
+    /// The two identity domains must not collide: a file keyed by inode and a
+    /// file keyed by path are different entities even by coincidence.
+    #[test]
+    fn the_inode_and_path_domains_are_separate() {
+        let mut ids = Identities::new();
+        let by_inode = ids.file(Some("08:01"), Some(7), "/tmp/a");
+        let by_path = ids.file(None, None, "/tmp/a");
+        assert_ne!(by_inode, by_path);
+    }
+
+    #[test]
+    fn endpoints_and_users_are_keyed_by_their_natural_identity() {
+        assert_eq!(
+            Identities::endpoint("10.0.0.1", 443),
+            Identities::endpoint("10.0.0.1", 443)
+        );
+        assert_ne!(
+            Identities::endpoint("10.0.0.1", 443),
+            Identities::endpoint("10.0.0.1", 80)
+        );
+        assert_eq!(Identities::user(1000), Identities::user(1000));
+        assert_ne!(Identities::user(1000), Identities::user(0));
+    }
+
+    /// A process, a file, an endpoint and a user with numerically similar keys
+    /// must never share an id. Domain separation is what stops a pid colliding
+    /// with a uid.
+    #[test]
+    fn the_four_domains_never_collide() {
+        let mut ids = Identities::new();
+        let v = [
+            ids.process(1000),
+            ids.file(Some("00:00"), Some(1000), "/x"),
+            Identities::endpoint("0.0.0.0", 1000),
+            Identities::user(1000),
+        ];
+        for i in 0..v.len() {
+            for j in i + 1..v.len() {
+                assert_ne!(v[i], v[j], "domains {i} and {j} collided");
+            }
+        }
+    }
+}
