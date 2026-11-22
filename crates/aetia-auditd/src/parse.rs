@@ -29,10 +29,28 @@ pub fn parse_line(line: &str) -> Option<Line<'_>> {
     })
 }
 
+/// ASCII Group Separator. auditd `log_format = ENRICHED` (the default in
+/// auditd 3.x) writes one between the raw fields and the resolved ones.
+const GROUP_SEP: char = '\u{1d}';
+
+fn is_sep(b: u8) -> bool {
+    b == b' ' || b == GROUP_SEP as u8
+}
+
 /// The value for `key`, with surrounding quotes (`"..."` or `'...'`) stripped.
 ///
-/// The record is scanned token by token, `key=value` separated by spaces, and
-/// a quoted value is consumed whole. Two consequences, both deliberate:
+/// The record is scanned token by token, `key=value` separated by spaces or by
+/// the enriched-format Group Separator (0x1d), and a quoted value is consumed
+/// whole. Treating 0x1d as a separator matters: without it the last raw value
+/// runs into the enriched tail (`nametype=NORMAL<0x1d>OUID=...`).
+///
+/// Raw values keep winning over enriched ones because `field` returns the first
+/// match, the raw fields precede the separator, and enriched names are
+/// predominantly uppercase (`UID`, `AUID`, `OUID`, `ARCH`). The exception is the
+/// SOCKADDR tail, which carries lowercase `saddr_fam` and `path`; the adapter
+/// never looks those up, but `path` is close to a name someone might reach for.
+///
+/// Further consequences, both deliberate:
 ///
 /// - Matching is whole-key: a scan for `pid` cannot land inside `ppid`, nor
 ///   `a1` inside `a10`, which would attribute every event to its parent.
@@ -54,11 +72,13 @@ pub fn field<'a>(rest: &'a str, key: &str) -> Option<&'a str> {
     let bytes = rest.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b' ' {
+        if is_sep(bytes[i]) {
             i += 1;
             continue;
         }
-        let tok_end = rest[i..].find(' ').map_or(rest.len(), |r| i + r);
+        let tok_end = rest[i..]
+            .find([' ', GROUP_SEP])
+            .map_or(rest.len(), |r| i + r);
         let Some(eq) = rest[i..tok_end].find('=').map(|r| i + r) else {
             i = tok_end;
             continue;
@@ -151,6 +171,57 @@ mod tests {
         let l = parse_line(line).expect("parses");
         assert_eq!(field(l.rest, "cmd"), Some("ls -l /etc"));
         assert_eq!(field(l.rest, "res"), Some("success"));
+    }
+
+    /// Real captures are `log_format = ENRICHED` (the auditd 3.x default): each
+    /// SYSCALL, inode-bearing PATH, SOCKADDR and `USER_*` line carries one ASCII
+    /// Group Separator (0x1d) followed by resolved fields. Values are synthetic.
+    #[test]
+    fn enriched_raw_fields_win_and_the_last_raw_value_is_clean() {
+        let line = concat!(
+            "type=SYSCALL msg=audit(1763800000.123:4567): arch=c000003e syscall=257 ",
+            "a0=ffffff9c a1=7f1234 a2=80000 ppid=1 pid=1234 auid=1000 uid=0 ",
+            "comm=\"bash\" exe=\"/usr/bin/bash\" key=\"aetia_open\"\u{1d}",
+            "ARCH=x86_64 SYSCALL=openat AUID=\"alice\" UID=\"root\""
+        );
+        let l = parse_line(line).expect("parses");
+        assert_eq!(u64_field(l.rest, "uid"), Some(0));
+        assert_eq!(u64_field(l.rest, "auid"), Some(1000));
+        assert_eq!(field(l.rest, "key"), Some("aetia_open"));
+        let tail = "type=SYSCALL msg=audit(1.0:2): a1=7f a2=80000\u{1d}ARCH=x86_64";
+        let l = parse_line(tail).expect("parses");
+        assert_eq!(hex_field(l.rest, "a2"), Some(0x80000));
+    }
+
+    #[test]
+    fn an_enriched_path_nametype_is_exact() {
+        let line = concat!(
+            "type=PATH msg=audit(1.0:2): item=0 name=\"/etc/example\" inode=7 ",
+            "dev=08:01 nametype=NORMAL\u{1d}OUID=\"root\" OGID=\"root\""
+        );
+        let l = parse_line(line).expect("parses");
+        assert_eq!(field(l.rest, "nametype"), Some("NORMAL"));
+        assert_eq!(field(l.rest, "name"), Some("/etc/example"));
+    }
+
+    /// The SOCKADDR tail carries lowercase `saddr_fam` and `path`; the raw
+    /// `saddr` precedes it and wins because `field` returns the first match.
+    #[test]
+    fn an_enriched_saddr_is_exactly_the_hex() {
+        let line = concat!(
+            "type=SOCKADDR msg=audit(1.0:2): saddr=01002F746D702F78",
+            "\u{1d}SADDR={ saddr_fam=local path=/tmp/x }"
+        );
+        let l = parse_line(line).expect("parses");
+        assert_eq!(field(l.rest, "saddr"), Some("01002F746D702F78"));
+    }
+
+    #[test]
+    fn an_enriched_name_is_a_real_token_after_the_separator() {
+        let line = "type=PATH msg=audit(1.0:2): nametype=NORMAL\u{1d}OUID=\"root\" OGID=\"wheel\"";
+        let l = parse_line(line).expect("parses");
+        assert_eq!(field(l.rest, "OUID"), Some("root"));
+        assert_eq!(field(l.rest, "OGID"), Some("wheel"));
     }
 
     #[test]
