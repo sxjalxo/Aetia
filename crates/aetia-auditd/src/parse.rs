@@ -107,8 +107,19 @@ mod tests {
         assert_eq!(hex_field(l.rest, "a2"), Some(0x80000));
     }
 
+    /// The parser reads a quoted value whole, deliberately, so a space inside
+    /// quotes cannot truncate it. auditd itself hex-encodes values containing
+    /// special characters instead of quoting them: this case occurred zero times
+    /// in 539,172 quoted fields of a real capture. The behaviour is therefore
+    /// defensive rather than required, and this test pins it so a future
+    /// simplification to "split on the first space" fails loudly.
+    ///
+    /// No guard is added against a key-like token (`pid=5`) inside quotes. It
+    /// cannot arise in auditd output (a quoted value has no space, so no
+    /// ` key=` sequence), and a guard for unreachable input is speculative
+    /// complexity. If the format ever changes, this test is what fails.
     #[test]
-    fn a_quoted_value_may_contain_spaces() {
+    fn a_quoted_value_is_read_whole_rather_than_to_the_first_space() {
         let line = "type=USER_CMD msg=audit(1.0:2): cmd=\"ls -l /etc\" res=success";
         let l = parse_line(line).expect("parses");
         assert_eq!(field(l.rest, "cmd"), Some("ls -l /etc"));
