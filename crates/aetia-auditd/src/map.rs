@@ -1,0 +1,665 @@
+//! Maps one serial group of audit records to provenance events.
+//!
+//! The syscall taxonomy here is measured, not assumed. In a real capture
+//! `openat` was 85% of all syscalls and `read` occurred zero times, because
+//! auditd's `-F dir=` cannot filter fd-bearing syscalls and auditing them is
+//! all-or-nothing. Data-flow edges therefore come from the `openat` flags in
+//! `a2`, not from read/write calls.
+//!
+//! `source_offset` on every event is the audit serial: a group carries no byte
+//! offset, and the serial is what traces an edge back to its records.
+
+use crate::group::Group;
+use crate::identity::{Identities, AUID_UNSET};
+use crate::parse::{field, hex_field, u64_field};
+use aetia_model::{Attribution, EdgeKind, EntityRef, Event, NodeKind, Severed, Timestamp};
+
+const O_CREAT: u64 = 0o100;
+const O_DIRECTORY: u64 = 0o200_000;
+const O_ACCMODE: u64 = 3;
+
+const SYS_OPEN: u64 = 2;
+const SYS_CONNECT: u64 = 42;
+const SYS_CLONE: u64 = 56;
+const SYS_FORK: u64 = 57;
+const SYS_VFORK: u64 = 58;
+const SYS_EXECVE: u64 = 59;
+const SYS_OPENAT: u64 = 257;
+const SYS_EXECVEAT: u64 = 322;
+const SYS_CLONE3: u64 = 435;
+
+pub enum Mapped {
+    Events(Vec<Event>),
+    /// A drop that loses no causal edge, so it attributes NOTHING. Attributing
+    /// such a drop would mark both endpoints severed on both sides, and on a
+    /// real trace those events touch nearly every process and file.
+    Gap {
+        reason: String,
+    },
+    /// The input was not what the format promises, or the adapter cannot map
+    /// it. Carries the entities whose edges are now missing, with the side
+    /// each one lost.
+    Unsupported {
+        reason: String,
+        touched: Vec<Attribution>,
+    },
+}
+
+fn unsupported(reason: impl Into<String>, touched: Vec<Attribution>) -> Mapped {
+    Mapped::Unsupported {
+        reason: reason.into(),
+        touched,
+    }
+}
+
+fn gap(reason: impl Into<String>) -> Mapped {
+    Mapped::Gap {
+        reason: reason.into(),
+    }
+}
+
+/// The PATH record naming the file the syscall acted on.
+///
+/// `nametype=PARENT` names the containing directory (424 records in the
+/// measured capture) and is skipped: taking it as the target would invent a
+/// file node for a directory. `NORMAL` and `CREATE` are the targets, and
+/// `CREATE` wins when both are present because the created file is what the
+/// syscall produced.
+fn target_path(g: &Group) -> Option<&str> {
+    let mut normal = None;
+    for rest in g.all("PATH") {
+        match field(rest, "nametype") {
+            Some("CREATE") => return Some(rest),
+            Some("NORMAL") => normal = normal.or(Some(rest)),
+            _ => {}
+        }
+    }
+    normal
+}
+
+/// auditd writes a name containing special characters as unquoted hex. `field`
+/// strips quotes, so the raw text is checked to tell the two apart: a hex name
+/// taken literally would become a path that never existed.
+fn path_name(rest: &str) -> Option<String> {
+    let v = field(rest, "name")?;
+    if v == "(null)" {
+        return None;
+    }
+    let quoted = rest.starts_with("name=\"") || rest.contains(" name=\"");
+    if !quoted && !v.is_empty() && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let bytes: Vec<u8> = (0..v.len() / 2)
+            .map(|i| u8::from_str_radix(&v[i * 2..i * 2 + 2], 16).unwrap_or(0))
+            .collect();
+        return Some(String::from_utf8_lossy(&bytes).into_owned());
+    }
+    Some(v.to_string())
+}
+
+/// `saddr` is a hex-encoded raw sockaddr. Only AF_INET becomes an endpoint; a
+/// unix socket has no address this model can hold, so it is a gap.
+fn inet_from_saddr(hex: &str) -> Option<(String, u16)> {
+    if !hex.is_ascii() {
+        return None;
+    }
+    let b: Vec<u8> = (0..hex.len() / 2)
+        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok())
+        .collect::<Option<_>>()?;
+    if b.len() < 8 || b[0] != 0x02 || b[1] != 0x00 {
+        return None;
+    }
+    let port = u16::from_be_bytes([b[2], b[3]]);
+    Some((format!("{}.{}.{}.{}", b[4], b[5], b[6], b[7]), port))
+}
+
+fn process_ref(ids: &mut Identities, pid: u32) -> EntityRef {
+    let mut r = EntityRef::new(ids.process(pid), NodeKind::Process);
+    r.attrs.pid = Some(pid);
+    r
+}
+
+fn file_ref(ids: &mut Identities, path_rec: &str, name: &str) -> EntityRef {
+    let id = ids.file(field(path_rec, "dev"), u64_field(path_rec, "inode"), name);
+    let mut f = EntityRef::new(id, NodeKind::File);
+    f.attrs.path = Some(name.to_string());
+    f
+}
+
+/// The calling process, as the one entity known to have lost an edge.
+fn lost(ids: &mut Identities, pid: u32, severed: Severed) -> Vec<Attribution> {
+    vec![Attribution {
+        entity: ids.process(pid),
+        severed,
+    }]
+}
+
+pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
+    let ts = Timestamp(g.ts_secs * 1000 + i64::from(g.ts_millis));
+    let ev = |kind, src, dst| Event {
+        ts,
+        kind,
+        src,
+        dst,
+        source_offset: g.serial,
+    };
+    let Some(sys) = g.first("SYSCALL") else {
+        if let Some(user) = g.records.iter().find(|r| r.rtype.starts_with("USER_")) {
+            return map_user(&user.rest, ids, &ev);
+        }
+        // Also what a non-contiguous fragment looks like: its SYSCALL line is
+        // in another group, so no entity is known here.
+        return unsupported("group has no SYSCALL record", Vec::new());
+    };
+    let Some(nr) = u64_field(sys, "syscall") else {
+        return unsupported("SYSCALL record has no syscall number", Vec::new());
+    };
+    match field(sys, "success") {
+        Some("yes") => {}
+        // A failed syscall caused no influence: nothing was lost.
+        Some("no") => return gap(format!("syscall {nr} failed (success=no)")),
+        _ => return unsupported("SYSCALL record has no success field", Vec::new()),
+    }
+    let Some(pid) = u64_field(sys, "pid").and_then(|p| u32::try_from(p).ok()) else {
+        return unsupported(format!("syscall {nr} has no pid"), Vec::new());
+    };
+
+    match nr {
+        SYS_EXECVE | SYS_EXECVEAT => {
+            let Some(p) = target_path(g) else {
+                return unsupported(
+                    format!("exec syscall {nr} has no NORMAL PATH record"),
+                    lost(ids, pid, Severed::Inbound),
+                );
+            };
+            let Some(name) = path_name(p) else {
+                return unsupported(
+                    format!("exec syscall {nr} PATH has no name"),
+                    lost(ids, pid, Severed::Inbound),
+                );
+            };
+            let file = file_ref(ids, p, &name);
+            let mut proc = process_ref(ids, pid);
+            // exe_path is populated ONLY here: a process legitimately changes
+            // exe at each exec (21.5% of real pids show more than one), so
+            // setting it elsewhere would make attr_conflicts fire on ordinary
+            // fork-then-exec.
+            proc.attrs.exe_path = Some(field(sys, "exe").map_or(name, str::to_string));
+            Mapped::Events(vec![ev(EdgeKind::Exec, file, proc)])
+        }
+        SYS_CLONE | SYS_FORK | SYS_VFORK | SYS_CLONE3 => {
+            let child = field(sys, "exit")
+                .and_then(|e| e.parse::<i64>().ok())
+                .filter(|c| *c > 0)
+                .and_then(|c| u32::try_from(c).ok());
+            let Some(child) = child else {
+                return unsupported(
+                    format!("spawn syscall {nr} has no child pid in exit"),
+                    lost(ids, pid, Severed::Outbound),
+                );
+            };
+            ids.note_spawn(child);
+            let parent = process_ref(ids, pid);
+            let mut kid = process_ref(ids, child);
+            kid.attrs.ppid = Some(pid);
+            Mapped::Events(vec![ev(EdgeKind::Spawn, parent, kid)])
+        }
+        SYS_OPEN | SYS_OPENAT => map_open(g, sys, nr, pid, ids, &ev),
+        SYS_CONNECT => {
+            let Some(saddr) = g.first("SOCKADDR").and_then(|s| field(s, "saddr")) else {
+                return unsupported(
+                    "connect has no SOCKADDR record",
+                    lost(ids, pid, Severed::Outbound),
+                );
+            };
+            let Some((addr, port)) = inet_from_saddr(saddr) else {
+                return gap("connect to a non-AF_INET or undecodable sockaddr");
+            };
+            let mut ep =
+                EntityRef::new(Identities::endpoint(&addr, port), NodeKind::NetworkEndpoint);
+            ep.attrs.remote_addr = Some(addr);
+            ep.attrs.remote_port = Some(port);
+            let proc = process_ref(ids, pid);
+            Mapped::Events(vec![ev(EdgeKind::Connect, proc, ep)])
+        }
+        _ => unsupported(
+            format!("unmapped syscall {nr}"),
+            lost(ids, pid, Severed::Outbound),
+        ),
+    }
+}
+
+fn map_open(
+    g: &Group,
+    sys: &str,
+    nr: u64,
+    pid: u32,
+    ids: &mut Identities,
+    ev: &dyn Fn(EdgeKind, EntityRef, EntityRef) -> Event,
+) -> Mapped {
+    let Some(flags) = hex_field(sys, "a2") else {
+        return unsupported(
+            format!("open syscall {nr} has no a2 flags"),
+            lost(ids, pid, Severed::Both),
+        );
+    };
+    if flags & O_DIRECTORY != 0 {
+        return gap("open of a directory");
+    }
+    if flags & O_ACCMODE == O_ACCMODE {
+        return unsupported(
+            format!("open syscall {nr} has invalid access mode 3"),
+            lost(ids, pid, Severed::Both),
+        );
+    }
+    let write = flags & O_ACCMODE != 0;
+    let Some(p) = target_path(g) else {
+        let side = if write {
+            Severed::Outbound
+        } else {
+            Severed::Inbound
+        };
+        return unsupported(
+            format!("open syscall {nr} has no NORMAL or CREATE PATH record"),
+            lost(ids, pid, side),
+        );
+    };
+    let Some(name) = path_name(p) else {
+        return unsupported(
+            format!("open syscall {nr} PATH has no name"),
+            lost(ids, pid, Severed::Both),
+        );
+    };
+    // Resolved once: Create and Write share one file, and resolving twice
+    // would double-count the path-only fallback.
+    let file = file_ref(ids, p, &name);
+    let proc = process_ref(ids, pid);
+    let mut out = Vec::new();
+    // Create only when the PATH record says the file was created. O_CREAT on
+    // an existing file is nametype=NORMAL and creates nothing.
+    let created = flags & O_CREAT != 0 && field(p, "nametype") == Some("CREATE");
+    if created {
+        out.push(ev(EdgeKind::Create, proc.clone(), file.clone()));
+    }
+    if write {
+        out.push(ev(EdgeKind::Write, proc, file));
+    } else if !created {
+        out.push(ev(EdgeKind::Read, file, proc));
+    }
+    Mapped::Events(out)
+}
+
+fn map_user(
+    rest: &str,
+    ids: &mut Identities,
+    ev: &dyn Fn(EdgeKind, EntityRef, EntityRef) -> Event,
+) -> Mapped {
+    let Some(pid) = u64_field(rest, "pid").and_then(|p| u32::try_from(p).ok()) else {
+        return unsupported("USER record has no pid", Vec::new());
+    };
+    let Some(auid) = u64_field(rest, "auid").and_then(|a| u32::try_from(a).ok()) else {
+        return unsupported("USER record has no auid", Vec::new());
+    };
+    if auid == AUID_UNSET {
+        return gap("auid unset: no login user to attribute");
+    }
+    let mut user = EntityRef::new(Identities::user(auid), NodeKind::User);
+    user.attrs.uid = Some(auid);
+    let proc = process_ref(ids, pid);
+    Mapped::Events(vec![ev(EdgeKind::RunsAs, user, proc)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::{Grouper, Push};
+    use aetia_model::{EdgeKind, NodeKind};
+
+    fn group(lines: &[&str]) -> crate::group::Group {
+        let mut g = Grouper::new();
+        for l in lines {
+            if let Push::Completed(done) = g.push(l) {
+                return done;
+            }
+        }
+        g.finish().expect("one group")
+    }
+
+    fn events(lines: &[&str]) -> Vec<Event> {
+        let mut ids = Identities::new();
+        match map_group(&group(lines), &mut ids) {
+            Mapped::Events(e) => e,
+            Mapped::Gap { reason } => panic!("unexpected gap: {reason}"),
+            Mapped::Unsupported { reason, .. } => panic!("unexpected unsupported: {reason}"),
+        }
+    }
+
+    fn drop_reason(lines: &[&str]) -> String {
+        let mut ids = Identities::new();
+        match map_group(&group(lines), &mut ids) {
+            Mapped::Events(e) => panic!("expected a drop, got {} events", e.len()),
+            Mapped::Gap { reason } | Mapped::Unsupported { reason, .. } => reason,
+        }
+    }
+
+    fn is_gap(lines: &[&str]) -> bool {
+        let mut ids = Identities::new();
+        matches!(map_group(&group(lines), &mut ids), Mapped::Gap { .. })
+    }
+
+    /// a2=0 is O_RDONLY: the file influenced the process.
+    #[test]
+    fn a_read_only_open_is_a_read_edge_from_file_to_process() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/etc/passwd\" inode=7 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Read);
+        assert_eq!(e[0].src.kind, NodeKind::File);
+        assert_eq!(e[0].dst.kind, NodeKind::Process);
+        assert_eq!(e[0].ts.0, 5_000);
+    }
+
+    /// a2=1 is O_WRONLY: the process influenced the file. The direction is the
+    /// whole point - reversed, every provenance answer is backwards.
+    #[test]
+    fn a_write_open_is_a_write_edge_from_process_to_file() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=1 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Write);
+        assert_eq!(e[0].src.kind, NodeKind::Process);
+        assert_eq!(e[0].dst.kind, NodeKind::File);
+    }
+
+    /// 0xc1 is O_WRONLY|O_CREAT. 411 real opens carried O_CREAT.
+    #[test]
+    fn a_creating_open_yields_create_then_write() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=c1 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/new\" inode=9 dev=08:01 nametype=CREATE",
+        ]);
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0].kind, EdgeKind::Create);
+        assert_eq!(e[1].kind, EdgeKind::Write);
+        assert_eq!(e[0].src.id, e[1].src.id, "same process both times");
+        assert_eq!(e[0].dst.id, e[1].dst.id, "same file both times");
+    }
+
+    /// O_CREAT on a file that already existed is nametype=NORMAL: nothing was
+    /// created, so a Create edge would be invented. 411 real opens carried
+    /// O_CREAT but only 321 PATH records were CREATE across all syscalls.
+    #[test]
+    fn o_creat_on_an_existing_file_is_only_a_write() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=c1 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/old\" inode=9 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Write);
+    }
+
+    /// O_RDONLY|O_CREAT on an existing file reads it.
+    #[test]
+    fn o_creat_read_only_on_an_existing_file_is_a_read() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=40 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/old\" inode=9 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Read);
+    }
+
+    /// The file is resolved once: Create and Write must not each count a
+    /// path-only fallback. The shared-id assertion above passes either way, so
+    /// the counter is what pins this.
+    #[test]
+    fn a_creating_open_counts_a_path_only_file_once() {
+        let mut ids = Identities::new();
+        let g = group(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=c1 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/new\" nametype=CREATE",
+        ]);
+        let Mapped::Events(e) = map_group(&g, &mut ids) else {
+            panic!("expected events");
+        };
+        assert_eq!(e.len(), 2);
+        assert_eq!(ids.path_only_files(), 1);
+    }
+
+    /// 2,655 real opens had O_DIRECTORY. A directory is not a File node here,
+    /// and inventing one would populate the graph with entities the model has
+    /// no kind for.
+    #[test]
+    fn a_directory_open_is_a_gap_not_a_file() {
+        let lines = [
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=90800 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/etc\" inode=1 dev=08:01 nametype=NORMAL",
+        ];
+        assert!(is_gap(&lines));
+        assert!(drop_reason(&lines).contains("directory"));
+    }
+
+    /// nametype=PARENT names the containing directory, and 424 real records
+    /// were PARENT. Taking it as the target invents a file node for a directory.
+    #[test]
+    fn a_parent_path_record_is_not_the_target() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=c1 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp\" inode=1 dev=08:01 nametype=PARENT",
+            "type=PATH msg=audit(5.0:1): item=1 name=\"/tmp/new\" inode=9 dev=08:01 nametype=CREATE",
+        ]);
+        assert_eq!(e.len(), 2, "Create and Write for the CREATE record only");
+        for ev in &e {
+            assert_eq!(ev.dst.attrs.path.as_deref(), Some("/tmp/new"));
+        }
+    }
+
+    /// A group whose only PATH record is PARENT has no target at all.
+    #[test]
+    fn a_group_with_only_a_parent_path_has_no_target() {
+        let mut ids = Identities::new();
+        let g = group(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp\" inode=1 dev=08:01 nametype=PARENT",
+        ]);
+        assert!(matches!(
+            map_group(&g, &mut ids),
+            Mapped::Unsupported { .. }
+        ));
+    }
+
+    /// auditd writes names with special characters as unquoted hex; taking
+    /// that literally would name a file that never existed.
+    #[test]
+    fn a_hex_encoded_name_is_decoded() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=2F746D702F6120622F63 inode=7 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e[0].src.attrs.path.as_deref(), Some("/tmp/a b/c"));
+    }
+
+    #[test]
+    fn an_execve_is_an_exec_edge_from_the_binary_to_the_process() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/usr/bin/ls\"",
+            "type=EXECVE msg=audit(5.0:1): argc=1 a0=\"ls\"",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/usr/bin/ls\" inode=3 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Exec);
+        assert_eq!(e[0].src.kind, NodeKind::File);
+        assert_eq!(e[0].dst.kind, NodeKind::Process);
+        assert_eq!(
+            e[0].dst.attrs.exe_path.as_deref(),
+            Some("/usr/bin/ls"),
+            "exe_path is populated ONLY from execve groups"
+        );
+    }
+
+    /// The other half of "only from execve": an open by a process that has an
+    /// exe field must not carry it.
+    #[test]
+    fn exe_path_is_not_populated_outside_execve() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=0 pid=10 ppid=1 exe=\"/usr/bin/ls\"",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/etc/x\" inode=7 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e[0].dst.attrs.exe_path, None);
+    }
+
+    #[test]
+    fn a_clone_is_a_spawn_edge_from_parent_to_child() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=56 success=yes exit=77 pid=10 ppid=1",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Spawn);
+        assert_eq!(e[0].src.attrs.pid, Some(10), "parent is the calling pid");
+        assert_eq!(e[0].dst.attrs.pid, Some(77), "child is the return value");
+        assert_eq!(e[0].dst.attrs.ppid, Some(10));
+    }
+
+    /// A pid spawned twice is reuse, and must become a new process.
+    #[test]
+    fn a_reused_child_pid_becomes_a_new_process() {
+        let mut ids = Identities::new();
+        let g =
+            group(&["type=SYSCALL msg=audit(5.0:1): syscall=56 success=yes exit=77 pid=10 ppid=1"]);
+        let first = match map_group(&g, &mut ids) {
+            Mapped::Events(e) => e[0].dst.id,
+            _ => panic!("expected events"),
+        };
+        let second = match map_group(&g, &mut ids) {
+            Mapped::Events(e) => e[0].dst.id,
+            _ => panic!("expected events"),
+        };
+        assert_ne!(first, second);
+        assert_eq!(ids.pid_generations(), 1);
+    }
+
+    #[test]
+    fn a_connect_is_a_connect_edge_to_an_endpoint() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=42 success=yes pid=10 ppid=1",
+            "type=SOCKADDR msg=audit(5.0:1): saddr=02000050A0B0C0D00000000000000000",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Connect);
+        assert_eq!(e[0].dst.kind, NodeKind::NetworkEndpoint);
+        assert_eq!(e[0].dst.attrs.remote_port, Some(80));
+        assert_eq!(
+            e[0].dst.attrs.remote_addr.as_deref(),
+            Some("160.176.192.208")
+        );
+    }
+
+    /// A unix-socket connect has no address this model can hold.
+    #[test]
+    fn a_non_inet_connect_is_a_gap() {
+        assert!(is_gap(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=42 success=yes pid=10 ppid=1",
+            "type=SOCKADDR msg=audit(5.0:1): saddr=01002F746D702F73",
+        ]));
+    }
+
+    #[test]
+    fn a_non_ascii_saddr_does_not_panic() {
+        assert!(inet_from_saddr("0200é050A0B0C0D0").is_none());
+    }
+
+    #[test]
+    fn a_user_session_record_is_a_runs_as_edge() {
+        let e = events(&["type=USER_START msg=audit(5.0:1): pid=10 uid=0 auid=1000 res=success"]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::RunsAs);
+        assert_eq!(e[0].src.kind, NodeKind::User);
+        assert_eq!(e[0].dst.kind, NodeKind::Process);
+        assert_eq!(e[0].src.attrs.uid, Some(1000));
+        assert_eq!(e[0].dst.attrs.pid, Some(10));
+    }
+
+    /// USER_* records carry a quoted msg='...' with its own pid= and auid=.
+    /// The outer values must win.
+    #[test]
+    fn a_user_record_reads_outer_fields_not_the_quoted_message() {
+        let e = events(&[
+            "type=USER_START msg=audit(5.0:1): pid=10 uid=0 auid=1000 msg='op=PAM:session_open pid=99 auid=5 res=success'",
+        ]);
+        assert_eq!(e[0].src.attrs.uid, Some(1000));
+        assert_eq!(e[0].dst.attrs.pid, Some(10));
+    }
+
+    #[test]
+    fn an_unset_auid_is_a_gap() {
+        let lines = ["type=USER_START msg=audit(5.0:1): pid=10 uid=0 auid=4294967295 res=success"];
+        assert!(is_gap(&lines));
+        assert!(drop_reason(&lines).contains("auid"));
+    }
+
+    /// 180 real syscalls failed. A failed syscall caused no influence, so
+    /// dropping it loses no edge: a gap, not damage.
+    #[test]
+    fn a_failed_syscall_is_a_gap() {
+        let lines = [
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=no exit=-2 a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/nope\" inode=1 dev=08:01 nametype=UNKNOWN",
+        ];
+        assert!(is_gap(&lines));
+        assert!(drop_reason(&lines).contains("success=no"));
+    }
+
+    /// 121 real groups had no SYSCALL and were all USER_* families.
+    #[test]
+    fn a_group_with_no_syscall_and_no_user_record_is_unsupported() {
+        let mut ids = Identities::new();
+        let g = group(&["type=PROCTITLE msg=audit(5.0:1): proctitle=61"]);
+        match map_group(&g, &mut ids) {
+            Mapped::Unsupported { reason, touched } => {
+                assert!(reason.contains("SYSCALL"), "{reason}");
+                assert!(touched.is_empty(), "no entity is known");
+            }
+            _ => panic!("expected unsupported"),
+        }
+    }
+
+    /// sendto appeared 11 times and is not mapped. An unmapped syscall is an
+    /// outbound loss on the caller: whatever it influenced is missing.
+    #[test]
+    fn an_unmapped_syscall_is_unsupported_and_attributed_outbound() {
+        let mut ids = Identities::new();
+        let g = group(&["type=SYSCALL msg=audit(5.0:1): syscall=44 success=yes pid=10 ppid=1"]);
+        match map_group(&g, &mut ids) {
+            Mapped::Unsupported { reason, touched } => {
+                assert!(reason.contains("44"), "{reason}");
+                assert_eq!(
+                    touched,
+                    vec![Attribution {
+                        entity: ids.process(10),
+                        severed: Severed::Outbound
+                    }]
+                );
+            }
+            _ => panic!("expected unsupported"),
+        }
+    }
+
+    /// A successful exec with no binary lost an edge INTO the process.
+    #[test]
+    fn an_exec_without_a_path_loses_the_inbound_side() {
+        let mut ids = Identities::new();
+        let g = group(&["type=SYSCALL msg=audit(5.0:1): syscall=59 success=yes pid=10 ppid=1"]);
+        match map_group(&g, &mut ids) {
+            Mapped::Unsupported { touched, .. } => assert_eq!(
+                touched,
+                vec![Attribution {
+                    entity: ids.process(10),
+                    severed: Severed::Inbound
+                }]
+            ),
+            _ => panic!("expected unsupported"),
+        }
+    }
+}
