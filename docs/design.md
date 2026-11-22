@@ -990,26 +990,27 @@ baseline fails the run, and `UPDATE_BASELINE` is refused outright when `CI` is
 set, because blessing there would overwrite the gate instead of running it. `results.json` is uploaded as an artifact so the
 machine-dependent figures are inspectable without gating anything.
 
-Platform status: **the current baseline awaits its first CI run.** The
-*previous* `bench/baselines/quick.json` was blessed on Windows and observed to
-reproduce exactly on `ubuntu-latest` (PR #1, run 43924041343): the step printed
-`baseline: matches`, with 300 nodes and 5,049 edges and no metric differing
-anywhere in the
-`deterministic` subtree. The machine-dependent tier differed as it should —
-323,704 events/sec and 11.9 MB peak RSS on the runner against 214,893 and
-14.4 MB on the blessing machine — which is the two-tier split doing exactly
-what it was built to do. The reasons the design expected this (explicit
-widths, fixed 64-byte alignment, insertion-ordered interning, no `usize` in
-any stored struct) are now supported by a run rather than by argument.
+Platform status: **observed, for this baseline.** `bench/baselines/quick.json`
+as blessed by commit `e7c2120` — 200 nodes, six query cases, non-zero
+severance — was blessed on Windows and reproduced exactly on `ubuntu-latest`
+in run 44939187435: the step printed `baseline: matches` with 200 nodes and
+5,049 edges and no metric differing anywhere in the `deterministic` subtree.
+The machine-dependent tier differed as it should — 261,858 events/sec and
+12.2 MB peak RSS on the runner against 214,893 and 14.4 MB on the blessing
+machine — which is the two-tier split doing what it was built for. The
+previous baseline was separately observed to reproduce (PR #1, run
+43924041343, 300 nodes), so the property has now held across two distinct
+blessings.
 
-That observation does not carry over. Commit `e7c2120` replaced the baseline
-(200 nodes, six query cases, non-zero severance) and blessed it on Windows
-only; it has not yet been run on Linux. The earlier result is one observation
-of an older baseline on one Linux runner, not a proof. If a metric ever
-differs on another platform, establish whether it is genuinely
+That is two observations on one Linux runner, not a proof. The reasons the
+design expects it — explicit widths, fixed 64-byte alignment,
+insertion-ordered interning, no `usize` in any stored struct — are supported
+by runs rather than by argument alone, but a third platform is untested. If a
+metric ever differs on another platform, establish whether it is genuinely
 platform-dependent and move it to the machine-dependent tier with the reason
 recorded. Do not re-bless until it passes: that converts the gate into a
-no-op while leaving it green.
+no-op while leaving it green. Note that a re-bless resets this paragraph's
+evidence — it describes a specific blessed file, not the format in general.
 
 There are two tiers, not three, and they are the two structs. The gated tier
 is every field of `Deterministic`, asserted EXACTLY against committed
@@ -1318,3 +1319,162 @@ damage, and `--strict` rejects them.
 - A file's path comes only from an event's `predicateObjectPath`, because
   CDM18's `FileObject` carries no path field. A file touched by no
   path-carrying event stays unnamed.
+
+---
+
+## Appendix B. Workload measurements
+
+The evidence behind §9's workload claims and the three bounds its property
+asserts. Recorded here because the git history preserves the decisions but not
+the measurements that forced them, and because every figure below was obtained
+by running the code rather than by derivation. All measurements are at commit
+`5505883` unless stated.
+
+Reproduce any of them with `aetia bench all --scale N --seed S`, or for the
+closure medians with `cargo test -p aetia-bench --test workload_locality --
+--nocapture`.
+
+### B.1 Workload parameters
+
+| parameter | value | where |
+|---|---|---|
+| processes | `max(2, scale / 100)` | `synthetic.rs` |
+| files | `max(2, scale / 20)` | `synthetic.rs` |
+| neighbourhood width `W` | 16, an **absolute** constant | `NEIGHBOURHOOD` |
+| working-set size | `2 + skewed(31)`, deduped | `working_set` |
+| skew | `u³` inside the neighbourhood | `skewed_index` |
+| window length | `1 + skewed(remaining)`, child opens inside parent | fork loop |
+| unmappable records | 1 in 50, of which 1 in 500 names two ghosts | event loop |
+| `--quick` | scale 5,000, seed 42, 5 iterations | `bench_cmd.rs` |
+| property-test seeds | 5, 7, 42 at scales 2,000 and 20,000 | `workload_locality.rs` |
+
+`W` must stay absolute. Writers per file is `P·W/F`, which is scale-invariant
+only while `W` is a constant; a width proportional to the file count holds the
+closure fraction constant, which is the defect the neighbourhood mechanism
+replaced.
+
+### B.2 Why the statistic is a median over sampled nodes
+
+The first version of the property measured one node's closure — `busiest_file`
+— at two scales. That is a single-sample statistic and it is seed-dominated.
+Measured ratios of the 20,000-event fraction to the 2,000-event fraction:
+
+| seed | single-node (`busiest_file`) | median over ~12 sampled File nodes |
+|---|---|---|
+| 1 | 0.068 | 0.217 |
+| 2 | 0.059 | 0.224 |
+| 3 | 0.552 | 0.273 |
+| 5 | **8.940** | 0.618 |
+| 7 | 0.479 | 0.308 |
+| 11 | 0.420 | 0.200 |
+| 42 | 0.173 | 0.249 |
+| 99 | 0.059 | 0.116 |
+
+The single-node ratio spans 0.059 to 8.940 — at seed 5 the fraction *rises*
+ninefold — and only 4 of 10 seeds satisfied the original assertions. The
+median falls at every seed. Sample size matters: at 6 sampled nodes the
+medians are still unstable (seed 7's small-scale median reaches 0.7033,
+breaching the ceiling), and at 12 they settle. Twelve is a measured floor, not
+a preference.
+
+### B.3 The three bounds and what each is worth
+
+Measured at 12 sampled nodes, seeds 5/7/42, scales 2,000 and 20,000. Medians
+of even-sized samples resolve to the upper-middle element (index `len / 2`).
+
+| seed | median frac @2k | median frac @20k | ratio | median closure @20k |
+|---|---|---|---|---|
+| 5 | 0.3295 | 0.1738 | 0.527 | 146 |
+| 7 | 0.6374 | 0.1779 | 0.279 | 145 |
+| 42 | 0.3659 | 0.0857 | 0.234 | 70 |
+
+Bounds, each set by rounding the worst case up to the next 0.05 and adding
+0.10 of headroom:
+
+- saturation ceiling `small ≤ 0.70` against a worst case of 0.6374
+- trend `large ≤ small × 0.65` against a worst case of 0.527
+- connectivity floor `large closure ≥ 40` against a worst case of 70
+
+### B.4 Mutation results
+
+Ten mutations run with the exact pins stripped, so only the bounds were under
+test. All ten were caught, and each bound catches a class the others do not.
+
+| mutation | caught by | observed |
+|---|---|---|
+| `NEIGHBOURHOOD` = 64 | ceiling | small median 0.9277 |
+| `files = scale / 40` | ceiling | 0.7966 |
+| `files = scale / 80` | ceiling | 0.8810 |
+| files fixed at 200 | ratio | 7.2 |
+| files fixed at 400 | ratio | 4.1 |
+| files fixed at 100 | ratio | seed 5: 0.3295 → 0.9060, ratio 2.7494 |
+| `NEIGHBOURHOOD` = 2 | floor | large closure 7 |
+| `NEIGHBOURHOOD` = 4 | floor | 23 |
+| `NEIGHBOURHOOD` = 8 | floor | 22 at seed 42 |
+| `files = scale / 5` | floor | 25 |
+| `files = scale / 10` | floor | 20 |
+
+Separately, with the pins active: doubling `NEIGHBOURHOOD` to 32 fails the
+property. Before the fix it *passed more comfortably* than the real
+generator — small median 0.9787, ratio 0.284 — because a ratio of two
+fractions can always be improved by saturating the smaller one. That is why
+the ceiling exists.
+
+Two known characteristics of the floor, neither a defect:
+
+- It also fires on **tighter** neighbourhoods (widths 2, 4 and 8 give closures
+  of 7, 23 and 22), so tuning toward stronger locality needs a deliberate
+  re-bless. Do not lower it to avoid that.
+- A collapse to between 40 and 69 nodes at seed 42 would not trip it. A narrow
+  gap, not removable slack.
+
+### B.5 Why the fall is about system size, not trace length
+
+The property's first rationale claimed a closure's size is roughly independent
+of trace length, so a 10× longer trace must make the closure a smaller
+fraction of the graph. That describes an experiment this generator does not
+run.
+
+Holding the file count constant at 100 so that `W/F` stops shrinking, the
+fraction **rose** from 0.6374 at 2,000 events to 0.9465 (283/299) at 20,000 —
+a ratio of 1.485. So the fall comes from the entity population growing with
+scale (one file per 20 events), not from locality bounding a closure as a
+trace lengthens. A 10× longer trace of one host has roughly the same file
+population; this generator grows the population too.
+
+The claim §9 makes is therefore the one that measurement supports: **as the
+system grows, a typical closure covers a smaller fraction of it.** With the
+population held constant, a longer trace still saturates. That is the boundary
+of what the locality work achieved and the target for any future generator
+work.
+
+### B.6 The mechanism that failed first
+
+Working sets drawn from the whole file range with the global skew — small sets,
+but globally sampled — did not work: the low-index hub files sat in nearly
+every process's working set, and `busiest_file` is one of them by
+construction. Measured 86.6% of nodes reached at scale 5,000 and 90.3% at
+50,000: *rising*, against the pre-locality 99.7% and 99.1%. Small sets drawn
+globally are sampling, not locality; one shared hub reconnects everything the
+small sets were meant to separate. Neighbourhoods replaced it.
+
+### B.7 Closure sizes by query case
+
+At `--quick` (scale 5,000, seed 42, 200 nodes), `nodes_in_result`:
+
+| case | nodes | share |
+|---|---|---|
+| `why_busiest_file` | 82 | 41.0% |
+| `why_median_touched_file` | 83 | 41.5% |
+| `why_deepest_tail` | 60 | 30.0% |
+| `impact_mid_depth_process` | 140 | 70.0% |
+| `why_busiest_file_at_mid` | **8** | **4.0%** |
+| `why_busiest_file_budgeted` | 8 | 4.0% (its cap, not a measurement) |
+
+Touch count does not predict closure size: the median-touched file's closure
+is 83 against the hub's 82 here, and 142 against 38 at 8,000 events. So
+`busiest_file` is not a worst case and no ordering between the two is
+asserted.
+
+The time bound, not the choice of target, is what produces a closure
+resembling a real scoped query.
