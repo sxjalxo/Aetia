@@ -146,10 +146,11 @@ mod tests {
         assert_eq!(ids.path_only_files(), 3, "every fallback use is counted");
     }
 
-    /// The two identity domains must not collide: a file keyed by inode and a
-    /// file keyed by path are different entities even by coincidence.
+    /// A file keyed by inode and one keyed by path are different entities for
+    /// these inputs. The mechanism itself is pinned by
+    /// `the_domain_string_participates_in_the_hash`.
     #[test]
-    fn the_inode_and_path_domains_are_separate() {
+    fn an_inode_keyed_file_and_a_path_keyed_file_do_not_collide() {
         let mut ids = Identities::new();
         let by_inode = ids.file(Some("08:01"), Some(7), "/tmp/a");
         let by_path = ids.file(None, None, "/tmp/a");
@@ -171,10 +172,11 @@ mod tests {
     }
 
     /// A process, a file, an endpoint and a user with numerically similar keys
-    /// must never share an id. Domain separation is what stops a pid colliding
-    /// with a uid.
+    /// do not share an id for these inputs. They differ in structure as well as
+    /// domain, so this is a representative check; the mechanism is pinned by
+    /// `the_domain_string_participates_in_the_hash`.
     #[test]
-    fn the_four_domains_never_collide() {
+    fn four_representative_entities_do_not_collide() {
         let mut ids = Identities::new();
         let v = [
             ids.process(1000),
@@ -187,5 +189,32 @@ mod tests {
                 assert_ne!(v[i], v[j], "domains {i} and {j} collided");
             }
         }
+    }
+
+    /// The domain string must participate in the hash. Without it, two entity
+    /// kinds whose key bytes coincide would become one node: a pid and a uid
+    /// are both small integers, and merging them would invent a causal link
+    /// between a process and a user.
+    ///
+    /// The cross-domain tests cannot pin this. Their inputs differ in
+    /// structure as well as domain, so they pass even with domain separation
+    /// removed entirely, verified by mutation.
+    #[test]
+    fn the_domain_string_participates_in_the_hash() {
+        let parts: [&[u8]; 1] = [&1000u32.to_be_bytes()];
+        assert_ne!(hash128("proc", &parts), hash128("user", &parts));
+        assert_ne!(hash128("file", &parts), hash128("path", &parts));
+        assert_ne!(hash128("net", &parts), hash128("user", &parts));
+    }
+
+    /// Parts are separated, so concatenation cannot make two different keys
+    /// the same. Without the separator, ("ab","c") and ("a","bc") would be one
+    /// id.
+    #[test]
+    fn parts_are_separated_so_concatenation_cannot_collide() {
+        assert_ne!(
+            hash128("d", &[b"ab".as_slice(), b"c".as_slice()]),
+            hash128("d", &[b"a".as_slice(), b"bc".as_slice()])
+        );
     }
 }
