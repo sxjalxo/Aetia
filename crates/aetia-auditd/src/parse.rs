@@ -76,8 +76,15 @@ pub fn field<'a>(rest: &'a str, key: &str) -> Option<&'a str> {
             i += 1;
             continue;
         }
+        // Derived from `is_sep`, never restated: the separator-skip above and
+        // this token-end search must agree, and a disagreement is not a wrong
+        // answer but an infinite loop — `i` lands on a byte the skip will not
+        // skip, the search reports it at offset 0, the token is empty, there is
+        // no `=`, and `i = tok_end` advances nothing. Every separator is ASCII,
+        // so a byte offset from here is also a char boundary.
         let tok_end = rest[i..]
-            .find([' ', GROUP_SEP])
+            .bytes()
+            .position(is_sep)
             .map_or(rest.len(), |r| i + r);
         let Some(eq) = rest[i..tok_end].find('=').map(|r| i + r) else {
             i = tok_end;

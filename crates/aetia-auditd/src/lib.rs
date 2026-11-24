@@ -11,4 +11,4 @@ pub mod map;
 pub mod parse;
 pub mod source;
 
-pub use source::{AuditdCounts, AuditdSource, ADAPTER_VERSION};
+pub use source::{AuditdCounts, AuditdEvents, AuditdSource, ADAPTER_VERSION};

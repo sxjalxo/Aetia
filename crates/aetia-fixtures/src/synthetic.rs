@@ -153,7 +153,7 @@ pub fn synthetic_trace(
     // adapter deliberately attributes nothing to a bookkeeping drop.
     let ghost_id = |i: u64| 0x9000_0000_0000_0000u128 + i as u128;
 
-    // ponytail: every record is buffered before writing, which is gigabytes at
+    // every record is buffered before writing, which is gigabytes at
     // ten million events. Fine at the default 100_000 and `--quick` 5_000;
     // stream into the OCF writer if a larger scale is ever needed.
     let mut records = Vec::with_capacity((processes + files + scale) as usize);

@@ -62,6 +62,28 @@ fn gap(reason: impl Into<String>) -> Mapped {
     }
 }
 
+/// Longest input-derived value allowed inside a drop reason.
+const REASON_VALUE_MAX: usize = 32;
+
+/// An input-derived value, bounded for interpolation into a drop reason.
+///
+/// A reason becomes a key in `AuditdSource::reasons()`, which lives for the
+/// source's lifetime and is printed verbatim into the ingest report, so a token
+/// lifted out of a record must not carry its length in with it: a 4,096-byte
+/// `res` value produced a 4,121-byte map key. The real capture's longest reason
+/// is 52 bytes in total, so 32 bytes of value loses nothing that matters, and
+/// the marker says the value was cut rather than being that short.
+fn bounded(v: &str) -> String {
+    if v.len() <= REASON_VALUE_MAX {
+        return v.to_string();
+    }
+    let mut end = REASON_VALUE_MAX;
+    while !v.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &v[..end])
+}
+
 /// The PATH record naming the file the syscall acted on.
 ///
 /// `nametype=PARENT` names the containing directory (424 records in the
@@ -171,8 +193,36 @@ fn lost(ids: &mut Identities, pid: u32, severed: Severed) -> Vec<Attribution> {
     }]
 }
 
+/// The group's header timestamp, or `None` when it is not representable.
+///
+/// `ts_secs` comes straight from `parse_line`'s `i64::parse`, so a header can
+/// name a second count whose millisecond value overflows. Unchecked, that
+/// panics in debug and — far worse — wraps in release to a timestamp before
+/// every real event, which can admit a dependency a time-respecting traversal
+/// would refuse. An absent timestamp is reported as absent.
+pub(crate) fn group_ts(g: &Group) -> Option<Timestamp> {
+    g.ts_secs
+        .checked_mul(1000)
+        .and_then(|ms| ms.checked_add(i64::from(g.ts_millis)))
+        .map(Timestamp)
+}
+
 pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
-    let ts = Timestamp(g.ts_secs * 1000 + i64::from(g.ts_millis));
+    let Some(ts) = group_ts(g) else {
+        // The header is not what the format promises, so an edge was lost. The
+        // pid is independently parsed and still readable, so attribute rather
+        // than report an unattributed loss: over-reporting incompleteness at
+        // one node is the conservative error, and silently losing an edge is
+        // the one this project refuses. `Severed::Both` because whether the
+        // syscall succeeded is unknowable from a header this damaged, so the
+        // lost direction is too.
+        let touched = g
+            .first("SYSCALL")
+            .and_then(|s| u64_field(s, "pid"))
+            .and_then(|p| u32::try_from(p).ok())
+            .map_or_else(Vec::new, |p| lost(ids, p, Severed::Both));
+        return unsupported("audit timestamp out of representable range", touched);
+    };
     let ev = |kind, src, dst| Event {
         ts,
         kind,
@@ -405,7 +455,7 @@ fn map_user(
     // as wrong as inventing a session.
     if let Some(res) = field(rest, "msg").and_then(|m| field(m, "res")) {
         if res != "success" {
-            return gap(format!("USER record refused: res={res}"));
+            return gap(format!("USER record refused: res={}", bounded(res)));
         }
     }
     let mut user = EntityRef::new(Identities::user(auid), NodeKind::User);
@@ -948,6 +998,34 @@ mod tests {
         ];
         assert!(is_gap(&lines));
         assert!(drop_reason(&lines).contains("failed"));
+    }
+
+    /// A reason becomes a `reasons()` key that outlives the group and is
+    /// printed verbatim into the ingest report, so the value lifted out of the
+    /// record is bounded: a 4,096-byte `res` produced a 4,121-byte key.
+    #[test]
+    fn a_long_refusal_value_does_not_grow_the_drop_reason() {
+        let res = "x".repeat(4096);
+        let line = format!(
+            "type=USER_AUTH msg=audit(5.0:1): pid=10 uid=0 auid=1000 \
+             msg='op=PAM:authentication res={res}'"
+        );
+        let reason = drop_reason(&[line.as_str()]);
+        assert!(reason.len() < 80, "{} bytes: {reason}", reason.len());
+        assert!(reason.ends_with("..."), "the cut is marked: {reason}");
+        assert!(
+            reason.starts_with("USER record refused: res=xxxx"),
+            "{reason}"
+        );
+    }
+
+    /// A value that fits is carried whole, with no marker to read as content.
+    #[test]
+    fn a_short_refusal_value_is_untouched() {
+        let reason = drop_reason(&[
+            "type=USER_AUTH msg=audit(5.0:1): pid=10 uid=0 auid=1000 msg='op=PAM:auth res=failed'",
+        ]);
+        assert_eq!(reason, "USER record refused: res=failed");
     }
 
     #[test]
