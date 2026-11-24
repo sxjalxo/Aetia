@@ -139,6 +139,72 @@ fn the_summary_reports_every_drop_counter() {
     );
 }
 
+/// Every byte of a CADETS build summary, in the manner of the golden files.
+///
+/// The sixteen `line()` probes above locate a line by its prefix and are
+/// therefore order-blind, and not one of the ten files under `tests/golden/`
+/// holds a single byte of a build summary. So a pure reordering of the summary
+/// — moving the graph report above the `pass one` line, the exact change the
+/// two-function split was written to make impossible — passed the whole suite,
+/// and so did a change to the inner spacing of `nodes: {}   edges: {}`. This
+/// holds all three: which lines appear, in what order, and the spacing inside
+/// them.
+///
+/// The input exercises the interesting lines: unsupported entity records of
+/// two kinds, an unsupported event, and a complete read. The prefix probes are
+/// left in place beside it — they are weaker, not wrong, and their per-line
+/// failure messages are what makes a counter regression readable.
+const CADETS_SUMMARY_TAIL: &str = concat!(
+    "nodes: 4   edges: 3\n",
+    "node kinds: Process 2   File 1   NetworkEndpoint 1\n",
+    "edge kinds: Spawn 1   Write 1   Recv 1\n",
+    "pass one: records: 10   entities: 4   unsupported: 2   malformed: 0   duplicates: 0   ",
+    "kind conflicts: 0\n",
+    "events seen: 4   mapped: 3   dropped: 0   malformed: 0   unsupported: 1\n",
+    "attribute conflicts: 0   kind collisions: 0   duplicate edges: 0\n",
+    "severed nodes: 0 (inbound 0, outbound 0; a node both ways is counted once here and in ",
+    "each direction)\n",
+    "unattributable drops: 0 (attributions naming an entity no mapped edge ever named, so ",
+    "the severance could not be placed on a node)\n",
+    "note: `pass one` and `events seen` are two passes over the same file, not independent ",
+    "totals: a record whose envelope is damaged is counted malformed by both, so one damaged ",
+    "record can appear as `malformed: 1` on each line. `events seen` counts CDM `Event` ",
+    "records plus the records pass two could not \n",
+    "         identify, not every record in the file.\n",
+    "  unsupported entity records: 1 x MemoryObject\n",
+    "  unsupported entity records: 1 x SrcSinkObject\n",
+    "  unsupported events: 1 x EVENT_OPEN on File\n",
+    "read: complete\n",
+);
+
+#[test]
+fn the_whole_cadets_summary_is_pinned_byte_for_byte() {
+    let test = "the_whole_cadets_summary_is_pinned_byte_for_byte";
+    let mut records = wget_records();
+    records.push(datum("SrcSinkObject", vec![("uuid", uuid(5))]));
+    records.push(datum("MemoryObject", vec![("uuid", uuid(6))]));
+    records.push(datum(
+        "Event",
+        vec![
+            ("uuid", uuid(93)),
+            ("type", Value::String("EVENT_OPEN".into())),
+            ("subject", uuid(2)),
+            ("predicateObject", uuid(4)),
+            ("timestampNanos", Value::Long(4000)),
+        ],
+    ));
+    let input = fresh(test).join("in.bin");
+    aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
+    let out = input.with_file_name("o.aetia");
+    let s = build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
+
+    assert_eq!(
+        s,
+        format!("wrote {}\n{}", out.display(), CADETS_SUMMARY_TAIL),
+        "the CADETS summary is byte-for-byte what it was"
+    );
+}
+
 /// Two entities and an `EVENT_OPEN`, which this adapter does not map.
 fn unsupported_trace(test: &str) -> std::path::PathBuf {
     let records = vec![

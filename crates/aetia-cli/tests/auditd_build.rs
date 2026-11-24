@@ -7,6 +7,17 @@ fn dir(name: &str) -> std::path::PathBuf {
     d
 }
 
+/// The one line of a summary starting with `prefix`, whole. A `contains`
+/// probe can match a word that occurs in the explanatory prose rather than in
+/// the counter line it is about, which is how the conflated number went
+/// unpinned; this names the line.
+fn line<'a>(summary: &'a str, prefix: &str) -> &'a str {
+    summary
+        .lines()
+        .find(|l| l.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no line starting {prefix:?} in:\n{summary}"))
+}
+
 #[test]
 fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
     let d = dir("build");
@@ -20,12 +31,29 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
         summary.contains("groups:"),
         "the auditd counts are reported: {summary}"
     );
-    assert!(
-        summary.contains("timestamp range:"),
-        "the range is reported so reversed concatenation is visible: {summary}"
+    // The range is pinned as a RENDERED DATE, not as an integer. The fixture's
+    // headers read 100.000 and 105.000, so under the nanosecond unit the model
+    // documents this is 00:01:40 .. 00:01:45 on the epoch day. Pinned as a
+    // bare integer the same line read as plausible for four tasks while the
+    // adapter built milliseconds: a date is self-checking, an integer with no
+    // unit is not.
+    assert_eq!(
+        line(&summary, "timestamp range:"),
+        concat!(
+            "timestamp range: 1970-01-01T00:01:40.000000000Z .. ",
+            "1970-01-01T00:01:45.000000000Z (file order, not min and max; a reversed range ",
+            "means rotated files were concatenated newest-first)"
+        ),
+        "the range is a date, so a wrong scale is visible: {summary}"
     );
     let g = aetia_graph::Graph::open(&out).expect("open");
     assert!(g.counts().nodes > 0 && g.counts().edges > 0);
+    // The provenance of the provenance: an auditd snapshot that recorded the
+    // CADETS adapter version would be reported as such by `aetia inspect`
+    // under "provenance of construction", with nothing to catch it.
+    assert_eq!(g.report().source_name, "auditd");
+    assert_eq!(g.report().adapter_version, aetia_auditd::ADAPTER_VERSION);
+    assert_eq!(g.report().adapter_version, "auditd-0.1");
 }
 
 /// The ENRICHED form of the same trace must build the same graph. This is the
@@ -61,10 +89,55 @@ fn the_summary_separates_gaps_from_damage() {
 
     assert!(summary.contains("gaps: 1"), "{summary}");
     assert!(summary.contains("damaged: 2"), "{summary}");
-    assert!(
-        summary.contains("events unsupported"),
+    // The conflated number is `unsupported: N` on the `events seen` line, and
+    // 3 is the 1 gap plus the 2 damaged groups above. The literal `events
+    // unsupported` occurs only in the explanatory note, so asserting THAT
+    // pinned the prose and let the whole graph report vanish from the auditd
+    // summary unnoticed.
+    assert_eq!(
+        line(&summary, "events seen:"),
+        "events seen: 3   mapped: 0   dropped: 0   malformed: 0   unsupported: 3",
         "the conflated number is still reported: {summary}"
     );
+    assert!(
+        summary.contains("`events unsupported` counts gaps and damaged groups together"),
+        "and the note that says what it conflates: {summary}"
+    );
+}
+
+/// The wiring this task exists for, exercised the way a user meets it. Every
+/// other test here calls the library `build()` directly with
+/// `SourceKind::Auditd`, so `main.rs` could read `--source` and throw it away,
+/// or clap could stop accepting the word `auditd`, and all of them would still
+/// pass.
+#[test]
+fn the_binary_builds_an_auditd_trace_through_the_source_flag() {
+    let d = dir("binary");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aetia"))
+        .arg("build")
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .arg("--source")
+        .arg("auditd")
+        .output()
+        .expect("run aetia");
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+
+    assert!(
+        o.status.success(),
+        "`--source auditd` is a word clap accepts: exit {:?}, stderr {stderr}",
+        o.status.code()
+    );
+    assert!(
+        stdout.contains("groups:"),
+        "and it reached the auditd arm, not the CADETS one: {stdout}"
+    );
+    assert!(out.exists(), "a snapshot was written: {stdout}");
 }
 
 #[test]

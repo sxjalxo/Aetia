@@ -14,6 +14,11 @@ use crate::identity::{Identities, AUID_UNSET};
 use crate::parse::{field, hex_field, u64_field};
 use aetia_model::{Attribution, EdgeKind, EntityRef, Event, NodeKind, Severed, Timestamp};
 
+/// `Timestamp` is nanoseconds since the Unix epoch (`aetia_model::Timestamp`),
+/// so the header's seconds and milliseconds both scale up to it.
+const NANOS_PER_SEC: i64 = 1_000_000_000;
+const NANOS_PER_MILLI: i64 = 1_000_000;
+
 const O_CREAT: u64 = 0o100;
 const O_DIRECTORY: u64 = 0o200_000;
 const O_ACCMODE: u64 = 3;
@@ -193,17 +198,30 @@ fn lost(ids: &mut Identities, pid: u32, severed: Severed) -> Vec<Attribution> {
     }]
 }
 
-/// The group's header timestamp, or `None` when it is not representable.
+/// The group's header timestamp in NANOSECONDS, or `None` when it is not
+/// representable.
+///
+/// `Timestamp` is nanoseconds since the Unix epoch, which is the unit the
+/// model documents and the one the CLI parses `--at` into. This scaled to
+/// milliseconds for four tasks, so every auditd instant rendered as 1970 and
+/// `--at` compared a nanosecond bound against a millisecond edge.
+///
+/// `ts_millis` is the digits after the dot parsed as a number and not scaled
+/// (see `parse_line`); auditd pads that field to three digits, so a millisecond
+/// is `1_000_000` nanoseconds.
 ///
 /// `ts_secs` comes straight from `parse_line`'s `i64::parse`, so a header can
-/// name a second count whose millisecond value overflows. Unchecked, that
-/// panics in debug and — far worse — wraps in release to a timestamp before
-/// every real event, which can admit a dependency a time-respecting traversal
-/// would refuse. An absent timestamp is reported as absent.
+/// name a second count whose nanosecond value overflows. Unchecked, that panics
+/// in debug and — far worse — wraps in release to a timestamp before every real
+/// event, which can admit a dependency a time-respecting traversal would refuse.
+/// An absent timestamp is reported as absent. In nanoseconds the bound is real
+/// rather than absurd: `i64` runs out in the year 2262, so a header past that
+/// is dropped as damage.
 pub(crate) fn group_ts(g: &Group) -> Option<Timestamp> {
+    let sub = i64::from(g.ts_millis).checked_mul(NANOS_PER_MILLI)?;
     g.ts_secs
-        .checked_mul(1000)
-        .and_then(|ms| ms.checked_add(i64::from(g.ts_millis)))
+        .checked_mul(NANOS_PER_SEC)
+        .and_then(|nanos| nanos.checked_add(sub))
         .map(Timestamp)
 }
 
@@ -513,7 +531,7 @@ mod tests {
         assert_eq!(e[0].kind, EdgeKind::Read);
         assert_eq!(e[0].src.kind, NodeKind::File);
         assert_eq!(e[0].dst.kind, NodeKind::Process);
-        assert_eq!(e[0].ts.0, 5_000);
+        assert_eq!(e[0].ts.0, 5_000_000_000, "5.000 s, in nanoseconds");
     }
 
     /// a2=1 is O_WRONLY: the process influenced the file. The direction is the

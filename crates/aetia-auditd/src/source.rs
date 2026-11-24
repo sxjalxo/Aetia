@@ -342,8 +342,8 @@ type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
         let mut s = AuditdSource::open(&p).expect("open");
         for _ in s.events() {}
         let c = s.counts();
-        assert_eq!(c.first_ts.map(|t| t.0), Some(10_100));
-        assert_eq!(c.last_ts.map(|t| t.0), Some(13_000));
+        assert_eq!(c.first_ts.map(|t| t.0), Some(10_100_000_000));
+        assert_eq!(c.last_ts.map(|t| t.0), Some(13_000_000_000));
     }
 
     #[test]
@@ -457,8 +457,8 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
         let mut s = AuditdSource::open(&p).expect("open");
         for _ in s.events() {}
         let c = s.counts();
-        assert_eq!(c.first_ts.map(|t| t.0), Some(99_000));
-        assert_eq!(c.last_ts.map(|t| t.0), Some(10_000));
+        assert_eq!(c.first_ts.map(|t| t.0), Some(99_000_000_000));
+        assert_eq!(c.last_ts.map(|t| t.0), Some(10_000_000_000));
         assert!(
             c.first_ts.map(|t| t.0) > c.last_ts.map(|t| t.0),
             "a backwards range must be visible, not normalised away"
@@ -536,7 +536,7 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
         assert_eq!(ADAPTER_VERSION, "auditd-0.1");
     }
 
-    /// `ts_secs` is parsed straight out of the line header, so the millisecond
+    /// `ts_secs` is parsed straight out of the line header, so the nanosecond
     /// multiply is input-controlled. Unchecked it panics in debug and — worse —
     /// wraps in release to a timestamp before every real event, which can admit
     /// a dependency a time-respecting traversal would refuse.
@@ -604,10 +604,10 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
         assert_eq!(c.groups, 3);
         assert_eq!(
             c.first_ts.map(|t| t.0),
-            Some(20_000),
+            Some(20_000_000_000),
             "the first REPRESENTABLE stamp"
         );
-        assert_eq!(c.last_ts.map(|t| t.0), Some(30_000));
+        assert_eq!(c.last_ts.map(|t| t.0), Some(30_000_000_000));
     }
 
     #[test]

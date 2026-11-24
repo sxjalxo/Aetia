@@ -223,13 +223,18 @@ pub enum Command {
         /// Fail unless the input is clean: aborts on a truncated read, an
         /// entity kind conflict, a malformed record, or an event the graph
         /// rejects. Unsupported records and duplicates are counted, never
-        /// fatal. Under --limit it judges only the records read.
+        /// fatal. Under --limit it judges only the records read. For --source
+        /// auditd only the last of those can fire: that reader reports no
+        /// malformed record and cannot truncate, so --strict is there as the
+        /// builder's own safety net against an event it rejects.
         #[arg(long)]
         strict: bool,
         /// Read only the first N source records (malformed ones count), in both
         /// passes, for fast iteration over a large trace. The entity set is
         /// bounded too, so events that reference an entity defined later are
-        /// reported as "never defined".
+        /// reported as "never defined". --source cadets only: a
+        /// bounded auditd build does not exist, so --limit with --source
+        /// auditd is refused rather than quietly ignored.
         #[arg(long)]
         limit: Option<u64>,
         /// Schema for a raw Avro datum stream. Not needed for a container file.
