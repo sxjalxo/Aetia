@@ -1,8 +1,7 @@
 use clap::Parser;
 
 use aetia_cli::{
-    build, inspect, run_bench, run_closure_query, run_path_query, Cli, CliError, Command, ExitCode,
-    QueryKind,
+    build, inspect, run_bench, run_closure_query, run_path_query, Cli, Command, ExitCode, QueryKind,
 };
 
 fn main() -> std::process::ExitCode {
@@ -125,14 +124,8 @@ fn main() -> std::process::ExitCode {
             strict,
             limit,
             schema,
-        } => if source != "cadets" {
-            Err(CliError::Ingest(format!(
-                "unknown source {source:?}; this build supports: cadets"
-            )))
-        } else {
-            build(&input, &out, strict, limit, schema.as_deref())
-        }
-        .map(|rendered| (rendered, ExitCode::Ok)),
+        } => build(&input, &out, source, strict, limit, schema.as_deref())
+            .map(|rendered| (rendered, ExitCode::Ok)),
     };
     match result {
         Ok((rendered, code)) => {

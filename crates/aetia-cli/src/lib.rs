@@ -11,6 +11,6 @@ pub mod time;
 
 pub use bench_cmd::{run_bench, BenchWhat};
 pub use build::build;
-pub use cli::{BudgetArgs, Cli, CliError, Command, ExitCode, Format, InspectFormat};
+pub use cli::{BudgetArgs, Cli, CliError, Command, ExitCode, Format, InspectFormat, SourceKind};
 pub use inspect::inspect;
 pub use query_cmd::{run_closure_query, run_path_query, QueryKind};

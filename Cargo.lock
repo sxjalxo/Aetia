@@ -43,6 +43,7 @@ dependencies = [
 name = "aetia-cli"
 version = "0.1.0"
 dependencies = [
+ "aetia-auditd",
  "aetia-bench",
  "aetia-cadets",
  "aetia-fixtures",

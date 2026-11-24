@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-use aetia_cadets::{CadetsSource, ADAPTER_VERSION};
-use aetia_graph::{GraphBuilder, PushOutcome};
+use aetia_auditd::{AuditdSource, ADAPTER_VERSION as AUDITD_VERSION};
+use aetia_cadets::{CadetsSource, ADAPTER_VERSION as CADETS_VERSION};
+use aetia_graph::{Graph, GraphBuilder, PushOutcome};
 use aetia_model::{EdgeKind, Event, NodeKind, Source, SourceError};
 
-use crate::cli::CliError;
+use crate::cli::{CliError, SourceKind};
 
 /// `Kind n` for each kind that occurs, or `none`.
 ///
@@ -32,7 +33,103 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 /// `strict`, malformed records, kind conflicts and a truncated read abort the
 /// build and no snapshot is written; unsupported records and duplicates never
 /// do. A truncated read is written when lenient, but the summary says PARTIAL.
+///
+/// Each adapter's pre-flight and its own counts live in its own arm; only the
+/// tail after the source is open is shared. See `ingest_and_write`.
 pub fn build(
+    input: &Path,
+    out: &Path,
+    kind: SourceKind,
+    strict: bool,
+    limit: Option<u64>,
+    schema: Option<&Path>,
+) -> Result<String, CliError> {
+    match kind {
+        SourceKind::Cadets => build_cadets(input, out, strict, limit, schema),
+        SourceKind::Auditd => build_auditd(input, out, strict, limit, schema),
+    }
+}
+
+/// Everything after the source is open: drive its events into the builder,
+/// freeze, write the snapshot. Returns the graph and the unsupported-event
+/// reasons, counted verbatim.
+///
+/// Deliberately generic over `Source` and deliberately NOT given the
+/// pre-flight. CADETS has a two-pass index; auditd has line and group
+/// conservation counts. Neither belongs in the trait, and widening `Source`
+/// to hold one adapter's idea of a pre-flight is how a seam becomes a hole.
+fn ingest_and_write<S: Source>(
+    source: &mut S,
+    out: &Path,
+    adapter_version: &str,
+    strict: bool,
+    limit: Option<u64>,
+) -> Result<(Graph, BTreeMap<String, u64>), CliError> {
+    let mut builder = GraphBuilder::new(source.name(), adapter_version);
+    // Records the limit, so a bounded build is never mistaken for a full one.
+    // The adapter already stops at N records, so this can never reject an event.
+    if let Some(n) = limit {
+        builder = builder.with_limit(n);
+    }
+
+    let reasons = ingest(source.events(), &mut builder, strict)?;
+
+    let graph = builder.freeze();
+    graph.write_snapshot(out)?;
+    Ok((graph, reasons))
+}
+
+/// `wrote`, node and edge totals, and the two kind breakdowns.
+fn render_head(out: &Path, graph: &Graph) -> String {
+    let c = graph.counts();
+    let r = graph.report();
+    format!(
+        "wrote {}\n\
+         nodes: {}   edges: {}\n\
+         node kinds: {}\n\
+         edge kinds: {}\n",
+        out.display(),
+        c.nodes,
+        c.edges,
+        kind_breakdown(
+            (1..=NodeKind::COUNT as u8)
+                .filter_map(NodeKind::from_u8)
+                .map(|k| (k.name(), r.node_count_of(k)))
+        ),
+        kind_breakdown(
+            EdgeKind::ALL
+                .into_iter()
+                .map(|k| (k.name(), r.edge_count_of(k)))
+        ),
+    )
+}
+
+/// The builder's own report: events seen, conflicts, severance, drops.
+fn render_graph_report(graph: &Graph) -> String {
+    let r = graph.report();
+    format!(
+        "events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
+         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
+         severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
+         and in each direction)\n\
+         unattributable drops: {} (attributions naming an entity no mapped edge ever named, \
+         so the severance could not be placed on a node)\n",
+        r.events_seen,
+        r.events_mapped,
+        r.events_dropped,
+        r.events_malformed,
+        r.events_unsupported,
+        r.attr_conflicts,
+        r.kind_collisions,
+        r.duplicate_edges,
+        r.severed_nodes,
+        r.severed_inbound,
+        r.severed_outbound,
+        r.unattributable_drops,
+    )
+}
+
+fn build_cadets(
     input: &Path,
     out: &Path,
     strict: bool,
@@ -62,67 +159,22 @@ pub fn build(
         }
     }
 
-    let mut builder = GraphBuilder::new(source.name(), ADAPTER_VERSION);
-    // Records the limit, so a bounded build is never mistaken for a full one.
-    // The adapter already stops at N records, so this can never reject an event.
-    if let Some(n) = limit {
-        builder = builder.with_limit(n);
-    }
-
-    let reasons = ingest(source.events(), &mut builder, strict)?;
-
-    let graph = builder.freeze();
-    graph.write_snapshot(out)?;
-
-    let c = graph.counts();
+    let (graph, reasons) = ingest_and_write(&mut source, out, CADETS_VERSION, strict, limit)?;
     let r = graph.report();
-    let mut s = String::new();
-    let _ = write!(
+
+    let mut s = render_head(out, &graph);
+    let _ = writeln!(
         s,
-        "wrote {}\n\
-         nodes: {}   edges: {}\n\
-         node kinds: {}\n\
-         edge kinds: {}\n\
-         pass one: records: {}   entities: {}   unsupported: {}   malformed: {}   \
-         duplicates: {}   kind conflicts: {}\n\
-         events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
-         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
-         severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
-         and in each direction)\n\
-         unattributable drops: {} (attributions naming an entity no mapped edge ever named, \
-         so the severance could not be placed on a node)\n",
-        out.display(),
-        c.nodes,
-        c.edges,
-        kind_breakdown(
-            (1..=NodeKind::COUNT as u8)
-                .filter_map(NodeKind::from_u8)
-                .map(|k| (k.name(), r.node_count_of(k)))
-        ),
-        kind_breakdown(
-            EdgeKind::ALL
-                .into_iter()
-                .map(|k| (k.name(), r.edge_count_of(k)))
-        ),
+        "pass one: records: {}   entities: {}   unsupported: {}   malformed: {}   \
+         duplicates: {}   kind conflicts: {}",
         index.records,
         index.entities,
         index.unsupported,
         index.malformed,
         index.duplicates,
         index.kind_conflicts,
-        r.events_seen,
-        r.events_mapped,
-        r.events_dropped,
-        r.events_malformed,
-        r.events_unsupported,
-        r.attr_conflicts,
-        r.kind_collisions,
-        r.duplicate_edges,
-        r.severed_nodes,
-        r.severed_inbound,
-        r.severed_outbound,
-        r.unattributable_drops,
     );
+    s.push_str(&render_graph_report(&graph));
     // The two count lines describe two passes over the same file, and a reader
     // takes them for independent totals. Rather than restructure the counters,
     // say what they are.
@@ -166,6 +218,77 @@ pub fn build(
         s.push_str("read: no decode error (bounded by --limit, see above)\n");
     } else {
         s.push_str("read: complete\n");
+    }
+    Ok(s)
+}
+
+fn build_auditd(
+    input: &Path,
+    out: &Path,
+    strict: bool,
+    limit: Option<u64>,
+    schema: Option<&Path>,
+) -> Result<String, CliError> {
+    // Both are CADETS pre-flight concepts and this reader can honour neither,
+    // so they are refused rather than silently given another meaning.
+    if limit.is_some() {
+        return Err(CliError::Ingest(
+            "--limit is not supported for --source auditd: bounded auditd builds do not exist yet"
+                .to_string(),
+        ));
+    }
+    if schema.is_some() {
+        return Err(CliError::Ingest(
+            "--schema is not supported for --source auditd: a schema describes an Avro datum stream"
+                .to_string(),
+        ));
+    }
+
+    let mut source = AuditdSource::open(input)?;
+    let (graph, reasons) = ingest_and_write(&mut source, out, AUDITD_VERSION, strict, None)?;
+    let a = source.counts();
+
+    let mut s = render_head(out, &graph);
+    let _ = writeln!(
+        s,
+        "auditd: lines: {}   unparseable: {}   grouped: {}",
+        a.lines, a.unparseable_lines, a.grouped_lines
+    );
+    let _ = writeln!(
+        s,
+        "groups: {}   mapped: {}   gaps: {}   damaged: {}   reopened serials: {}",
+        a.groups, a.mapped_groups, a.gap_groups, a.unsupported_groups, a.reopened_serials
+    );
+    let _ = writeln!(
+        s,
+        "path-only files: {}   pid generations: {}",
+        a.path_only_files, a.pid_generations
+    );
+    match (a.first_ts, a.last_ts) {
+        (Some(first), Some(last)) => {
+            let _ = writeln!(
+                s,
+                "timestamp range: {} .. {} (file order, not min and max; a reversed range means \
+                 rotated files were concatenated newest-first)",
+                first.0, last.0
+            );
+        }
+        _ => s.push_str("timestamp range: none (no group had a representable timestamp)\n"),
+    }
+    if !a.drained {
+        s.push_str(
+            "INCOMPLETE: the event stream was not read to the end, so every auditd count \
+             above describes only part of the input.\n",
+        );
+    }
+    s.push_str(&render_graph_report(&graph));
+    s.push_str(
+        "note: `events unsupported` counts gaps and damaged groups together, because the model \
+         has one unsupported-record variant. A gap lost no causal edge; damage did. The split \
+         is the `gaps` and `damaged` counts on the groups line above.\n",
+    );
+    for (reason, n) in &reasons {
+        let _ = writeln!(s, "  unsupported events: {n} x {reason}");
     }
     Ok(s)
 }

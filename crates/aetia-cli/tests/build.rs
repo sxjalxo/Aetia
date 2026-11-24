@@ -1,4 +1,4 @@
-use aetia_cli::build;
+use aetia_cli::{build, SourceKind};
 use aetia_graph::Graph;
 use apache_avro::types::Value;
 
@@ -106,7 +106,7 @@ fn wget_drop_trace(test: &str) -> std::path::PathBuf {
 fn a_trace_builds_into_a_queryable_snapshot() {
     let input = wget_drop_trace("a_trace_builds_into_a_queryable_snapshot");
     let out = dir("a_trace_builds_into_a_queryable_snapshot").join("wget-drop.aetia");
-    let summary = build(&input, &out, false, None, None).expect("build");
+    let summary = build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
 
     assert!(summary.contains("nodes: 4"), "{summary}");
     assert!(summary.contains("edges: 3"), "{summary}");
@@ -127,7 +127,7 @@ fn a_trace_builds_into_a_queryable_snapshot() {
 fn the_summary_reports_every_drop_counter() {
     let input = wget_drop_trace("the_summary_reports_every_drop_counter");
     let out = input.with_file_name("counters.aetia");
-    let s = build(&input, &out, false, None, None).expect("build");
+    let s = build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
     assert_eq!(
         line(&s, PASS_ONE),
         "pass one: records: 7   entities: 4   unsupported: 0   malformed: 0   \
@@ -172,7 +172,8 @@ fn unsupported_trace(test: &str) -> std::path::PathBuf {
 fn unsupported_records_are_counted_rather_than_failing_the_build() {
     let input = unsupported_trace("unsupported_records_are_counted_rather_than_failing_the_build");
     let out = input.with_file_name("o.aetia");
-    let summary = build(&input, &out, false, None, None).expect("build succeeds");
+    let summary =
+        build(&input, &out, SourceKind::Cadets, false, None, None).expect("build succeeds");
     let g = Graph::open(&out).expect("open");
     assert_eq!(g.counts().edges, 0);
     assert_eq!(g.report().events_unsupported, 1, "{summary}");
@@ -183,7 +184,7 @@ fn unsupported_records_are_counted_rather_than_failing_the_build() {
 fn the_summary_names_why_events_were_unsupported() {
     let input = unsupported_trace("the_summary_names_why_events_were_unsupported");
     let out = input.with_file_name("o.aetia");
-    let s = build(&input, &out, false, None, None).expect("build");
+    let s = build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
     assert_eq!(
         line(&s, PASS_ONE),
         "pass one: records: 3   entities: 2   unsupported: 0   malformed: 0   \
@@ -208,7 +209,8 @@ fn pass_one_unsupported_records_are_counted_and_named_by_type() {
     let input = fresh(test).join("in.bin");
     aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
     let out = input.with_file_name("o.aetia");
-    let s = build(&input, &out, true, None, None).expect("unsupported is never fatal");
+    let s = build(&input, &out, SourceKind::Cadets, true, None, None)
+        .expect("unsupported is never fatal");
     assert_eq!(
         line(&s, PASS_ONE),
         "pass one: records: 4   entities: 1   unsupported: 3   malformed: 0   \
@@ -241,7 +243,15 @@ fn the_summary_separates_gaps_from_damage_in_the_pass_one_breakdown() {
     ];
     let input = fresh(test).join("in.bin");
     aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
-    let s = build(&input, &input.with_file_name("o.aetia"), false, None, None).expect("build");
+    let s = build(
+        &input,
+        &input.with_file_name("o.aetia"),
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+    )
+    .expect("build");
     assert_eq!(
         line(&s, PASS_ONE),
         "pass one: records: 4   entities: 1   unsupported: 3   malformed: 0   duplicates: 0   kind conflicts: 0"
@@ -264,7 +274,8 @@ fn the_summary_separates_gaps_from_damage_in_the_pass_one_breakdown() {
 fn strict_mode_does_not_fail_on_unsupported_records() {
     let input = unsupported_trace("strict_mode_does_not_fail_on_unsupported_records");
     let out = input.with_file_name("o.aetia");
-    let s = build(&input, &out, true, None, None).expect("unsupported is counted, not fatal");
+    let s = build(&input, &out, SourceKind::Cadets, true, None, None)
+        .expect("unsupported is counted, not fatal");
     assert!(line(&s, EVENTS).ends_with("unsupported: 1"), "{s}");
     assert!(out.exists());
 }
@@ -284,7 +295,7 @@ fn strict_mode_fails_on_a_malformed_record_and_names_it() {
     let test = "strict_mode_fails_on_a_malformed_record_and_names_it";
     let input = with_malformed_tail(test);
     let out = input.with_file_name("o.aetia");
-    let err = build(&input, &out, true, None, None).unwrap_err();
+    let err = build(&input, &out, SourceKind::Cadets, true, None, None).unwrap_err();
     assert_eq!(err.exit_code().code(), 1);
     assert!(err.to_string().contains("malformed = 1"), "{err}");
     assert!(
@@ -292,7 +303,8 @@ fn strict_mode_fails_on_a_malformed_record_and_names_it() {
         "a strict failure must not leave a snapshot behind"
     );
 
-    let lenient = build(&input, &out, false, None, None).expect("lenient still builds");
+    let lenient =
+        build(&input, &out, SourceKind::Cadets, false, None, None).expect("lenient still builds");
     assert_eq!(
         line(&lenient, PASS_ONE),
         "pass one: records: 8   entities: 4   unsupported: 0   malformed: 1   \
@@ -332,7 +344,15 @@ fn strict_mode_does_not_fail_on_a_duplicate() {
     let test = "strict_mode_does_not_fail_on_a_duplicate";
     let dup = fresh(test).join("dup.bin");
     aetia_cadets::write_ocf(&dup, &[file(1), file(1)], &schema()).expect("write");
-    let s = build(&dup, &dup.with_file_name("o.aetia"), true, None, None).expect("fine");
+    let s = build(
+        &dup,
+        &dup.with_file_name("o.aetia"),
+        SourceKind::Cadets,
+        true,
+        None,
+        None,
+    )
+    .expect("fine");
     assert_eq!(
         line(&s, PASS_ONE),
         "pass one: records: 2   entities: 1   unsupported: 0   malformed: 0   \
@@ -343,7 +363,15 @@ fn strict_mode_does_not_fail_on_a_duplicate() {
 #[test]
 fn strict_mode_fails_on_a_kind_conflict() {
     let input = kind_conflict_trace("strict_mode_fails_on_a_kind_conflict");
-    let err = build(&input, &input.with_file_name("o.aetia"), true, None, None).unwrap_err();
+    let err = build(
+        &input,
+        &input.with_file_name("o.aetia"),
+        SourceKind::Cadets,
+        true,
+        None,
+        None,
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
 }
 
@@ -352,10 +380,11 @@ fn a_limit_bounds_what_strict_judges_for_a_kind_conflict() {
     let input = kind_conflict_trace("a_limit_bounds_what_strict_judges_for_a_kind_conflict");
     let out = input.with_file_name("o.aetia");
     // The conflicting record is the 8th; both passes stop before it at 1...
-    let s = build(&input, &out, true, Some(1), None).expect("conflict is beyond the limit");
+    let s = build(&input, &out, SourceKind::Cadets, true, Some(1), None)
+        .expect("conflict is beyond the limit");
     assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
     // ...and at 8 it is read, so strict sees it.
-    let err = build(&input, &out, true, Some(8), None).unwrap_err();
+    let err = build(&input, &out, SourceKind::Cadets, true, Some(8), None).unwrap_err();
     assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
 }
 
@@ -365,11 +394,12 @@ fn a_limit_bounds_what_strict_judges_for_a_malformed_record() {
     let input = with_malformed_tail(test);
     let out = input.with_file_name("o.aetia");
     // The malformed record is the 8th and last.
-    let s = build(&input, &out, true, Some(1), None).expect("malformed is beyond the limit");
+    let s = build(&input, &out, SourceKind::Cadets, true, Some(1), None)
+        .expect("malformed is beyond the limit");
     assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
 
     std::fs::remove_file(&out).expect("the bounded run wrote a snapshot");
-    let err = build(&input, &out, true, Some(8), None).unwrap_err();
+    let err = build(&input, &out, SourceKind::Cadets, true, Some(8), None).unwrap_err();
     assert!(err.to_string().contains("malformed = 1"), "{err}");
     assert!(!out.exists());
 }
@@ -380,7 +410,7 @@ fn a_limit_stops_both_passes_and_is_recorded() {
     let input = wget_drop_trace(test);
     let out = input.with_file_name("limited.aetia");
     // Four entities and the first event.
-    let s = build(&input, &out, false, Some(5), None).expect("build");
+    let s = build(&input, &out, SourceKind::Cadets, false, Some(5), None).expect("build");
 
     let g = Graph::open(&out).expect("open");
     assert_eq!(g.counts().edges, 1);
@@ -436,10 +466,10 @@ fn a_limit_makes_a_later_definition_unresolved_and_says_so() {
     aetia_cadets::write_ocf(&input, &[proc(2, 1), fork, proc(3, 2)], &schema()).expect("write");
     let out = input.with_file_name("o.aetia");
 
-    let whole = build(&input, &out, false, None, None).expect("build");
+    let whole = build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
     assert!(whole.contains("mapped: 1"), "{whole}");
 
-    let s = build(&input, &out, false, Some(2), None).expect("bounded");
+    let s = build(&input, &out, SourceKind::Cadets, false, Some(2), None).expect("bounded");
     assert!(
         s.contains("unsupported events: 1 x EVENT_FORK whose object was never defined"),
         "{s}"
@@ -452,19 +482,27 @@ fn a_limit_makes_a_later_definition_unresolved_and_says_so() {
 fn a_limit_that_is_not_reached_says_so() {
     let input = wget_drop_trace("a_limit_that_is_not_reached_says_so");
     let out = input.with_file_name("o.aetia");
-    let s = build(&input, &out, false, Some(50), None).expect("build");
+    let s = build(&input, &out, SourceKind::Cadets, false, Some(50), None).expect("build");
     assert!(s.contains("limit: 50 source records (not reached)"), "{s}");
     assert!(!s.contains("CUT SHORT"), "{s}");
 
     // A limit equal to the file's length leaves nothing unread.
-    let s = build(&input, &out, false, Some(7), None).expect("build");
+    let s = build(&input, &out, SourceKind::Cadets, false, Some(7), None).expect("build");
     assert!(s.contains("limit: 7 source records (not reached)"), "{s}");
 }
 
 #[test]
 fn a_missing_input_file_is_an_error_not_a_panic() {
     let out = fresh("a_missing_input_file_is_an_error_not_a_panic").join("never.aetia");
-    let err = build(std::path::Path::new("no-such.bin"), &out, false, None, None).unwrap_err();
+    let err = build(
+        std::path::Path::new("no-such.bin"),
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+    )
+    .unwrap_err();
     assert_eq!(err.exit_code().code(), 1);
     assert!(!out.exists());
 }
@@ -491,7 +529,15 @@ fn a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph() {
     let test = "a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph";
     let (input, schema_path) = truncated_trace(test);
     let out = input.with_file_name("o.aetia");
-    let s = build(&input, &out, false, None, Some(&schema_path)).expect("lenient build writes");
+    let s = build(
+        &input,
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        Some(&schema_path),
+    )
+    .expect("lenient build writes");
     assert!(s.contains("READ TRUNCATED"), "{s}");
     assert!(!s.contains("read: complete"), "{s}");
     assert_eq!(
@@ -515,7 +561,15 @@ fn a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph() {
     );
 
     let strict_out = input.with_file_name("strict.aetia");
-    let err = build(&input, &strict_out, true, None, Some(&schema_path)).unwrap_err();
+    let err = build(
+        &input,
+        &strict_out,
+        SourceKind::Cadets,
+        true,
+        None,
+        Some(&schema_path),
+    )
+    .unwrap_err();
     assert_eq!(err.exit_code().code(), 1);
     assert!(err.to_string().contains("truncated = 1"), "{err}");
     assert!(!strict_out.exists());
@@ -526,7 +580,15 @@ fn a_limit_that_reaches_a_truncation_does_not_hide_it() {
     let (input, schema_path) =
         truncated_trace("a_limit_that_reaches_a_truncation_does_not_hide_it");
     let out = input.with_file_name("o.aetia");
-    let err = build(&input, &out, true, Some(10), Some(&schema_path)).unwrap_err();
+    let err = build(
+        &input,
+        &out,
+        SourceKind::Cadets,
+        true,
+        Some(10),
+        Some(&schema_path),
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("truncated = 1"), "{err}");
     assert!(!out.exists());
 }
@@ -558,8 +620,8 @@ fn the_binary_builds_and_prints_the_summary() {
 }
 
 #[test]
-fn the_binary_exits_one_on_strict_failure_and_on_an_unknown_source() {
-    let test = "the_binary_exits_one_on_strict_failure_and_on_an_unknown_source";
+fn the_binary_exits_one_on_strict_failure_and_clap_rejects_an_unknown_source() {
+    let test = "the_binary_exits_one_on_strict_failure_and_clap_rejects_an_unknown_source";
     let input = with_malformed_tail(test);
     let out = input.with_file_name("o.aetia");
     let strict = aetia()
@@ -580,6 +642,6 @@ fn the_binary_exits_one_on_strict_failure_and_on_an_unknown_source() {
         .args(["--source", "nope"])
         .output()
         .expect("runs");
-    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
-    assert!(String::from_utf8_lossy(&bad.stderr).contains("unknown source"));
+    assert_eq!(bad.status.code(), Some(2), "clap usage error: {bad:?}");
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("invalid value"));
 }

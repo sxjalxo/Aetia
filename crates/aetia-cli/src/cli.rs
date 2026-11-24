@@ -14,6 +14,15 @@ pub enum Format {
     Dot,
 }
 
+/// Which adapter reads the input. `cadets` is the DARPA TC CDM18 Avro reader;
+/// `auditd` is the Linux audit log reader.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum SourceKind {
+    #[default]
+    Cadets,
+    Auditd,
+}
+
 /// `inspect` reports counts and provenance of construction, which has no
 /// graph structure to draw — so it accepts only the two formats it can
 /// actually produce, and refuses `dot` at parse time rather than aliasing it
@@ -209,8 +218,8 @@ pub enum Command {
         #[arg(short, long)]
         out: PathBuf,
         /// Which adapter to use.
-        #[arg(long, default_value = "cadets")]
-        source: String,
+        #[arg(long, value_enum, default_value_t = SourceKind::Cadets)]
+        source: SourceKind,
         /// Fail unless the input is clean: aborts on a truncated read, an
         /// entity kind conflict, a malformed record, or an event the graph
         /// rejects. Unsupported records and duplicates are counted, never

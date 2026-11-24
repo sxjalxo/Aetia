@@ -18,7 +18,15 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
     let (input, _) = aetia_fixtures::synthetic_trace(&d, 5_000, 99).expect("trace");
 
     let via_build = d.join("build.aetia");
-    aetia_cli::build(&input, &via_build, false, None, None).expect("build");
+    aetia_cli::build(
+        &input,
+        &via_build,
+        aetia_cli::SourceKind::Cadets,
+        false,
+        None,
+        None,
+    )
+    .expect("build");
     let built = Graph::open(&via_build).expect("open build output");
 
     let via_bench = d.join("bench.aetia");
@@ -52,7 +60,15 @@ fn the_bench_loop_and_build_agree_on_inputs_with_drops() {
     ];
     for (i, input) in inputs.iter().enumerate() {
         let via_build = d.join(format!("build{i}.aetia"));
-        aetia_cli::build(input, &via_build, false, None, None).expect("build");
+        aetia_cli::build(
+            input,
+            &via_build,
+            aetia_cli::SourceKind::Cadets,
+            false,
+            None,
+            None,
+        )
+        .expect("build");
         let built = Graph::open(&via_build).expect("open");
 
         let via_bench = d.join(format!("bench{i}.aetia"));
