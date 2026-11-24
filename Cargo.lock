@@ -91,6 +91,7 @@ dependencies = [
 name = "aetia-query"
 version = "0.1.0"
 dependencies = [
+ "aetia-auditd",
  "aetia-fixtures",
  "aetia-graph",
  "aetia-model",
