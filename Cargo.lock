@@ -60,6 +60,7 @@ dependencies = [
 name = "aetia-fixtures"
 version = "0.1.0"
 dependencies = [
+ "aetia-auditd",
  "aetia-cadets",
  "aetia-graph",
  "aetia-model",
