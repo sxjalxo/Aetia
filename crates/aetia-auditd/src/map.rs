@@ -253,8 +253,19 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
             return map_user(&user.rest, ids, &ev);
         }
         // Also what a non-contiguous fragment looks like: its SYSCALL line is
-        // in another group, so no entity is known here.
-        return unsupported("group has no SYSCALL record", Vec::new());
+        // in another group. A `CRED_*` record carries a user-to-process
+        // association this adapter does not map (C.5) and a readable `pid`
+        // with it, and some fragments carry one too, so the pid is taken from
+        // the first record that has one. A lost `RunsAs` has the process as
+        // its DESTINATION, hence `Severed::Inbound`. Where no record carries a
+        // pid nothing is known, and the empty attribution is the honest
+        // answer rather than a silent loss.
+        let touched = g
+            .records
+            .iter()
+            .find_map(|r| u64_field(&r.rest, "pid").and_then(|p| u32::try_from(p).ok()))
+            .map_or_else(Vec::new, |p| lost(ids, p, Severed::Inbound));
+        return unsupported("group has no SYSCALL record", touched);
     };
     // Read before the checks below so a damaged record still attributes its
     // caller when the pid is readable.
@@ -852,9 +863,13 @@ mod tests {
         assert!(drop_reason(&lines).contains("success=no"));
     }
 
-    /// 121 real groups had no SYSCALL and were all USER_* families.
+    /// 464 real groups had no `SYSCALL` record and 397 of those carried no
+    /// `USER_*` record either, so this is the commonest damage class on a real
+    /// capture — and until this round it attributed nothing at all. Where no
+    /// record in the group carries a pid there is genuinely nothing to name,
+    /// and the empty attribution is honest.
     #[test]
-    fn a_group_with_no_syscall_and_no_user_record_is_unsupported() {
+    fn a_group_with_no_syscall_and_no_readable_pid_attributes_nothing() {
         let mut ids = Identities::new();
         let g = group(&["type=PROCTITLE msg=audit(5.0:1): proctitle=61"]);
         match map_group(&g, &mut ids) {
@@ -864,6 +879,35 @@ mod tests {
             }
             _ => panic!("expected unsupported"),
         }
+    }
+
+    /// The other branch, and the one the `CRED_*` family reaches. A
+    /// `CRED_REFR`/`CRED_DISP`/`CRED_ACQ` record carries a user-to-process
+    /// association this adapter deliberately does not map (C.4, C.5), but it
+    /// carries a readable `pid`, so the lost edge is attributed rather than
+    /// dropped unattributed. A `RunsAs` has the process as its destination, so
+    /// the severance is INBOUND.
+    #[test]
+    fn a_cred_record_attributes_its_process_inbound() {
+        for rtype in ["CRED_REFR", "CRED_DISP", "CRED_ACQ"] {
+            let line = format!("type={rtype} msg=audit(5.0:1): pid=10 uid=0 auid=1000 res=success");
+            let reason = assert_pid10_lost(&[&line], Severed::Inbound);
+            assert_eq!(reason, "group has no SYSCALL record", "{rtype}");
+        }
+    }
+
+    /// The pid is taken from the FIRST record that has one, not only from the
+    /// first record: a fragment whose leading line carries no pid still
+    /// attributes.
+    #[test]
+    fn the_pid_comes_from_the_first_record_that_carries_one() {
+        assert_pid10_lost(
+            &[
+                "type=CWD msg=audit(5.0:1): cwd=\"/tmp\"",
+                "type=CRED_DISP msg=audit(5.0:1): pid=10 uid=0 auid=1000",
+            ],
+            Severed::Inbound,
+        );
     }
 
     /// sendto appeared 11 times and is not mapped. An unmapped syscall is an

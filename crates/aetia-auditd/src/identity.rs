@@ -157,6 +157,31 @@ mod tests {
         assert_ne!(by_inode, by_path);
     }
 
+    /// The domain string is NOT redundant, and this is the input that proves
+    /// it through the public API alone. `file(None, None, "ABCD")` hashes
+    /// `("path", [b"ABCD"])`; `user(auid)` hashes `("user", [auid_be])`, and
+    /// for `auid == 0x4142_4344` — an ordinary `u32` — those four bytes *are*
+    /// `b"ABCD"`. So the two calls differ in their domain and in nothing else,
+    /// and without it a `User` node and a `File` node would be one node.
+    ///
+    /// Both halves are reachable from real input: `map_user` accepts any
+    /// `auid` that fits in `u32`, and the path-only branch is taken by any
+    /// `NORMAL`/`CREATE` `PATH` record without `dev`/`inode`. The other
+    /// cross-domain tests cannot pin this — their inputs differ in structure
+    /// as well as domain, so they pass with domain separation removed
+    /// entirely.
+    #[test]
+    fn the_domain_is_the_only_thing_separating_a_path_keyed_file_from_a_user() {
+        let auid: u32 = 0x4142_4344;
+        assert_eq!(
+            &auid.to_be_bytes(),
+            b"ABCD",
+            "the premise: the key parts are byte-identical"
+        );
+        let mut ids = Identities::new();
+        assert_ne!(ids.file(None, None, "ABCD"), Identities::user(auid));
+    }
+
     #[test]
     fn endpoints_and_users_are_keyed_by_their_natural_identity() {
         assert_eq!(

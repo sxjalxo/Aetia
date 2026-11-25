@@ -56,6 +56,54 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
     assert_eq!(g.report().adapter_version, "auditd-0.1");
 }
 
+/// Everything the clean trace's summary prints after the `wrote` line, byte
+/// for byte: the block order, every label, and the inner spacing.
+///
+/// §12.5 reports this exact defect class as found and fixed, and it was fixed
+/// for the CADETS arm only (`CADETS_SUMMARY_TAIL` in `build.rs`). The probes
+/// around it here are prefix-based and order-blind, so two mutations passed
+/// the whole suite: one that printed the graph report *above* the adapter's
+/// own counts, which puts the `note:` explaining `events seen: … unsupported:`
+/// below the line it points at, and one that relabelled and respaced the
+/// `auditd:` line, which carries one of this adapter's two documented
+/// conservation identities. C.6 publishes both as what an operator reads
+/// first, so they are a contract.
+const AUDITD_SUMMARY_TAIL: &str = concat!(
+    "nodes: 7   edges: 7\n",
+    "node kinds: Process 2   File 3   NetworkEndpoint 1   User 1\n",
+    "edge kinds: Exec 1   Spawn 1   Write 1   Read 1   Create 1   Connect 1   RunsAs 1\n",
+    "auditd: lines: 11   unparseable: 0   grouped: 11\n",
+    "groups: 6   mapped: 6   gaps: 0   damaged: 0   reopened serials: 0\n",
+    "path-only files: 0   pid generations: 0\n",
+    "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:45.000000000Z ",
+    "(file order, not min and max; a reversed range means rotated files were concatenated ",
+    "newest-first)\n",
+    "events seen: 7   mapped: 7   dropped: 0   malformed: 0   unsupported: 0\n",
+    "attribute conflicts: 0   kind collisions: 0   duplicate edges: 0\n",
+    "severed nodes: 0 (inbound 0, outbound 0; a node both ways is counted once here and in ",
+    "each direction)\n",
+    "unattributable drops: 0 (attributions naming an entity no mapped edge ever named, so ",
+    "the severance could not be placed on a node)\n",
+    "note: `events unsupported` counts gaps and damaged groups together, because the model ",
+    "has one unsupported-record variant. A gap lost no causal edge; damage did. The split ",
+    "is the `gaps` and `damaged` counts on the groups line above.\n",
+);
+
+#[test]
+fn the_whole_auditd_summary_is_pinned_byte_for_byte() {
+    let d = dir("whole_summary");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let summary = build(&input, &out, SourceKind::Auditd, false, None, None).expect("build");
+
+    assert_eq!(
+        summary,
+        format!("wrote {}\n{}", out.display(), AUDITD_SUMMARY_TAIL),
+        "the auditd summary's block order, labels and spacing are a contract"
+    );
+}
+
 /// The ENRICHED form of the same trace must build the same graph. This is the
 /// guard for the regression that let the adapter run four tasks unable to read
 /// the format auditd emits by default.

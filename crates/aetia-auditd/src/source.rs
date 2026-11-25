@@ -590,13 +590,18 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
 
     /// The wrapped value sorted ahead of every real timestamp, which also made
     /// `first < last` read "fine" on a reversed capture.
+    ///
+    /// The absurd group is **last**, which is the only position that pins the
+    /// `ts.is_some()` guard on `last_ts`: with it in the middle both range
+    /// fields come from good groups either way, and dropping the guard
+    /// entirely leaves every test green.
     #[test]
     fn an_absurd_timestamp_does_not_poison_the_reported_range() {
         let p = write(
             "absurd-range.log",
             "type=SYSCALL msg=audit(20.000:1): syscall=44 success=yes pid=10 ppid=1\n\
-             type=SYSCALL msg=audit(9223372036854776.000:2): syscall=44 success=yes pid=10\n\
-             type=SYSCALL msg=audit(30.000:3): syscall=44 success=yes pid=10 ppid=1\n",
+             type=SYSCALL msg=audit(30.000:2): syscall=44 success=yes pid=10 ppid=1\n\
+             type=SYSCALL msg=audit(9223372036854776.000:3): syscall=44 success=yes pid=10\n",
         );
         let mut s = AuditdSource::open(&p).expect("open");
         for _ in s.events() {}
@@ -607,7 +612,100 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
             Some(20_000_000_000),
             "the first REPRESENTABLE stamp"
         );
+        assert_eq!(
+            c.last_ts.map(|t| t.0),
+            Some(30_000_000_000),
+            "the last REPRESENTABLE stamp: an unrepresentable final group must \
+             not null the field that reports it"
+        );
+    }
+
+    /// The same axis for `first_ts`: the absurd group is **first**, so an
+    /// unrepresentable opening group must not latch `first_ts` to absent for
+    /// the rest of the file.
+    #[test]
+    fn an_absurd_first_timestamp_does_not_null_the_start_of_the_range() {
+        let p = write(
+            "absurd-range-first.log",
+            "type=SYSCALL msg=audit(9223372036854776.000:1): syscall=44 success=yes pid=10\n\
+             type=SYSCALL msg=audit(20.000:2): syscall=44 success=yes pid=10 ppid=1\n\
+             type=SYSCALL msg=audit(30.000:3): syscall=44 success=yes pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.groups, 3);
+        assert_eq!(c.first_ts.map(|t| t.0), Some(20_000_000_000));
         assert_eq!(c.last_ts.map(|t| t.0), Some(30_000_000_000));
+    }
+
+    /// Rescaling to nanoseconds moved the `i64` overflow boundary from an
+    /// absurd year to roughly **2262**, and the tests above use a header so far
+    /// past it that they pass at either scale and say nothing about where the
+    /// limit falls. These two sit either side of it.
+    ///
+    /// `i64::MAX` nanoseconds is `9_223_372_036.854_775_807` seconds after the
+    /// epoch, so `9_223_372_036.000` is representable and `9_223_372_037.000`
+    /// is not.
+    #[test]
+    fn a_header_just_inside_the_year_2262_boundary_still_maps() {
+        let p = write(
+            "boundary-inside.log",
+            "type=SYSCALL msg=audit(9223372036.000:1): syscall=56 success=yes exit=20 pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        let out: Vec<_> = s.events().collect();
+        assert_eq!(out.len(), 1);
+        let ev = out[0].as_ref().expect("the last representable second maps");
+        assert_eq!(ev.ts.0, 9_223_372_036_000_000_000);
+        let c = s.counts();
+        assert_eq!((c.mapped_groups, c.unsupported_groups), (1, 0));
+        assert_eq!(c.first_ts.map(|t| t.0), Some(9_223_372_036_000_000_000));
+    }
+
+    /// One second past it is damage with the documented reason, not a panic in
+    /// debug and not a wrap in release.
+    #[test]
+    fn a_header_just_outside_the_year_2262_boundary_is_damage() {
+        let p = write(
+            "boundary-outside.log",
+            "type=SYSCALL msg=audit(9223372037.000:1): syscall=56 success=yes exit=20 pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        let out: Vec<_> = s.events().collect();
+        assert_eq!(out.len(), 1);
+        match &out[0] {
+            Err(SourceError::UnsupportedRecord { kind, touched }) => {
+                assert_eq!(kind, "audit timestamp out of representable range");
+                assert_eq!(touched.len(), 1, "the caller is still attributed");
+                assert_eq!(touched[0].severed, Severed::Both);
+            }
+            other => panic!("expected an unsupported drop, got {other:?}"),
+        }
+        let c = s.counts();
+        assert_eq!((c.mapped_groups, c.unsupported_groups), (0, 1));
+        assert_eq!(c.first_ts, None);
+    }
+
+    /// The millisecond field shares the same budget, so the boundary is not a
+    /// whole second: at the last representable second, 854 ms is inside and
+    /// 855 ms is outside.
+    #[test]
+    fn the_boundary_runs_through_the_millisecond_field_too() {
+        let p = write(
+            "boundary-millis.log",
+            "type=SYSCALL msg=audit(9223372036.854:1): syscall=56 success=yes exit=20 pid=10 ppid=1\n\
+             type=SYSCALL msg=audit(9223372036.855:2): syscall=56 success=yes exit=21 pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(
+            (c.mapped_groups, c.unsupported_groups),
+            (1, 1),
+            "854 ms maps, 855 ms overflows"
+        );
+        assert_eq!(c.last_ts.map(|t| t.0), Some(9_223_372_036_854_000_000));
     }
 
     #[test]

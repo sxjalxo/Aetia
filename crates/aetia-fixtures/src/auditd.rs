@@ -154,6 +154,18 @@ mod tests {
                 EdgeKind::Connect,
             ]
         );
+        // §4: `source_offset` is mandatory on every edge and must not be
+        // compromised for space, and for auditd it is the audit SERIAL — what
+        // correlates the several lines of one logical event, and so what a
+        // reader would search the log for. The trace's serials are 1..6 in
+        // order, and group 5 emits two edges, so `Create` and `Write` share
+        // serial 5. Without this, every auditd edge could ship with a
+        // constant provenance pointer and nothing would notice.
+        assert_eq!(
+            evs.iter().map(|e| e.source_offset).collect::<Vec<u64>>(),
+            vec![1, 2, 3, 4, 5, 5, 6],
+            "each edge points back at the serial of the group that produced it"
+        );
         let c = s.counts();
         assert_eq!(c.groups, 6);
         assert_eq!(c.mapped_groups, 6);
