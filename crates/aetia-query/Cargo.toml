@@ -12,3 +12,4 @@ aetia-graph = { workspace = true }
 
 [dev-dependencies]
 aetia-fixtures = { workspace = true }
+aetia-auditd = { workspace = true }

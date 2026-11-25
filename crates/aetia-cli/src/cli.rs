@@ -14,6 +14,15 @@ pub enum Format {
     Dot,
 }
 
+/// Which adapter reads the input. `cadets` is the DARPA TC CDM18 Avro reader;
+/// `auditd` is the Linux audit log reader.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum SourceKind {
+    #[default]
+    Cadets,
+    Auditd,
+}
+
 /// `inspect` reports counts and provenance of construction, which has no
 /// graph structure to draw — so it accepts only the two formats it can
 /// actually produce, and refuses `dot` at parse time rather than aliasing it
@@ -209,18 +218,23 @@ pub enum Command {
         #[arg(short, long)]
         out: PathBuf,
         /// Which adapter to use.
-        #[arg(long, default_value = "cadets")]
-        source: String,
+        #[arg(long, value_enum, default_value_t = SourceKind::Cadets)]
+        source: SourceKind,
         /// Fail unless the input is clean: aborts on a truncated read, an
         /// entity kind conflict, a malformed record, or an event the graph
         /// rejects. Unsupported records and duplicates are counted, never
-        /// fatal. Under --limit it judges only the records read.
+        /// fatal. Under --limit it judges only the records read. For --source
+        /// auditd only the last of those can fire: that reader reports no
+        /// malformed record and cannot truncate, so --strict is there as the
+        /// builder's own safety net against an event it rejects.
         #[arg(long)]
         strict: bool,
         /// Read only the first N source records (malformed ones count), in both
         /// passes, for fast iteration over a large trace. The entity set is
         /// bounded too, so events that reference an entity defined later are
-        /// reported as "never defined".
+        /// reported as "never defined". --source cadets only: a
+        /// bounded auditd build does not exist, so --limit with --source
+        /// auditd is refused rather than quietly ignored.
         #[arg(long)]
         limit: Option<u64>,
         /// Schema for a raw Avro datum stream. Not needed for a container file.

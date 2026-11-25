@@ -1,0 +1,716 @@
+//! The `Source` implementation: drives the grouper and the mapper, and
+//! accounts for every group it could not turn into events.
+//!
+//! Conservation is the property this module exists for. Every group lands in
+//! exactly one of mapped, gap or unsupported, and every input line is either
+//! unparseable or inside a group.
+
+use crate::group::{Group, Grouper, Push};
+use crate::identity::Identities;
+use crate::map::{group_ts, map_group, Mapped};
+use aetia_model::{Event, Source, SourceError, Timestamp};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::Path;
+
+pub const ADAPTER_VERSION: &str = "auditd-0.1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuditdCounts {
+    pub lines: u64,
+    pub unparseable_lines: u64,
+    /// Lines belonging to a group that was accounted for, so the line-level
+    /// conservation `lines == unparseable_lines + grouped_lines` is checkable
+    /// from outside this crate. The manual gate is stated at line level, and
+    /// an operator running it on a real capture needs this number.
+    pub grouped_lines: u64,
+    pub groups: u64,
+    pub mapped_groups: u64,
+    pub gap_groups: u64,
+    pub unsupported_groups: u64,
+    pub reopened_serials: u64,
+    pub path_only_files: u64,
+    pub pid_generations: u64,
+    /// Timestamp of the first and last group with a REPRESENTABLE header
+    /// timestamp, in FILE order, not the minimum and maximum. A capture spans
+    /// rotated files that must be concatenated oldest-first; reversed, these
+    /// run backwards, which a time-respecting traversal absorbs silently
+    /// instead of erroring. Reporting the range is how a human notices. A
+    /// group whose header names an unrepresentable instant is absent from the
+    /// range rather than poisoning it: it is counted as damage instead.
+    pub first_ts: Option<Timestamp>,
+    pub last_ts: Option<Timestamp>,
+    /// Whether `events()` ran to the end of the input. The counters above
+    /// describe however much of the iterator was consumed, and a partial pass
+    /// is internally consistent, so conservation alone cannot reveal the
+    /// undercount. This is the field that can.
+    pub drained: bool,
+}
+
+#[derive(Default)]
+struct State {
+    grouper: Grouper,
+    ids: Identities,
+    lines: u64,
+    /// Lines that belong to a completed group, so the line-level conservation
+    /// `lines == unparseable + grouped` is checkable.
+    grouped_lines: u64,
+    groups: u64,
+    mapped: u64,
+    gaps: u64,
+    unsupported: u64,
+    first_ts: Option<Timestamp>,
+    last_ts: Option<Timestamp>,
+    drained: bool,
+    // No cardinality cap, deliberately: distinct reasons are bounded by the
+    // number of input lines, and the whole file is resident by design, so
+    // reason cardinality cannot amplify beyond a constant factor of memory
+    // already committed. The interpolated values are bounded at the `map.rs`
+    // end instead, which is where an arbitrary-length token enters a reason.
+    reasons: BTreeMap<String, u64>,
+}
+
+pub struct AuditdSource {
+    // The whole file is read into memory. The measured capture was 29 MB,
+    // which is fine; a multi-gigabyte log would need a streaming reader, which
+    // nothing needs yet. `read_to_string` also makes the UTF-8 requirement
+    // whole-file and all-or-nothing: a single invalid byte anywhere rejects
+    // every line, and that is the one drop in this adapter that reaches no
+    // counter and names no position. Failing loudly is still the right
+    // behaviour — lossy decoding would silently corrupt field values — and it
+    // is moot for the input that matters, which has no non-ASCII bytes at all.
+    text: String,
+    state: State,
+}
+
+impl std::fmt::Debug for AuditdSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuditdSource")
+            .field("bytes", &self.text.len())
+            .finish()
+    }
+}
+
+impl AuditdSource {
+    pub fn open(path: &Path) -> Result<Self, SourceError> {
+        let text = std::fs::read_to_string(path).map_err(|e| SourceError::Io(e.to_string()))?;
+        Ok(Self {
+            text,
+            state: State::default(),
+        })
+    }
+
+    /// What the current pass accounted for. The counts describe however much
+    /// of `events()` was consumed, not necessarily the whole input, and
+    /// `drained` says whether that was all of it. A partially consumed pass
+    /// reports partial numbers that still satisfy conservation, so `drained`
+    /// is the only way to tell a complete accounting from a plausible one.
+    pub fn counts(&self) -> AuditdCounts {
+        let s = &self.state;
+        AuditdCounts {
+            lines: s.lines,
+            unparseable_lines: s.grouper.unparseable_lines(),
+            grouped_lines: s.grouped_lines,
+            groups: s.groups,
+            mapped_groups: s.mapped,
+            gap_groups: s.gaps,
+            unsupported_groups: s.unsupported,
+            reopened_serials: s.grouper.reopened_groups(),
+            path_only_files: s.ids.path_only_files(),
+            pid_generations: s.ids.pid_generations(),
+            first_ts: s.first_ts,
+            last_ts: s.last_ts,
+            drained: s.drained,
+        }
+    }
+
+    /// Drop reasons and how many groups each accounts for.
+    pub fn reasons(&self) -> &BTreeMap<String, u64> {
+        &self.state.reasons
+    }
+}
+
+pub struct AuditdEvents<'a> {
+    lines: std::str::Lines<'a>,
+    state: &'a mut State,
+    pending: VecDeque<Result<Event, SourceError>>,
+    finished: bool,
+}
+
+impl AuditdEvents<'_> {
+    fn handle(&mut self, g: Group) {
+        let st = &mut *self.state;
+        st.groups += 1;
+        st.grouped_lines += g.records.len() as u64;
+        // An unrepresentable header timestamp is absent from the range, not a
+        // wrapped value that would sort before the whole graph and make
+        // `first < last` read "fine". `map_group` counts such a group as
+        // damage.
+        let ts = group_ts(&g);
+        if st.first_ts.is_none() {
+            st.first_ts = ts;
+        }
+        if ts.is_some() {
+            st.last_ts = ts;
+        }
+        // Both drop classes travel as `UnsupportedRecord`: it is the only
+        // variant carrying attributions. A gap has none by type, so its
+        // `touched` is empty and it marks nothing severed.
+        let (reason, touched) = match map_group(&g, &mut st.ids) {
+            Mapped::Events(v) => {
+                st.mapped += 1;
+                self.pending.extend(v.into_iter().map(Ok));
+                return;
+            }
+            Mapped::Gap { reason } => {
+                st.gaps += 1;
+                (reason, Vec::new())
+            }
+            Mapped::Unsupported { reason, touched } => {
+                st.unsupported += 1;
+                (reason, touched)
+            }
+        };
+        *st.reasons.entry(reason.clone()).or_insert(0) += 1;
+        self.pending.push_back(Err(SourceError::UnsupportedRecord {
+            kind: reason,
+            touched,
+        }));
+    }
+}
+
+impl Iterator for AuditdEvents<'_> {
+    type Item = Result<Event, SourceError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(item) = self.pending.pop_front() {
+                return Some(item);
+            }
+            if self.finished {
+                // Set here rather than at EOF: the accounting is complete only
+                // once the caller has taken everything the pass produced.
+                self.state.drained = true;
+                return None;
+            }
+            match self.lines.next() {
+                Some(line) => {
+                    self.state.lines += 1;
+                    if let Push::Completed(g) = self.state.grouper.push(line) {
+                        self.handle(g);
+                    }
+                }
+                None => {
+                    self.finished = true;
+                    if let Some(g) = self.state.grouper.finish() {
+                        self.handle(g);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Source for AuditdSource {
+    type Events<'a> = AuditdEvents<'a>;
+
+    fn name(&self) -> &'static str {
+        "auditd"
+    }
+
+    fn events(&mut self) -> Self::Events<'_> {
+        // A fresh pass starts from fresh state, so counts never double.
+        self.state = State::default();
+        AuditdEvents {
+            lines: self.text.lines(),
+            state: &mut self.state,
+            pending: VecDeque::new(),
+            finished: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aetia_model::Severed;
+
+    fn write(name: &str, body: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join("aetia-auditd-src");
+        std::fs::create_dir_all(&d).expect("dir");
+        let p = d.join(name);
+        std::fs::write(&p, body).expect("write");
+        p
+    }
+
+    const TRACE: &str = "\
+type=SYSCALL msg=audit(10.100:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"
+type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL
+type=SYSCALL msg=audit(11.0:2): syscall=257 success=yes a2=1 pid=10 ppid=1
+type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype=NORMAL
+type=SYSCALL msg=audit(12.0:3): syscall=257 success=no a2=0 pid=10 ppid=1
+not an audit line at all
+type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
+";
+
+    #[test]
+    fn the_adapter_reads_every_event_it_can_and_counts_the_rest() {
+        let p = write("trace.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        assert_eq!(s.name(), "auditd");
+        let mut ok = 0;
+        let mut unsupported = 0;
+        for ev in s.events() {
+            match ev {
+                Ok(_) => ok += 1,
+                Err(SourceError::UnsupportedRecord { .. }) => unsupported += 1,
+                Err(e) => panic!("unexpected: {e}"),
+            }
+        }
+        assert_eq!(ok, 2, "the exec and the write");
+        assert_eq!(unsupported, 2, "the failed open and the unmapped sendto");
+        let c = s.counts();
+        assert_eq!(c.lines, 7);
+        assert_eq!(c.unparseable_lines, 1);
+        assert_eq!(c.groups, 4);
+        assert_eq!(c.mapped_groups, 2);
+        assert_eq!(c.gap_groups, 1);
+        assert_eq!(c.unsupported_groups, 1);
+    }
+
+    /// Conservation: every group is in exactly one bucket, and every line is
+    /// either unparseable or inside a group.
+    #[test]
+    fn every_group_lands_in_exactly_one_bucket() {
+        let p = write("conserve.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(
+            c.mapped_groups + c.gap_groups + c.unsupported_groups,
+            c.groups,
+            "a group counted twice or not at all"
+        );
+        assert_eq!(
+            (c.mapped_groups, c.gap_groups, c.unsupported_groups),
+            (2, 1, 1)
+        );
+    }
+
+    /// The manual gate is stated at line level, so it is checked through the
+    /// public surface an operator would use, not the private field.
+    #[test]
+    fn every_line_is_unparseable_or_inside_a_group() {
+        let p = write("lines.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.grouped_lines, 6);
+        assert_eq!(c.lines, c.unparseable_lines + c.grouped_lines);
+    }
+
+    #[test]
+    fn a_gap_marks_nothing_severed() {
+        let p = write("touched.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        let touched: Vec<_> = s
+            .events()
+            .filter_map(|e| match e {
+                Err(SourceError::UnsupportedRecord { touched, .. }) => Some(touched.len()),
+                _ => None,
+            })
+            .collect();
+        // Failed open is a gap (no attribution); sendto is unsupported.
+        assert_eq!(touched[0], 0, "the gap lost no edge");
+    }
+
+    #[test]
+    fn a_second_pass_does_not_double_the_counts() {
+        let p = write("twice.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        for _ in s.events() {}
+        assert_eq!(s.counts().groups, 4);
+        assert_eq!(s.counts().lines, 7);
+    }
+
+    /// Reversed concatenation makes timestamps run backwards, which a
+    /// time-respecting traversal absorbs silently. Reporting the range is how
+    /// a human notices.
+    #[test]
+    fn the_timestamp_range_is_reported() {
+        let p = write("range.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.first_ts.map(|t| t.0), Some(10_100_000_000));
+        assert_eq!(c.last_ts.map(|t| t.0), Some(13_000_000_000));
+    }
+
+    #[test]
+    fn each_drop_reason_is_counted_under_its_own_name() {
+        let p = write("reasons.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let total: u64 = s.reasons().values().sum();
+        assert_eq!(total, 2, "one gap and one unsupported");
+        assert_eq!(s.reasons().len(), 2, "two distinct reasons");
+    }
+
+    /// An unparseable line, a serial that returns after its group closed, a pid
+    /// spawned twice, and a PATH record with no `dev`/`inode` — one trace that
+    /// moves every counter the simple trace leaves at zero.
+    const COUNTERS: &str = "\
+type=SYSCALL msg=audit(1.000:1): syscall=56 success=yes exit=20 pid=10 ppid=1
+type=SYSCALL msg=audit(2.000:2): syscall=56 success=yes exit=20 pid=10 ppid=1
+not an audit line at all
+type=SYSCALL msg=audit(3.000:1): syscall=56 success=yes exit=21 pid=10 ppid=1
+type=SYSCALL msg=audit(4.000:3): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"
+type=PATH msg=audit(4.000:3): item=0 name=\"/bin/sh\" nametype=NORMAL
+";
+
+    /// Every synthesised id a pass emitted, in order.
+    fn ids_of(s: &mut AuditdSource) -> Vec<aetia_model::EntityId> {
+        s.events()
+            .filter_map(Result::ok)
+            .flat_map(|e| [e.src.id, e.dst.id])
+            .collect()
+    }
+
+    /// The mirror of `a_gap_marks_nothing_severed`, and the half the type
+    /// system does not enforce: `Mapped::Gap` structurally cannot carry
+    /// attributions, but nothing stops an `Unsupported` losing its.
+    #[test]
+    fn an_unsupported_drop_carries_its_attribution() {
+        // one unmapped syscall: sendto, which severs its caller outbound
+        let p = write(
+            "unsup.log",
+            "type=SYSCALL msg=audit(13.000:4): syscall=44 success=yes pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        let touched: Vec<usize> = s
+            .events()
+            .filter_map(|e| match e {
+                Err(SourceError::UnsupportedRecord { touched, .. }) => Some(touched.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(touched, vec![1]);
+    }
+
+    /// `TRACE` has one gap and one damaged group, so the two counters are
+    /// numerically symmetric there and exchanging the labels satisfies every
+    /// assertion. An asymmetric split is what tells them apart.
+    #[test]
+    fn a_gap_and_a_damaged_group_land_in_different_buckets() {
+        const SPLIT: &str = "\
+type=SYSCALL msg=audit(1.000:1): syscall=257 success=no a2=0 pid=10 ppid=1
+type=SYSCALL msg=audit(2.000:2): syscall=257 success=yes a2=90800 pid=10 ppid=1
+type=PATH msg=audit(2.000:2): item=0 name=\"/etc\" inode=1 dev=08:01 nametype=NORMAL
+type=SYSCALL msg=audit(3.000:3): syscall=44 success=yes pid=10 ppid=1
+";
+        let p = write("split.log", SPLIT);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        // the failed open and the directory open are gaps; sendto is damage
+        assert_eq!(
+            (c.mapped_groups, c.gap_groups, c.unsupported_groups),
+            (0, 2, 1)
+        );
+        assert_eq!(c.groups, 3);
+    }
+
+    /// "Never silently lose an edge" at the layer where events cross from the
+    /// mapper to the caller: no group in `TRACE` maps to more than one edge, so
+    /// dropping the tail would be invisible there.
+    #[test]
+    fn a_mapped_group_yields_every_edge_it_produced() {
+        const CREATING: &str = "\
+type=SYSCALL msg=audit(5.000:1): syscall=257 success=yes a2=c1 pid=10 ppid=1
+type=PATH msg=audit(5.000:1): item=0 name=\"/tmp/new\" inode=9 dev=08:01 nametype=CREATE
+";
+        let p = write("creating.log", CREATING);
+        let mut s = AuditdSource::open(&p).expect("open");
+        let kinds: Vec<_> = s.events().filter_map(Result::ok).map(|e| e.kind).collect();
+        assert_eq!(
+            kinds.len(),
+            2,
+            "a creating open declares Create and Write, not one of them"
+        );
+        let c = s.counts();
+        assert_eq!(c.mapped_groups, 1, "two edges, still one group");
+        assert_eq!(c.groups, 1);
+    }
+
+    /// File order, not min/max. The decision exists for exactly one input
+    /// shape — rotated files concatenated newest-first — so that is the shape
+    /// tested.
+    #[test]
+    fn a_reversed_concatenation_shows_in_the_reported_range() {
+        const REVERSED: &str = "\
+type=SYSCALL msg=audit(99.000:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"
+type=PATH msg=audit(99.000:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL
+type=SYSCALL msg=audit(10.000:2): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"
+type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL
+";
+        let p = write("reversed.log", REVERSED);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.first_ts.map(|t| t.0), Some(99_000_000_000));
+        assert_eq!(c.last_ts.map(|t| t.0), Some(10_000_000_000));
+        assert!(
+            c.first_ts.map(|t| t.0) > c.last_ts.map(|t| t.0),
+            "a backwards range must be visible, not normalised away"
+        );
+    }
+
+    /// Re-entrancy, over the whole published surface: a sub-object carried
+    /// across passes would double a count or synthesise different ids for the
+    /// same bytes, with nothing failing.
+    #[test]
+    fn a_second_pass_reproduces_the_first_exactly() {
+        let p = write("reentrant.log", COUNTERS);
+        let mut s = AuditdSource::open(&p).expect("open");
+        let first = ids_of(&mut s);
+        let a = s.counts();
+        let second = ids_of(&mut s);
+        let b = s.counts();
+        assert_eq!(a, b, "every published counter must match pass 1");
+        assert_eq!(a.unparseable_lines, 1);
+        assert_eq!(a.reopened_serials, 1);
+        assert_eq!(a.pid_generations, 1);
+        assert_eq!(
+            first, second,
+            "the same input must synthesise the same EntityIds twice"
+        );
+    }
+
+    /// A measurement that could not be taken is reported as absent, never as
+    /// zero — so each of these three has to be shown to move.
+    #[test]
+    fn the_weaker_key_and_the_reuse_counters_are_reported() {
+        let p = write("counters.log", COUNTERS);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(
+            c.path_only_files, 1,
+            "the exec PATH record carries no dev/inode"
+        );
+        assert_eq!(c.pid_generations, 1, "pid 20 is spawned twice");
+        assert_eq!(c.reopened_serials, 1, "serial 1 returns after it closed");
+    }
+
+    /// A partial pass reports partial numbers that still satisfy conservation,
+    /// so conservation alone cannot reveal the undercount.
+    #[test]
+    fn the_counts_say_whether_the_pass_was_drained() {
+        let p = write("drained.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        {
+            let mut it = s.events();
+            let first = it.next().expect("at least one event");
+            assert!(first.is_ok(), "the exec group maps");
+        }
+        let partial = s.counts();
+        assert!(
+            !partial.drained,
+            "a pass stopped early is not a drained one"
+        );
+        assert!(partial.groups < 4, "and it does under-report");
+        assert_eq!(
+            partial.mapped_groups + partial.gap_groups + partial.unsupported_groups,
+            partial.groups,
+            "while looking perfectly consistent, which is the problem"
+        );
+        for _ in s.events() {}
+        let full = s.counts();
+        assert!(full.drained, "a fully consumed pass says so");
+        assert_eq!(full.groups, 4);
+    }
+
+    /// The exact string lands in every graph snapshot's provenance header.
+    #[test]
+    fn the_adapter_version_is_the_exact_string() {
+        assert_eq!(ADAPTER_VERSION, "auditd-0.1");
+    }
+
+    /// `ts_secs` is parsed straight out of the line header, so the nanosecond
+    /// multiply is input-controlled. Unchecked it panics in debug and — worse —
+    /// wraps in release to a timestamp before every real event, which can admit
+    /// a dependency a time-respecting traversal would refuse.
+    #[test]
+    fn an_absurd_timestamp_is_not_a_panic() {
+        let p = write(
+            "absurd-ts.log",
+            "type=SYSCALL msg=audit(9223372036854776.000:1): syscall=59 success=yes pid=10\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        let out: Vec<_> = s.events().collect();
+        assert_eq!(out.len(), 1, "one group, one drop");
+        match &out[0] {
+            Err(SourceError::UnsupportedRecord { kind, touched }) => {
+                assert_eq!(kind, "audit timestamp out of representable range");
+                assert_eq!(touched.len(), 1, "the caller is attributed");
+                assert_eq!(touched[0].severed, Severed::Both);
+            }
+            other => panic!("expected an unsupported drop, got {other:?}"),
+        }
+        let c = s.counts();
+        assert_eq!(c.first_ts, None, "an unrepresentable stamp is absent");
+        assert_eq!(c.last_ts, None, "not a wrapped value before all time");
+    }
+
+    /// The debug panic landed between `groups += 1` and the bucket increment,
+    /// so a caller that caught it read `groups == 2` against a bucket sum of 1.
+    #[test]
+    fn an_absurd_timestamp_is_still_conserved() {
+        let p = write(
+            "absurd-conserve.log",
+            "type=SYSCALL msg=audit(10.100:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"\n\
+             type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL\n\
+             type=SYSCALL msg=audit(9223372036854776.000:2): syscall=59 success=yes pid=10\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.groups, 2);
+        assert_eq!(
+            (c.mapped_groups, c.gap_groups, c.unsupported_groups),
+            (1, 0, 1),
+            "the damaged header is counted as damage, exactly once"
+        );
+        assert_eq!(
+            c.mapped_groups + c.gap_groups + c.unsupported_groups,
+            c.groups
+        );
+        assert_eq!(c.lines, c.unparseable_lines + c.grouped_lines);
+    }
+
+    /// The wrapped value sorted ahead of every real timestamp, which also made
+    /// `first < last` read "fine" on a reversed capture.
+    ///
+    /// The absurd group is **last**, which is the only position that pins the
+    /// `ts.is_some()` guard on `last_ts`: with it in the middle both range
+    /// fields come from good groups either way, and dropping the guard
+    /// entirely leaves every test green.
+    #[test]
+    fn an_absurd_timestamp_does_not_poison_the_reported_range() {
+        let p = write(
+            "absurd-range.log",
+            "type=SYSCALL msg=audit(20.000:1): syscall=44 success=yes pid=10 ppid=1\n\
+             type=SYSCALL msg=audit(30.000:2): syscall=44 success=yes pid=10 ppid=1\n\
+             type=SYSCALL msg=audit(9223372036854776.000:3): syscall=44 success=yes pid=10\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.groups, 3);
+        assert_eq!(
+            c.first_ts.map(|t| t.0),
+            Some(20_000_000_000),
+            "the first REPRESENTABLE stamp"
+        );
+        assert_eq!(
+            c.last_ts.map(|t| t.0),
+            Some(30_000_000_000),
+            "the last REPRESENTABLE stamp: an unrepresentable final group must \
+             not null the field that reports it"
+        );
+    }
+
+    /// The same axis for `first_ts`: the absurd group is **first**, so an
+    /// unrepresentable opening group must not latch `first_ts` to absent for
+    /// the rest of the file.
+    #[test]
+    fn an_absurd_first_timestamp_does_not_null_the_start_of_the_range() {
+        let p = write(
+            "absurd-range-first.log",
+            "type=SYSCALL msg=audit(9223372036854776.000:1): syscall=44 success=yes pid=10\n\
+             type=SYSCALL msg=audit(20.000:2): syscall=44 success=yes pid=10 ppid=1\n\
+             type=SYSCALL msg=audit(30.000:3): syscall=44 success=yes pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.groups, 3);
+        assert_eq!(c.first_ts.map(|t| t.0), Some(20_000_000_000));
+        assert_eq!(c.last_ts.map(|t| t.0), Some(30_000_000_000));
+    }
+
+    /// Rescaling to nanoseconds moved the `i64` overflow boundary from an
+    /// absurd year to roughly **2262**, and the tests above use a header so far
+    /// past it that they pass at either scale and say nothing about where the
+    /// limit falls. These two sit either side of it.
+    ///
+    /// `i64::MAX` nanoseconds is `9_223_372_036.854_775_807` seconds after the
+    /// epoch, so `9_223_372_036.000` is representable and `9_223_372_037.000`
+    /// is not.
+    #[test]
+    fn a_header_just_inside_the_year_2262_boundary_still_maps() {
+        let p = write(
+            "boundary-inside.log",
+            "type=SYSCALL msg=audit(9223372036.000:1): syscall=56 success=yes exit=20 pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        let out: Vec<_> = s.events().collect();
+        assert_eq!(out.len(), 1);
+        let ev = out[0].as_ref().expect("the last representable second maps");
+        assert_eq!(ev.ts.0, 9_223_372_036_000_000_000);
+        let c = s.counts();
+        assert_eq!((c.mapped_groups, c.unsupported_groups), (1, 0));
+        assert_eq!(c.first_ts.map(|t| t.0), Some(9_223_372_036_000_000_000));
+    }
+
+    /// One second past it is damage with the documented reason, not a panic in
+    /// debug and not a wrap in release.
+    #[test]
+    fn a_header_just_outside_the_year_2262_boundary_is_damage() {
+        let p = write(
+            "boundary-outside.log",
+            "type=SYSCALL msg=audit(9223372037.000:1): syscall=56 success=yes exit=20 pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        let out: Vec<_> = s.events().collect();
+        assert_eq!(out.len(), 1);
+        match &out[0] {
+            Err(SourceError::UnsupportedRecord { kind, touched }) => {
+                assert_eq!(kind, "audit timestamp out of representable range");
+                assert_eq!(touched.len(), 1, "the caller is still attributed");
+                assert_eq!(touched[0].severed, Severed::Both);
+            }
+            other => panic!("expected an unsupported drop, got {other:?}"),
+        }
+        let c = s.counts();
+        assert_eq!((c.mapped_groups, c.unsupported_groups), (0, 1));
+        assert_eq!(c.first_ts, None);
+    }
+
+    /// The millisecond field shares the same budget, so the boundary is not a
+    /// whole second: at the last representable second, 854 ms is inside and
+    /// 855 ms is outside.
+    #[test]
+    fn the_boundary_runs_through_the_millisecond_field_too() {
+        let p = write(
+            "boundary-millis.log",
+            "type=SYSCALL msg=audit(9223372036.854:1): syscall=56 success=yes exit=20 pid=10 ppid=1\n\
+             type=SYSCALL msg=audit(9223372036.855:2): syscall=56 success=yes exit=21 pid=10 ppid=1\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(
+            (c.mapped_groups, c.unsupported_groups),
+            (1, 1),
+            "854 ms maps, 855 ms overflows"
+        );
+        assert_eq!(c.last_ts.map(|t| t.0), Some(9_223_372_036_854_000_000));
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error_not_a_panic() {
+        let err = AuditdSource::open(std::path::Path::new("no/such/file")).expect_err("io error");
+        assert!(matches!(err, SourceError::Io(_)));
+    }
+}

@@ -1,0 +1,212 @@
+use aetia_cli::{build, SourceKind};
+
+fn dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join("aetia-cli-auditd").join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).expect("dir");
+    d
+}
+
+/// The one line of a summary starting with `prefix`, whole. A `contains`
+/// probe can match a word that occurs in the explanatory prose rather than in
+/// the counter line it is about, which is how the conflated number went
+/// unpinned; this names the line.
+fn line<'a>(summary: &'a str, prefix: &str) -> &'a str {
+    summary
+        .lines()
+        .find(|l| l.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no line starting {prefix:?} in:\n{summary}"))
+}
+
+#[test]
+fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
+    let d = dir("build");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let summary = build(&input, &out, SourceKind::Auditd, false, None, None).expect("build");
+
+    assert!(out.exists(), "a snapshot was written");
+    assert!(
+        summary.contains("groups:"),
+        "the auditd counts are reported: {summary}"
+    );
+    // The range is pinned as a RENDERED DATE, not as an integer. The fixture's
+    // headers read 100.000 and 105.000, so under the nanosecond unit the model
+    // documents this is 00:01:40 .. 00:01:45 on the epoch day. Pinned as a
+    // bare integer the same line read as plausible for four tasks while the
+    // adapter built milliseconds: a date is self-checking, an integer with no
+    // unit is not.
+    assert_eq!(
+        line(&summary, "timestamp range:"),
+        concat!(
+            "timestamp range: 1970-01-01T00:01:40.000000000Z .. ",
+            "1970-01-01T00:01:45.000000000Z (file order, not min and max; a reversed range ",
+            "means rotated files were concatenated newest-first)"
+        ),
+        "the range is a date, so a wrong scale is visible: {summary}"
+    );
+    let g = aetia_graph::Graph::open(&out).expect("open");
+    assert!(g.counts().nodes > 0 && g.counts().edges > 0);
+    // The provenance of the provenance: an auditd snapshot that recorded the
+    // CADETS adapter version would be reported as such by `aetia inspect`
+    // under "provenance of construction", with nothing to catch it.
+    assert_eq!(g.report().source_name, "auditd");
+    assert_eq!(g.report().adapter_version, aetia_auditd::ADAPTER_VERSION);
+    assert_eq!(g.report().adapter_version, "auditd-0.1");
+}
+
+/// Everything the clean trace's summary prints after the `wrote` line, byte
+/// for byte: the block order, every label, and the inner spacing.
+///
+/// §12.5 reports this exact defect class as found and fixed, and it was fixed
+/// for the CADETS arm only (`CADETS_SUMMARY_TAIL` in `build.rs`). The probes
+/// around it here are prefix-based and order-blind, so two mutations passed
+/// the whole suite: one that printed the graph report *above* the adapter's
+/// own counts, which puts the `note:` explaining `events seen: … unsupported:`
+/// below the line it points at, and one that relabelled and respaced the
+/// `auditd:` line, which carries one of this adapter's two documented
+/// conservation identities. C.6 publishes both as what an operator reads
+/// first, so they are a contract.
+const AUDITD_SUMMARY_TAIL: &str = concat!(
+    "nodes: 7   edges: 7\n",
+    "node kinds: Process 2   File 3   NetworkEndpoint 1   User 1\n",
+    "edge kinds: Exec 1   Spawn 1   Write 1   Read 1   Create 1   Connect 1   RunsAs 1\n",
+    "auditd: lines: 11   unparseable: 0   grouped: 11\n",
+    "groups: 6   mapped: 6   gaps: 0   damaged: 0   reopened serials: 0\n",
+    "path-only files: 0   pid generations: 0\n",
+    "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:45.000000000Z ",
+    "(file order, not min and max; a reversed range means rotated files were concatenated ",
+    "newest-first)\n",
+    "events seen: 7   mapped: 7   dropped: 0   malformed: 0   unsupported: 0\n",
+    "attribute conflicts: 0   kind collisions: 0   duplicate edges: 0\n",
+    "severed nodes: 0 (inbound 0, outbound 0; a node both ways is counted once here and in ",
+    "each direction)\n",
+    "unattributable drops: 0 (attributions naming an entity no mapped edge ever named, so ",
+    "the severance could not be placed on a node)\n",
+    "note: `events unsupported` counts gaps and damaged groups together, because the model ",
+    "has one unsupported-record variant. A gap lost no causal edge; damage did. The split ",
+    "is the `gaps` and `damaged` counts on the groups line above.\n",
+);
+
+#[test]
+fn the_whole_auditd_summary_is_pinned_byte_for_byte() {
+    let d = dir("whole_summary");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let summary = build(&input, &out, SourceKind::Auditd, false, None, None).expect("build");
+
+    assert_eq!(
+        summary,
+        format!("wrote {}\n{}", out.display(), AUDITD_SUMMARY_TAIL),
+        "the auditd summary's block order, labels and spacing are a contract"
+    );
+}
+
+/// The ENRICHED form of the same trace must build the same graph. This is the
+/// guard for the regression that let the adapter run four tasks unable to read
+/// the format auditd emits by default.
+#[test]
+fn the_enriched_form_builds_an_identical_graph() {
+    let d = dir("enriched");
+    let raw = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let enr = aetia_fixtures::auditd_clean_enriched_trace(&d).expect("trace");
+    let a = d.join("raw.aetia");
+    let b = d.join("enr.aetia");
+
+    build(&raw, &a, SourceKind::Auditd, false, None, None).expect("build");
+    build(&enr, &b, SourceKind::Auditd, false, None, None).expect("build");
+
+    let ga = aetia_graph::Graph::open(&a).expect("open");
+    let gb = aetia_graph::Graph::open(&b).expect("open");
+    assert_eq!(ga.counts().nodes, gb.counts().nodes);
+    assert_eq!(ga.counts().edges, gb.counts().edges);
+}
+
+/// A gap lost no causal edge and damage lost one, but both reach the graph as
+/// one unsupported-record variant. The summary must not let a reader take the
+/// combined number for damage.
+#[test]
+fn the_summary_separates_gaps_from_damage() {
+    let d = dir("damaged");
+    let input = aetia_fixtures::auditd_damaged_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let summary = build(&input, &out, SourceKind::Auditd, false, None, None).expect("build");
+
+    assert!(summary.contains("gaps: 1"), "{summary}");
+    assert!(summary.contains("damaged: 2"), "{summary}");
+    // The conflated number is `unsupported: N` on the `events seen` line, and
+    // 3 is the 1 gap plus the 2 damaged groups above. The literal `events
+    // unsupported` occurs only in the explanatory note, so asserting THAT
+    // pinned the prose and let the whole graph report vanish from the auditd
+    // summary unnoticed.
+    assert_eq!(
+        line(&summary, "events seen:"),
+        "events seen: 3   mapped: 0   dropped: 0   malformed: 0   unsupported: 3",
+        "the conflated number is still reported: {summary}"
+    );
+    assert!(
+        summary.contains("`events unsupported` counts gaps and damaged groups together"),
+        "and the note that says what it conflates: {summary}"
+    );
+}
+
+/// The wiring this task exists for, exercised the way a user meets it. Every
+/// other test here calls the library `build()` directly with
+/// `SourceKind::Auditd`, so `main.rs` could read `--source` and throw it away,
+/// or clap could stop accepting the word `auditd`, and all of them would still
+/// pass.
+#[test]
+fn the_binary_builds_an_auditd_trace_through_the_source_flag() {
+    let d = dir("binary");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aetia"))
+        .arg("build")
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .arg("--source")
+        .arg("auditd")
+        .output()
+        .expect("run aetia");
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+
+    assert!(
+        o.status.success(),
+        "`--source auditd` is a word clap accepts: exit {:?}, stderr {stderr}",
+        o.status.code()
+    );
+    assert!(
+        stdout.contains("groups:"),
+        "and it reached the auditd arm, not the CADETS one: {stdout}"
+    );
+    assert!(out.exists(), "a snapshot was written: {stdout}");
+}
+
+#[test]
+fn the_default_source_is_cadets_so_existing_invocations_are_unchanged() {
+    assert_eq!(SourceKind::default(), SourceKind::Cadets);
+}
+
+/// Both are CADETS pre-flight concepts and the auditd reader cannot honour
+/// either, so they are refused rather than silently given another meaning.
+#[test]
+fn limit_and_schema_are_refused_for_auditd() {
+    let d = dir("refused");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let err = build(&input, &out, SourceKind::Auditd, false, Some(10), None)
+        .expect_err("--limit must be refused");
+    assert!(err.to_string().contains("limit"), "{err}");
+
+    let schema = d.join("whatever.avsc");
+    let err = build(&input, &out, SourceKind::Auditd, false, None, Some(&schema))
+        .expect_err("--schema must be refused");
+    assert!(err.to_string().contains("schema"), "{err}");
+}

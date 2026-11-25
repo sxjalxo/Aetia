@@ -1,4 +1,4 @@
-use aetia_cli::build;
+use aetia_cli::{build, SourceKind};
 use aetia_graph::Graph;
 use aetia_model::{EdgeKind, NodeKind, Timestamp};
 use aetia_query::{why, Budgets};
@@ -27,7 +27,7 @@ fn a_cadets_trace_answers_why_the_dropped_file_exists() {
     let d = fresh("a_cadets_trace_answers_why_the_dropped_file_exists");
     let input = aetia_fixtures::wget_drop_trace(&d).expect("fixture");
     let out = d.join("e2e.aetia");
-    build(&input, &out, false, None, None).expect("build");
+    build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
 
     let g = Graph::open(&out).expect("open");
     let target = g.nodes_by_path("/tmp/vUgefal")[0];
@@ -62,7 +62,7 @@ fn every_edge_in_the_answer_traces_back_to_its_record_ordinal() {
     let d = fresh("every_edge_in_the_answer_traces_back_to_its_record_ordinal");
     let input = aetia_fixtures::wget_drop_trace(&d).expect("fixture");
     let out = d.join("e2e-evidence.aetia");
-    build(&input, &out, false, None, None).expect("build");
+    build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
 
     let g = Graph::open(&out).expect("open");
     let target = g.nodes_by_path("/tmp/vUgefal")[0];
@@ -96,7 +96,8 @@ fn a_trace_in_the_real_envelope_shape_builds_the_whole_graph() {
     let d = fresh("a_trace_in_the_real_envelope_shape_builds_the_whole_graph");
     let input = aetia_fixtures::envelope_trace(&d).expect("fixture");
     let out = d.join("envelope.aetia");
-    let s = build(&input, &out, true, None, None).expect("strict: nothing here is damaged");
+    let s = build(&input, &out, SourceKind::Cadets, true, None, None)
+        .expect("strict: nothing here is damaged");
 
     assert_eq!(
         line(&s, "pass one:"),
@@ -132,7 +133,8 @@ fn the_malformed_fixture_is_counted_not_silently_skipped() {
     let d = fresh("the_malformed_fixture_is_counted_not_silently_skipped");
     let input = aetia_fixtures::malformed_trace(&d).expect("fixture");
     let out = d.join("malformed.aetia");
-    let s = build(&input, &out, false, None, None).expect("non-strict build succeeds");
+    let s = build(&input, &out, SourceKind::Cadets, false, None, None)
+        .expect("non-strict build succeeds");
 
     assert_eq!(
         line(&s, "pass one:"),
@@ -209,7 +211,7 @@ fn the_malformed_fixture_fails_a_strict_build() {
     let d = fresh("the_malformed_fixture_fails_a_strict_build");
     let input = aetia_fixtures::malformed_trace(&d).expect("fixture");
     let out = d.join("malformed-strict.aetia");
-    let err = build(&input, &out, true, None, None).unwrap_err();
+    let err = build(&input, &out, SourceKind::Cadets, true, None, None).unwrap_err();
     assert!(err.to_string().contains("malformed = 1"), "{err}");
     assert!(!out.exists(), "a strict failure leaves no snapshot");
 }
@@ -243,7 +245,8 @@ fn assert_severed_frontier(
     let input = fixture(&dir).expect("fixture");
     let out = dir.join("severed.aetia");
 
-    let summary = build(&input, &out, false, None, None).expect("lenient build");
+    let summary =
+        build(&input, &out, SourceKind::Cadets, false, None, None).expect("lenient build");
     // DAMAGE, not a gap: a write is a flow this model represents, so this drop
     // really did lose a causal edge. A bookkeeping drop would lose none and
     // would leave the answer complete, which is why it cannot be used here.
@@ -314,7 +317,7 @@ fn an_interior_drop_leaves_the_end_to_end_answer_complete() {
     let dir = fresh("an_interior_drop_leaves_the_end_to_end_answer_complete");
     let input = aetia_fixtures::pipe_flow_trace(&dir).expect("fixture");
     let out = dir.join("pipe.aetia");
-    let summary = build(&input, &out, false, None, None).expect("build");
+    let summary = build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
     // Per-kind counts travel in the snapshot and reached no human until now:
     // nothing could say how many of the new pipe edges a build produced.
     assert!(
@@ -365,7 +368,7 @@ fn why_reaches_a_pipe_writer_through_the_pipe() {
     let dir = fresh("why_reaches_a_pipe_writer_through_the_pipe");
     let input = aetia_fixtures::pipe_flow_trace(&dir).expect("fixture");
     let out = dir.join("pipe.aetia");
-    build(&input, &out, false, None, None).expect("build");
+    build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
 
     let g = Graph::open(&out).expect("open");
     let target = g.nodes_by_path("/tmp/out")[0];

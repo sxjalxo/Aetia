@@ -8,10 +8,10 @@ Aetia is **not** an attack detector. It is the layer underneath one — a
 dependable, reusable way to construct and query security provenance, so that
 tools built on top can argue about detection instead of about plumbing.
 
-**Status: v0.1, in development.** The model, the graph, the query engine, a DARPA
-Transparent Computing CDM18 adapter and the CLI all exist and are tested. What
-does not exist yet is listed under [Limitations](#limitations) — including any
-published performance figure. The benchmark harness now exists and is gated in
+**Status: v0.1, in development.** The model, the graph, the query engine, two
+adapters — a DARPA Transparent Computing CDM18 reader and a Linux auditd reader —
+and the CLI all exist and are tested. What does not exist yet is listed under
+[Limitations](#limitations) — including any published performance figure. The benchmark harness now exists and is gated in
 CI, but its synthetic workload, though it now has locality, is not shown to
 resemble a real trace, and this project does not publish numbers whose meaning
 it cannot defend.
@@ -26,7 +26,9 @@ after the edge that reached its source. A process that wrote a file at 10:00 and
 read a secret at 10:05 did not leak that secret into the file, and `why` on the
 file will not say it did. The decisive test is a fixture called
 `false-dependency`, which is defined by an edge that must be *absent*: it passes
-under a time-respecting walk and fails under a time-blind one.
+under a time-respecting walk and fails under a time-blind one. It now exists for
+both adapters, over two unrelated telemetry formats, and breaking the substrate's
+time comparison fails both under the same test name.
 
 **A dropped record is counted and reported, never silently discarded.** Real
 telemetry contains records an adapter cannot map — unknown entity types,
@@ -53,7 +55,7 @@ The binary is `target/release/aetia`.
 ## Using it
 
 ```
-aetia build    <input> -o snapshot.aetia [--strict] [--limit N] [--schema S]
+aetia build    <input> -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]
@@ -61,9 +63,10 @@ aetia ancestors | descendants | path
 aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
 ```
 
-`aetia build` ingests a CDM18 Avro trace into a snapshot — an mmap-backed file
-whose adjacency is read without parsing anything at query time. Its summary is
-the drop-accounting report, and it is meant to be read rather than skimmed:
+`aetia build` ingests a CDM18 Avro trace, or a Linux audit log with
+`--source auditd`, into a snapshot — an mmap-backed file whose adjacency is read
+without parsing anything at query time. Its summary is the drop-accounting
+report, and it is meant to be read rather than skimmed. The CDM18 form:
 
 ```
 nodes: 120   edges: 2019
@@ -92,8 +95,9 @@ it should not — never merely that the input had drops.
 **You will need an input.** No sample trace is committed: the DARPA TC E3 data is
 tens of gigabytes behind a third-party download, and vendoring it is neither
 legal nor useful. `docs/design.md` Appendix A is the runbook for obtaining it and
-running this pipeline against it. For development, `aetia-fixtures` generates CDM
-traces programmatically, including a scalable synthetic one.
+running this pipeline against it, and Appendix C is the same for a Linux audit
+log you capture yourself. For development, `aetia-fixtures` generates CDM and
+auditd traces programmatically, including a scalable synthetic one.
 
 ## Layout
 
@@ -103,7 +107,8 @@ traces programmatically, including a scalable synthetic one.
 | `aetia-graph` | Construction and storage: the builder, the frozen CSR graph, the mmap snapshot format |
 | `aetia-query` | Traversal: `why`, `impact`, `ancestors`, `descendants`, `path`, with budgets |
 | `aetia-cadets` | The DARPA TC CDM18 adapter, in two passes over the input |
-| `aetia-fixtures` | Scenario and CDM trace fixtures, including a seeded synthetic generator |
+| `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs, grouped by audit serial, with every entity id synthesised |
+| `aetia-fixtures` | Scenario, CDM and auditd trace fixtures, including a seeded synthetic generator |
 | `aetia-cli` | The `aetia` binary |
 | `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate |
 
@@ -149,8 +154,16 @@ Stated here rather than discovered later.
 - **`aetia path` has no completeness concept.** "No path from X to Y" is a
   confident negative and the answer most easily falsified by a dropped record. It
   carries no severance note today. Recorded in §6 as a deliberate omission.
-- **One adapter.** The claim that `Source` is a reusable seam is unproven until a
-  second, structurally different adapter exists.
+- **Batch readers only. No live or streaming source exists.** `Source` now
+  carries two structurally unalike adapters — an Avro container of typed CDM
+  records with a uuid per entity, and a line-oriented text log carrying no entity
+  ids at all — and making it do so required factoring a generic tail out of a CLI
+  that had been CADETS-shaped. That much is proven, and `docs/design.md` §12 is
+  the evidence. The axis that is *not* proven is a different one: **both adapters
+  read a whole file that is already on disk.** Neither tails a running source,
+  and the auditd reader additionally holds its entire input in memory, where the
+  CDM18 reader streams through a `BufReader` in two passes. Live, streaming and
+  incremental adapters are recorded in §11.
 
 ## License
 

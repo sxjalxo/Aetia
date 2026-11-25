@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-use aetia_cadets::{CadetsSource, ADAPTER_VERSION};
-use aetia_graph::{GraphBuilder, PushOutcome};
+use aetia_auditd::{AuditdCounts, AuditdSource, ADAPTER_VERSION as AUDITD_VERSION};
+use aetia_cadets::{CadetsSource, ADAPTER_VERSION as CADETS_VERSION};
+use aetia_graph::{Graph, GraphBuilder, PushOutcome};
 use aetia_model::{EdgeKind, Event, NodeKind, Source, SourceError};
 
-use crate::cli::CliError;
+use crate::cli::{CliError, SourceKind};
+use crate::time::format_rfc3339;
 
 /// `Kind n` for each kind that occurs, or `none`.
 ///
@@ -32,7 +34,168 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 /// `strict`, malformed records, kind conflicts and a truncated read abort the
 /// build and no snapshot is written; unsupported records and duplicates never
 /// do. A truncated read is written when lenient, but the summary says PARTIAL.
+///
+/// Each adapter's pre-flight and its own counts live in its own arm; only the
+/// tail after the source is open is shared. See `ingest_and_write`.
 pub fn build(
+    input: &Path,
+    out: &Path,
+    kind: SourceKind,
+    strict: bool,
+    limit: Option<u64>,
+    schema: Option<&Path>,
+) -> Result<String, CliError> {
+    match kind {
+        SourceKind::Cadets => build_cadets(input, out, strict, limit, schema),
+        SourceKind::Auditd => build_auditd(input, out, strict, limit, schema),
+    }
+}
+
+/// Everything after the source is open: drive its events into the builder,
+/// freeze, write the snapshot. Returns the graph and the unsupported-event
+/// reasons, counted verbatim.
+///
+/// Deliberately generic over `Source` and deliberately NOT given the
+/// pre-flight. CADETS has a two-pass index; auditd has line and group
+/// conservation counts. Neither belongs in the trait, and widening `Source`
+/// to hold one adapter's idea of a pre-flight is how a seam becomes a hole.
+fn ingest_and_write<S: Source>(
+    source: &mut S,
+    out: &Path,
+    adapter_version: &str,
+    strict: bool,
+    limit: Option<u64>,
+) -> Result<(Graph, BTreeMap<String, u64>), CliError> {
+    let mut builder = GraphBuilder::new(source.name(), adapter_version);
+    // Records the limit, so a bounded build is never mistaken for a full one.
+    // The adapter already stops at N records, so this can never reject an event.
+    if let Some(n) = limit {
+        builder = builder.with_limit(n);
+    }
+
+    let reasons = ingest(source.events(), &mut builder, strict)?;
+
+    let graph = builder.freeze();
+    graph.write_snapshot(out)?;
+    Ok((graph, reasons))
+}
+
+/// `wrote`, node and edge totals, and the two kind breakdowns.
+fn render_head(out: &Path, graph: &Graph) -> String {
+    let c = graph.counts();
+    let r = graph.report();
+    format!(
+        "wrote {}\n\
+         nodes: {}   edges: {}\n\
+         node kinds: {}\n\
+         edge kinds: {}\n",
+        out.display(),
+        c.nodes,
+        c.edges,
+        kind_breakdown(
+            (1..=NodeKind::COUNT as u8)
+                .filter_map(NodeKind::from_u8)
+                .map(|k| (k.name(), r.node_count_of(k)))
+        ),
+        kind_breakdown(
+            EdgeKind::ALL
+                .into_iter()
+                .map(|k| (k.name(), r.edge_count_of(k)))
+        ),
+    )
+}
+
+/// The builder's own report: events seen, conflicts, severance, drops.
+fn render_graph_report(graph: &Graph) -> String {
+    let r = graph.report();
+    format!(
+        "events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
+         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
+         severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
+         and in each direction)\n\
+         unattributable drops: {} (attributions naming an entity no mapped edge ever named, \
+         so the severance could not be placed on a node)\n",
+        r.events_seen,
+        r.events_mapped,
+        r.events_dropped,
+        r.events_malformed,
+        r.events_unsupported,
+        r.attr_conflicts,
+        r.kind_collisions,
+        r.duplicate_edges,
+        r.severed_nodes,
+        r.severed_inbound,
+        r.severed_outbound,
+        r.unattributable_drops,
+    )
+}
+
+/// `  unsupported events: N x reason`, one line per reason, in reason order.
+///
+/// The reasons are counted verbatim and never parsed, so this prints whatever
+/// the adapter named. Both arms render them identically; the loop lived twice.
+fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
+    let mut s = String::new();
+    for (reason, n) in reasons {
+        let _ = writeln!(s, "  unsupported events: {n} x {reason}");
+    }
+    s
+}
+
+/// The auditd adapter's own counts: line and group conservation, the identity
+/// counters, the timestamp range, and whether the pass was drained.
+///
+/// A free function taking `AuditdCounts` rather than code inline in
+/// `build_auditd`, because `build_auditd` opens a real file and the two
+/// branches that matter most here cannot be reached that way: an input with no
+/// representable timestamp at all, and a pass that was not drained.
+///
+/// The range is rendered as RFC 3339, not as the bare `i64`. A bare integer
+/// carries no unit, so an adapter building `Timestamp` on the wrong scale reads
+/// as plausible — which is exactly how the auditd adapter shipped four tasks in
+/// milliseconds against a nanosecond type. A date is self-checking: the wrong
+/// scale says `1970-` on the first look.
+fn render_auditd_counts(a: AuditdCounts) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "auditd: lines: {}   unparseable: {}   grouped: {}",
+        a.lines, a.unparseable_lines, a.grouped_lines
+    );
+    let _ = writeln!(
+        s,
+        "groups: {}   mapped: {}   gaps: {}   damaged: {}   reopened serials: {}",
+        a.groups, a.mapped_groups, a.gap_groups, a.unsupported_groups, a.reopened_serials
+    );
+    let _ = writeln!(
+        s,
+        "path-only files: {}   pid generations: {}",
+        a.path_only_files, a.pid_generations
+    );
+    match (a.first_ts, a.last_ts) {
+        (Some(first), Some(last)) => {
+            let _ = writeln!(
+                s,
+                "timestamp range: {} .. {} (file order, not min and max; a reversed range means \
+                 rotated files were concatenated newest-first)",
+                format_rfc3339(first),
+                format_rfc3339(last)
+            );
+        }
+        // A measurement that could not be taken is reported absent, never as
+        // zero: `0 .. 0` would read as the epoch, a measured instant.
+        _ => s.push_str("timestamp range: none (no group had a representable timestamp)\n"),
+    }
+    if !a.drained {
+        s.push_str(
+            "INCOMPLETE: the event stream was not read to the end, so every auditd count \
+             above describes only part of the input.\n",
+        );
+    }
+    s
+}
+
+fn build_cadets(
     input: &Path,
     out: &Path,
     strict: bool,
@@ -62,67 +225,22 @@ pub fn build(
         }
     }
 
-    let mut builder = GraphBuilder::new(source.name(), ADAPTER_VERSION);
-    // Records the limit, so a bounded build is never mistaken for a full one.
-    // The adapter already stops at N records, so this can never reject an event.
-    if let Some(n) = limit {
-        builder = builder.with_limit(n);
-    }
-
-    let reasons = ingest(source.events(), &mut builder, strict)?;
-
-    let graph = builder.freeze();
-    graph.write_snapshot(out)?;
-
-    let c = graph.counts();
+    let (graph, reasons) = ingest_and_write(&mut source, out, CADETS_VERSION, strict, limit)?;
     let r = graph.report();
-    let mut s = String::new();
-    let _ = write!(
+
+    let mut s = render_head(out, &graph);
+    let _ = writeln!(
         s,
-        "wrote {}\n\
-         nodes: {}   edges: {}\n\
-         node kinds: {}\n\
-         edge kinds: {}\n\
-         pass one: records: {}   entities: {}   unsupported: {}   malformed: {}   \
-         duplicates: {}   kind conflicts: {}\n\
-         events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
-         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
-         severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
-         and in each direction)\n\
-         unattributable drops: {} (attributions naming an entity no mapped edge ever named, \
-         so the severance could not be placed on a node)\n",
-        out.display(),
-        c.nodes,
-        c.edges,
-        kind_breakdown(
-            (1..=NodeKind::COUNT as u8)
-                .filter_map(NodeKind::from_u8)
-                .map(|k| (k.name(), r.node_count_of(k)))
-        ),
-        kind_breakdown(
-            EdgeKind::ALL
-                .into_iter()
-                .map(|k| (k.name(), r.edge_count_of(k)))
-        ),
+        "pass one: records: {}   entities: {}   unsupported: {}   malformed: {}   \
+         duplicates: {}   kind conflicts: {}",
         index.records,
         index.entities,
         index.unsupported,
         index.malformed,
         index.duplicates,
         index.kind_conflicts,
-        r.events_seen,
-        r.events_mapped,
-        r.events_dropped,
-        r.events_malformed,
-        r.events_unsupported,
-        r.attr_conflicts,
-        r.kind_collisions,
-        r.duplicate_edges,
-        r.severed_nodes,
-        r.severed_inbound,
-        r.severed_outbound,
-        r.unattributable_drops,
     );
+    s.push_str(&render_graph_report(&graph));
     // The two count lines describe two passes over the same file, and a reader
     // takes them for independent totals. Rather than restructure the counters,
     // say what they are.
@@ -130,16 +248,15 @@ pub fn build(
         "note: `pass one` and `events seen` are two passes over the same file, not \
          independent totals: a record whose envelope is damaged is counted malformed by \
          both, so one damaged record can appear as `malformed: 1` on each line. \
-         `events seen` counts CDM `Event` records plus the records pass two could not \n         identify, not every record in the file.\n",
+         `events seen` counts CDM `Event` records plus the records pass two could not \
+         identify, not every record in the file.\n",
     );
     let mut entity_reasons: Vec<_> = source.index_unsupported_reasons().iter().collect();
     entity_reasons.sort();
     for (name, n) in entity_reasons {
         let _ = writeln!(s, "  unsupported entity records: {n} x {name}");
     }
-    for (reason, n) in &reasons {
-        let _ = writeln!(s, "  unsupported events: {n} x {reason}");
-    }
+    s.push_str(&render_unsupported_reasons(&reasons));
     if let Some(n) = r.limit_applied {
         if index.cut_short {
             let _ = writeln!(
@@ -167,6 +284,44 @@ pub fn build(
     } else {
         s.push_str("read: complete\n");
     }
+    Ok(s)
+}
+
+fn build_auditd(
+    input: &Path,
+    out: &Path,
+    strict: bool,
+    limit: Option<u64>,
+    schema: Option<&Path>,
+) -> Result<String, CliError> {
+    // Both are CADETS pre-flight concepts and this reader can honour neither,
+    // so they are refused rather than silently given another meaning.
+    if limit.is_some() {
+        return Err(CliError::Ingest(
+            "--limit is not supported for --source auditd: bounded auditd builds do not exist yet"
+                .to_string(),
+        ));
+    }
+    if schema.is_some() {
+        return Err(CliError::Ingest(
+            "--schema is not supported for --source auditd: a schema describes an Avro datum stream"
+                .to_string(),
+        ));
+    }
+
+    let mut source = AuditdSource::open(input)?;
+    let (graph, reasons) = ingest_and_write(&mut source, out, AUDITD_VERSION, strict, None)?;
+    let a = source.counts();
+
+    let mut s = render_head(out, &graph);
+    s.push_str(&render_auditd_counts(a));
+    s.push_str(&render_graph_report(&graph));
+    s.push_str(
+        "note: `events unsupported` counts gaps and damaged groups together, because the model \
+         has one unsupported-record variant. A gap lost no causal edge; damage did. The split \
+         is the `gaps` and `damaged` counts on the groups line above.\n",
+    );
+    s.push_str(&render_unsupported_reasons(&reasons));
     Ok(s)
 }
 
@@ -234,5 +389,167 @@ mod tests {
         ingest([Ok(swapped())].into_iter(), &mut b, false).expect("lenient continues");
         assert_eq!(b.report().events_dropped, 1);
         assert_eq!(b.report().events_mapped, 0);
+    }
+
+    /// A source that yields one malformed record, so `ingest`'s own strict
+    /// abort is reachable from a test.
+    ///
+    /// Neither real adapter can reach it. CADETS aborts in its pre-flight on a
+    /// malformed record, before `ingest` runs, and the auditd reader's only
+    /// `Err` is `UnsupportedRecord`, which is never fatal. So the generic tail
+    /// could pass a hardcoded `false` for `strict` and the whole suite would
+    /// still pass.
+    struct OneMalformed {
+        items: Vec<Result<Event, SourceError>>,
+    }
+
+    impl Source for OneMalformed {
+        type Events<'a>
+            = std::vec::Drain<'a, Result<Event, SourceError>>
+        where
+            Self: 'a;
+
+        fn name(&self) -> &'static str {
+            "one-malformed"
+        }
+
+        fn events(&mut self) -> Self::Events<'_> {
+            self.items.drain(..)
+        }
+    }
+
+    fn one_malformed() -> OneMalformed {
+        OneMalformed {
+            items: vec![Err(SourceError::Malformed {
+                offset: 7,
+                reason: "bad envelope".to_string(),
+            })],
+        }
+    }
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join("aetia-cli-build-unit").join(name);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("dir");
+        d
+    }
+
+    #[test]
+    fn the_generic_tail_passes_strict_through_to_ingest() {
+        let d = tmp("strict_through");
+
+        let out = d.join("strict.aetia");
+        let err = ingest_and_write(&mut one_malformed(), &out, "t-0", true, None)
+            .expect_err("strict must abort on a malformed record");
+        assert!(err.to_string().contains("malformed record"), "{err}");
+        assert!(
+            !out.exists(),
+            "and no snapshot is written for an aborted build"
+        );
+
+        let out = d.join("lenient.aetia");
+        let (graph, _) = ingest_and_write(&mut one_malformed(), &out, "t-0", false, None)
+            .expect("lenient counts it and continues");
+        assert_eq!(graph.report().events_malformed, 1);
+        assert!(out.exists());
+    }
+
+    /// `AuditdCounts` derives no `Default`, so the literal is spelled out. It
+    /// is worth the fifteen lines: `render_auditd_counts` takes the counts
+    /// rather than a path, so these tests reach two branches that an input
+    /// file cannot produce.
+    fn auditd_counts() -> AuditdCounts {
+        AuditdCounts {
+            lines: 4,
+            unparseable_lines: 1,
+            grouped_lines: 3,
+            groups: 2,
+            mapped_groups: 1,
+            gap_groups: 1,
+            unsupported_groups: 0,
+            reopened_serials: 0,
+            path_only_files: 0,
+            pid_generations: 0,
+            first_ts: None,
+            last_ts: None,
+            drained: true,
+        }
+    }
+
+    /// A measurement that could not be taken is reported as absent, never as
+    /// zero. `0 .. 0` would read as the epoch — a measured instant — and this
+    /// is the one branch no fixture reaches: all three auditd traces have
+    /// representable timestamps.
+    #[test]
+    fn an_absent_timestamp_range_is_none_not_zero_to_zero() {
+        let s = render_auditd_counts(auditd_counts());
+        assert!(
+            s.contains("timestamp range: none (no group had a representable timestamp)\n"),
+            "{s}"
+        );
+        assert!(
+            !s.contains("timestamp range: 0"),
+            "an unmeasurable range is never rendered as a number: {s}"
+        );
+
+        // The half-absent shapes the adapter cannot currently produce render
+        // as absent too, rather than inventing the missing end of the range.
+        let mut half = auditd_counts();
+        half.first_ts = Some(Timestamp(5));
+        assert!(
+            render_auditd_counts(half).contains("timestamp range: none"),
+            "half a range is not a range"
+        );
+    }
+
+    /// The counters describe however much of the iterator was consumed, and a
+    /// partial pass is internally consistent, so conservation cannot reveal
+    /// the undercount. This line is what can — and it is unreachable through
+    /// `build_auditd`, which always drains.
+    #[test]
+    fn an_undrained_pass_is_announced_as_incomplete() {
+        let mut a = auditd_counts();
+        a.drained = false;
+        let s = render_auditd_counts(a);
+        assert!(
+            s.contains(
+                "INCOMPLETE: the event stream was not read to the end, so every auditd count \
+                 above describes only part of the input.\n"
+            ),
+            "{s}"
+        );
+
+        assert!(
+            !render_auditd_counts(auditd_counts()).contains("INCOMPLETE"),
+            "a drained pass says nothing"
+        );
+    }
+
+    /// The regression net for a whole class of defect, not just for this line.
+    ///
+    /// The adapter built `Timestamp` in milliseconds against a nanosecond type
+    /// for four tasks. Nothing caught it because every test asserted either
+    /// relative ordering or a raw integer, and a uniform scale error is
+    /// invariant under both. A rendered date is not: at the wrong scale this
+    /// assertion reads `1970-01-01T00:29:55`.
+    #[test]
+    fn the_timestamp_range_is_rendered_as_a_date_not_a_bare_integer() {
+        let mut a = auditd_counts();
+        a.first_ts = Some(Timestamp(1_795_000_000_123_000_000));
+        a.last_ts = Some(Timestamp(1_795_000_060_456_000_000));
+        let s = render_auditd_counts(a);
+
+        assert!(
+            s.contains(
+                "timestamp range: 2026-11-18T11:06:40.123000000Z .. \
+                 2026-11-18T11:07:40.456000000Z (file order, not min and max; a reversed range \
+                 means rotated files were concatenated newest-first)\n"
+            ),
+            "{s}"
+        );
+        assert!(
+            !s.contains("1795000000123000000"),
+            "an integer with no unit is unfalsifiable at a glance: {s}"
+        );
     }
 }

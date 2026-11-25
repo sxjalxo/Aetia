@@ -1,0 +1,10 @@
+[package]
+name = "aetia-auditd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Linux auditd adapter: audit log records into the canonical event model"
+
+[dependencies]
+aetia-model = { workspace = true }

@@ -1,9 +1,11 @@
 # Aetia v0.1 Design — Provenance Substrate for Security Telemetry
 
 Date: 2026-08-30
-Status: Design frozen. `aetia-model`, `aetia-graph`, `aetia-query` and `aetia-cli`
-are implemented and on `main`; the CADETS adapter, `aetia build` and the benchmark
-harness remain. Section 11 lists what is deliberately deferred past v0.1.
+Status: Design frozen. Every crate in section 3 is implemented and on `main`,
+including two adapters — `aetia-cadets` and `aetia-auditd` — and the benchmark
+harness. The real-dataset gates in section 10 and Appendix C are manual and have
+not been executed. Section 11 lists what is deliberately deferred past v0.1;
+section 12 records what a second adapter established about the model.
 
 ## 1. Purpose and Scope
 
@@ -22,12 +24,14 @@ The v0.1 claim is narrow and testable:
 
 - Canonical provenance model (nodes, edges, events), independent of any source.
 - DARPA TC E3 CADETS adapter.
+- Linux auditd adapter, reading the `ENRICHED` and `RAW` log formats.
 - Immutable typed graph with bidirectional CSR adjacency and a versioned,
   memory-mappable on-disk snapshot format.
 - Five queries: `why`, `ancestors`, `descendants`, `path`, `impact`.
 - `aetia` CLI with text, JSON, and DOT output.
 - `aetia-bench`: ingestion, storage, query, and evaluation measurement.
-- Fixture-driven test suite; real CADETS E3 run as a documented manual gate.
+- Fixture-driven test suite; a real CADETS E3 run and a real auditd capture as
+  documented manual gates.
 
 ### Explicitly out of scope for v0.1
 
@@ -47,8 +51,8 @@ These were settled during design and are frozen.
 | Storage abstraction | None. `Graph` is the public abstraction; no `GraphStore` trait |
 | Query interface | Five explicit functions. No query language |
 | Time semantics | Timestamped edges + time-respecting traversal (no entity versioning) |
-| Datasets | DARPA TC E3 CADETS only |
-| Telemetry collection | None. Adapters over existing datasets only |
+| Datasets | DARPA TC E3 CADETS and Linux audit logs |
+| Telemetry collection | None. Adapters read logs other software wrote; Aetia has no agent and no kernel hook |
 | Python bindings, UI | None |
 | External dependencies | No database, no graph library, no async runtime |
 
@@ -76,12 +80,12 @@ aetia/
 │   ├── aetia-graph    # GraphBuilder -> freeze -> Graph, snapshot, indexes
 │   ├── aetia-query    # why / ancestors / descendants / path / impact
 │   ├── aetia-cadets   # DARPA TC E3 CADETS adapter
+│   ├── aetia-auditd   # Linux auditd adapter
+│   ├── aetia-fixtures # hand-written traces, built on demand into a temp dir
 │   ├── aetia-bench    # measurement + evaluation harness
-│   └── aetia-cli      # `aetia` binary
-├── fixtures/          # hand-written traces + expected outputs
+│   └── aetia-cli      # `aetia` binary, with the goldens under tests/golden/
 ├── bench/baselines/   # committed benchmark baselines
-├── docs/
-└── scripts/
+└── docs/
 ```
 
 Dependency directions:
@@ -93,7 +97,8 @@ aetia-cli
  │    ├── aetia-graph
  │    └── aetia-cadets ─────────────────▶ aetia-model
  ├── aetia-query
- └── aetia-cadets
+ ├── aetia-cadets
+ └── aetia-auditd ───────────────────────▶ aetia-model
 ```
 
 `aetia-bench` depends directly on the public APIs of every layer it measures.
@@ -102,9 +107,11 @@ query, and evaluation cost is precisely its job.
 
 ### Enforced boundaries
 
-1. **`aetia-cadets` depends on `aetia-model` only.** It cannot name `Graph`,
-   `GraphBuilder`, or any query type. A CADETS-specific concept therefore
-   cannot reach the graph layer: it is a compile error, not a review habit.
+1. **Every adapter depends on `aetia-model` only.** Neither `aetia-cadets` nor
+   `aetia-auditd` can name `Graph`, `GraphBuilder`, or any query type. A
+   source-specific concept therefore cannot reach the graph layer: it is a
+   compile error, not a review habit. This is the boundary a second adapter was
+   written to test; §12 is the result.
 2. **`aetia-query` uses `aetia-graph`'s public API only.** If a query needs an
    internal CSR array, a meaningful accessor must be added to `Graph`. This
    check continuously validates the "stable query API" claim.
@@ -112,7 +119,8 @@ query, and evaluation cost is precisely its job.
    API are visible across crate boundaries. CSR arrays, indexes, serialization
    internals, and construction machinery stay private.
 4. **`aetia-model` holds data contracts only.** It must never accumulate
-   adapter errors (`CadetsError`), builder configuration, or CLI concerns.
+   adapter errors (`CadetsError`), an adapter's own counters (`AuditdCounts`),
+   builder configuration, or CLI concerns.
 
 ### Dependency policy
 
@@ -122,16 +130,32 @@ query, and evaluation cost is precisely its job.
 the architecture: the ingestion pipeline is written sequentially correct first,
 and parallelism is introduced only where `aetia-bench` demonstrates it matters.
 
+A second adapter added nothing to that list: auditd's log is line-oriented text,
+so `aetia-auditd` needs `aetia-model` and the standard library only.
+
 No graph library, no database, no async runtime.
 
 ## 4. Canonical Model (`aetia-model`)
 
 ### Identity and time
 
-- `EntityId(u128)` — the source's own identifier (CADETS object UUIDs).
+- `EntityId(u128)` — the source's own identifier (CADETS object UUIDs), or one
+  the adapter synthesises where the source has none. auditd carries no entity
+  identifiers at all: Appendix C.3 states how each kind is keyed and §12.3 what
+  synthesising them cost.
 - `NodeId(u32)` — dense index assigned at build time, in first-seen order.
 - `Timestamp(i64)` — nanoseconds since the Unix epoch. Monotonicity of the
   input is not assumed; ordering is established during `freeze()`.
+
+  Both adapters honour that unit, but a source's own resolution may be coarser
+  than the unit it is stored in. auditd record headers carry three fractional
+  digits, so an auditd timestamp is **milliseconds stored as nanoseconds** —
+  exact to the millisecond and no finer. A reader comparing graphs built by the
+  two adapters needs that, and it is why Appendix C scales a millisecond
+  remainder by 1,000,000 rather than parsing a nanosecond field. Nanoseconds
+  also overflow `i64` in the year **2262**, where milliseconds did not; the
+  arithmetic is checked, so a header past that bound is reported as damage
+  rather than wrapping to an instant that would precede every real event.
 
 ### Node kinds (closed enum)
 
@@ -204,11 +228,15 @@ pub struct Event {
 }
 ```
 
-`source_offset` is the provenance of the provenance. It is the record's
-ordinal (the Nth record in the file), not a byte offset: Avro records are
-variable-length and the container reader does not expose byte positions. It yields an unbroken
-chain: query result → causal edge → canonical event → original telemetry
-record. It is mandatory on every edge and must not be compromised for space.
+`source_offset` is the provenance of the provenance: whatever the adapter can
+publish that finds the origin record again, and never a byte offset. CADETS uses
+the record's ordinal (the Nth record in the file), because Avro records are
+variable-length and the container reader does not expose byte positions. auditd
+uses the **audit serial**, which is what correlates the several lines of one
+logical event and so is what a reader would search the log for. Either way it
+yields an unbroken chain: query result → causal edge → canonical event →
+original telemetry record. It is mandatory on every edge and must not be
+compromised for space.
 
 There is **no generic attribute map**. A `HashMap<String, Value>` would be the
 back door through which source-specific fields reach queries, defeating the
@@ -229,7 +257,12 @@ A generic associated type keeps dispatch static and avoids `Box<dyn Iterator>`
 inside the model crate. The CLI selects the concrete adapter from `--source`.
 
 `SourceError` carries only source-agnostic shapes: `Io`,
-`Malformed { offset, reason }`, `UnsupportedRecord { kind }`.
+`Malformed { offset, reason }`, and
+`UnsupportedRecord { kind, touched: Vec<Attribution> }`. `touched` names the
+entities the dropped record would have joined; empty means the adapter cannot
+say, and that degradation is what keeps this contract a reusable seam rather
+than a CADETS-shaped hole. §12.4 reports what a second adapter did to that
+claim.
 
 ## 5. Ingestion, Construction, and Storage (`aetia-graph`)
 
@@ -239,10 +272,14 @@ Source ──streaming──▶ GraphBuilder ──freeze()──▶ Graph ─�
 
 ### Stage 1 — Ingest (streaming)
 
-The `Source` iterator feeds `GraphBuilder::push(Event)` one event at a time.
-The source file is never loaded whole; memory grows only with the graph. A
-malformed record is counted and skipped; `--strict` promotes it to a fatal
-error for CI use.
+The `Source` iterator feeds `GraphBuilder::push(Event)` one event at a time, so
+the construction side never holds the input and its memory grows only with the
+graph. Whether the *adapter* holds the input is the adapter's own choice and is
+stated per adapter: `aetia-cadets` streams through a `BufReader` and never holds
+the file, while `aetia-auditd` reads the whole file into a `String` before
+iterating (Appendix C states the ceiling and why). Neither is a live or
+incremental reader — see §11. A malformed record is counted and skipped;
+`--strict` promotes it to a fatal error for CI use.
 
 ### Stage 2 — Build (mutable, construction-optimized)
 
@@ -581,7 +618,7 @@ echoed in output. It is never silently `now()`.
 ## 7. Command-Line Interface (`aetia-cli`)
 
 ```
-aetia build       <input> --source cadets -o trace.aetia [--strict] [--limit N] [--schema FILE]
+aetia build       <input> [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE]
 aetia inspect     trace.aetia [--verify] [--format text|json]
 aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
@@ -602,6 +639,16 @@ a full one.
 `--schema FILE` on `build` supplies the Avro schema for a raw datum stream (no
 container header). A container file carries its own schema, so the flag is
 unneeded for one; a raw stream without it is rejected.
+
+`--source` selects the adapter and defaults to `cadets`. `--limit` and
+`--schema` are both CADETS pre-flight concepts — one bounds a two-pass read, the
+other describes a raw Avro datum stream — so under `--source auditd` they are
+**refused with an error, not ignored**. A bounded auditd build does not exist
+and the error says so; accepting a flag that cannot mean what it says is the
+same class of dishonesty as reporting an unmeasured number as zero, and silently
+giving it a different meaning per adapter is worse. Under `--source auditd`,
+`--strict` has exactly one live effect, an event the graph rejects: that adapter
+reports no truncated read, no kind conflict and no malformed record.
 
 `--quick` on `bench` runs a reduced iteration count and fixture-scale inputs
 only; it is the form CI executes.
@@ -717,9 +764,13 @@ Development is test-first: fixture and failing test before implementation.
 
 ### Fixtures
 
-`fixtures/<scenario>/` contains `source.json` (CADETS-shaped records, hand
-written, tens of lines), `expected/*.json` (byte-exact CLI output), and
-`meta.toml`. Each fixture pins one claim.
+Fixtures are **code, not a directory of records**: `crates/aetia-fixtures`
+builds each scenario on demand, either as a `Graph` through the builder or as a
+hand-written CADETS trace written into a caller-supplied temporary directory.
+The byte-exact expected CLI output lives beside the tests that compare it, in
+`crates/aetia-cli/tests/golden/`. An earlier draft of this section described a
+`fixtures/<scenario>/` tree holding `source.json`, `expected/*.json` and
+`meta.toml`; no such tree exists or has existed. Each fixture pins one claim.
 
 | Fixture | Pins |
 |---|---|
@@ -745,6 +796,25 @@ defines — because only a drop that lost a real edge can prove anything here: a
 GAP-class drop loses none and is deliberately not attributed. Its `why` output
 is pinned by golden in text, JSON and DOT, so the severed role, the drop reason
 beside it and the severed count cannot quietly stop being rendered.
+
+### auditd fixtures
+
+The auditd adapter's traces are hand-written audit lines in `aetia-fixtures`
+rather than directories of records, because a text log needs no writer. Every
+path, pid, inode, uid and address in them is invented and the addresses are
+TEST-NET-1 (192.0.2.0/24): nothing from a real capture reaches the repository.
+
+| Fixture | Pins |
+|---|---|
+| `auditd_clean_trace` | six groups producing all seven mapped edge kinds exactly once, in log order |
+| `auditd_clean_enriched_trace` | the same trace in `ENRICHED` format, asserted **indistinguishable** from the RAW one: identical events, identical entity ids, identical counts |
+| `auditd_false_dependency_trace` | the decisive property, carried to a second adapter and proven by a walk (§12.0) |
+| `auditd_damaged_trace` | one case per drop class: a gap, an attributed damage, an unparseable line, an unattributed damage |
+| `auditd_pid_reuse_trace` | a reused pid becomes two `(pid, generation)` entities, never one collapsed node |
+
+The equivalence assertion is the one that matters most. §12.5 records why: a test
+that only parses the enriched format would have passed throughout the period
+when the adapter could not read it.
 
 ### Layers
 
@@ -1079,6 +1149,12 @@ resulting numbers published against the exact commit hash that produced them.
 Until that gate is executed, no performance or evaluation figure derived from
 fixtures may be presented as a CADETS result.
 
+**Appendix C defines a second manual gate** of the same kind, for the auditd
+adapter over a locally produced capture. Its assertion is conservation rather
+than evaluation — every input line accounted for, with no residue — which is a
+property synthetic fixtures cannot provide. It is likewise never part of CI,
+because the capture is private and uncommitted.
+
 ## 11. Post-v0.1 Checkpoints
 
 Deliberately excluded from v0.1. Each requires its own design pass.
@@ -1086,7 +1162,15 @@ Deliberately excluded from v0.1. Each requires its own design pass.
 - Query language.
 - ATLAS adapter; further DARPA TC datasets including E5.
 - PyO3 Python bindings over the stabilized Rust API.
-- Live telemetry adapters: auditd, Sysmon, Falco, Tetragon.
+- Live and streaming telemetry adapters: tailing a running auditd, Sysmon,
+  Falco, Tetragon. The auditd adapter in Appendix C reads a completed log file,
+  as the CADETS adapter does; no live source exists, and reading a batch from
+  disk is a choice both adapters share.
+- Wider auditd coverage: the `ausearch` and `auparse` formats, syscall tables
+  for architectures other than x86_64, setuid/setgid privilege transitions, and
+  a bounded (`--limit`) auditd build.
+- Sysmon/EVTX, the next structurally distant direction, gated on the
+  no-new-dependency decision: EVTX is binary and its XML export needs a parser.
 - Graph reduction: CPR-style merging, duplicate-edge collapse in the graph,
   redundant-dependency elimination.
 - Entity-version materialization as a builder option, behind the existing query
@@ -1099,6 +1183,256 @@ Deliberately excluded from v0.1. Each requires its own design pass.
 
 No database, graph framework, async runtime, or generic storage trait is to be
 introduced during v0.1 implementation.
+
+---
+
+## 12. What a second adapter proved
+
+A Linux auditd adapter was written as a test of the substrate, not for syscall
+coverage. auditd is the harshest reader available at no new dependency: it is
+line-oriented, so one logical event spans several lines; it has no schema, only
+string-keyed fields; and it carries **no entity identifiers at all**, so every
+`EntityId` is synthesised, where CDM hands the CADETS adapter a uuid per entity.
+Appendix C is that adapter; this section is what building it established about §4
+and §5. Each claim names its evidence, and each stops where the evidence does.
+
+### 12.0 The false-dependency guarantee survives, and the time filter is what carries it
+
+§2 and §6 claim that a traversal respects time, so a process that wrote a file
+before reading a secret did not leak the secret into the file.
+`crates/aetia-query/tests/auditd_false_dependency.rs` builds a graph from the
+auditd fixture and **walks it**. `ancestors` from `/var/tmp/payload` at its
+default observation time returns the writing process and that process's
+executable, and does not return `/var/lib/secret`. The control, starting at the
+process with the bound at `Timestamp(i64::MAX)`, does return the secret — so the
+secret is present in the graph and reachable, and only time excludes it.
+
+The strongest evidence is a duplicate name in a kill list. Breaking the time
+comparison in `Graph::incoming`, the `partition_point` that §6's bound compiles
+to, kills 16 tests across the workspace, and
+`a_read_after_the_write_is_not_an_ancestor_of_what_was_written` appears **twice**
+among them: once for the CDM fixture, once for the auditd one. The same property,
+independently expressed over two structurally unalike telemetry formats, fails
+together when the substrate's time filter breaks. That is the difference between
+a guarantee and a coincidence.
+
+**State the mechanism precisely, because the obvious phrasing is wrong.** The
+guarantee is not "edges are filtered by the query's observation time". It is that
+**each hop tightens the bound to the edge just traversed** — the
+`push (e.src, e.ts)` in §6's traversal. Moving the *starting* bound to
+`Timestamp(i64::MAX)` does not make the first test fail and cannot: the `Write`
+edge at t=200 caps the process's bound at 200, so the read at t=300 stays
+excluded whatever bound the query began with. The control differs only because it
+starts *at* the process, where the bound really is unconstrained. Both adapters'
+tests have this shape, so both were always sound — but a reader told only
+"filtered by observation time" would predict a failure that does not exist.
+
+Two details make the test non-circular, and a third adapter's version needs both.
+The process node is found by `nodes_by_pid`, asserted to match exactly one node,
+rather than by following the `Read` or `Exec` edge: finding the traversal target
+*through* an edge could mask the edge defect the test exists to detect. And the
+two adapters find their nodes by different means, which is itself evidence that
+the tests are independent — the CDM fixtures use constant `EntityId`s and look
+nodes up by id, while the auditd adapter synthesises ids by hashing and must look
+them up by path.
+
+### 12.1 `Source` was CADETS-shaped, and a second adapter is what proved it
+
+Anticipating a seam is not the same as having one. `aetia_cli::build` called three
+methods that are not on the trait at all — `CadetsSource::open_limited`,
+`index_counts`, `index_unsupported_reasons` — and the CLI already carried a
+`--source` flag documented "Which adapter to use" behind which the only thing
+standing was `if source != "cadets" { Err(...) }`, a string compared against one
+literal. What proved the difference was writing a second adapter, not reviewing
+the first.
+
+The resolution is not to widen the trait. The source-generic tail — drive events
+into the builder, freeze, write the snapshot, render the shared summary — is
+factored into functions generic over `S: Source`, while each adapter's pre-flight
+and its own counts stay in its own arm. CADETS has a two-pass index; auditd has
+line and group conservation counts. Neither belongs in the trait, and widening
+`Source` to hold one adapter's idea of a pre-flight is how a seam becomes a hole.
+
+Measured, not asserted. Method: non-blank, non-comment lines from a signature to
+its column-zero closing brace, `#[cfg(test)]` excluded. The pre-split figures are
+at commit `7934357` and the post-split ones at `e09af1a`, both read from
+`git show`, so either can be reproduced.
+
+| `aetia-cli`'s build path | code lines |
+|---|---|
+| the single `build` before the split | 118 |
+| of which was genuinely generic, and became the extracted tail | 46–59 (39–50%); see below |
+| after the split: shared | 110 |
+| after the split: CADETS-specific | 75 |
+| after the split: auditd-specific | 70 |
+| after the split: dispatch | 13 |
+
+Every row but one is a whole function and reproduces exactly under the method
+above. **The second row is given as a range because the method does not
+determine it.** It is a subset of one function, not a function, and the
+pre-split summary was a single 46-line `write!` whose generic parts (the `wrote`
+and `nodes`/`edges` lines, the two `kind_breakdown` calls, the twelve graph-report
+arguments) and CADETS-specific parts (the `pass one` format lines and their six
+`index.*` arguments) interleave inside one macro invocation. Thirteen generic
+lines sit outside it; attributing the macro one way or the other moves the total
+between 46 and 59. A precise figure here would be a number its own stated method
+cannot produce, which is the failure this section is measuring in other people's
+code.
+
+Between two-fifths and half of what read as adapter-neutral CLI code was
+genuinely generic; the rest was CADETS pre-flight wearing generic clothes. The
+complement is the argument against widening, and it does not depend on that
+range: 145 of 268 lines remain adapter-specific, and almost all of that is
+pre-flight and each adapter's own counts — exactly the things that differ
+between a two-pass Avro container and a single-pass text log.
+
+**The sharpest figure: of the auditd arm's 70 code lines, exactly three drive the
+source** — `open`, `ingest_and_write`, `counts`. Twelve are the two flag refusals,
+seven the signature, and the remainder is the adapter's own reporting. A second,
+structurally unlike adapter cost **three lines of driving**: the generic tail is
+real rather than generic-looking. What would change the answer is **a third
+adapter needing the gap/damage distinction inside the graph report itself**, which
+would be the first real pressure on the model. Until then the trait is adequate,
+not merely untested.
+
+### 12.2 The drop taxonomy survives a second telemetry shape
+
+It does, and it was load-bearing immediately. §5's gap/damage distinction decided
+real cases on first contact with real data, and measurement rather than reasoning
+is what applied it correctly:
+
+- Of 290 `connect` calls, **195 name a unix-family sockaddr**. The original design
+  called every non-INET sockaddr a gap. A unix connect is a real IPC flow for
+  which §4 has no node kind, so one that reached the kernel lost an edge and is
+  damage; a gap would tell a reader nothing was lost.
+- **116 of 411** `O_CREAT` opens created nothing — the `PATH` record says
+  `nametype=NORMAL` — so gating a `Create` edge on the flag alone would have
+  invented 116 edges. The 295 that did create are exactly the `Create 295` the
+  build summary reports, which is the check on the figure. Measured on
+  serial-**merged** groups the same ratio reads 103 of 411 with 308 creating,
+  and that basis matches neither the adapter's grouping (C.1) nor its edge
+  count. Gating `Create` on `O_CREAT` **and** `nametype=CREATE` is more
+  justified at 116 than it was at 103, not less.
+- **8 of 290** connects audit as `success=no exit=-115` (`EINPROGRESS`) while the
+  connection proceeds. Those are real edges that a naive failed-syscall gap drops.
+- A `USER_AUTH … res=failed` produced a `RunsAs` edge until the inner `msg` was
+  parsed: a refused authentication asserted as a session.
+
+The taxonomy's shape held. What it needed was measurement to apply correctly.
+
+### 12.3 `EntityId` holds when identity is synthesised, with one measured caveat
+
+It holds, and the honest statement of *why* is two properties rather than one.
+`hash128` incorporates its domain, pinned by test, and the production methods
+pass **distinct** domains. That separation is **load-bearing today**, not
+defence in depth: two of those methods can be made to produce identical key
+parts through the public API alone. `Identities::file(None, None, "ABCD")`
+hashes `("path", [b"ABCD"])` — one part, four bytes — and
+`Identities::user(auid)` hashes `("user", [&auid.to_be_bytes()])`, also one part
+of four bytes; for `auid == 0x4142_4344` (1,094,861,636, an ordinary `u32`) those
+four bytes *are* `b"ABCD"`. Both methods are `pub` and both halves are reachable
+from input: `map_user` accepts any `auid` that fits in `u32`, and the path-only
+branch is taken by any `NORMAL`/`CREATE` `PATH` record without `dev`/`inode`. So
+for a capture carrying that `auid` and such a record named `ABCD`, the domain
+string is the only thing keeping a `User` node and a `File` node apart — one
+domain over from the process-and-user merge that
+`the_domain_string_participates_in_the_hash` exists to prevent.
+
+An earlier draft of this section claimed the opposite: that the distinct domains
+were unpinnable through the public API because no two production methods could
+be made to collide, and therefore currently redundant. The claim was true of the
+tests then in place — `four_representative_entities_do_not_collide`,
+`an_inode_keyed_file_and_a_path_keyed_file_do_not_collide` and
+`endpoints_and_users_are_keyed_by_their_natural_identity` pass with domain
+separation removed entirely, because their inputs differ in structure as well as
+domain, verified by mutation — and false of the API.
+`the_domain_is_the_only_thing_separating_a_path_keyed_file_from_a_user` is the
+four-line test that closes the gap the old claim asserted could not be closed.
+
+**The caveat is order dependence, measured rather than assumed.** Attributing a
+damaged group calls `lost()`, which calls `Identities::process`, which inserts the
+pid into `seen`. A damaged group therefore marks its pid *observed*, so a later
+`note_spawn` of that pid reads as reuse, advances a generation, and synthesises a
+different `EntityId` than it otherwise would. Where the damaged group is a pid's
+first sighting and that pid is later cloned, the severance attaches to a node the
+real process never becomes: incompleteness reported at a phantom no query would
+visit. On the measured capture **4 of 102 generations (3.9%)** come from a pid
+first marked by a `lost()` attribution rather than by a mapped edge, so the
+published `pid generations` counter is substantially real reuse. The behaviour is
+left as it is: it is pre-existing in every `lost()` caller, and a fix would have
+to change the identity model for all of them at once.
+
+### 12.4 The model does not need widening; the report did
+
+The gap/damage distinction already reaches the graph correctly, through `touched`
+being empty or not: a gap attributes nothing and severs nothing, damage attributes
+with a `Severed` direction. What was lossy is the *report*. Both classes travel as
+`SourceError::UnsupportedRecord`, the only variant that carries `Attribution`, so
+`IngestReport.events_unsupported` would read **3,495** on the measured capture,
+conflating **2,829** bookkeeping drops with **666** real damages at better than
+four to one. That is a reporting defect, not a model defect, and the fix needs no
+`SourceError` discriminant and no trait change: the adapter's own counts are
+printed beside the `IngestReport`, and the split stays adapter-private as §5
+intends.
+
+### 12.5 Findings about how to test this system
+
+Not observations about auditd — what the next contributor needs before adding a
+third adapter.
+
+**Mutation testing proves that your tests detect changes to your code. It cannot
+tell you that your tests describe the wrong input.** Only real data does. This
+adapter spent four tasks, three mutation-driven reviews and 83 green tests unable
+to read `log_format = ENRICHED`, the format auditd 3.x emits by default: every
+fixture was RAW, so `nametype` returned `NORMAL<0x1d>OUID="root"` and never
+equalled `NORMAL` or `CREATE` — **every open and exec group lost its file** — and
+`saddr` never decoded — **all 290 connects became malformed**. The guard is an
+*equivalence* assertion rather than a parse test: the clean trace exists in both
+formats and the tests assert they are indistinguishable. It passed on the first
+run with deliberately wrong enriched tails in the fixture, so it also pins that
+raw fields keep winning, which is what the whole fix depends on.
+
+**Where a value has a unit, render the unit.** The adapter built timestamps in
+milliseconds while §4 documents `Timestamp` as nanoseconds, so every auditd graph
+reported every event as 29 minutes after the Unix epoch and `--at <RFC 3339>` was
+silently ineffective. **Not one test in the suite could have caught it, even in
+principle:** every auditd test asserts relative ordering or a raw integer, and a
+uniform scale error is invariant under both — fixtures, conservation counts, the
+time-respecting walk and the RAW/ENRICHED equivalence all pass identically at any
+scale. What caught it was a reviewer reading §4 against the adapter's arithmetic.
+The lesson is in the fix: the summary renders its timestamp range as an RFC 3339
+date rather than a bare integer, because a date is self-checking and an integer
+with no unit is unfalsifiable at a glance. A wrong scale says `1970-` the first
+time anyone looks.
+
+**A green test proves only that the thing it measures is as expected, and the
+expensive errors are in what gets measured.** The first auditd false-dependency
+test asserted the *shape of the events* — write before read, one process both
+sides, two distinct files — and called the property proved. That measures the
+fixture, not the substrate: it never ran a walk. It is the ENRICHED failure one
+level up, and §12.0 has its present form because of it.
+
+**A suite can be green, thorough-looking, and silent about the property you are
+relying on it for.** The CLI's build tests looked like they pinned the summary
+output. They did not: the `line()` helper is prefix-based and order-blind and all
+ten golden files are query renderings, so **not one byte of a build summary was
+pinned anywhere.** A mutation that moved a whole block of the summary above
+another passed the suite, as did one that changed inner spacing. The §12.1
+refactor was byte-identical anyway — verified by building the previous commit in a
+worktree and diffing stdout, stderr and exit status over 28 input-and-flag cases
+— but the regression test for that fact had never existed.
+
+**A fix belongs to the defect class, not to the arm the mutation was run on.**
+That fix pinned the CADETS summary and left the auditd one with the same
+prefix-based, order-blind probes it had before, and the same two mutations —
+reorder the blocks, respace a label — went on passing for another whole round on
+the arm nobody had mutated. Both arms are now pinned byte for byte
+(`CADETS_SUMMARY_TAIL`, `AUDITD_SUMMARY_TAIL`), and the first question to ask of
+any defect this suite finds is which other arm has it. The same reading found
+the missing `\` continuation that had broken the CADETS note's wrapping in every
+summary the project has ever printed: a whole-text assertion sees that, and a
+reader does not — the Task 7 round read straight past it and pinned it as
+expected output.
 
 ---
 
@@ -1494,3 +1828,383 @@ asserted.
 
 The time bound, not the choice of target, is what produces a closure
 resembling a real scoped query.
+
+---
+
+## Appendix C. The Linux auditd adapter
+
+The operational runbook and the binding record for `aetia-auditd`, kept in this
+document for the reason Appendix A is: the project ships one specification, not a
+shelf of documents. §12 is what this adapter established about the substrate;
+this appendix is the adapter.
+
+### C.1 Evidence base
+
+Every figure here was measured on a real capture: Ubuntu 24.04.5, kernel 6.8.0,
+auditd 3.1.2, 135,842 lines across four rotated files, 30,299,824 bytes, 31,893
+distinct audit serials forming 32,236 event groups, 21 distinct record types,
+`lost 0` so no kernel-side record loss. The capture is private — it carries real
+paths, uids, command lines and addresses — and lives git-ignored under
+`.dev/captures/`. Nothing from it is copied into a fixture or into this
+document; every example below is synthetic.
+
+**Two group counts, and which basis each figure uses.** The adapter emits one
+group per **fragment**: a serial that reappears after its group has closed
+starts a new group rather than reopening the old one (C.2). So the capture's
+31,893 distinct serials produce **32,236 groups** — `31,893 + 343 reopen events
+= 32,236` — and 32,236 is the number the build summary prints. Every figure in
+this appendix and in §12 that counts *groups* is on the **fragment basis**, the
+grouping the adapter actually uses; a figure counted per serial says so. The
+two bases are not interchangeable and the difference is not rounding: the
+no-`SYSCALL` class is 121 groups if fragments of one serial are merged back
+together and **464** as the adapter sees them, and the `O_CREAT` ratio in §12.2
+moves with it. Where the merged figure is the one a reader is likely to have
+seen, it is given in parentheses and labelled.
+
+The triage overturned the mapping this adapter started from: `read` occurs **0**
+times, `write` **twice**, and `openat` **26,979 — 85% of all syscalls**. The cause
+is structural rather than an artefact of the capture: **`-F dir=` cannot filter
+`read`/`write`**, because those syscalls take a file descriptor and have no path
+argument for the kernel to match on. Auditing them is all-or-nothing and the all
+case is unusable. Data-flow edges therefore come from the open's flags, which
+decode cleanly and partition the opens exactly — 23,309 + 1,015 + 2,655 = 26,979,
+with every `a2` field readable, so no unclassified residue:
+
+| flag class | count | direction inferred |
+|---|---|---|
+| read access, `a2 & 3 == 0` | 23,309 | `Read` |
+| write access, `a2 & 3 ∈ {1,2}` | 1,015 (836 `O_WRONLY`, 179 `O_RDWR`) | `Write` |
+| `O_DIRECTORY` | 2,655 | gap — a directory, not a file |
+
+Those are flag classes, not edge counts: C.4 is what each one actually emits.
+
+The triage counted that last class by the `O_DIRECTORY` bit, and `O_TMPFILE`
+contains that bit, so 2,655 is an upper bound on the gap class: C.5 classifies an
+`O_TMPFILE` open as damage, and the adapter tests for it first. The adapter's own
+run answers what the triage could not: **1** of the 2,655 is `O_TMPFILE`, so the
+gap class is 2,654 and the damage class 1.
+
+Other measured facts the design rests on:
+
+| fact | measured |
+|---|---|
+| `(dev, inode)` on `PATH` records, so file identity is viable | 35,995 of 36,167 (99.5%) — a **record-level** figure, not a graph-level one: the 172 without are exactly the `nametype=UNKNOWN` records, `target_path` accepts only `NORMAL` and `CREATE`, and so the path-only fallback was reached **0** times and `path-only files` printed 0. All 35,571 `NORMAL` and `CREATE` records carry both fields |
+| `nametype` discriminates targets from directories | `NORMAL` 35,250, `CREATE` 321, `PARENT` 424, `UNKNOWN` 172 — the `UNKNOWN` count is exactly the records missing `dev` and `inode` |
+| pid alone is not an identity | 179 of 832 pids (21.5%) appear with more than one `exe`; 85 (10%) with more than one `ppid` |
+| non-contiguous serials, from rotation and interleaving | 212 of the 31,893 distinct serials (0.66%), producing 343 reopen events (1.1% of the 32,236 groups); fragment counts 119/59/31/2/1, maximum 6 on one serial |
+| groups with no `SYSCALL` record | **464 of 32,236 (1.4%)** on the fragment basis. 67 carry a `USER_*` record and map to `RunsAs`; the other **397** carry none and are damage. (Merged by serial the same class reads 121, of which 54 carry no `USER_*` record — the figure this row used to publish, on the grouping the adapter does not use.) |
+| failed syscalls | `success=no` on 180 (0.6%) |
+| endpoint identity is available | 295 `SOCKADDR` records for 290 `connect` calls, of which 195 name a unix family |
+
+### C.2 Reading, the ENRICHED format, and grouping
+
+Input is a single file path, matching `CadetsSource::open`'s shape so the seam is
+exercised as it stands rather than widened for convenience. Rotated files are
+concatenated **oldest-first**: reversed, timestamps run backwards and a
+time-respecting traversal silently loses edges rather than erroring, which is the
+worst failure shape this project has, so the build summary reports the first and
+last timestamp in file order for a human to check.
+
+**The format is `ENRICHED`.** auditd 3.x defaults to `log_format = ENRICHED`,
+which appends to each record an ASCII **Group Separator** (`0x1d`) followed by
+resolved fields — `UID="root"`, `ARCH=x86_64` — after the raw ones. The field
+scanner treats `0x1d` exactly as it treats a space; without that, the last raw
+value runs into the enriched tail and `nametype` reads `NORMAL<0x1d>OUID="root"`,
+matching neither `NORMAL` nor `CREATE`. RAW is read too, and the two forms are
+asserted *indistinguishable* rather than merely both parseable (§8, §12.5). Raw
+values win over resolved ones because the scan returns the first match, the raw
+fields precede the separator, and enriched names are predominantly uppercase. The
+one exception is the `SOCKADDR` tail, which carries lowercase `saddr_fam` and
+`path`; the adapter never looks those up, but `path` is close to a name someone
+might reach for.
+
+Two assumptions about the format, both held by the capture and neither verified by
+the code:
+
+- **The millisecond field is not rescaled.** The digits after the dot are parsed
+  as a number, so `.5` would read as 5 ms rather than 500. auditd pads the field
+  to three digits, which held on all 135,842 lines; a format that dropped the
+  padding would make timestamps wrong by up to 495 ms with nothing failing.
+- **A quote inside a quoted value is never escaped**, so a quoted value ends at
+  the next matching quote. This holds for auditd, which hex-encodes values
+  containing special characters instead.
+
+**Grouping is by audit serial.** One logical event spans several lines sharing the
+serial in `msg=audit(SECS.MILLIS:SERIAL)`, and there is no terminator: a group
+ends when the serial changes. **A serial that reappears after its group has
+closed starts a new group and is counted**; holding groups open to end of input
+would trade a bounded memory footprint for completeness on 1.1% of groups, so
+the bound is chosen and `reopened serials` makes its cost visible.
+
+Measured group shapes the parser can rely on, **on the fragment basis that rule
+produces** (C.1): 26,446 of four records (`CWD+PATH+PROCTITLE+SYSCALL`, the
+`openat` shape), 4,210 of six (`+EXECVE`), 607 of five, 494 of one, 286 of two
+(`PROCTITLE+SYSCALL`, the `clone` shape), and 193 of the remaining sizes (164 of
+three, 27 of seven, 2 of eight) — 32,236 in all.
+
+A one-record group is a **size, not a shape**, and conflating the two is how
+this appendix came to describe all of them as standalone `USER_*` records. Of
+the 494, **162** are a lone `SYSCALL` line whose companion records fell into
+another fragment, **67** are a standalone `USER_*` record, and the remaining 265
+are a single `PROCTITLE` (91), `CWD` (65), `PATH` (52), `CRED_*` (36),
+`SERVICE_*` (15), `BPF` (3), `EXECVE` (2) or `DAEMON_START` (1) line. Merged
+back by serial the histogram reads 26,585 / 4,226 / 606 / 121 / 216 and every
+one-record group is then a no-`SYSCALL` group, of which 67 are `USER_*` — but
+that is the grouping the adapter deliberately does not use.
+
+### C.3 Identity synthesis
+
+auditd carries no entity identifiers, so every `EntityId` is a 128-bit hash of a
+domain string and the key parts. §12.3 records what that cost.
+
+| kind | key |
+|---|---|
+| `Process` | `hash128("proc", pid, generation)` |
+| `File` | `hash128("file", dev, inode)` when a `NORMAL` or `CREATE` `PATH` record carries both — all 35,571 of them on the capture |
+| `File`, fallback | `hash128("path", name)`, reported as `path-only files`, which printed **0** on the capture: the only `PATH` records missing `dev`/`inode` are `nametype=UNKNOWN`, and `target_path` never returns one. The 0.5% in C.1 is a count of records, not of file nodes |
+| `NetworkEndpoint` | `hash128("net", addr, port)`, from the decoded hex `saddr` |
+| `User` | `hash128("user", auid)`, excluding the unset sentinel `4294967295` |
+
+**`(pid, generation)`.** A generation advances when a `clone` group creates a pid
+the adapter has already seen; a pid's first creation is not reuse. 102 generations
+were counted on the capture.
+
+`exe_path` is populated **only** from `execve` groups. A process legitimately
+changes `exe` at every `execve`, which is why 21.5% of pids show more than one, so
+populating it from every `SYSCALL` record would make `attr_conflicts` fire on
+ordinary fork-then-exec and mean nothing. Restricted to `execve` groups, a
+conflict means one pid-generation exec'd two distinct binaries — a genuine
+double-exec, or reuse. That is a **weak signal, not a detector**: an earlier draft
+treated it as a reuse detector, and the capture disproved that.
+
+`start_ts` stays `None`: auditd does not carry process start time, and
+synthesising it from first-seen would make identity depend on where the capture
+began. `auid` is preferred over the effective uid because provenance cares who
+authenticated. `nametype=PARENT` records are skipped rather than turned into
+nodes — they name the containing directory, and admitting them would invent file
+nodes for directories, 424 of them on the capture.
+
+### C.4 The mapping
+
+Syscall numbers are **x86_64** and `arch=` is ignored; see `Known limits`.
+
+| group | condition | edge | direction |
+|---|---|---|---|
+| `execve`, `execveat` | success, a `NORMAL` or `CREATE` `PATH` record | `Exec` | binary → process |
+| `clone`, `clone3`, `fork`, `vfork` | success, child pid in `exit` | `Spawn` | parent → child |
+| `openat`, `open` | access mode `O_RDONLY` or `O_RDWR`, and the group created nothing | `Read` | file → process |
+| `openat`, `open` | access mode `O_WRONLY` or `O_RDWR` | `Write` | process → file |
+| `openat`, `open` | `O_CREAT` **and** the `PATH` record says `nametype=CREATE` | `Create` | process → file |
+| `connect` | INET family, and success or `EINPROGRESS` | `Connect` | process → endpoint |
+| any record type beginning `USER_` — the capture carries `USER_START` (17), `USER_ACCT` (17), `USER_END` (17), `USER_CMD` (15), `USER_AUTH` (1) | no `SYSCALL` record in the group, `auid` set, and the inner `msg` not a refusal | `RunsAs` | user → process |
+
+The `RunsAs` row is the record-type **prefix** `USER_`, which is the only rule
+the code has, and the five types listed are what the capture happened to carry.
+Writing it as a closed list of types is what let this table claim `RunsAs` for
+`CRED_REFR` and `CRED_DISP`, which the prefix does not match and which the code
+has therefore never mapped, while omitting `USER_AUTH`, which it does map and
+which `map.rs`'s own tests exercise.
+
+**The `CRED_*` family stays unmapped, and that is a decision, not an
+oversight.** A `RunsAs` edge asserts that a user ran a process, and the model
+dates an edge to the instant of the record that produced it. Emitting one on
+credential **disposal** (`CRED_DISP`, 17 records) or **refresh** (`CRED_REFR`,
+16) would date that relationship to the moment it ended or was renewed rather
+than the moment it began, and this project does not place an edge it cannot
+time correctly. `CRED_ACQ` (3 records) is the one with a defensible claim to
+being a session start, and it is rare enough and uncertain enough to stay
+unmapped and stated. All 36 are counted as damage, and C.5 says so and says
+what they attribute.
+
+An `O_RDWR` open therefore emits **both** `Read` and `Write`; `Known limits` says
+why. A creating open emits `Create` and suppresses the `Read` at every access
+mode, because a file this open brought into existence has no prior content, so an
+edge saying it influenced the process would invent a flow. The flag classes in
+C.5 are tested first and in order — `O_TMPFILE`, then `O_DIRECTORY`, then an
+invalid access mode — and each of those ends the group before any edge is built.
+
+`openat(dirfd, path, flags, mode)` keeps its flags in `a2`, but
+`open(path, flags, mode)` keeps them in `a1` and `a2` is the creation mode:
+reading `a2` there would take mode `0666` for `O_RDWR` and invent a `Write`.
+
+`RunsAs` is `(User, Process)` in §4 and CDM maps `EVENT_CHANGE_PRINCIPAL` the same
+way, so the direction is consistent across adapters. Including it is deliberate:
+the `User` node kind exists and CADETS gives it almost no traffic, so this is the
+only adapter that exercises it.
+
+### C.5 Drop classes
+
+§5's distinction decides each case, and §12.2 records that measurement rather than
+reasoning is what applied it correctly. A **gap** lost no causal edge, so it
+attributes nothing and severs nothing. **Damage** lost one, so it attributes to
+whatever entities are still known, with a `Severed` direction.
+
+Gaps: a failed syscall (`success=no`, 180 measured, except a `connect` returning
+`EINPROGRESS`); an `O_DIRECTORY` open (2,654, the 2,655 of C.1 less the one
+`O_TMPFILE`); an unset `auid`, where there is no
+login user to attribute; a `USER_*` record whose inner `msg` carries a refusal
+(`res=failed`), where the authentication was refused so no session existed to
+assert.
+
+Damage: a header timestamp outside the representable range; a group with no
+`SYSCALL` record and no `USER_*` record either — **397** on the capture, out of
+the 464 with no `SYSCALL` record at all, the other 67 being `USER_*` records that
+map; an unmapped syscall (`sendto`, 11 occurrences); a `connect`
+whose sockaddr is not INET, since a unix connect is a real IPC flow for which §4
+has no node kind; an `O_TMPFILE` open (1 measured), which creates and writes an
+anonymous file no `File` node can name; an invalid access mode `O_ACCMODE == 3`
+(0 measured); and
+any group whose `PATH` record, flags, pid or child pid is missing where the
+mapping needs it. An unknown record *type* is skipped as a line and the group
+survives.
+
+**The `CRED_*` family is part of that 397 and is called out because C.5 claims
+to enumerate the drop classes.** `CRED_DISP` (17), `CRED_REFR` (16) and
+`CRED_ACQ` (3) each form a standalone group with no `SYSCALL` record, so all 36
+land in the class above and carry a user-to-process association this adapter
+does not map, for the reason C.4 gives. An unlisted class would make that
+enumeration false, which is the same argument that promoted `O_ACCMODE == 3`
+into this list.
+
+The class now **attributes wherever it can**, which it did not until this round:
+the pid is read from the first record in the group that carries one, and the
+loss is marked `Severed::Inbound`, because a lost `RunsAs` has the process as its
+destination. Measured on the capture, **52 of the 397** carry a readable pid —
+all 36 `CRED_*`, 15 `SERVICE_*` and one `DAEMON_START` — and the other 345 are
+lone `PATH`, `PROCTITLE`, `CWD`, `BPF` or `EXECVE` fragments with no pid field
+anywhere in the group, so their attribution stays empty, which is honest rather
+than silent (`Known limits` 8). The effect on the capture is `severed nodes`
+65 → 69 and `unattributable drops` 14 → 30, with every conservation identity
+unchanged.
+
+Each class is counted under its own reason string and printed beside the
+`IngestReport`, so no change to `IngestReport` is needed for the adapter's private
+counts. Both classes reach the model as `SourceError::UnsupportedRecord`, the only
+variant carrying `Attribution`, so the summary prints the `gaps` and `damaged`
+split from `AuditdCounts` and says in a `note:` line that `events unsupported`
+conflates them. §12.4 is why that is a reporting matter, not a model one.
+
+### C.6 Running it
+
+    aetia build path/to/audit.log --source auditd -o auditd.aetia
+
+`--limit` and `--schema` are refused rather than ignored, and `--strict` has one
+live effect (§7). The summary on a synthetic twelve-line trace, elided:
+
+```
+nodes: 7   edges: 7
+node kinds: Process 2   File 3   NetworkEndpoint 1   User 1
+edge kinds: Exec 1   Spawn 1   Write 1   Read 1   Create 1   Connect 1   RunsAs 1
+auditd: lines: 12   unparseable: 0   grouped: 12
+groups: 7   mapped: 6   gaps: 1   damaged: 0   reopened serials: 0
+path-only files: 0   pid generations: 0
+timestamp range: 2026-11-18T11:06:40.123000000Z .. 2026-11-18T11:06:46.000000000Z (...)
+events seen: 8   mapped: 7   dropped: 0   malformed: 0   unsupported: 1
+  unsupported events: 1 x syscall 257 failed (success=no)
+```
+
+That block order, those labels and that inner spacing are a contract, so they
+are pinned byte for byte: `the_whole_auditd_summary_is_pinned_byte_for_byte` in
+`crates/aetia-cli/tests/auditd_build.rs` asserts the whole summary of
+`auditd_clean_trace`, as `the_whole_cadets_summary_is_pinned_byte_for_byte`
+does for the other arm. The block above is an illustration of the shape, with
+one extra failed open so a gap is visible; the test is the authority.
+
+Read the `auditd:` and `groups:` lines first. They carry this adapter's two
+conservation identities — `mapped + gaps + damaged == groups` and
+`lines == unparseable + grouped` — and both hold on a partially consumed pass as
+well as a complete one, which is why the summary prints `INCOMPLETE` when the
+event stream was not read to the end. A reversed `timestamp range` means rotated
+files were concatenated newest-first. A range reported as `none` means no group
+had a representable timestamp; it is never printed as `0 .. 0`, which would read
+as a measured instant.
+
+### C.7 The real-capture gate
+
+Like §10's CADETS gate this is a documented manual gate, never part of CI, because
+the capture is private and uncommitted. Its assertion is **conservation**: every
+input line is either unparseable or inside a group, and every group is mapped, a
+gap, or damage, with no residue. Synthetic fixtures cannot provide that property,
+and it is the strongest single check real data buys.
+
+Capture runbook, on a throwaway VM. A `read`/`write` rule is **deliberately
+absent**: `-F dir=` cannot match fd-bearing syscalls, so it produces nothing.
+
+```
+-D
+-b 16384
+-a always,exit -F arch=b64 -S execve,execveat -k aetia_exec
+-a always,exit -F arch=b64 -S clone,clone3,fork,vfork -k aetia_fork
+-a always,exit -F arch=b64 -S connect -k aetia_net
+-a always,exit -F arch=b64 -S openat,open -F success=1 -k aetia_open
+```
+
+Load with `augenrules --load`, then verify with `auditctl -l`. `-b` in a rules
+file may not take effect — a capture reported `backlog_limit 8192` regardless — so
+confirm `lost 0` afterwards rather than assuming the limit applied. Broad `openat`
+auditing produces roughly **4 MB per minute** — measured at 4.07 on this
+capture, 30,299,824 bytes over a 446-second span — so expect rotation about
+every **two minutes**: four rotated files over that span is one rotation per
+≈1.9 minutes. Concatenate `audit.log.N` oldest-first. To force pid reuse, which
+does not occur naturally in a short capture, lower `kernel.pid_max` temporarily
+and spawn past it.
+
+### Known limits of this adapter
+
+None of these is a defect. All of them would mislead a reader if left unsaid.
+
+1. **Every open-derived edge is access *intent*, not observed I/O.** `read` and
+   `write` cannot be audited by path and auditing them unconditionally is
+   unusable, so the adapter reads the open's flags and infers direction. A `Read`
+   edge is **not** evidence that bytes moved. It is also why an `O_RDWR` open
+   emits both `Read` and `Write`: given that the whole mapping reads intent,
+   emitting one half of a declared pair is arbitrary and less faithful than
+   emitting both. Measured: 179 `O_RDWR` against 836 `O_WRONLY` and 23,309
+   `O_RDONLY`.
+2. **Syscall numbers are x86_64-only and `arch=` is ignored.** On aarch64, 56 is
+   `openat` rather than `clone`, so the mapping would be wrong. The capture is
+   x86_64.
+3. **Pid reuse is mitigated, not cured.** A generation advances only when a pid
+   the adapter has already seen is created again, so a reused pid whose creation
+   was never observed stays collapsed, and `exe` cannot detect it because a
+   process legitimately changes `exe` at every `execve` (21.5% of real pids show
+   more than one). Measured: 102 generations on the capture.
+4. **The UTF-8 requirement is whole-file and all-or-nothing.** The input is read
+   with `read_to_string`, so one invalid byte anywhere discards the entire input,
+   and it is the one drop in this adapter that reaches no counter and names no
+   position. Failing loudly is still right, since lossy decoding would silently
+   corrupt field values, and it is moot for the input that matters: 0 non-ASCII
+   bytes in 30,299,824. The same read sets the memory ceiling, roughly 30 MB
+   resident for the measured capture.
+5. **A quoted value is never searched for fields.** Double-quoted values measured
+   zero key-like tokens in 539,172 quoted fields, because auditd hex-encodes
+   values with special characters instead. Single-quoted `msg='…'` regions on
+   `USER_*`, `CRED_*` and `SERVICE_*` records do carry their own `op=`, `acct=`
+   and `res=` pairs — 118 of 118 contain spaces and key-like tokens — so the scan
+   skips quoted spans and the `USER_*` refusal check reads `res` by a second
+   lookup *inside* the extracted `msg`.
+6. **Two structures grow without bound.** The grouper's set of closed serials
+   holds one entry per **distinct serial** it has seen (31,893 on the capture,
+   against 32,236 groups) and the
+   drop-reason map's cardinality is bounded only by the input line count. Both are
+   accepted: the whole file is resident by design, so neither can amplify beyond a
+   constant factor of memory already committed, and bounding the serial set would
+   make `reopened serials` inexact.
+7. **`AuditdCounts` describes however much of the iterator was consumed**, with
+   `drained` saying whether that was all of it. A partially consumed pass is
+   internally consistent — `mapped + gaps + damaged == groups` still holds — so
+   conservation alone cannot detect an undercount, which is why the flag exists.
+8. **A non-contiguous group fragment usually attributes nothing.** Its `SYSCALL`
+   line is in another group, so unless some record in the fragment carries a
+   `pid` of its own there is no entity to name and a lost edge cannot be
+   attributed even though it was lost. C.5 says which do: 52 of the 397
+   no-`SYSCALL`, no-`USER_*` groups on the capture carry a readable pid, 345 do
+   not. Measured: 212 distinct serials reopened, producing 343 reopen events.
+9. **An out-of-range header timestamp is damage, not a gap**, and the range fields
+   report the first and last *representable* timestamp in file order, not the
+   minimum and maximum.
+10. **Timestamps are exact to the millisecond and no finer**, and the representable
+    range ends in the year 2262. Both are stated in §4, where a reader comparing
+    the two adapters' graphs will look.
+11. **`--limit` and `--schema` are refused, not ignored**, and a bounded auditd
+    build does not exist yet. Stated in §7.

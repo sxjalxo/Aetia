@@ -1,0 +1,326 @@
+//! Synthetic Linux auditd traces. Every path, pid, inode, uid and address is
+//! invented; the addresses are TEST-NET-1 (192.0.2.0/24).
+
+use std::path::{Path, PathBuf};
+
+/// The clean trace, RAW format. Six groups covering all seven mapped edge kinds.
+const CLEAN: &[&str] = &[
+    r#"type=USER_START msg=audit(100.000:1): pid=200 uid=0 auid=1000 res=success"#,
+    r#"type=SYSCALL msg=audit(101.000:2): arch=c000003e syscall=56 success=yes exit=201 a0=1200011 items=0 ppid=1 pid=200 auid=1000 uid=0 comm="worker" exe="/opt/app/worker""#,
+    r#"type=SYSCALL msg=audit(102.000:3): arch=c000003e syscall=59 success=yes exit=0 a0=7f0000000080 items=1 ppid=200 pid=201 auid=1000 uid=0 comm="render" exe="/opt/app/render""#,
+    r#"type=PATH msg=audit(102.000:3): item=0 name="/opt/app/render" inode=4011 dev=08:01 nametype=NORMAL"#,
+    r#"type=SYSCALL msg=audit(103.000:4): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=0 items=1 ppid=200 pid=201 auid=1000 uid=0 comm="render" exe="/opt/app/render""#,
+    r#"type=PATH msg=audit(103.000:4): item=0 name="/opt/app/templates/base.tmpl" inode=4021 dev=08:01 nametype=NORMAL"#,
+    r#"type=SYSCALL msg=audit(104.000:5): arch=c000003e syscall=257 success=yes exit=4 a0=ffffff9c a1=7f0000000200 a2=c1 items=2 ppid=200 pid=201 auid=1000 uid=0 comm="render" exe="/opt/app/render""#,
+    r#"type=PATH msg=audit(104.000:5): item=0 name="/var/cache/render" inode=4030 dev=08:01 nametype=PARENT"#,
+    r#"type=PATH msg=audit(104.000:5): item=1 name="/var/cache/render/out.html" inode=4031 dev=08:01 nametype=CREATE"#,
+    r#"type=SYSCALL msg=audit(105.000:6): arch=c000003e syscall=42 success=yes exit=0 a0=5 a1=7f0000000300 a2=10 items=0 ppid=200 pid=201 auid=1000 uid=0 comm="render" exe="/opt/app/render""#,
+    r#"type=SOCKADDR msg=audit(105.000:6): saddr=020001BBC000020A0000000000000000"#,
+];
+
+/// The enriched tail for one RAW line: the Group Separator, then resolved
+/// fields with mostly uppercase names. Line N of the enriched trace is line N
+/// of `CLEAN` plus this tail.
+///
+/// Every SYSCALL gets `SYSCALL=openat`, even the clone, exec and connect, on
+/// purpose: a mapping that read the enriched name instead of the raw numeric
+/// one would resolve every syscall to openat and the equivalence test fails.
+/// The uppercase AUID/UID tails likewise must lose to the raw numeric fields
+/// that precede the separator.
+fn enriched_tail(line: &str) -> &'static str {
+    if line.starts_with("type=SYSCALL") {
+        "\u{1d}ARCH=x86_64 SYSCALL=openat AUID=\"alice\" UID=\"root\""
+    } else if line.starts_with("type=PATH") {
+        "\u{1d}OUID=\"root\" OGID=\"root\""
+    } else if line.starts_with("type=SOCKADDR") {
+        "\u{1d}SADDR={ saddr_fam=inet laddr=192.0.2.10 lport=443 }"
+    } else if line.starts_with("type=USER_START") {
+        "\u{1d}UID=\"root\" AUID=\"alice\""
+    } else {
+        unreachable!("no enriched tail defined for fixture line: {line}")
+    }
+}
+
+fn write_lines(dir: &Path, name: &str, lines: &[&str]) -> std::io::Result<PathBuf> {
+    let path = dir.join(name);
+    let mut text = lines.join("\n");
+    text.push('\n');
+    std::fs::write(&path, text)?;
+    Ok(path)
+}
+
+/// Six groups exercising all seven mapped edge kinds once, in order.
+pub fn auditd_clean_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(dir, "auditd_clean.log", CLEAN)
+}
+
+/// The same trace as [`auditd_clean_trace`] in ENRICHED format.
+pub fn auditd_clean_enriched_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    let lines: Vec<String> = CLEAN
+        .iter()
+        .map(|l| format!("{l}{}", enriched_tail(l)))
+        .collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    write_lines(dir, "auditd_clean_enriched.log", &refs)
+}
+
+/// One process writes a payload (t=200) and only afterwards reads a secret
+/// (t=300): no time-respecting path runs from the secret to the payload.
+pub fn auditd_false_dependency_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(
+        dir,
+        "auditd_false_dependency.log",
+        &[
+            r#"type=SYSCALL msg=audit(100.000:1): arch=c000003e syscall=59 success=yes exit=0 a0=7f0000000080 items=1 ppid=1 pid=300 auid=1000 uid=0 comm="worker" exe="/opt/app/worker""#,
+            r#"type=PATH msg=audit(100.000:1): item=0 name="/opt/app/worker" inode=5011 dev=08:01 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(200.000:2): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=1 items=1 ppid=1 pid=300 auid=1000 uid=0 comm="worker" exe="/opt/app/worker""#,
+            r#"type=PATH msg=audit(200.000:2): item=0 name="/var/tmp/payload" inode=5021 dev=08:01 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(300.000:3): arch=c000003e syscall=257 success=yes exit=4 a0=ffffff9c a1=7f0000000200 a2=0 items=1 ppid=1 pid=300 auid=1000 uid=0 comm="worker" exe="/opt/app/worker""#,
+            r#"type=PATH msg=audit(300.000:3): item=0 name="/var/lib/secret" inode=5031 dev=08:01 nametype=NORMAL"#,
+        ],
+    )
+}
+
+/// One case per drop class: a gap (failed syscall), an attributed damage (unix
+/// connect), an unparseable line, and an unattributed damage (orphan PATH).
+pub fn auditd_damaged_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(
+        dir,
+        "auditd_damaged.log",
+        &[
+            r#"type=SYSCALL msg=audit(200.000:1): arch=c000003e syscall=257 success=no exit=-2 a0=ffffff9c a1=7f0000000100 a2=0 items=1 ppid=1 pid=400 auid=1000 uid=0 comm="probe" exe="/opt/app/probe""#,
+            r#"type=PATH msg=audit(200.000:1): item=0 name="/opt/app/missing.conf" nametype=UNKNOWN"#,
+            r#"type=SYSCALL msg=audit(201.000:2): arch=c000003e syscall=42 success=yes exit=0 a0=3 a1=7f0000000300 a2=6e items=0 ppid=1 pid=400 auid=1000 uid=0 comm="probe" exe="/opt/app/probe""#,
+            r#"type=SOCKADDR msg=audit(201.000:2): saddr=01002F72756E2F6170702E736F636B"#,
+            "this line is not an audit record at all",
+            r#"type=PATH msg=audit(202.000:3): item=0 name="/opt/app/orphan" inode=5001 dev=08:01 nametype=NORMAL"#,
+        ],
+    )
+}
+
+/// Pid 400 execs, is re-created by a clone from pid 1, then execs again: two
+/// generations of one pid.
+pub fn auditd_pid_reuse_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(
+        dir,
+        "auditd_pid_reuse.log",
+        &[
+            r#"type=SYSCALL msg=audit(300.000:1): arch=c000003e syscall=59 success=yes exit=0 a0=7f0000000080 items=1 ppid=1 pid=400 auid=1000 uid=0 comm="first" exe="/opt/app/first""#,
+            r#"type=PATH msg=audit(300.000:1): item=0 name="/opt/app/first" inode=6001 dev=08:01 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(301.000:2): arch=c000003e syscall=56 success=yes exit=400 a0=1200011 items=0 ppid=0 pid=1 auid=1000 uid=0 comm="init" exe="/sbin/init""#,
+            r#"type=SYSCALL msg=audit(302.000:3): arch=c000003e syscall=59 success=yes exit=0 a0=7f0000000080 items=1 ppid=1 pid=400 auid=1000 uid=0 comm="second" exe="/opt/app/second""#,
+            r#"type=PATH msg=audit(302.000:3): item=0 name="/opt/app/second" inode=6002 dev=08:01 nametype=NORMAL"#,
+        ],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aetia_auditd::AuditdSource;
+    use aetia_model::{EdgeKind, Event, Source as _, SourceError};
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join("aetia-auditd-fx").join(name);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("dir");
+        d
+    }
+
+    fn mapped(p: &Path) -> (Vec<Event>, AuditdSource) {
+        let mut s = AuditdSource::open(p).expect("open");
+        let evs: Vec<Event> = s.events().filter_map(Result::ok).collect();
+        (evs, s)
+    }
+
+    /// The clean trace is built so that each of the seven mapped edge kinds
+    /// occurs exactly once, in this order. Asserting the ordered sequence
+    /// rather than a deduped set also pins that a log adapter emits its edges
+    /// in log order.
+    #[test]
+    fn the_clean_trace_yields_every_mapped_edge_kind_once_in_order() {
+        let p = auditd_clean_trace(&dir("clean")).expect("trace");
+        let (evs, s) = mapped(&p);
+        let kinds: Vec<EdgeKind> = evs.iter().map(|e| e.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                EdgeKind::RunsAs,
+                EdgeKind::Spawn,
+                EdgeKind::Exec,
+                EdgeKind::Read,
+                EdgeKind::Create,
+                EdgeKind::Write,
+                EdgeKind::Connect,
+            ]
+        );
+        // §4: `source_offset` is mandatory on every edge and must not be
+        // compromised for space, and for auditd it is the audit SERIAL — what
+        // correlates the several lines of one logical event, and so what a
+        // reader would search the log for. The trace's serials are 1..6 in
+        // order, and group 5 emits two edges, so `Create` and `Write` share
+        // serial 5. Without this, every auditd edge could ship with a
+        // constant provenance pointer and nothing would notice.
+        assert_eq!(
+            evs.iter().map(|e| e.source_offset).collect::<Vec<u64>>(),
+            vec![1, 2, 3, 4, 5, 5, 6],
+            "each edge points back at the serial of the group that produced it"
+        );
+        let c = s.counts();
+        assert_eq!(c.groups, 6);
+        assert_eq!(c.mapped_groups, 6);
+        assert_eq!(c.gap_groups, 0);
+        assert_eq!(c.unsupported_groups, 0);
+        assert_eq!(c.unparseable_lines, 0);
+    }
+
+    /// Ruling 20/23: the adapter spent four tasks unable to read the real
+    /// ENRICHED format with every test green, because every fixture was RAW.
+    /// This is the assertion that makes that regression impossible to hide,
+    /// and it pins EQUIVALENCE rather than parseability: the same logical
+    /// trace in both formats must produce the identical events and counts.
+    #[test]
+    fn the_enriched_form_of_the_clean_trace_is_indistinguishable_from_the_raw_one() {
+        let raw = auditd_clean_trace(&dir("eq_raw")).expect("trace");
+        let enr = auditd_clean_enriched_trace(&dir("eq_enriched")).expect("trace");
+        let (raw_evs, raw_s) = mapped(&raw);
+        let (enr_evs, enr_s) = mapped(&enr);
+        assert_eq!(
+            raw_evs, enr_evs,
+            "the enriched form must yield the same edges, entity ids and timestamps"
+        );
+        assert_eq!(raw_s.counts(), enr_s.counts());
+    }
+
+    /// The enriched file must actually be enriched, or the test above passes
+    /// by comparing two identical RAW traces.
+    #[test]
+    fn the_enriched_fixture_really_contains_group_separators() {
+        let p = auditd_clean_enriched_trace(&dir("enriched_shape")).expect("trace");
+        let text = std::fs::read_to_string(&p).expect("read");
+        assert_eq!(
+            text.matches('\u{1d}').count(),
+            11,
+            "one separator on every record of the clean trace"
+        );
+        let plain =
+            std::fs::read_to_string(auditd_clean_trace(&dir("plain_shape")).expect("trace"))
+                .expect("read");
+        assert_eq!(plain.matches('\u{1d}').count(), 0);
+    }
+
+    /// THE DECISIVE PROPERTY, carried to a second adapter. The trace is built
+    /// so a time-blind walk would join the secret to the payload and a
+    /// time-respecting one must not: one process writes the payload BEFORE it
+    /// reads the secret, so no time-respecting path runs from secret to
+    /// payload.
+    #[test]
+    fn a_time_blind_walk_would_invent_an_edge_this_trace_forbids() {
+        let p = auditd_false_dependency_trace(&dir("false_dep")).expect("trace");
+        let (evs, _) = mapped(&p);
+
+        let write = evs
+            .iter()
+            .find(|e| e.kind == EdgeKind::Write)
+            .expect("the write to the payload");
+        let read = evs
+            .iter()
+            .find(|e| e.kind == EdgeKind::Read)
+            .expect("the read of the secret");
+        assert!(
+            write.ts.0 < read.ts.0,
+            "the write must precede the read, or the fixture proves nothing: \
+             write at {} read at {}",
+            write.ts.0,
+            read.ts.0
+        );
+        assert_eq!(
+            write.src.id, read.dst.id,
+            "one process does both, so only time separates them"
+        );
+        assert_ne!(
+            write.dst.id, read.src.id,
+            "the payload and the secret are different files"
+        );
+    }
+
+    /// One case per drop class the adapter can produce.
+    #[test]
+    fn the_damaged_trace_carries_one_of_each_drop_class() {
+        let p = auditd_damaged_trace(&dir("damaged")).expect("trace");
+        let mut s = AuditdSource::open(&p).expect("open");
+        let errs: Vec<SourceError> = s.events().filter_map(Result::err).collect();
+        assert_eq!(errs.len(), 3, "three dropped groups");
+
+        let c = s.counts();
+        assert!(c.drained, "the pass ran to the end of the input");
+        assert_eq!(c.lines, 6);
+        assert_eq!(c.unparseable_lines, 1);
+        assert_eq!(c.grouped_lines, 5);
+        assert_eq!(c.groups, 3);
+        assert_eq!(c.mapped_groups, 0);
+        assert_eq!(c.gap_groups, 1, "the failed syscall");
+        assert_eq!(
+            c.unsupported_groups, 2,
+            "the unix connect and the orphan PATH"
+        );
+        // The spec's manual gate, stated at line level, now computable from
+        // outside the crate. This fixture is the one that exercises it with a
+        // non-zero unparseable count.
+        assert_eq!(c.lines, c.unparseable_lines + c.grouped_lines);
+        assert_eq!(
+            c.groups,
+            c.mapped_groups + c.gap_groups + c.unsupported_groups
+        );
+
+        let reasons: Vec<&str> = s.reasons().keys().map(String::as_str).collect();
+        assert_eq!(reasons.len(), 3, "three distinct reasons: {reasons:?}");
+    }
+
+    /// A gap lost no causal edge, so it must attribute NOTHING; damage lost an
+    /// edge, so it must attribute with a severed direction. Both arrive as the
+    /// same error type, so the distinction has to be checked on `touched`.
+    #[test]
+    fn the_gap_attributes_nothing_and_the_damage_attributes_its_caller() {
+        let p = auditd_damaged_trace(&dir("damaged_sides")).expect("trace");
+        let mut s = AuditdSource::open(&p).expect("open");
+        let errs: Vec<SourceError> = s.events().filter_map(Result::err).collect();
+        let touched: Vec<usize> = errs
+            .iter()
+            .map(|e| match e {
+                SourceError::UnsupportedRecord { touched, .. } => touched.len(),
+                other => panic!("unexpected error variant: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            touched,
+            vec![0, 1, 0],
+            "the failed syscall and the orphan PATH attribute nothing; the unix \
+             connect attributes its caller"
+        );
+    }
+
+    /// A reused pid must not collapse two processes into one node.
+    #[test]
+    fn a_reused_pid_becomes_a_second_generation() {
+        let p = auditd_pid_reuse_trace(&dir("pid_reuse")).expect("trace");
+        let (evs, s) = mapped(&p);
+        let execs: Vec<&Event> = evs.iter().filter(|e| e.kind == EdgeKind::Exec).collect();
+        assert_eq!(execs.len(), 2);
+        assert_ne!(
+            execs[0].dst.id, execs[1].dst.id,
+            "the same pid before and after reuse is two distinct processes"
+        );
+        let spawn = evs
+            .iter()
+            .find(|e| e.kind == EdgeKind::Spawn)
+            .expect("the clone that re-creates the pid");
+        assert_eq!(
+            spawn.dst.id, execs[1].dst.id,
+            "the spawned child is the second generation, not the first"
+        );
+        // note_spawn counts a re-creation, not a first creation: the pid is
+        // seen at the first exec, so its re-creation is the only generation.
+        assert_eq!(s.counts().pid_generations, 1);
+    }
+}

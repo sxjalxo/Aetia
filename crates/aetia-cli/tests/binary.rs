@@ -36,6 +36,55 @@ fn fail_on_truncated_propagates_exit_three_through_main() {
     assert_eq!(out.status.code(), Some(3), "{out:?}");
 }
 
+/// §7's table publishes 1 for an error and 2 for "selector matched nothing",
+/// and the paragraph under it says the point is to tell those apart. Under
+/// `Cli::parse()` clap exited 2 on a bad flag value, so a script could not.
+/// Nothing pinned a clap exit code except one `Some(2)` assertion in
+/// `build.rs`, which was pinning the defect.
+#[test]
+fn a_bad_flag_value_exits_one_not_two() {
+    let out = aetia()
+        .arg("inspect")
+        .arg(snapshot("wget-drop"))
+        .args(["--format", "bogus"])
+        .output()
+        .expect("runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "2 is reserved for an empty result: {stderr}"
+    );
+    assert!(stderr.contains("invalid value"), "{stderr}");
+}
+
+/// A missing required argument is the other usage-error shape, and it reaches
+/// a different `clap::ErrorKind`.
+#[test]
+fn a_missing_required_argument_exits_one() {
+    let out = aetia().arg("inspect").output().expect("runs");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `--help` is a request, not an error: it exits 0 and prints to stdout, which
+/// is what clap does and what a user piping it to a pager expects.
+#[test]
+fn help_exits_zero_and_prints_usage_to_stdout() {
+    let out = aetia().arg("--help").output().expect("runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("Usage:"), "{stdout}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).is_empty(),
+        "help is not a diagnostic"
+    );
+}
+
 #[test]
 fn stats_writes_timings_to_stderr_only_and_still_exits_zero() {
     let out = truncating_why().arg("--stats").output().expect("runs");

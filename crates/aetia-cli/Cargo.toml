@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 aetia-model = { workspace = true }
 aetia-cadets = { workspace = true }
+aetia-auditd = { workspace = true }
 aetia-graph = { workspace = true }
 aetia-query = { workspace = true }
 aetia-bench = { workspace = true }
