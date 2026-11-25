@@ -81,12 +81,11 @@ aetia/
 │   ├── aetia-query    # why / ancestors / descendants / path / impact
 │   ├── aetia-cadets   # DARPA TC E3 CADETS adapter
 │   ├── aetia-auditd   # Linux auditd adapter
+│   ├── aetia-fixtures # hand-written traces, built on demand into a temp dir
 │   ├── aetia-bench    # measurement + evaluation harness
-│   └── aetia-cli      # `aetia` binary
-├── fixtures/          # hand-written traces + expected outputs
+│   └── aetia-cli      # `aetia` binary, with the goldens under tests/golden/
 ├── bench/baselines/   # committed benchmark baselines
-├── docs/
-└── scripts/
+└── docs/
 ```
 
 Dependency directions:
@@ -765,9 +764,13 @@ Development is test-first: fixture and failing test before implementation.
 
 ### Fixtures
 
-`fixtures/<scenario>/` contains `source.json` (CADETS-shaped records, hand
-written, tens of lines), `expected/*.json` (byte-exact CLI output), and
-`meta.toml`. Each fixture pins one claim.
+Fixtures are **code, not a directory of records**: `crates/aetia-fixtures`
+builds each scenario on demand, either as a `Graph` through the builder or as a
+hand-written CADETS trace written into a caller-supplied temporary directory.
+The byte-exact expected CLI output lives beside the tests that compare it, in
+`crates/aetia-cli/tests/golden/`. An earlier draft of this section described a
+`fixtures/<scenario>/` tree holding `source.json`, `expected/*.json` and
+`meta.toml`; no such tree exists or has existed. Each fixture pins one claim.
 
 | Fixture | Pins |
 |---|---|
@@ -1258,17 +1261,30 @@ at commit `7934357` and the post-split ones at `e09af1a`, both read from
 | `aetia-cli`'s build path | code lines |
 |---|---|
 | the single `build` before the split | 118 |
-| of which was genuinely generic, and became the extracted tail | 47 (40%) |
+| of which was genuinely generic, and became the extracted tail | 46–59 (39–50%); see below |
 | after the split: shared | 110 |
 | after the split: CADETS-specific | 75 |
 | after the split: auditd-specific | 70 |
 | after the split: dispatch | 13 |
 
-Well over half of what read as adapter-neutral CLI code was CADETS pre-flight
-wearing generic clothes. The complement is the argument against widening: 145 of
-268 lines remain adapter-specific, and almost all of that is pre-flight and each
-adapter's own counts — exactly the things that differ between a two-pass Avro
-container and a single-pass text log.
+Every row but one is a whole function and reproduces exactly under the method
+above. **The second row is given as a range because the method does not
+determine it.** It is a subset of one function, not a function, and the
+pre-split summary was a single 46-line `write!` whose generic parts (the `wrote`
+and `nodes`/`edges` lines, the two `kind_breakdown` calls, the twelve graph-report
+arguments) and CADETS-specific parts (the `pass one` format lines and their six
+`index.*` arguments) interleave inside one macro invocation. Thirteen generic
+lines sit outside it; attributing the macro one way or the other moves the total
+between 46 and 59. A precise figure here would be a number its own stated method
+cannot produce, which is the failure this section is measuring in other people's
+code.
+
+Between two-fifths and half of what read as adapter-neutral CLI code was
+genuinely generic; the rest was CADETS pre-flight wearing generic clothes. The
+complement is the argument against widening, and it does not depend on that
+range: 145 of 268 lines remain adapter-specific, and almost all of that is
+pre-flight and each adapter's own counts — exactly the things that differ
+between a two-pass Avro container and a single-pass text log.
 
 **The sharpest figure: of the auditd arm's 70 code lines, exactly three drive the
 source** — `open`, `ingest_and_write`, `counts`. Twelve are the two flag refusals,
@@ -1289,9 +1305,14 @@ is what applied it correctly:
   called every non-INET sockaddr a gap. A unix connect is a real IPC flow for
   which §4 has no node kind, so one that reached the kernel lost an edge and is
   damage; a gap would tell a reader nothing was lost.
-- **103 of 411** `O_CREAT` opens created nothing — the `PATH` record says
+- **116 of 411** `O_CREAT` opens created nothing — the `PATH` record says
   `nametype=NORMAL` — so gating a `Create` edge on the flag alone would have
-  invented 103 edges.
+  invented 116 edges. The 295 that did create are exactly the `Create 295` the
+  build summary reports, which is the check on the figure. Measured on
+  serial-**merged** groups the same ratio reads 103 of 411 with 308 creating,
+  and that basis matches neither the adapter's grouping (C.1) nor its edge
+  count. Gating `Create` on `O_CREAT` **and** `nametype=CREATE` is more
+  justified at 116 than it was at 103, not less.
 - **8 of 290** connects audit as `success=no exit=-115` (`EINPROGRESS`) while the
   connection proceeds. Those are real edges that a naive failed-syscall gap drops.
 - A `USER_AUTH … res=failed` produced a `RunsAs` edge until the inner `msg` was
@@ -1302,13 +1323,31 @@ The taxonomy's shape held. What it needed was measurement to apply correctly.
 ### 12.3 `EntityId` holds when identity is synthesised, with one measured caveat
 
 It holds, and the honest statement of *why* is two properties rather than one.
-`hash128` incorporates its domain, pinned by test. The production methods pass
-**distinct** domains — unpinnable through the public API, because no two of those
-methods can be made to produce identical key parts, and therefore currently
-redundant. So domain separation is **defence in depth, not what prevents
-collisions today**. It earns its keep the moment someone adds a key shape that
-coincides with an existing one: a new kind keyed on a single `u32` would collide
-with `user` if the domain were dropped.
+`hash128` incorporates its domain, pinned by test, and the production methods
+pass **distinct** domains. That separation is **load-bearing today**, not
+defence in depth: two of those methods can be made to produce identical key
+parts through the public API alone. `Identities::file(None, None, "ABCD")`
+hashes `("path", [b"ABCD"])` — one part, four bytes — and
+`Identities::user(auid)` hashes `("user", [&auid.to_be_bytes()])`, also one part
+of four bytes; for `auid == 0x4142_4344` (1,094,861,636, an ordinary `u32`) those
+four bytes *are* `b"ABCD"`. Both methods are `pub` and both halves are reachable
+from input: `map_user` accepts any `auid` that fits in `u32`, and the path-only
+branch is taken by any `NORMAL`/`CREATE` `PATH` record without `dev`/`inode`. So
+for a capture carrying that `auid` and such a record named `ABCD`, the domain
+string is the only thing keeping a `User` node and a `File` node apart — one
+domain over from the process-and-user merge that
+`the_domain_string_participates_in_the_hash` exists to prevent.
+
+An earlier draft of this section claimed the opposite: that the distinct domains
+were unpinnable through the public API because no two production methods could
+be made to collide, and therefore currently redundant. The claim was true of the
+tests then in place — `four_representative_entities_do_not_collide`,
+`an_inode_keyed_file_and_a_path_keyed_file_do_not_collide` and
+`endpoints_and_users_are_keyed_by_their_natural_identity` pass with domain
+separation removed entirely, because their inputs differ in structure as well as
+domain, verified by mutation — and false of the API.
+`the_domain_is_the_only_thing_separating_a_path_keyed_file_from_a_user` is the
+four-line test that closes the gap the old claim asserted could not be closed.
 
 **The caveat is order dependence, measured rather than assumed.** Attributing a
 damaged group calls `lost()`, which calls `Identities::process`, which inserts the
@@ -1382,6 +1421,18 @@ another passed the suite, as did one that changed inner spacing. The §12.1
 refactor was byte-identical anyway — verified by building the previous commit in a
 worktree and diffing stdout, stderr and exit status over 28 input-and-flag cases
 — but the regression test for that fact had never existed.
+
+**A fix belongs to the defect class, not to the arm the mutation was run on.**
+That fix pinned the CADETS summary and left the auditd one with the same
+prefix-based, order-blind probes it had before, and the same two mutations —
+reorder the blocks, respace a label — went on passing for another whole round on
+the arm nobody had mutated. Both arms are now pinned byte for byte
+(`CADETS_SUMMARY_TAIL`, `AUDITD_SUMMARY_TAIL`), and the first question to ask of
+any defect this suite finds is which other arm has it. The same reading found
+the missing `\` continuation that had broken the CADETS note's wrapping in every
+summary the project has ever printed: a whole-text assertion sees that, and a
+reader does not — the Task 7 round read straight past it and pinned it as
+expected output.
 
 ---
 
@@ -1791,10 +1842,24 @@ this appendix is the adapter.
 
 Every figure here was measured on a real capture: Ubuntu 24.04.5, kernel 6.8.0,
 auditd 3.1.2, 135,842 lines across four rotated files, 30,299,824 bytes, 31,893
-event groups, 21 distinct record types, `lost 0` so no kernel-side record loss.
-The capture is private — it carries real paths, uids, command lines and addresses
-— and lives git-ignored under `.dev/captures/`. Nothing from it is copied into a
-fixture or into this document; every example below is synthetic.
+distinct audit serials forming 32,236 event groups, 21 distinct record types,
+`lost 0` so no kernel-side record loss. The capture is private — it carries real
+paths, uids, command lines and addresses — and lives git-ignored under
+`.dev/captures/`. Nothing from it is copied into a fixture or into this
+document; every example below is synthetic.
+
+**Two group counts, and which basis each figure uses.** The adapter emits one
+group per **fragment**: a serial that reappears after its group has closed
+starts a new group rather than reopening the old one (C.2). So the capture's
+31,893 distinct serials produce **32,236 groups** — `31,893 + 343 reopen events
+= 32,236` — and 32,236 is the number the build summary prints. Every figure in
+this appendix and in §12 that counts *groups* is on the **fragment basis**, the
+grouping the adapter actually uses; a figure counted per serial says so. The
+two bases are not interchangeable and the difference is not rounding: the
+no-`SYSCALL` class is 121 groups if fragments of one serial are merged back
+together and **464** as the adapter sees them, and the `O_CREAT` ratio in §12.2
+moves with it. Where the merged figure is the one a reader is likely to have
+seen, it is given in parentheses and labelled.
 
 The triage overturned the mapping this adapter started from: `read` occurs **0**
 times, `write` **twice**, and `openat` **26,979 — 85% of all syscalls**. The cause
@@ -1815,18 +1880,19 @@ Those are flag classes, not edge counts: C.4 is what each one actually emits.
 
 The triage counted that last class by the `O_DIRECTORY` bit, and `O_TMPFILE`
 contains that bit, so 2,655 is an upper bound on the gap class: C.5 classifies an
-`O_TMPFILE` open as damage, and the adapter tests for it first. How many of the
-2,655 were `O_TMPFILE` was not measured, so no figure is given here.
+`O_TMPFILE` open as damage, and the adapter tests for it first. The adapter's own
+run answers what the triage could not: **1** of the 2,655 is `O_TMPFILE`, so the
+gap class is 2,654 and the damage class 1.
 
 Other measured facts the design rests on:
 
 | fact | measured |
 |---|---|
-| `(dev, inode)` on `PATH` records, so file identity is viable | 35,995 of 36,167 (99.5%); the path-only fallback is a 0.5% case |
+| `(dev, inode)` on `PATH` records, so file identity is viable | 35,995 of 36,167 (99.5%) — a **record-level** figure, not a graph-level one: the 172 without are exactly the `nametype=UNKNOWN` records, `target_path` accepts only `NORMAL` and `CREATE`, and so the path-only fallback was reached **0** times and `path-only files` printed 0. All 35,571 `NORMAL` and `CREATE` records carry both fields |
 | `nametype` discriminates targets from directories | `NORMAL` 35,250, `CREATE` 321, `PARENT` 424, `UNKNOWN` 172 — the `UNKNOWN` count is exactly the records missing `dev` and `inode` |
 | pid alone is not an identity | 179 of 832 pids (21.5%) appear with more than one `exe`; 85 (10%) with more than one `ppid` |
-| non-contiguous serials, from rotation and interleaving | 212 serials (0.66%), producing 343 reopen events (1.1% of groups); fragment counts 119/59/31/2/1, maximum 6 on one serial |
-| groups with no `SYSCALL` record, all standalone `USER_*` | 121 (0.4%) |
+| non-contiguous serials, from rotation and interleaving | 212 of the 31,893 distinct serials (0.66%), producing 343 reopen events (1.1% of the 32,236 groups); fragment counts 119/59/31/2/1, maximum 6 on one serial |
+| groups with no `SYSCALL` record | **464 of 32,236 (1.4%)** on the fragment basis. 67 carry a `USER_*` record and map to `RunsAs`; the other **397** carry none and are damage. (Merged by serial the same class reads 121, of which 54 carry no `USER_*` record — the figure this row used to publish, on the grouping the adapter does not use.) |
 | failed syscalls | `success=no` on 180 (0.6%) |
 | endpoint identity is available | 295 `SOCKADDR` records for 290 `connect` calls, of which 195 name a unix family |
 
@@ -1865,13 +1931,26 @@ the code:
 
 **Grouping is by audit serial.** One logical event spans several lines sharing the
 serial in `msg=audit(SECS.MILLIS:SERIAL)`, and there is no terminator: a group
-ends when the serial changes. Measured group shapes the parser can rely on:
-26,585 of four records (`CWD+PATH+PROCTITLE+SYSCALL`, the `openat` shape), 4,226
-of six (`+EXECVE`), 606 of five, 216 of two (`PROCTITLE+SYSCALL`, the `clone`
-shape), 121 of one (standalone `USER_*`). **A serial that reappears after its
-group has closed starts a new group and is counted**; holding groups open to end
-of input would trade a bounded memory footprint for completeness on 1.1% of
-events, so the bound is chosen and `reopened serials` makes its cost visible.
+ends when the serial changes. **A serial that reappears after its group has
+closed starts a new group and is counted**; holding groups open to end of input
+would trade a bounded memory footprint for completeness on 1.1% of groups, so
+the bound is chosen and `reopened serials` makes its cost visible.
+
+Measured group shapes the parser can rely on, **on the fragment basis that rule
+produces** (C.1): 26,446 of four records (`CWD+PATH+PROCTITLE+SYSCALL`, the
+`openat` shape), 4,210 of six (`+EXECVE`), 607 of five, 494 of one, 286 of two
+(`PROCTITLE+SYSCALL`, the `clone` shape), and 193 of the remaining sizes (164 of
+three, 27 of seven, 2 of eight) — 32,236 in all.
+
+A one-record group is a **size, not a shape**, and conflating the two is how
+this appendix came to describe all of them as standalone `USER_*` records. Of
+the 494, **162** are a lone `SYSCALL` line whose companion records fell into
+another fragment, **67** are a standalone `USER_*` record, and the remaining 265
+are a single `PROCTITLE` (91), `CWD` (65), `PATH` (52), `CRED_*` (36),
+`SERVICE_*` (15), `BPF` (3), `EXECVE` (2) or `DAEMON_START` (1) line. Merged
+back by serial the histogram reads 26,585 / 4,226 / 606 / 121 / 216 and every
+one-record group is then a no-`SYSCALL` group, of which 67 are `USER_*` — but
+that is the grouping the adapter deliberately does not use.
 
 ### C.3 Identity synthesis
 
@@ -1881,8 +1960,8 @@ domain string and the key parts. §12.3 records what that cost.
 | kind | key |
 |---|---|
 | `Process` | `hash128("proc", pid, generation)` |
-| `File` | `hash128("file", dev, inode)` when a `NORMAL` or `CREATE` `PATH` record carries both — 99.5% of the time |
-| `File`, fallback | `hash128("path", name)`, reported as `path-only files` |
+| `File` | `hash128("file", dev, inode)` when a `NORMAL` or `CREATE` `PATH` record carries both — all 35,571 of them on the capture |
+| `File`, fallback | `hash128("path", name)`, reported as `path-only files`, which printed **0** on the capture: the only `PATH` records missing `dev`/`inode` are `nametype=UNKNOWN`, and `target_path` never returns one. The 0.5% in C.1 is a count of records, not of file nodes |
 | `NetworkEndpoint` | `hash128("net", addr, port)`, from the decoded hex `saddr` |
 | `User` | `hash128("user", auid)`, excluding the unset sentinel `4294967295` |
 
@@ -1917,7 +1996,25 @@ Syscall numbers are **x86_64** and `arch=` is ignored; see `Known limits`.
 | `openat`, `open` | access mode `O_WRONLY` or `O_RDWR` | `Write` | process → file |
 | `openat`, `open` | `O_CREAT` **and** the `PATH` record says `nametype=CREATE` | `Create` | process → file |
 | `connect` | INET family, and success or `EINPROGRESS` | `Connect` | process → endpoint |
-| `USER_START`, `USER_ACCT`, `USER_END`, `CRED_REFR`, `CRED_DISP`, `USER_CMD` | `auid` set, inner `msg` not a refusal | `RunsAs` | user → process |
+| any record type beginning `USER_` — the capture carries `USER_START` (17), `USER_ACCT` (17), `USER_END` (17), `USER_CMD` (15), `USER_AUTH` (1) | no `SYSCALL` record in the group, `auid` set, and the inner `msg` not a refusal | `RunsAs` | user → process |
+
+The `RunsAs` row is the record-type **prefix** `USER_`, which is the only rule
+the code has, and the five types listed are what the capture happened to carry.
+Writing it as a closed list of types is what let this table claim `RunsAs` for
+`CRED_REFR` and `CRED_DISP`, which the prefix does not match and which the code
+has therefore never mapped, while omitting `USER_AUTH`, which it does map and
+which `map.rs`'s own tests exercise.
+
+**The `CRED_*` family stays unmapped, and that is a decision, not an
+oversight.** A `RunsAs` edge asserts that a user ran a process, and the model
+dates an edge to the instant of the record that produced it. Emitting one on
+credential **disposal** (`CRED_DISP`, 17 records) or **refresh** (`CRED_REFR`,
+16) would date that relationship to the moment it ended or was renewed rather
+than the moment it began, and this project does not place an edge it cannot
+time correctly. `CRED_ACQ` (3 records) is the one with a defensible claim to
+being a session start, and it is rare enough and uncertain enough to stay
+unmapped and stated. All 36 are counted as damage, and C.5 says so and says
+what they attribute.
 
 An `O_RDWR` open therefore emits **both** `Read` and `Write`; `Known limits` says
 why. A creating open emits `Create` and suppresses the `Read` at every access
@@ -1943,21 +2040,42 @@ attributes nothing and severs nothing. **Damage** lost one, so it attributes to
 whatever entities are still known, with a `Severed` direction.
 
 Gaps: a failed syscall (`success=no`, 180 measured, except a `connect` returning
-`EINPROGRESS`); an `O_DIRECTORY` open (2,655 by the flag — see C.1); an unset
-`auid`, where there is no
+`EINPROGRESS`); an `O_DIRECTORY` open (2,654, the 2,655 of C.1 less the one
+`O_TMPFILE`); an unset `auid`, where there is no
 login user to attribute; a `USER_*` record whose inner `msg` carries a refusal
 (`res=failed`), where the authentication was refused so no session existed to
 assert.
 
 Damage: a header timestamp outside the representable range; a group with no
-`SYSCALL` record outside the `USER_*` family, which is also what a non-contiguous
-fragment looks like; an unmapped syscall (`sendto`, 11 occurrences); a `connect`
+`SYSCALL` record and no `USER_*` record either — **397** on the capture, out of
+the 464 with no `SYSCALL` record at all, the other 67 being `USER_*` records that
+map; an unmapped syscall (`sendto`, 11 occurrences); a `connect`
 whose sockaddr is not INET, since a unix connect is a real IPC flow for which §4
-has no node kind; an `O_TMPFILE` open, which creates and writes an anonymous file
-no `File` node can name; an invalid access mode `O_ACCMODE == 3` (0 measured); and
+has no node kind; an `O_TMPFILE` open (1 measured), which creates and writes an
+anonymous file no `File` node can name; an invalid access mode `O_ACCMODE == 3`
+(0 measured); and
 any group whose `PATH` record, flags, pid or child pid is missing where the
 mapping needs it. An unknown record *type* is skipped as a line and the group
 survives.
+
+**The `CRED_*` family is part of that 397 and is called out because C.5 claims
+to enumerate the drop classes.** `CRED_DISP` (17), `CRED_REFR` (16) and
+`CRED_ACQ` (3) each form a standalone group with no `SYSCALL` record, so all 36
+land in the class above and carry a user-to-process association this adapter
+does not map, for the reason C.4 gives. An unlisted class would make that
+enumeration false, which is the same argument that promoted `O_ACCMODE == 3`
+into this list.
+
+The class now **attributes wherever it can**, which it did not until this round:
+the pid is read from the first record in the group that carries one, and the
+loss is marked `Severed::Inbound`, because a lost `RunsAs` has the process as its
+destination. Measured on the capture, **52 of the 397** carry a readable pid —
+all 36 `CRED_*`, 15 `SERVICE_*` and one `DAEMON_START` — and the other 345 are
+lone `PATH`, `PROCTITLE`, `CWD`, `BPF` or `EXECVE` fragments with no pid field
+anywhere in the group, so their attribution stays empty, which is honest rather
+than silent (`Known limits` 8). The effect on the capture is `severed nodes`
+65 → 69 and `unattributable drops` 14 → 30, with every conservation identity
+unchanged.
 
 Each class is counted under its own reason string and printed beside the
 `IngestReport`, so no change to `IngestReport` is needed for the adapter's private
@@ -1984,6 +2102,13 @@ timestamp range: 2026-11-18T11:06:40.123000000Z .. 2026-11-18T11:06:46.000000000
 events seen: 8   mapped: 7   dropped: 0   malformed: 0   unsupported: 1
   unsupported events: 1 x syscall 257 failed (success=no)
 ```
+
+That block order, those labels and that inner spacing are a contract, so they
+are pinned byte for byte: `the_whole_auditd_summary_is_pinned_byte_for_byte` in
+`crates/aetia-cli/tests/auditd_build.rs` asserts the whole summary of
+`auditd_clean_trace`, as `the_whole_cadets_summary_is_pinned_byte_for_byte`
+does for the other arm. The block above is an illustration of the shape, with
+one extra failed open so a gap is visible; the test is the authority.
 
 Read the `auditd:` and `groups:` lines first. They carry this adapter's two
 conservation identities — `mapped + gaps + damaged == groups` and
@@ -2017,10 +2142,12 @@ absent**: `-F dir=` cannot match fd-bearing syscalls, so it produces nothing.
 Load with `augenrules --load`, then verify with `auditctl -l`. `-b` in a rules
 file may not take effect — a capture reported `backlog_limit 8192` regardless — so
 confirm `lost 0` afterwards rather than assuming the limit applied. Broad `openat`
-auditing produces roughly 8 MB per minute, so expect rotation within about a
-minute and concatenate `audit.log.N` oldest-first. To force pid reuse, which does
-not occur naturally in a short capture, lower `kernel.pid_max` temporarily and
-spawn past it.
+auditing produces roughly **4 MB per minute** — measured at 4.07 on this
+capture, 30,299,824 bytes over a 446-second span — so expect rotation about
+every **two minutes**: four rotated files over that span is one rotation per
+≈1.9 minutes. Concatenate `audit.log.N` oldest-first. To force pid reuse, which
+does not occur naturally in a short capture, lower `kernel.pid_max` temporarily
+and spawn past it.
 
 ### Known limits of this adapter
 
@@ -2057,7 +2184,8 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    skips quoted spans and the `USER_*` refusal check reads `res` by a second
    lookup *inside* the extracted `msg`.
 6. **Two structures grow without bound.** The grouper's set of closed serials
-   holds one entry per serial it has seen (31,893 on the capture) and the
+   holds one entry per **distinct serial** it has seen (31,893 on the capture,
+   against 32,236 groups) and the
    drop-reason map's cardinality is bounded only by the input line count. Both are
    accepted: the whole file is resident by design, so neither can amplify beyond a
    constant factor of memory already committed, and bounding the serial set would
@@ -2066,10 +2194,12 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    `drained` saying whether that was all of it. A partially consumed pass is
    internally consistent — `mapped + gaps + damaged == groups` still holds — so
    conservation alone cannot detect an undercount, which is why the flag exists.
-8. **A non-contiguous group fragment attributes nothing.** Its `SYSCALL` line is
-   in another group, so no entity is known and a lost edge cannot be attributed
-   even though it was lost. Measured: 212 distinct serials reopened, producing 343
-   reopen events.
+8. **A non-contiguous group fragment usually attributes nothing.** Its `SYSCALL`
+   line is in another group, so unless some record in the fragment carries a
+   `pid` of its own there is no entity to name and a lost edge cannot be
+   attributed even though it was lost. C.5 says which do: 52 of the 397
+   no-`SYSCALL`, no-`USER_*` groups on the capture carry a readable pid, 345 do
+   not. Measured: 212 distinct serials reopened, producing 343 reopen events.
 9. **An out-of-range header timestamp is damage, not a gap**, and the range fields
    report the first and last *representable* timestamp in file order, not the
    minimum and maximum.

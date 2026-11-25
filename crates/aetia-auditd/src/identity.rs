@@ -69,9 +69,12 @@ impl Identities {
         match (dev, inode) {
             (Some(d), Some(i)) => EntityId(hash128("file", &[d.as_bytes(), &i.to_be_bytes()])),
             _ => {
-                // 0.5% of real PATH records lack these. Counted, because a
-                // reader deserves to know how much of the graph used the
-                // weaker key.
+                // 0.5% of real PATH records lack these: 172 of 36,167, and all
+                // 172 are nametype=UNKNOWN. `target_path` accepts only NORMAL
+                // and CREATE, so on the measured capture this branch was never
+                // taken and `path-only files` printed 0. Counted because a
+                // reader deserves to know WHETHER any of the graph used the
+                // weaker key -- and the record-level 0.5% is not that number.
                 self.path_only += 1;
                 EntityId(hash128("path", &[name.as_bytes()]))
             }

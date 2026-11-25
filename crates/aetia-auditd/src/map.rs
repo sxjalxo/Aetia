@@ -443,9 +443,12 @@ fn map_open(
     let mut out = Vec::new();
     // Create only when the PATH record says the file was created. O_CREAT on
     // an existing file is nametype=NORMAL and creates nothing: of 411 measured
-    // O_CREAT opens only 308 had a CREATE record, so gating on the flag alone
-    // would invent 103 false Create edges. (The 321 CREATE PATH records seen
-    // across ALL syscalls answer a different question and are not this ratio.)
+    // O_CREAT opens only 295 had a CREATE record, so gating on the flag alone
+    // would invent 116 false Create edges. 295 is also the graph's own Create
+    // edge count on that capture, which is the check. (Measured on
+    // serial-MERGED groups the ratio reads 308 and 103, a basis this adapter
+    // does not use -- see C.1. And the 321 CREATE PATH records seen across ALL
+    // syscalls answer a different question and are not this ratio either.)
     let created = flags & O_CREAT != 0 && field(p, "nametype") == Some("CREATE");
     if created {
         out.push(ev(EdgeKind::Create, proc.clone(), file.clone()));
