@@ -4,8 +4,33 @@ use aetia_cli::{
     build, inspect, run_bench, run_closure_query, run_path_query, Cli, Command, ExitCode, QueryKind,
 };
 
+/// §7's exit-code table is a public contract whose whole point is that a
+/// script can tell "the query worked and found nothing" (2) from "it failed"
+/// (1). `Cli::parse()` breaks that for every flag at once: clap handles a bad
+/// flag value itself and exits **2**, so a typo in `--format` was
+/// indistinguishable from an empty result. `try_parse` hands the error back so
+/// the exit code is this binary's to decide.
+///
+/// `--help` and `--version` are requests, not errors: they exit 0 and clap
+/// prints them to stdout. Everything else is a usage error and exits 1 —
+/// including a missing subcommand, which is `DisplayHelpOnMissingArgumentOrSubcommand`
+/// and is a usage error however it is rendered. `Error::print` picks the
+/// stream clap would have used.
+fn clap_exit(e: clap::Error) -> std::process::ExitCode {
+    use clap::error::ErrorKind;
+    let code = match e.kind() {
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => ExitCode::Ok,
+        _ => ExitCode::Error,
+    };
+    let _ = e.print();
+    std::process::ExitCode::from(code.code() as u8)
+}
+
 fn main() -> std::process::ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => return clap_exit(e),
+    };
     let result = match cli.command {
         Command::Inspect {
             snapshot,

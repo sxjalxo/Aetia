@@ -169,8 +169,7 @@ const CADETS_SUMMARY_TAIL: &str = concat!(
     "note: `pass one` and `events seen` are two passes over the same file, not independent ",
     "totals: a record whose envelope is damaged is counted malformed by both, so one damaged ",
     "record can appear as `malformed: 1` on each line. `events seen` counts CDM `Event` ",
-    "records plus the records pass two could not \n",
-    "         identify, not every record in the file.\n",
+    "records plus the records pass two could not identify, not every record in the file.\n",
     "  unsupported entity records: 1 x MemoryObject\n",
     "  unsupported entity records: 1 x SrcSinkObject\n",
     "  unsupported events: 1 x EVENT_OPEN on File\n",
@@ -708,6 +707,9 @@ fn the_binary_exits_one_on_strict_failure_and_clap_rejects_an_unknown_source() {
         .args(["--source", "nope"])
         .output()
         .expect("runs");
-    assert_eq!(bad.status.code(), Some(2), "clap usage error: {bad:?}");
+    // §7: 2 means "selector matched nothing". A usage error is an error, so a
+    // bad flag value is 1 — see `clap_exit` in `main.rs` and the three cases
+    // in `tests/binary.rs`.
+    assert_eq!(bad.status.code(), Some(1), "clap usage error: {bad:?}");
     assert!(String::from_utf8_lossy(&bad.stderr).contains("invalid value"));
 }

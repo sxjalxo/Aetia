@@ -248,7 +248,8 @@ fn build_cadets(
         "note: `pass one` and `events seen` are two passes over the same file, not \
          independent totals: a record whose envelope is damaged is counted malformed by \
          both, so one damaged record can appear as `malformed: 1` on each line. \
-         `events seen` counts CDM `Event` records plus the records pass two could not \n         identify, not every record in the file.\n",
+         `events seen` counts CDM `Event` records plus the records pass two could not \
+         identify, not every record in the file.\n",
     );
     let mut entity_reasons: Vec<_> = source.index_unsupported_reasons().iter().collect();
     entity_reasons.sort();
