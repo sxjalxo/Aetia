@@ -139,8 +139,12 @@ pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector:
 /// for every query and every outcome. `nodes`, `edges` and `severed_at` are
 /// always present and empty when there is nothing to list.
 ///
-/// `severed_at` is a sibling of `nodes`/`edges` rather than a field of
-/// `result`: it is a list of nodes, and `result` holds scalars.
+/// `severed_at` and `severed` are siblings of `nodes`/`edges` rather than
+/// fields of `result`: they are node lists, and `result` holds scalars. They
+/// have the closure queries' shape exactly: `severed_at` is bare ids, `severed`
+/// is one object per node. A consumer writing `.results[0].severed_at[]` must
+/// get the same type from `why` and from `path`, the same no-branching-on-which-
+/// query rule as the envelope above.
 ///
 /// `complete` is read from the answer and not computed here. It used to be a
 /// presentation concern, because `aetia_query::Path` was an `Option` with no
@@ -171,9 +175,15 @@ pub fn render_json_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         .severed_at
         .iter()
         .map(|n| {
-            let mut v = node_json(g, *n);
-            v["severance_reason"] = serde_json::json!(g.node(*n).severance_reason());
-            v
+            serde_json::json!({
+                "node": n.0,
+                // Always outbound for `path`, which only walks forward. Emitted
+                // anyway: a consumer that reads `direction` must not have to
+                // know which query produced the document. Do not drop it as
+                // redundant.
+                "direction": "outbound",
+                "reason": g.node(*n).severance_reason(),
+            })
         })
         .collect();
     let element = serde_json::json!({
@@ -188,7 +198,8 @@ pub fn render_json_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         "result": result,
         "nodes": nodes,
         "edges": edges,
-        "severed_at": severed,
+        "severed_at": a.severed_at.iter().map(|n| n.0).collect::<Vec<_>>(),
+        "severed": severed,
     });
     wrap_json_results(vec![element])
 }

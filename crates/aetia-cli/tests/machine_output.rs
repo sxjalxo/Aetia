@@ -488,18 +488,6 @@ fn the_whole_complete_route_dot_is_pinned_byte_for_byte() {
     );
 }
 
-/// A JSON node, as `node_json` renders it, so whole documents can be compared.
-#[allow(clippy::too_many_arguments)]
-fn jnode(id: u64, entity: &str, kind: &str, ts: &str, path: &str) -> serde_json::Value {
-    serde_json::json!({
-        "id": id, "entity": entity, "kind": kind,
-        "first_ts": ts, "last_ts": ts,
-        "pid": null, "ppid": null, "uid": null,
-        "path": path, "cmdline": null, "exe_path": null, "username": null,
-        "local_addr": null, "local_port": null, "remote_addr": null, "remote_port": null,
-    })
-}
-
 fn path_document(name: &str, g: aetia_graph::Graph, from: &str, to: &str) -> serde_json::Value {
     let out = path_out(name, g, from, to, Format::Json);
     serde_json::from_str(&out).expect("json")
@@ -515,14 +503,6 @@ fn a_path_negative_emits_one_result_element_carrying_completeness() {
         "pid:100",
         "path:/tmp/island",
     );
-    let mut severed = jnode(
-        1,
-        "0000000000000000000000000000000d",
-        "File",
-        "1970-01-01T00:00:00.000001000Z",
-        "/tmp/mid",
-    );
-    severed["severance_reason"] = serde_json::json!("the onward edges of /tmp/mid were dropped");
     assert_eq!(
         doc,
         serde_json::json!({
@@ -539,7 +519,12 @@ fn a_path_negative_emits_one_result_element_carrying_completeness() {
                 },
                 "nodes": [],
                 "edges": [],
-                "severed_at": [severed],
+                "severed_at": [1],
+                "severed": [{
+                    "node": 1,
+                    "direction": "outbound",
+                    "reason": "the onward edges of /tmp/mid were dropped",
+                }],
             }],
         }),
         "one element, route null, nodes/edges present and empty, severed_at a sibling of them"
@@ -568,6 +553,7 @@ fn a_complete_path_negative_says_so_in_json() {
             "nodes": [],
             "edges": [],
             "severed_at": [],
+            "severed": [],
         }])
     );
 }
@@ -594,24 +580,31 @@ fn an_incomplete_route_reports_the_route_and_the_severed_nodes_in_json() {
             "end_ts": "1970-01-01T00:00:00.000002000Z",
         })
     );
-    let ids = |v: &serde_json::Value| -> Vec<u64> {
-        v.as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["id"].as_u64().unwrap())
-            .collect()
-    };
-    assert_eq!(ids(&r["nodes"]), vec![0, 1, 2]);
+    let ids: Vec<u64> = r["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![0, 1, 2]);
     assert_eq!(r["edges"].as_array().unwrap().len(), 2);
-    assert_eq!(ids(&r["severed_at"]), vec![0]);
     assert_eq!(
-        r["severed_at"][0]["severance_reason"],
-        "an outbound edge of the start process was dropped"
+        r["severed_at"],
+        serde_json::json!([0]),
+        "bare ids, as the closure queries emit them"
     );
-    assert_eq!(r["severed_at"][0]["entity"], r["nodes"][0]["entity"]);
+    assert_eq!(
+        r["severed"],
+        serde_json::json!([{
+            "node": 0,
+            "direction": "outbound",
+            "reason": "an outbound edge of the start process was dropped",
+        }]),
+        "the objects live in the sibling `severed` array"
+    );
     assert!(
-        r["result"].get("severed_at").is_none(),
-        "severed_at is a sibling of nodes, not a field of result"
+        r["result"].get("severed_at").is_none() && r["result"].get("severed").is_none(),
+        "the severed lists are siblings of nodes, not fields of result"
     );
 }
 
@@ -634,6 +627,7 @@ fn a_complete_route_reports_complete_and_an_empty_severed_at_in_json() {
     assert_eq!(r["nodes"].as_array().unwrap().len(), 4);
     assert_eq!(r["edges"].as_array().unwrap().len(), 3);
     assert_eq!(r["severed_at"], serde_json::json!([]));
+    assert_eq!(r["severed"], serde_json::json!([]));
 }
 
 /// Two pairs share severed nodes, discovered in an order that is neither
@@ -708,19 +702,53 @@ fn severed_at_is_the_sorted_deduplicated_union_across_pairs() {
     assert_eq!(r["result"]["complete"], false);
     assert!(r["result"]["route"].is_null());
 
-    let severed = r["severed_at"].as_array().unwrap();
-    let entities: Vec<&str> = severed
-        .iter()
-        .map(|n| n["entity"].as_str().unwrap())
-        .collect();
-    let ids: Vec<u64> = severed.iter().map(|n| n["id"].as_u64().unwrap()).collect();
+    // `low` and `high` are nodes 1 and 3 (each is declared after its source).
     assert_eq!(
-        entities,
-        vec![
-            "00000000000000000000000000000001",
-            "00000000000000000000000000000002"
-        ],
-        "both severed nodes, each exactly once, lower node id first"
+        r["severed_at"],
+        serde_json::json!([1, 3]),
+        "both severed nodes, each exactly once, ascending"
     );
-    assert!(ids[0] < ids[1], "ascending by node id: {ids:?}");
+    let described: Vec<&serde_json::Value> = r["severed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["node"])
+        .collect();
+    assert_eq!(
+        described,
+        vec![&serde_json::json!(1), &serde_json::json!(3)],
+        "the object list agrees with the id list"
+    );
+}
+
+/// A severed node the search expanded but the route never visits is named in
+/// the graph label and is not drawn: dot renders the route, and inventing a
+/// node for it would misrepresent the picture.
+#[test]
+fn a_severed_node_off_the_route_is_in_the_label_and_not_drawn() {
+    let out = path_out(
+        "dot-off-route",
+        aetia_fixtures::path_severed_off_route(),
+        "pid:100",
+        "pid:101",
+        Format::Dot,
+    );
+    assert_eq!(
+        out,
+        lines(&[
+            "digraph aetia {",
+            "  rankdir=LR;",
+            "  node [shape=box];",
+            "  label=\"path   after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   INCOMPLETE: 1 expanded node had outbound edges dropped at ingest, so a shorter route may exist that this graph cannot show\";",
+            "  labelloc=t;",
+            "  n0 [label=\"Process 100 start\"];",
+            "  n1 [label=\"File /tmp/step\"];",
+            "  n3 [label=\"Process 101 end\"];",
+            "  n0 -> n1 [label=\"Write\"];",
+            "  n1 -> n3 [label=\"Read\"];",
+            "}",
+        ]),
+        "the severed /tmp/side is counted in the label and has no node line"
+    );
+    assert!(!out.contains("/tmp/side"), "{out}");
 }

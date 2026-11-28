@@ -329,6 +329,30 @@ pub fn path_severed_ordered() -> Graph {
     b.freeze()
 }
 
+/// A route exists, and a node the search expanded on the way has had its
+/// outbound edges dropped, but the ROUTE never visits it. The answer is
+/// incomplete (the dropped edges could have been a shorter way), yet the severed
+/// node is a side branch: a renderer that draws the route must not draw it.
+pub fn path_severed_off_route() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-off-route");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let step = || file(SHARED_FILE, "/tmp/step");
+    let side = || file(DROPPED, "/tmp/side");
+    let end = || process(WGET, 101, "end", "/usr/bin/end");
+
+    push(&mut b, 1_000, EdgeKind::Write, start(), step(), 1);
+    push(&mut b, 1_500, EdgeKind::Write, start(), side(), 2);
+    push(&mut b, 2_000, EdgeKind::Read, step(), end(), 3);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(DROPPED),
+            severed: Severed::Outbound,
+        }],
+        "the onward edges of /tmp/side were dropped",
+    );
+    b.freeze()
+}
+
 pub fn all() -> Vec<(&'static str, Graph)> {
     vec![
         ("wget-drop", wget_drop()),
