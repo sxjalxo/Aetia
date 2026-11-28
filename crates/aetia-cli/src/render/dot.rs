@@ -1,5 +1,5 @@
 use aetia_graph::Graph;
-use aetia_query::{Path, Subgraph};
+use aetia_query::{PathAnswer, Subgraph};
 
 use crate::render::json::reason_name;
 use crate::render::text::describe_node;
@@ -87,19 +87,38 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
     out
 }
 
-pub fn render_dot_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
+/// The graph-label note for an incomplete path answer; empty when complete.
+fn incomplete_note(a: &PathAnswer, consequence: &str) -> String {
+    if a.complete {
+        return String::new();
+    }
+    format!(
+        "   INCOMPLETE: {} expanded node{} had outbound edges dropped at ingest, so {consequence}",
+        a.severed_at.len(),
+        if a.severed_at.len() == 1 { "" } else { "s" }
+    )
+}
+
+pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
     let mut out = String::from("digraph aetia {\n  rankdir=LR;\n  node [shape=box];\n");
+    let p = a.route.as_ref();
     let header = match p {
-        Some(_) => format!("path   after: {}   {}", format_rfc3339(q.after), q.counts()),
+        Some(_) => format!(
+            "path   after: {}   {}{}",
+            format_rfc3339(q.after),
+            q.counts(),
+            incomplete_note(a, "a shorter route may exist that this graph cannot show")
+        ),
         // An empty digraph rather than a sentence: a reader piping this into
         // graphviz gets a drawing that says there is no route, not a parse
         // error that says the tool broke.
         None => format!(
-            "no path from {} to {} at or after {}   {}",
+            "no path from {} to {} at or after {}   {}{}",
             q.from,
             q.to,
             format_rfc3339(q.after),
-            q.counts()
+            q.counts(),
+            incomplete_note(a, "this absence is unproven")
         ),
     };
     out.push_str(&format!(
@@ -110,11 +129,26 @@ pub fn render_dot_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
         out.push_str("}\n");
         return out;
     };
+    // Only severed nodes ON THE ROUTE are marked, the way the closure renderer
+    // marks a severed frontier. Severed nodes the search expanded but the route
+    // never visits are not drawn: this renders the route, and inventing nodes
+    // and edges for it would misrepresent the picture. They are counted in the
+    // graph label above, which is where the incompleteness lives.
     for n in &p.nodes {
+        let role = if a.severed_at.contains(n) {
+            let what = match g.node(*n).severance_reason() {
+                Some(reason) => format!("severed frontier: {}", escape(reason)),
+                None => "severed frontier".to_string(),
+            };
+            format!(", style=dashed, xlabel=\"{what}\"")
+        } else {
+            String::new()
+        };
         out.push_str(&format!(
-            "  n{} [label=\"{}\"];\n",
+            "  n{} [label=\"{}\"{}];\n",
             n.0,
-            escape(&describe_node(g, *n))
+            escape(&describe_node(g, *n)),
+            role
         ));
     }
     for (i, e) in p.edges.iter().enumerate() {

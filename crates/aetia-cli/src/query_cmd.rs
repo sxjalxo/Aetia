@@ -164,15 +164,24 @@ pub fn run_path_query(
     let mut best: Option<aetia_query::Path> = None;
     let mut complete = true;
     let mut severed_at: Vec<NodeId> = Vec::new();
+    // Each stat is combined by what it measures, not summed blindly:
+    // `frontier_pops`, `edges_examined` and `elapsed` are WORK DONE, so they sum
+    // over every pair searched; `depth_reached` is an extreme, so it takes the
+    // maximum; `nodes_in_result` is the size of the ANSWER, so it comes from the
+    // winning route and not from whichever pair happened to be searched last.
     let mut stats = aetia_query::QueryStats::default();
     for a in &from_nodes {
         for b in &to_nodes {
             let ans = path_query(&g, *a, *b, start_at);
             complete &= ans.complete;
             severed_at.extend(ans.severed_at);
-            stats = ans.stats;
+            stats.frontier_pops += ans.stats.frontier_pops;
+            stats.edges_examined += ans.stats.edges_examined;
+            stats.elapsed += ans.stats.elapsed;
+            stats.depth_reached = stats.depth_reached.max(ans.stats.depth_reached);
             if let Some(p) = ans.route {
                 if best.as_ref().is_none_or(|q| p.hops() < q.hops()) {
+                    stats.nodes_in_result = ans.stats.nodes_in_result;
                     best = Some(p);
                 }
             }
@@ -190,9 +199,9 @@ pub fn run_path_query(
     // emitting a sentence under `--format json` left a consumer unable to
     // tell "no route exists" from "the tool broke", both at exit 0.
     let rendered = match format {
-        Format::Text => render_text_path(&g, &q, answer.route.as_ref()),
-        Format::Json => render_json_path(&g, &q, answer.route.as_ref()),
-        Format::Dot => render_dot_path(&g, &q, answer.route.as_ref()),
+        Format::Text => render_text_path(&g, &q, &answer),
+        Format::Json => render_json_path(&g, &q, &answer),
+        Format::Dot => render_dot_path(&g, &q, &answer),
     };
     let code = if fail_on_truncated && !answer.complete {
         ExitCode::Incomplete

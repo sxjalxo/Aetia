@@ -1,5 +1,5 @@
 use aetia_graph::Graph;
-use aetia_query::{Path, Subgraph, TruncationReason};
+use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
 use crate::render::PathQuery;
@@ -129,39 +129,66 @@ pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector:
 }
 
 /// `path` emits the same document as every other query: one
-/// `{schema_version, results: [...]}`, with the route as its single element
-/// and an empty array when there is none.
+/// `{schema_version, results: [...]}`, with exactly ONE element whatever the
+/// outcome. A negative is an element with `"route": null`, not an empty array.
 ///
 /// A consumer must never branch on document shape, and making it branch on
-/// WHICH QUERY ran is the same demand wearing a different hat: `jq
-/// '.results[]'` has to work here too.
+/// WHICH QUERY ran, or on which outcome it got, is the same demand wearing a
+/// different hat. Always emitting one element makes path's two outcomes the
+/// same shape for the first time, so `jq '.results[0].result.complete'` works
+/// for every query and every outcome. `nodes`, `edges` and `severed_at` are
+/// always present and empty when there is nothing to list.
 ///
-/// `complete` lives in this layer rather than on `aetia_query::Path`, which
-/// returns `Option` and has no incomplete form to describe. Adding a field
-/// there would churn the query crate for a presentation concern.
-pub fn render_json_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
-    let results: Vec<serde_json::Value> = p
-        .map(|p| {
-            serde_json::json!({
-                "query": {
-                    "kind": "path",
-                    "from": q.from,
-                    "to": q.to,
-                    "after": format_rfc3339(q.after),
-                    "from_matches": q.from_matches,
-                    "to_matches": q.to_matches,
-                },
-                "result": {
-                    "complete": true,
-                    "hops": p.hops(),
-                    "start_ts": format_rfc3339(p.start_ts),
-                    "end_ts": format_rfc3339(p.end_ts),
-                },
-                "nodes": p.nodes.iter().map(|n| node_json(g, *n)).collect::<Vec<_>>(),
-                "edges": p.edges.iter().map(|e| edge_json(g, *e)).collect::<Vec<_>>(),
-            })
+/// `severed_at` is a sibling of `nodes`/`edges` rather than a field of
+/// `result`: it is a list of nodes, and `result` holds scalars.
+///
+/// `complete` is read from the answer and not computed here. It used to be a
+/// presentation concern, because `aetia_query::Path` was an `Option` with no
+/// incomplete form to describe and a field on it would have churned the query
+/// crate for display. There is an incomplete form now: completeness is a
+/// property of the SEARCH, of what it could and could not see, so it belongs on
+/// the answer the search returns and this layer only reports it.
+pub fn render_json_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
+    let p = a.route.as_ref();
+    let result = serde_json::json!({
+        // The resolved endpoints when a route was found, null when none was.
+        "route": p.and_then(|p| Some(serde_json::json!({
+            "from": p.nodes.first()?.0,
+            "to": p.nodes.last()?.0,
+        }))),
+        "complete": a.complete,
+        "hops": p.map(|p| p.hops()),
+        "start_ts": p.map(|p| format_rfc3339(p.start_ts)),
+        "end_ts": p.map(|p| format_rfc3339(p.end_ts)),
+    });
+    let nodes: Vec<_> = p
+        .map(|p| p.nodes.iter().map(|n| node_json(g, *n)).collect())
+        .unwrap_or_default();
+    let edges: Vec<_> = p
+        .map(|p| p.edges.iter().map(|e| edge_json(g, *e)).collect())
+        .unwrap_or_default();
+    let severed: Vec<_> = a
+        .severed_at
+        .iter()
+        .map(|n| {
+            let mut v = node_json(g, *n);
+            v["severance_reason"] = serde_json::json!(g.node(*n).severance_reason());
+            v
         })
-        .into_iter()
         .collect();
-    wrap_json_results(results)
+    let element = serde_json::json!({
+        "query": {
+            "kind": "path",
+            "from": q.from,
+            "to": q.to,
+            "after": format_rfc3339(q.after),
+            "from_matches": q.from_matches,
+            "to_matches": q.to_matches,
+        },
+        "result": result,
+        "nodes": nodes,
+        "edges": edges,
+        "severed_at": severed,
+    });
+    wrap_json_results(vec![element])
 }

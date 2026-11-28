@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use aetia_graph::Graph;
 use aetia_model::{NodeId, NodeKind};
-use aetia_query::{Path, Subgraph, TruncationReason};
+use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
 use crate::render::{collapse, PathQuery};
@@ -245,17 +245,53 @@ fn walk(
     }
 }
 
-pub fn render_text_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
-    let Some(p) = p else {
+/// `1 expanded node had` / `2 expanded nodes had`.
+fn severed_count_phrase(n: usize) -> String {
+    format!(
+        "{n} expanded node{} had outbound edges dropped at ingest",
+        if n == 1 { "" } else { "s" }
+    )
+}
+
+/// The block that stops a path answer passing for a proof. Empty when the
+/// answer is complete, so a complete answer prints exactly what it always did.
+///
+/// Node labels and reasons use `describe_node` and `severance_reason`, the same
+/// two pieces the closure renderer's `label` is built from, so a severed node
+/// reads the same whichever query printed it. Only the punctuation differs: a
+/// closure prints the reason as a trailing annotation on a tree line, and here
+/// there is no tree line to annotate.
+fn incomplete_block(g: &Graph, a: &PathAnswer, consequence: &str) -> String {
+    if a.complete {
+        return String::new();
+    }
+    let mut out = format!(
+        "INCOMPLETE: {}, so {consequence}\n",
+        severed_count_phrase(a.severed_at.len())
+    );
+    for n in &a.severed_at {
+        match g.node(*n).severance_reason() {
+            Some(reason) => {
+                out.push_str(&format!("  severed: {} ({reason})\n", describe_node(g, *n)))
+            }
+            None => out.push_str(&format!("  severed: {}\n", describe_node(g, *n))),
+        }
+    }
+    out
+}
+
+pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
+    let Some(p) = a.route.as_ref() else {
         // Still an answer, and still carries the anchor and the match counts:
         // "no route from either of the two files you named" is a different
         // statement from "no route from the one file you named".
         return format!(
-            "no path from {} to {} at or after {}\n{}\n",
+            "no path from {} to {} at or after {}\n{}\n{}",
             q.from,
             q.to,
             format_rfc3339(q.after),
-            q.counts()
+            q.counts(),
+            incomplete_block(g, a, "this\nabsence is unproven")
         );
     };
     let mut out = String::new();
@@ -270,9 +306,16 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
         format_rfc3339(q.after),
         q.counts()
     ));
-    if let (Some(a), Some(b)) = (p.nodes.first(), p.nodes.last()) {
-        out.push_str(&format!("resolved: node#{} -> node#{}\n", a.0, b.0));
+    if let (Some(first), Some(last)) = (p.nodes.first(), p.nodes.last()) {
+        out.push_str(&format!("resolved: node#{} -> node#{}\n", first.0, last.0));
     }
+    // Before the route, not after it: a reader who stops at the first screenful
+    // must still see that the route below may not be the shortest.
+    out.push_str(&incomplete_block(
+        g,
+        a,
+        "a shorter\nroute may exist that this graph cannot show",
+    ));
     out.push('\n');
     for (i, node) in p.nodes.iter().enumerate() {
         out.push_str(&format!("{}{}\n", "   ".repeat(i), describe_node(g, *node)));
