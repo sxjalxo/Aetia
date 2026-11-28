@@ -713,3 +713,48 @@ fn the_binary_exits_one_on_strict_failure_and_clap_rejects_an_unknown_source() {
     assert_eq!(bad.status.code(), Some(1), "clap usage error: {bad:?}");
     assert!(String::from_utf8_lossy(&bad.stderr).contains("invalid value"));
 }
+
+#[test]
+fn a_truncated_build_marks_the_snapshot_partial() {
+    let test = "a_truncated_build_marks_the_snapshot_partial";
+    let (input, schema_path) = truncated_trace(test);
+    let out = input.with_file_name("o.aetia");
+    build(
+        &input,
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        Some(&schema_path),
+    )
+    .expect("lenient build writes");
+
+    let g = Graph::open(&out).expect("open");
+    assert!(
+        g.report().truncated,
+        "the snapshot must outlive the summary that said READ TRUNCATED"
+    );
+}
+
+#[test]
+fn a_bounded_build_is_not_marked_truncated() {
+    let input = wget_drop_trace("a_bounded_build_is_not_marked_truncated");
+    let out = input.with_file_name("bounded.aetia");
+    build(&input, &out, SourceKind::Cadets, false, Some(5), None).expect("build");
+
+    let g = Graph::open(&out).expect("open");
+    assert!(
+        !g.report().truncated,
+        "--limit is a bound the operator asked for, not a decode error"
+    );
+    assert_eq!(g.report().limit_applied, Some(5));
+}
+
+#[test]
+fn a_complete_build_is_not_marked_truncated() {
+    let input = wget_drop_trace("a_complete_build_is_not_marked_truncated");
+    let out = input.with_file_name("complete.aetia");
+    build(&input, &out, SourceKind::Cadets, false, None, None).expect("build");
+
+    assert!(!Graph::open(&out).expect("open").report().truncated);
+}
