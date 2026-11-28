@@ -74,7 +74,9 @@ impl GraphBuilder {
     }
 
     /// Stop accepting events after `limit` have been mapped. Recorded in the
-    /// report so a truncated build can never be mistaken for a full one.
+    /// report so a bounded build can never be mistaken for a full one — and
+    /// kept distinct from `truncated`, which is a decode error rather than a
+    /// bound the operator asked for.
     ///
     /// This counts mapped events, which is not what `aetia build --limit` means:
     /// that bounds how many SOURCE RECORDS each pass reads, so it usually stops

@@ -373,7 +373,15 @@ Sections (each 64-byte aligned):
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` mismatch is a hard error. No migrations in v0.1.
+- `format_version` is **3**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 3 reads no version 2 file, and a
+  binary built for an older version refuses a version 3 file by the
+  magic-and-version check rather than misreading a shorter report block.
+  Version 3 broke for the `truncated` flag below; version 2 broke for the
+  `PipeWrite`/`PipeRead` edge discriminants, the wider per-kind edge block, and
+  the severance sections. Snapshots are regenerable build artifacts, excluded
+  by `.gitignore`, so a break costs a rebuild; no reserved padding is carried,
+  because reserved bytes would be a guess at the next field.
 - Header and section table (including their CRCs) are validated on every open,
   which is O(1). Full per-section CRC verification runs only under
   `aetia inspect --verify`; hashing gigabytes on every query would destroy the
@@ -385,8 +393,20 @@ Sections (each 64-byte aligned):
 inside the snapshot would put key ordering, escaping, and whitespace on the
 critical path of byte-identical reproducibility. Fields: source name, adapter
 version, events seen/mapped/dropped/malformed, per-kind counts, attribute
-conflicts, duplicate-edge ratio. JSON remains an export and display format via
-`aetia inspect --format json`.
+conflicts, duplicate-edge ratio, the severance counts, the applied `--limit` as
+a value and a presence flag, and whether the read was truncated. JSON remains
+an export and display format via `aetia inspect --format json`.
+
+**The report says whether the read was complete.** `ReportBlock` stores
+`truncated` as a `u64` holding 0 or 1, the way `limit_present` already encodes a
+bool in a `Pod` struct, and that slot is what moved the format version to 3:
+the struct is `#[repr(C)]` with no reserved padding, so a new field changes its
+size. The flag is stored rather than derived for the `severed_nodes` reason —
+`inspect` stays O(1) and can call a graph partial long after the build. It is
+kept distinct from `limit_applied`, because one is a decode error that ended
+the read and the other is a bound the operator asked for; conflating them is
+the confusion Appendix A §2 exists to prevent. An adapter with no notion of a
+truncated read, such as auditd, leaves the flag false.
 
 The report contains **no wall-clock build time and no host identity**. Either
 would make the snapshot differ between two runs over identical input and break
@@ -770,8 +790,9 @@ aetia bench       <build|all> --out results.json [--scale N] [--seed N] [--itera
 read the same prefix, so the entity set is bounded too: an event in that prefix
 whose subject or object is defined later in the file is counted as "never
 defined", which a bounded run expects and which is not evidence of damage. It is
-recorded in the `IngestReport`, so a truncated build can never be mistaken for
-a full one.
+recorded in the `IngestReport`, so a bounded build can never be mistaken for
+a full one — and it is kept distinct there from `truncated`, which records a
+decode error that ended the read rather than a bound the operator asked for.
 
 `--schema FILE` on `build` supplies the Avro schema for a raw datum stream (no
 container header). A container file carries its own schema, so the flag is
@@ -855,7 +876,7 @@ breaking consumers:
 {
   "schema_version": 1,
   "query":  { "kind": "why", "target": "...", "at": "..." },
-  "graph":  { "source": "...", "format_version": 1, "node_count": 0, "edge_count": 0 },
+  "graph":  { "source": "...", "format_version": 3, "node_count": 0, "edge_count": 0 },
   "result": { "complete": true, "truncation_reason": null },
   "nodes":  [],
   "edges":  [],
@@ -868,6 +889,34 @@ breaking consumers:
 
 Arrays are sorted; no timings are present. Output is byte-stable across runs
 and diffable in tests.
+
+`inspect --format json` is a **separate document with its own
+`schema_version`**, currently **2**. It is four top-level groups beside that
+version — `graph`, `read`, `report` and `severance`. Keys are emitted in sorted
+order, which is how they are shown here:
+
+```json
+{
+  "graph":     { "edge_count": 0, "format_version": 3, "node_count": 0 },
+  "read":      { "truncated": false },
+  "report":    { "adapter_version": "", "attr_conflicts": 0, "duplicate_edges": 0,
+                 "events_dropped": 0, "events_malformed": 0, "events_mapped": 0,
+                 "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
+                 "limit_applied": null, "source_name": "",
+                 "unattributable_drops": 0 },
+  "schema_version": 2,
+  "severance": { "inbound": 0, "nodes": 0, "outbound": 0 }
+}
+```
+
+`read` is a group of its own rather than a `truncated` key inside `report`,
+because `truncated` already means a **budget cap** in the query document above.
+Keeping the read's completeness in its own group stops one word carrying two
+meanings on the machine-readable surface, as the `read:` noun does in text.
+`schema_version` moved from 1 to 2 when `read` was added, since this object is
+a documented contract and that is a new top-level key. The two other JSON
+documents version independently and are both still at `schema_version` 1: the
+query document above, and `aetia bench --out`.
 
 **`dot`** — Graphviz, for visual inspection. No stability guarantee.
 
@@ -1536,6 +1585,18 @@ four to one. That is a reporting defect, not a model defect, and the fix needs n
 printed beside the `IngestReport`, and the split stays adapter-private as §5
 intends.
 
+A truncated read is the other side of this ruling, and it went the other way:
+into the shared report, as §5's `truncated` flag. What this section keeps
+adapter-private is adapter **vocabulary** — `SrcSinkObject` and
+`EVENT_OPEN on File` are CADETS nouns, meaningless to auditd, and a shared
+report carrying them would be a CADETS-shaped hole in a reusable seam.
+Truncation is not vocabulary; it is a statement about whether **this graph is
+complete**, which is a property of the graph and not of the adapter that filled
+it. The precedent is `severed_nodes`, also derived from adapter drops and also
+persisted, so that `inspect` can report completeness in O(1) long after the
+build. Widening the report and leaving the model alone is what this section's
+own title prescribes.
+
 ### 12.5 Findings about how to test this system
 
 Not observations about auditd — what the next contributor needs before adding a
@@ -1657,11 +1718,22 @@ pass the schema:
 The input is read twice: pass one indexes entities, pass two maps events. Allow
 for twice the I/O of the file size.
 
-**Check `truncated` first.** The last line of the summary is either
-`read: complete` or `READ TRUNCATED`. If it is `READ TRUNCATED`, the Avro
-stream hit a decode error, everything after that point in the file was never
-read, and the graph is partial. Do that check before trusting any other number
-on the page. A truncated read also produces `whose object was never defined`
+**Check the read first.** The last line of the summary is one of three forms,
+and it is the line to read before trusting any other number on the page:
+
+- `read: complete` — the whole file was read and nothing stopped it early.
+- `READ TRUNCATED: a decode error stopped the Avro stream; …` — the Avro stream
+  hit a decode error, everything after that point in the file was never read,
+  and the graph is partial. This form is a sentence, not a `read:` line.
+- `read: no decode error (bounded by --limit, see above)` — printed in place of
+  `read: complete` when `--limit` was actually reached, directly under the
+  `CUT SHORT BY LIMIT` line it refers to. A bound the operator asked for is not
+  damage, and printing `complete` under that line would read as "the whole file
+  was read". A `--limit` the file never reaches is not a bounded run: the
+  summary says `limit: N source records (not reached)` and the last line is
+  still `read: complete`.
+
+A truncated read also produces `whose object was never defined`
 events downstream: pass one never reached the records that define those
 objects, so they are artefacts of the truncation, not real dangling references.
 
@@ -1726,6 +1798,26 @@ O(1) and is what you would use routinely. `--format json` is also accepted.
 `inspect` also reports `severed nodes` (how many nodes lost an edge at ingest,
 and in which direction) and `unattributable drops`, so a snapshot can describe
 its own drops long after the build summary has scrolled away.
+
+The same now holds for the read itself. On a line after `limit applied` and
+before `verified:`, `inspect` prints either
+
+    read: complete
+
+or
+
+    read: TRUNCATED (this graph is PARTIAL)
+
+and `--format json` carries the same fact as `read.truncated`. That is the §2
+check surviving into the artifact: the one line §2 ranks above every other
+number is a property of the snapshot, so a graph built from a truncated read
+says so for as long as the file exists, and a figure taken from it can be
+traced back to a partial graph after the console output is gone.
+
+`inspect` has two forms here where the build summary has three. A bounded run
+is already stated by its own `limit applied: N source records` line, so the
+read line on a bounded snapshot is `read: complete` — the read of what was
+asked for hit no decode error.
 
 ### 4. Ask the question the project exists to answer
 
@@ -1797,7 +1889,8 @@ Event-side reasons (`unsupported events`):
 - `<Type> whose subject was never defined` and `<Type> whose object was never
   defined`: DAMAGE, a dangling UUID, since no record in the file defines it. A
   truncated read also produces these, because pass one never reached the
-  defining records. Check the `read:` line to tell the two apart.
+  defining records. Check the last line of the build summary, or the
+  snapshot's own `read:` line under `inspect`, to tell the two apart.
 - `<Type> with a timestamp of zero or less`: DAMAGE, `timestampNanos` is not a
   time. The edge such an event would produce precedes every real event, so it
   would be admissible as an ancestor of anything — a false dependency
