@@ -618,9 +618,16 @@ the closure renderer's footer prints `complete: {bool}` either way.
   `severed_at` and `severed` are siblings of `nodes` and `edges`, not fields of
   `result`, and render exactly as the closure renderer renders them: `severed_at`
   is an array of bare node ids, and `severed` is a sibling array of
-  `{node, direction, reason}` objects. `direction` is always `outbound` for
-  `path` and is emitted anyway so a consumer need not know which query produced
-  the document. Both arrays are present and empty on a complete answer.
+  `{node, direction, reason}` objects. `direction` says what the node LOST and
+  is derived from its severance flags by the same code the closure queries use,
+  never from the direction the search was walking: a node severed both ways
+  reads `both` from `path` exactly as it does from `why`, and a consumer reading
+  `.severed[].direction` gets the same kind of thing from every query. A node
+  enters path's `severed_at` because it is severed outbound, so from `path` the
+  value is `outbound` or `both` and never `inbound`; it is emitted anyway so a
+  consumer need not know which query produced the document. `reason` is read
+  from the node it belongs to, not from the first severed node. Both arrays are
+  present and empty on a complete answer.
 - *Text.* Every answer carries a one-line `complete: <bool>` statement naming
   the cause and the consequence, worded for existence on a negative ("so this
   absence is proven" / "unproven") and for minimality on a route ("so no shorter
@@ -928,7 +935,7 @@ snapshot truncates a file another test may be mmapping.
 | `path-severed-deeper` | the severance is deeper than the level that found the target, so it is NOT reported: this is the conservatism bound §6 says a test pins so it cannot widen silently |
 | `path-severed-ordered` | two severed nodes entering the search's list in descending id order; `severed_at` comes back sorted ascending whatever order they were found in |
 | `path-severed-off-route` | a severed node the search expanded but the route never visits; the answer is incomplete and dot must count it without drawing it |
-| `path-severed-two-reasons` | two severed nodes with two SEPARATE drops, so each renderer must read the reason per node rather than broadcast the first one |
+| `path-severed-two-reasons` | two severed nodes with two SEPARATE drops, so each renderer must read the reason per node rather than broadcast the first one, and one of them severed both ways, so `direction` must be derived rather than constant |
 
 `path-severed-two-reasons` exists because the other five cannot distinguish a
 per-node reason from a broadcast one: four sever a single node, and

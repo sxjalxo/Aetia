@@ -792,6 +792,93 @@ fn each_severed_node_reports_its_own_drop_reason_in_json() {
     );
 }
 
+/// `direction` says what the node LOST, derived from its severance flags, not
+/// which way the search was walking.
+///
+/// `path` only ever walks forward, so emitting the constant `"outbound"` looked
+/// harmless — but the closure queries derive the key, so a node severed both
+/// ways read `both` from `why` and `outbound` from `path` for the same
+/// severance, and a consumer reading `.severed[].direction` cannot be made to
+/// branch on which query produced the document. `mid` is severed in both
+/// directions in this fixture and `start` outbound only, so a constant cannot
+/// satisfy both rows.
+#[test]
+fn severed_direction_is_derived_from_the_node_not_from_the_search() {
+    let doc = path_document(
+        "json-derived-direction",
+        aetia_fixtures::path_severed_two_reasons(),
+        "pid:100",
+        "pid:101",
+    );
+    let r = &doc["results"][0];
+    assert_eq!(
+        r["severed"],
+        serde_json::json!([
+            {
+                "node": 0,
+                "direction": "outbound",
+                "reason": "an exec by the start process was never recorded",
+            },
+            {
+                "node": 1,
+                "direction": "both",
+                "reason": "a write by the mid process named a file no record defines",
+            },
+        ]),
+        "`mid` lost edges in both directions and must say so"
+    );
+}
+
+/// And the two queries agree about the same node, which is the property the
+/// derivation exists for: `path` and `why` both report `mid` with
+/// `direction: both`, and `path` must not under-report it as `outbound`.
+///
+/// `why` is anchored at the epoch so that `mid` has no time-valid incoming
+/// edge and is therefore a terminal: the closure rule is frontier-only, so a
+/// node it merely passed through is not a severed frontier. `path`'s rule is
+/// per expanded node, which is the documented difference between the two and
+/// not what this test is about — once both lists contain `mid`, its
+/// `direction` must agree.
+#[test]
+fn path_and_why_report_the_same_direction_for_the_same_node() {
+    let g = aetia_fixtures::path_severed_two_reasons();
+    let mid = g.nodes_by_pid(102)[0];
+    let p = write_fixture("json-direction-parity", g);
+
+    let (path_out, _) =
+        run_path_query(&p, "pid:100", "pid:101", "0", Format::Json, false).expect("path");
+    let path_doc: serde_json::Value = serde_json::from_str(&path_out).expect("json");
+    let from_path = path_doc["results"][0]["severed"]
+        .as_array()
+        .expect("severed")
+        .iter()
+        .find(|s| s["node"] == serde_json::json!(mid.0))
+        .map(|s| s["direction"].clone());
+
+    let (why_out, _) = run_closure_query(
+        &p,
+        QueryKind::Why,
+        "pid:102",
+        None,
+        Some("0"),
+        no_budgets(),
+        Format::Json,
+        false,
+        false,
+    )
+    .expect("why");
+    let why_doc: serde_json::Value = serde_json::from_str(&why_out).expect("json");
+    let from_why = why_doc["results"][0]["severed"]
+        .as_array()
+        .expect("severed")
+        .iter()
+        .find(|s| s["node"] == serde_json::json!(mid.0))
+        .map(|s| s["direction"].clone());
+
+    assert_eq!(from_path, Some(serde_json::json!("both")), "{path_out}");
+    assert_eq!(from_why, from_path, "one node, one answer: {why_out}");
+}
+
 /// The same per-node reason, in the third renderer: dot annotates each severed
 /// node ON THE ROUTE with its own reason, and both of these are on the route.
 #[test]

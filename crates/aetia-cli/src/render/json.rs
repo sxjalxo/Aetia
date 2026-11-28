@@ -13,6 +13,32 @@ pub(crate) fn reason_name(r: TruncationReason) -> &'static str {
     }
 }
 
+/// `severed[].direction`: what the node LOST, derived from its severance
+/// flags.
+///
+/// One derivation, shared by the closure queries and by `path`, because the key
+/// must mean the same thing in both. `path`'s search only ever walks forward,
+/// so it was tempting to emit the constant `"outbound"` there — but that would
+/// describe the DIRECTION THE SEARCH WAS WALKING, while `why` describes what the
+/// node lost, and a node severed both ways would then read `"both"` from `why`
+/// and `"outbound"` from `path`. A consumer reading `.severed[].direction` must
+/// get the same kind of thing from every query, the same rule that put path's
+/// `severed_at` into the closures' shape one field above.
+///
+/// A node enters path's `severed_at` because it is severed outbound, so from
+/// `path` this returns `"outbound"` or `"both"` and never `"inbound"`.
+fn severance_direction(v: &aetia_graph::NodeView<'_>) -> &'static str {
+    match (v.severed_inbound(), v.severed_outbound()) {
+        (true, true) => "both",
+        (true, false) => "inbound",
+        (false, true) => "outbound",
+        // Unreachable: a node only enters a `severed_at` list when it is
+        // severed in the direction of travel. Kept so a renderer can never
+        // panic.
+        (false, false) => "none",
+    }
+}
+
 fn node_json(g: &Graph, id: aetia_model::NodeId) -> serde_json::Value {
     let n = g.node(id);
     serde_json::json!({
@@ -91,15 +117,7 @@ pub fn subgraph_json(
                 let v = g.node(*n);
                 serde_json::json!({
                     "node": n.0,
-                    "direction": match (v.severed_inbound(), v.severed_outbound()) {
-                        (true, true) => "both",
-                        (true, false) => "inbound",
-                        (false, true) => "outbound",
-                        // Unreachable: a node only enters `severed_at` when it
-                        // is severed in the direction of travel. Kept so a
-                        // renderer can never panic.
-                        (false, false) => "none",
-                    },
+                    "direction": severance_direction(&v),
                     // The first reason recorded for the node, not all of them.
                     "reason": v.severance_reason(),
                 })
@@ -181,11 +199,16 @@ pub fn render_json_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         .map(|n| {
             serde_json::json!({
                 "node": n.0,
-                // Always outbound for `path`, which only walks forward. Emitted
-                // anyway: a consumer that reads `direction` must not have to
-                // know which query produced the document. Do not drop it as
-                // redundant.
-                "direction": "outbound",
+                // Derived from the node's flags by the SAME function the
+                // closure queries use, so the key means the same thing here as
+                // it does in `why`: what the node lost, never which way the
+                // search was walking. Emitted even though every node in this
+                // list is severed outbound: a consumer that reads `direction`
+                // must not have to know which query produced the document. Do
+                // not drop it as redundant, and do not hard-code it back to
+                // "outbound" — a node severed both ways would then read `both`
+                // from `why` and `outbound` from here for the same severance.
+                "direction": severance_direction(&g.node(*n)),
                 "reason": g.node(*n).severance_reason(),
             })
         })
