@@ -190,7 +190,8 @@ fn path_json(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Va
 }
 
 fn path_doc(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Value {
-    let (out, _) = run_path_query(&snapshot(fixture), from, to, after, Format::Json).unwrap();
+    let (out, _) =
+        run_path_query(&snapshot(fixture), from, to, after, Format::Json, false).unwrap();
     serde_json::from_str(&out).expect("valid json")
 }
 
@@ -263,6 +264,7 @@ fn a_route_that_does_not_exist_is_still_a_json_document() {
         "pid:4721",
         "0",
         Format::Json,
+        false,
     )
     .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&out).expect("valid json");
@@ -280,6 +282,7 @@ fn a_route_that_does_not_exist_is_still_a_digraph() {
         "pid:4721",
         "0",
         Format::Dot,
+        false,
     )
     .unwrap();
     assert!(out.starts_with("digraph aetia {"), "{out}");
@@ -314,6 +317,7 @@ fn a_missing_route_still_echoes_the_anchor_in_dot() {
         "pid:4991",
         "0",
         Format::Dot,
+        false,
     )
     .unwrap();
     assert!(out.contains("1970-01-01T00:00:00.000000000Z"), "{out}");

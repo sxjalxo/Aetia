@@ -1,6 +1,6 @@
 mod common;
 use aetia_cli::cli::BudgetArgs;
-use aetia_cli::{run_closure_query, run_path_query, Format, QueryKind};
+use aetia_cli::{run_closure_query, run_path_query, ExitCode, Format, QueryKind};
 use common::snapshot;
 
 fn no_budgets() -> BudgetArgs {
@@ -175,6 +175,7 @@ fn path_renders_the_route_between_two_selectors() {
         "/tmp/vUgefal",
         "0",
         Format::Text,
+        false,
     )
     .unwrap();
     assert!(out.contains("hops: 3"), "{out}");
@@ -190,6 +191,7 @@ fn an_unreachable_path_says_so_and_is_not_an_error() {
         "pid:4721",
         "0",
         Format::Text,
+        false,
     )
     .unwrap();
     assert!(out.contains("no path"), "{out}");
@@ -501,7 +503,8 @@ fn path_picks_the_fewest_hops_across_every_resolved_pair() {
         push(b, 2_000, EdgeKind::Write, mid(), t());
         push(b, 3_000, EdgeKind::Write, a2(), t());
     });
-    let (out, _) = run_path_query(&snap, "pid:77", "/tmp/target", "0", Format::Text).unwrap();
+    let (out, _) =
+        run_path_query(&snap, "pid:77", "/tmp/target", "0", Format::Text, false).unwrap();
     assert!(out.contains("hops: 1"), "{out}");
     assert!(out.contains("resolved: node#3 -> node#2"), "{out}");
 }
@@ -517,6 +520,7 @@ fn path_over_a_recreated_path_echoes_the_endpoints_it_chose() {
             "/tmp/vUgefal",
             after,
             Format::Text,
+            false,
         )
         .unwrap()
         .0
@@ -541,6 +545,7 @@ fn path_text_reports_how_many_entities_each_selector_matched() {
         "/tmp/vUgefal",
         "0",
         Format::Text,
+        false,
     )
     .unwrap();
     assert!(out.contains("from: 1 match"), "{out}");
@@ -561,9 +566,109 @@ fn a_missing_route_still_reports_the_match_counts() {
         "pid:4991",
         "0",
         Format::Text,
+        false,
     )
     .unwrap();
     assert!(out.contains("no path"), "{out}");
     assert!(out.contains("from: 2 matches"), "{out}");
     assert!(out.contains("to: 1 match"), "{out}");
+}
+
+// ---- path completeness ---------------------------------------------------
+
+/// Write a prebuilt graph beside the shared fixtures. The `path_severed_*`
+/// fixtures are not in `aetia_fixtures::all()`, so `snapshot(name)` cannot
+/// reach them.
+fn write_fixture(name: &str, graph: aetia_graph::Graph) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("aetia-cli-text-custom");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.aetia"));
+    graph.write_snapshot(&path).unwrap();
+    path
+}
+
+#[test]
+fn an_incomplete_path_exits_three_only_when_asked() {
+    let g = write_fixture(
+        "path-severed-frontier",
+        aetia_fixtures::path_severed_frontier(),
+    );
+
+    let (_, code) =
+        run_path_query(&g, "pid:100", "path:/tmp/island", "0", Format::Text, false).expect("query");
+    assert_eq!(code, ExitCode::Ok, "a negative is not an error");
+
+    let (_, code) =
+        run_path_query(&g, "pid:100", "path:/tmp/island", "0", Format::Text, true).expect("query");
+    assert_eq!(
+        code,
+        ExitCode::Incomplete,
+        "--fail-on-truncated and not complete"
+    );
+}
+
+#[test]
+fn a_complete_path_exits_zero_even_with_the_flag() {
+    let g = write_fixture("false-dependency", aetia_fixtures::false_dependency());
+    let (_, code) = run_path_query(
+        &g,
+        "path:/etc/shadow",
+        "path:/tmp/vUgefal",
+        "0",
+        Format::Text,
+        true,
+    )
+    .expect("query");
+    assert_eq!(code, ExitCode::Ok, "a proven absence is complete");
+}
+
+/// `path:/tmp/s` resolves to two File nodes; the lower-id one is severed
+/// outbound and reaches nothing, the higher-id one has a route. Pairs are
+/// searched in node-id order, so the incomplete pair comes FIRST and the
+/// complete, route-bearing pair LAST: the aggregate must stay incomplete.
+#[test]
+fn one_incomplete_pair_makes_the_aggregate_incomplete() {
+    use aetia_model::{Attribution, Severed};
+    let g = custom("path-two-pairs", |b| {
+        push(
+            b,
+            5_000,
+            EdgeKind::Read,
+            file_ref(1, "/tmp/s"),
+            proc_ref(2, 50),
+        );
+        push(
+            b,
+            1_000,
+            EdgeKind::Read,
+            file_ref(3, "/tmp/s"),
+            proc_ref(4, 9),
+        );
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(1),
+                severed: Severed::Outbound,
+            }],
+            "outbound edges of the first /tmp/s were dropped",
+        );
+    });
+    let (out, code) =
+        run_path_query(&g, "path:/tmp/s", "pid:9", "0", Format::Text, true).expect("query");
+    assert!(
+        out.contains("hops: 1"),
+        "the later pair found a route: {out}"
+    );
+    assert_eq!(code, ExitCode::Incomplete, "the earlier pair was severed");
+}
+
+/// The text surface must say so; Task 3 owns the renderers.
+#[test]
+fn an_incomplete_path_says_so_in_text() {
+    let g = write_fixture(
+        "path-severed-shallow",
+        aetia_fixtures::path_severed_shallow(),
+    );
+    let (out, _) =
+        run_path_query(&g, "pid:100", "pid:101", "0", Format::Text, false).expect("query");
+    assert!(out.contains("INCOMPLETE"), "{out}");
 }

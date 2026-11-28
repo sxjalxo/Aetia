@@ -1,7 +1,7 @@
 use std::path::Path as FsPath;
 
 use aetia_graph::Graph;
-use aetia_model::Timestamp;
+use aetia_model::{NodeId, Timestamp};
 use aetia_query::{
     ancestors, default_forward_observation_time, default_observation_time, descendants, impact,
     path as path_query, why, Budgets,
@@ -134,6 +134,7 @@ pub fn run_path_query(
     to: &str,
     after: &str,
     format: Format,
+    fail_on_truncated: bool,
 ) -> Result<(String, ExitCode), CliError> {
     let g = Graph::open(snapshot)?;
     let start_at: Timestamp = parse_time(after)?;
@@ -155,23 +156,48 @@ pub fn run_path_query(
 
     // Every resolved pair is searched: the first pair with a route need not be
     // the shortest. Ties break on (from node id, to node id), ascending.
+    //
+    // Completeness aggregates over every pair SEARCHED, not just the winning
+    // one: a hidden route in any pair could have been the shortest, or the
+    // only one. So one incomplete pair makes the reported answer incomplete
+    // even when another pair returned a route.
     let mut best: Option<aetia_query::Path> = None;
+    let mut complete = true;
+    let mut severed_at: Vec<NodeId> = Vec::new();
+    let mut stats = aetia_query::QueryStats::default();
     for a in &from_nodes {
         for b in &to_nodes {
-            if let Some(p) = path_query(&g, *a, *b, start_at).route {
+            let ans = path_query(&g, *a, *b, start_at);
+            complete &= ans.complete;
+            severed_at.extend(ans.severed_at);
+            stats = ans.stats;
+            if let Some(p) = ans.route {
                 if best.as_ref().is_none_or(|q| p.hops() < q.hops()) {
                     best = Some(p);
                 }
             }
         }
     }
+    severed_at.sort_unstable();
+    severed_at.dedup();
+    let answer = aetia_query::PathAnswer {
+        route: best,
+        complete,
+        severed_at,
+        stats,
+    };
     // No route is rendered in the REQUESTED format, not as English prose:
     // emitting a sentence under `--format json` left a consumer unable to
     // tell "no route exists" from "the tool broke", both at exit 0.
     let rendered = match format {
-        Format::Text => render_text_path(&g, &q, best.as_ref()),
-        Format::Json => render_json_path(&g, &q, best.as_ref()),
-        Format::Dot => render_dot_path(&g, &q, best.as_ref()),
+        Format::Text => render_text_path(&g, &q, answer.route.as_ref()),
+        Format::Json => render_json_path(&g, &q, answer.route.as_ref()),
+        Format::Dot => render_dot_path(&g, &q, answer.route.as_ref()),
     };
-    Ok((rendered, ExitCode::Ok))
+    let code = if fail_on_truncated && !answer.complete {
+        ExitCode::Incomplete
+    } else {
+        ExitCode::Ok
+    };
+    Ok((rendered, code))
 }

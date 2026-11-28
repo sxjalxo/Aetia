@@ -210,6 +210,11 @@ pub enum Command {
         after: String,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
+        /// Exit 3 when the answer is not the whole story: a budget truncated
+        /// the traversal, or a frontier was severed by records the adapter
+        /// could not use.
+        #[arg(long)]
+        fail_on_truncated: bool,
     },
     /// Ingest a telemetry file into a snapshot.
     Build {
