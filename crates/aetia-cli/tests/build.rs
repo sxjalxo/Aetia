@@ -758,3 +758,29 @@ fn a_complete_build_is_not_marked_truncated() {
 
     assert!(!Graph::open(&out).expect("open").report().truncated);
 }
+
+#[test]
+fn inspect_reports_a_partial_graph_in_both_formats() {
+    let test = "inspect_reports_a_partial_graph_in_both_formats";
+    let (input, schema_path) = truncated_trace(test);
+    let out = input.with_file_name("o.aetia");
+    build(
+        &input,
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        Some(&schema_path),
+    )
+    .expect("lenient build writes");
+
+    let text = aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Text).unwrap();
+    assert!(
+        text.contains("read: TRUNCATED (this graph is PARTIAL)"),
+        "{text}"
+    );
+
+    let json = aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Json).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&json).expect("json");
+    assert_eq!(v["read"]["truncated"], serde_json::json!(true));
+}
