@@ -158,7 +158,7 @@ pub fn run_path_query(
     let mut best: Option<aetia_query::Path> = None;
     for a in &from_nodes {
         for b in &to_nodes {
-            if let Some(p) = path_query(&g, *a, *b, start_at) {
+            if let Some(p) = path_query(&g, *a, *b, start_at).route {
                 if best.as_ref().is_none_or(|q| p.hops() < q.hops()) {
                     best = Some(p);
                 }

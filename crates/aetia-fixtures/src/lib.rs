@@ -232,6 +232,72 @@ pub fn severed_frontier() -> Graph {
     b.freeze()
 }
 
+/// A route exists, and a node the search expands BEFORE reaching the target
+/// had its outbound edges dropped. The route is real; its minimality is not,
+/// because the dropped edges could have been a shorter way round.
+pub fn path_severed_shallow() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-shallow");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let mid = || file(SHARED_FILE, "/tmp/mid");
+    let end = || process(WGET, 101, "end", "/usr/bin/end");
+
+    push(&mut b, 1_000, EdgeKind::Write, start(), mid(), 1);
+    push(&mut b, 2_000, EdgeKind::Read, mid(), end(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(SH),
+            severed: Severed::Outbound,
+        }],
+        "an outbound edge of the start process was dropped",
+    );
+    b.freeze()
+}
+
+/// No route exists, and the node the search exhausts had its outbound edges
+/// dropped. The absence is therefore unproven: the dropped edges could have
+/// been the route.
+pub fn path_severed_frontier() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-frontier");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let mid = || file(SHARED_FILE, "/tmp/mid");
+    let island = || file(DROPPED, "/tmp/island");
+    let island_reader = || process(READER, 102, "reader", "/usr/bin/reader");
+
+    push(&mut b, 1_000, EdgeKind::Write, start(), mid(), 1);
+    // `island` is reachable from nothing: the search from `start` exhausts at
+    // `mid`, whose onward edges were dropped.
+    push(&mut b, 5_000, EdgeKind::Read, island(), island_reader(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(SHARED_FILE),
+            severed: Severed::Outbound,
+        }],
+        "the onward edges of /tmp/mid were dropped",
+    );
+    b.freeze()
+}
+
+/// A route exists at level 1, and the only severance is DEEPER than the level
+/// that found it, so it cannot hide anything shorter. This pins the bound in
+/// the spec's section 2: the rule must not flag severance it never expanded.
+pub fn path_severed_deeper() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-deeper");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let target = || file(SHARED_FILE, "/tmp/target");
+    let beyond = || process(WGET, 101, "beyond", "/usr/bin/beyond");
+
+    push(&mut b, 1_000, EdgeKind::Write, start(), target(), 1);
+    push(&mut b, 2_000, EdgeKind::Read, target(), beyond(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(WGET),
+            severed: Severed::Outbound,
+        }],
+        "an outbound edge beyond the target was dropped",
+    );
+    b.freeze()
+}
+
 pub fn all() -> Vec<(&'static str, Graph)> {
     vec![
         ("wget-drop", wget_drop()),
