@@ -232,6 +232,169 @@ pub fn severed_frontier() -> Graph {
     b.freeze()
 }
 
+/// A route exists, and a node the search expands BEFORE reaching the target
+/// had its outbound edges dropped. The route is real; its minimality is not,
+/// because the dropped edges could have been a shorter way round.
+pub fn path_severed_shallow() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-shallow");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let mid = || file(SHARED_FILE, "/tmp/mid");
+    let end = || process(WGET, 101, "end", "/usr/bin/end");
+
+    push(&mut b, 1_000, EdgeKind::Write, start(), mid(), 1);
+    push(&mut b, 2_000, EdgeKind::Read, mid(), end(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(SH),
+            severed: Severed::Outbound,
+        }],
+        "an outbound edge of the start process was dropped",
+    );
+    b.freeze()
+}
+
+/// No route exists, and the node the search exhausts had its outbound edges
+/// dropped. The absence is therefore unproven: the dropped edges could have
+/// been the route.
+pub fn path_severed_frontier() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-frontier");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let mid = || file(SHARED_FILE, "/tmp/mid");
+    let island = || file(DROPPED, "/tmp/island");
+    let island_reader = || process(READER, 102, "reader", "/usr/bin/reader");
+
+    push(&mut b, 1_000, EdgeKind::Write, start(), mid(), 1);
+    // `island` is reachable from nothing: the search from `start` exhausts at
+    // `mid`, whose onward edges were dropped.
+    push(&mut b, 5_000, EdgeKind::Read, island(), island_reader(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(SHARED_FILE),
+            severed: Severed::Outbound,
+        }],
+        "the onward edges of /tmp/mid were dropped",
+    );
+    b.freeze()
+}
+
+/// A route exists at level 1, and the only severance is DEEPER than the level
+/// that found it, so it cannot hide anything shorter. This pins the bound in
+/// the spec's section 2: the rule must not flag severance it never expanded.
+pub fn path_severed_deeper() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-deeper");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let target = || file(SHARED_FILE, "/tmp/target");
+    let beyond = || process(WGET, 101, "beyond", "/usr/bin/beyond");
+
+    push(&mut b, 1_000, EdgeKind::Write, start(), target(), 1);
+    push(&mut b, 2_000, EdgeKind::Read, target(), beyond(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(WGET),
+            severed: Severed::Outbound,
+        }],
+        "an outbound edge beyond the target was dropped",
+    );
+    b.freeze()
+}
+
+/// Two expanded nodes are severed outbound, and they enter the search's
+/// severed list in DESCENDING id order (`start` is expanded first and has the
+/// higher id). Its only job is the ordering contract: `severed_at` must come
+/// back sorted ascending whatever order the search found them in.
+pub fn path_severed_ordered() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-ordered");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let mid = || process(READER, 102, "mid", "/usr/bin/mid");
+    let tail = || file(SHARED_FILE, "/tmp/tail");
+    let end = || process(WGET, 101, "end", "/usr/bin/end");
+
+    // Declared first so that `mid` takes the lower node id.
+    push(&mut b, 500, EdgeKind::Write, mid(), tail(), 1);
+    push(&mut b, 1_000, EdgeKind::Spawn, start(), mid(), 2);
+    push(&mut b, 3_000, EdgeKind::Spawn, mid(), end(), 3);
+    b.note_drop(
+        &[
+            Attribution {
+                entity: EntityId(SH),
+                severed: Severed::Outbound,
+            },
+            Attribution {
+                entity: EntityId(READER),
+                severed: Severed::Outbound,
+            },
+        ],
+        "the outbound edges of both start and mid were dropped",
+    );
+    b.freeze()
+}
+
+/// Two expanded nodes are severed outbound by two SEPARATE `note_drop` calls,
+/// so each carries its OWN reason, and `mid` is severed in both directions
+/// while `start` is severed outbound only.
+///
+/// It exists because no other fixture can tell a per-node reason from the
+/// first severed node's reason broadcast to all of them: four sever exactly
+/// one node, and `path_severed_ordered` severs two through a single
+/// `note_drop`, so both read the same string. Appendix A tells an operator to
+/// read that reason to tell an expected gap from real damage, so a renderer
+/// that attached the wrong node's reason would send the investigation at the
+/// wrong telemetry record and nothing would notice.
+///
+/// `mid`'s inbound severance is what makes the two `direction` values differ:
+/// `severed[].direction` reports what the node LOST, so `mid` must read
+/// `both` where `start` reads `outbound`. Inbound severance does not affect
+/// which nodes a forward search reports, so the route and `severed_at` are the
+/// same as they would be without it.
+pub fn path_severed_two_reasons() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-two-reasons");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let mid = || process(READER, 102, "mid", "/usr/bin/mid");
+    let end = || process(WGET, 101, "end", "/usr/bin/end");
+
+    push(&mut b, 1_000, EdgeKind::Spawn, start(), mid(), 1);
+    push(&mut b, 2_000, EdgeKind::Spawn, mid(), end(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(SH),
+            severed: Severed::Outbound,
+        }],
+        "an exec by the start process was never recorded",
+    );
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(READER),
+            severed: Severed::Both,
+        }],
+        "a write by the mid process named a file no record defines",
+    );
+    b.freeze()
+}
+
+/// A route exists, and a node the search expanded on the way has had its
+/// outbound edges dropped, but the ROUTE never visits it. The answer is
+/// incomplete (the dropped edges could have been a shorter way), yet the severed
+/// node is a side branch: a renderer that draws the route must not draw it.
+pub fn path_severed_off_route() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-off-route");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let step = || file(SHARED_FILE, "/tmp/step");
+    let side = || file(DROPPED, "/tmp/side");
+    let end = || process(WGET, 101, "end", "/usr/bin/end");
+
+    push(&mut b, 1_000, EdgeKind::Write, start(), step(), 1);
+    push(&mut b, 1_500, EdgeKind::Write, start(), side(), 2);
+    push(&mut b, 2_000, EdgeKind::Read, step(), end(), 3);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(DROPPED),
+            severed: Severed::Outbound,
+        }],
+        "the onward edges of /tmp/side were dropped",
+    );
+    b.freeze()
+}
+
 pub fn all() -> Vec<(&'static str, Graph)> {
     vec![
         ("wget-drop", wget_drop()),

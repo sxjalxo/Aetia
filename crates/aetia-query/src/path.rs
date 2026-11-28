@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use aetia_graph::Graph;
 use aetia_model::{EdgeId, NodeId, Timestamp};
 
-use crate::{Path, QueryStats};
+use crate::{Path, PathAnswer, QueryStats};
 
 /// A node's arrival and predecessor edge, specific to one BFS hop level.
 ///
@@ -51,19 +51,70 @@ struct LevelEntry {
 /// duplicate telemetry edges preserved, "distinct path" has several defensible
 /// definitions, and picking one silently would import display semantics into
 /// the query layer.
-pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<Path> {
+///
+/// `from` and `to` must be node ids of `g`. An id out of range cannot have
+/// any route, so it yields a route-less answer; nothing was expanded, so that
+/// answer is complete.
+pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAnswer {
     let began = std::time::Instant::now();
     let mut stats = QueryStats::default();
 
-    if from == to {
-        stats.elapsed = began.elapsed();
-        return Some(Path {
-            nodes: vec![from],
-            edges: Vec::new(),
-            start_ts: start_at,
-            end_ts: start_at,
+    // `severed` is sorted and deduplicated only here, at the exits, so the
+    // hot loop stays a push plus a membership check.
+    fn answer(
+        route: Option<Path>,
+        mut severed: Vec<NodeId>,
+        stats: QueryStats,
+        forced_incomplete: bool,
+    ) -> PathAnswer {
+        severed.sort_unstable();
+        severed.dedup();
+        PathAnswer {
+            complete: severed.is_empty() && !forced_incomplete,
+            route,
+            severed_at: severed,
             stats,
-        });
+        }
+    }
+
+    // `from` is the one caller-supplied node id in the search: every other
+    // node arrives as an edge destination and is in range by construction.
+    // `severed_outbound` indexes raw slices, so an out-of-range id would
+    // panic rather than fail closed. Guard it here, where the precondition
+    // belongs, rather than widening a graph accessor from another crate.
+    let n = g.counts().nodes as usize;
+    if from.0 as usize >= n || to.0 as usize >= n {
+        stats.elapsed = began.elapsed();
+        return answer(None, Vec::new(), stats, false);
+    }
+
+    // Severance is collected per EXPANDED node, not per frontier node, which
+    // is deliberately NOT `closure.rs`'s frontier-only rule. A closure's
+    // answer is a node set, and a severed interior node still contributed its
+    // surviving edges to that set. A path's answer is an existence and
+    // minimality claim, which any dropped edge anywhere in the explored
+    // region can falsify. Different claims, different rules — do not "fix"
+    // this into agreement with `closure.rs`.
+    let mut severed: Vec<NodeId> = Vec::new();
+
+    if from == to {
+        // The answer is one node, and `nodes_in_result` is the size of the
+        // ANSWER, not the work done. Reporting zero here would report zero for
+        // something the query did measure, which is what this project forbids
+        // of `stats` everywhere else.
+        stats.nodes_in_result = 1;
+        stats.elapsed = began.elapsed();
+        return answer(
+            Some(Path {
+                nodes: vec![from],
+                edges: Vec::new(),
+                start_ts: start_at,
+                end_ts: start_at,
+            }),
+            Vec::new(),
+            stats,
+            false,
+        );
     }
 
     let mut levels: Vec<HashMap<NodeId, LevelEntry>> = vec![HashMap::from([(
@@ -92,6 +143,9 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
         let mut next: HashMap<NodeId, LevelEntry> = HashMap::new();
         for node in order {
             stats.frontier_pops += 1;
+            if g.node(node).severed_outbound() && !severed.contains(&node) {
+                severed.push(node);
+            }
             let entry = &levels[current][&node];
             for e in g.outgoing(node, entry.arrival) {
                 stats.edges_examined += 1;
@@ -125,7 +179,8 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
         }
 
         if next.is_empty() {
-            return None;
+            stats.elapsed = began.elapsed();
+            return answer(None, severed, stats, false);
         }
 
         levels.push(next);
@@ -136,7 +191,8 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
     // The walk takes exactly `found_level` steps by construction; bounding it
     // by the graph's node count is a defensive guard against an unstated
     // invariant ever being violated elsewhere, so a bug there fails closed
-    // (returns `None`) rather than looping or panicking on a missing entry.
+    // (returns an incomplete, route-less answer) rather than looping or
+    // panicking on a missing entry.
     let guard = g.counts().nodes as usize;
     let mut nodes = vec![to];
     let mut edges: Vec<EdgeId> = Vec::new();
@@ -146,12 +202,19 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
 
     while level_idx > 0 {
         if steps >= guard {
-            return None;
+            stats.elapsed = began.elapsed();
+            return answer(None, severed, stats, true);
         }
         steps += 1;
 
-        let entry = levels[level_idx].get(&cursor)?;
-        let (prev, edge) = entry.pred?;
+        let Some(entry) = levels[level_idx].get(&cursor) else {
+            stats.elapsed = began.elapsed();
+            return answer(None, severed, stats, true);
+        };
+        let Some((prev, edge)) = entry.pred else {
+            stats.elapsed = began.elapsed();
+            return answer(None, severed, stats, true);
+        };
 
         nodes.push(prev);
         edges.push(edge);
@@ -160,7 +223,8 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
     }
 
     if cursor != from {
-        return None;
+        stats.elapsed = began.elapsed();
+        return answer(None, severed, stats, true);
     }
 
     nodes.reverse();
@@ -170,11 +234,15 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> Option<
     let end_ts = edges.last().map_or(start_at, |e| g.edge(*e).ts());
     stats.nodes_in_result = nodes.len() as u64;
     stats.elapsed = began.elapsed();
-    Some(Path {
-        nodes,
-        edges,
-        start_ts,
-        end_ts,
+    answer(
+        Some(Path {
+            nodes,
+            edges,
+            start_ts,
+            end_ts,
+        }),
+        severed,
         stats,
-    })
+        false,
+    )
 }

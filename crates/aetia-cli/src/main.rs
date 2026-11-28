@@ -123,7 +123,8 @@ fn main() -> std::process::ExitCode {
             to,
             after,
             format,
-        } => run_path_query(&snapshot, &from, &to, &after, format),
+            fail_on_truncated,
+        } => run_path_query(&snapshot, &from, &to, &after, format, fail_on_truncated),
         Command::Bench {
             which,
             out,

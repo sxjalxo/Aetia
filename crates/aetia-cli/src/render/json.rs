@@ -1,5 +1,5 @@
 use aetia_graph::Graph;
-use aetia_query::{Path, Subgraph, TruncationReason};
+use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
 use crate::render::PathQuery;
@@ -10,6 +10,32 @@ pub(crate) fn reason_name(r: TruncationReason) -> &'static str {
         TruncationReason::MaxNodes => "max-nodes",
         TruncationReason::MaxEdges => "max-edges",
         TruncationReason::MaxDepth => "max-depth",
+    }
+}
+
+/// `severed[].direction`: what the node LOST, derived from its severance
+/// flags.
+///
+/// One derivation, shared by the closure queries and by `path`, because the key
+/// must mean the same thing in both. `path`'s search only ever walks forward,
+/// so it was tempting to emit the constant `"outbound"` there — but that would
+/// describe the DIRECTION THE SEARCH WAS WALKING, while `why` describes what the
+/// node lost, and a node severed both ways would then read `"both"` from `why`
+/// and `"outbound"` from `path`. A consumer reading `.severed[].direction` must
+/// get the same kind of thing from every query, the same rule that put path's
+/// `severed_at` into the closures' shape one field above.
+///
+/// A node enters path's `severed_at` because it is severed outbound, so from
+/// `path` this returns `"outbound"` or `"both"` and never `"inbound"`.
+fn severance_direction(v: &aetia_graph::NodeView<'_>) -> &'static str {
+    match (v.severed_inbound(), v.severed_outbound()) {
+        (true, true) => "both",
+        (true, false) => "inbound",
+        (false, true) => "outbound",
+        // Unreachable: a node only enters a `severed_at` list when it is
+        // severed in the direction of travel. Kept so a renderer can never
+        // panic.
+        (false, false) => "none",
     }
 }
 
@@ -91,15 +117,7 @@ pub fn subgraph_json(
                 let v = g.node(*n);
                 serde_json::json!({
                     "node": n.0,
-                    "direction": match (v.severed_inbound(), v.severed_outbound()) {
-                        (true, true) => "both",
-                        (true, false) => "inbound",
-                        (false, true) => "outbound",
-                        // Unreachable: a node only enters `severed_at` when it
-                        // is severed in the direction of travel. Kept so a
-                        // renderer can never panic.
-                        (false, false) => "none",
-                    },
+                    "direction": severance_direction(&v),
                     // The first reason recorded for the node, not all of them.
                     "reason": v.severance_reason(),
                 })
@@ -129,39 +147,86 @@ pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector:
 }
 
 /// `path` emits the same document as every other query: one
-/// `{schema_version, results: [...]}`, with the route as its single element
-/// and an empty array when there is none.
+/// `{schema_version, results: [...]}`, with exactly ONE element whatever the
+/// outcome. A negative is an element with `"route": null`, not an empty array.
 ///
 /// A consumer must never branch on document shape, and making it branch on
-/// WHICH QUERY ran is the same demand wearing a different hat: `jq
-/// '.results[]'` has to work here too.
+/// WHICH QUERY ran, or on which outcome it got, is the same demand wearing a
+/// different hat. Always emitting one element makes path's two outcomes the
+/// same shape for the first time, so `jq '.results[0].result.complete'` works
+/// for every query and every outcome. `nodes`, `edges` and `severed_at` are
+/// always present and empty when there is nothing to list.
 ///
-/// `complete` lives in this layer rather than on `aetia_query::Path`, which
-/// returns `Option` and has no incomplete form to describe. Adding a field
-/// there would churn the query crate for a presentation concern.
-pub fn render_json_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
-    let results: Vec<serde_json::Value> = p
-        .map(|p| {
+/// `severed_at` and `severed` are siblings of `nodes`/`edges` rather than
+/// fields of `result`: they are per-node lists, while `result` holds the
+/// answer's own properties — `complete`, `hops`, `start_ts`, `end_ts`, and
+/// `route`, which names the resolved pair the route belongs to. The rationale
+/// is NOT "`result` holds scalars", as this comment once claimed: `route` is an
+/// object, so its own output falsified it. They
+/// have the closure queries' shape exactly: `severed_at` is bare ids, `severed`
+/// is one object per node. A consumer writing `.results[0].severed_at[]` must
+/// get the same type from `why` and from `path`, the same no-branching-on-which-
+/// query rule as the envelope above.
+///
+/// `complete` is read from the answer and not computed here. It used to be a
+/// presentation concern, because `aetia_query::Path` was an `Option` with no
+/// incomplete form to describe and a field on it would have churned the query
+/// crate for display. There is an incomplete form now: completeness is a
+/// property of the SEARCH, of what it could and could not see, so it belongs on
+/// the answer the search returns and this layer only reports it.
+pub fn render_json_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
+    let p = a.route.as_ref();
+    let result = serde_json::json!({
+        // The resolved endpoints when a route was found, null when none was.
+        "route": p.and_then(|p| Some(serde_json::json!({
+            "from": p.nodes.first()?.0,
+            "to": p.nodes.last()?.0,
+        }))),
+        "complete": a.complete,
+        "hops": p.map(|p| p.hops()),
+        "start_ts": p.map(|p| format_rfc3339(p.start_ts)),
+        "end_ts": p.map(|p| format_rfc3339(p.end_ts)),
+    });
+    let nodes: Vec<_> = p
+        .map(|p| p.nodes.iter().map(|n| node_json(g, *n)).collect())
+        .unwrap_or_default();
+    let edges: Vec<_> = p
+        .map(|p| p.edges.iter().map(|e| edge_json(g, *e)).collect())
+        .unwrap_or_default();
+    let severed: Vec<_> = a
+        .severed_at
+        .iter()
+        .map(|n| {
             serde_json::json!({
-                "query": {
-                    "kind": "path",
-                    "from": q.from,
-                    "to": q.to,
-                    "after": format_rfc3339(q.after),
-                    "from_matches": q.from_matches,
-                    "to_matches": q.to_matches,
-                },
-                "result": {
-                    "complete": true,
-                    "hops": p.hops(),
-                    "start_ts": format_rfc3339(p.start_ts),
-                    "end_ts": format_rfc3339(p.end_ts),
-                },
-                "nodes": p.nodes.iter().map(|n| node_json(g, *n)).collect::<Vec<_>>(),
-                "edges": p.edges.iter().map(|e| edge_json(g, *e)).collect::<Vec<_>>(),
+                "node": n.0,
+                // Derived from the node's flags by the SAME function the
+                // closure queries use, so the key means the same thing here as
+                // it does in `why`: what the node lost, never which way the
+                // search was walking. Emitted even though every node in this
+                // list is severed outbound: a consumer that reads `direction`
+                // must not have to know which query produced the document. Do
+                // not drop it as redundant, and do not hard-code it back to
+                // "outbound" — a node severed both ways would then read `both`
+                // from `why` and `outbound` from here for the same severance.
+                "direction": severance_direction(&g.node(*n)),
+                "reason": g.node(*n).severance_reason(),
             })
         })
-        .into_iter()
         .collect();
-    wrap_json_results(results)
+    let element = serde_json::json!({
+        "query": {
+            "kind": "path",
+            "from": q.from,
+            "to": q.to,
+            "after": format_rfc3339(q.after),
+            "from_matches": q.from_matches,
+            "to_matches": q.to_matches,
+        },
+        "result": result,
+        "nodes": nodes,
+        "edges": edges,
+        "severed_at": a.severed_at.iter().map(|n| n.0).collect::<Vec<_>>(),
+        "severed": severed,
+    });
+    wrap_json_results(vec![element])
 }

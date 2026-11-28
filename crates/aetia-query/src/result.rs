@@ -108,8 +108,28 @@ impl Subgraph {
     }
 }
 
-/// The result of `path`. A path is not a subgraph and is not forced into one:
-/// they are different concepts, and uniformity here would cost clarity.
+/// The answer to a `path` query: a route if one was found, and whether the
+/// search could see enough of the graph to be believed.
+#[derive(Clone, Debug)]
+pub struct PathAnswer {
+    /// The route, if one was found. `None` means no route IN THIS GRAPH —
+    /// never "no route happened". Read `complete` before concluding anything
+    /// from it.
+    pub route: Option<Path>,
+    /// False when the search expanded a node whose outbound edges were dropped
+    /// at ingest. On a `None` route the absence is unproven; on a `Some` route
+    /// a shorter route may be hidden.
+    pub complete: bool,
+    /// Sorted ascending: the expanded nodes whose outbound edges were dropped.
+    /// Non-empty implies `!complete`; the converse does not hold, because a
+    /// failed internal reconstruction is also reported as incomplete.
+    pub severed_at: Vec<NodeId>,
+    pub stats: QueryStats,
+}
+
+/// A route. Just the route: whether it can be believed lives on `PathAnswer`.
+/// A path is not a subgraph and is not forced into one: they are different
+/// concepts, and uniformity here would cost clarity.
 #[derive(Clone, Debug)]
 pub struct Path {
     /// Source first, target last.
@@ -118,7 +138,6 @@ pub struct Path {
     pub edges: Vec<EdgeId>,
     pub start_ts: Timestamp,
     pub end_ts: Timestamp,
-    pub stats: QueryStats,
 }
 
 impl Path {
@@ -168,7 +187,6 @@ mod tests {
             edges: vec![EdgeId(0), EdgeId(1)],
             start_ts: Timestamp(10),
             end_ts: Timestamp(30),
-            stats: QueryStats::default(),
         };
         assert_eq!(p.hops(), 2);
     }
@@ -180,7 +198,6 @@ mod tests {
             edges: Vec::new(),
             start_ts: Timestamp(0),
             end_ts: Timestamp(0),
-            stats: QueryStats::default(),
         };
         assert_eq!(p.hops(), 0);
     }

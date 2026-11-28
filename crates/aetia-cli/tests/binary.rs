@@ -85,6 +85,56 @@ fn help_exits_zero_and_prints_usage_to_stdout() {
     );
 }
 
+/// `path`'s own `--fail-on-truncated`, through clap and through `main`.
+///
+/// `path` has one bool and no `--stats`, so the swap this file was written for
+/// is impossible here — but this is the one file whose stated purpose is that
+/// class of bug, and until now it covered `why` only, while every other test
+/// of the flag calls `run_path_query` as a library function with the bool
+/// passed directly.
+///
+/// `path_severed_frontier` is not in `aetia_fixtures::all()`, so `snapshot`
+/// cannot reach it: it is written here, under its own name, because tests run
+/// concurrently and rewriting a snapshot truncates a file another test may be
+/// mmapping.
+fn severed_path() -> Command {
+    static FIXTURE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let snap = FIXTURE.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("aetia-cli-binary-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let p = dir.join("path-severed-frontier.aetia");
+        aetia_fixtures::path_severed_frontier()
+            .write_snapshot(&p)
+            .expect("fixture");
+        p
+    });
+    let mut c = aetia();
+    c.arg("path")
+        .arg(snap)
+        .arg("pid:100")
+        .arg("path:/tmp/island")
+        .args(["--after", "0"]);
+    c
+}
+
+#[test]
+fn an_incomplete_path_exits_three_through_main_only_with_the_flag() {
+    let out = severed_path().output().expect("the binary runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a negative is not an error: {stdout}"
+    );
+    assert!(stdout.contains("complete: false"), "{stdout}");
+
+    let out = severed_path()
+        .arg("--fail-on-truncated")
+        .output()
+        .expect("the binary runs");
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+}
+
 #[test]
 fn stats_writes_timings_to_stderr_only_and_still_exits_zero() {
     let out = truncating_why().arg("--stats").output().expect("runs");

@@ -16,5 +16,5 @@ pub use closure::{
 };
 pub use impact::impact;
 pub use path::path;
-pub use result::{Budgets, Path, QueryStats, Subgraph, TruncationReason};
+pub use result::{Budgets, Path, PathAnswer, QueryStats, Subgraph, TruncationReason};
 pub use why::why;

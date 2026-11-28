@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 
 use aetia_graph::Graph;
 use aetia_model::{NodeId, NodeKind};
-use aetia_query::{Path, Subgraph, TruncationReason};
+use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
-use crate::render::{collapse, PathQuery};
+use crate::render::{collapse, completeness_statement, PathQuery};
 use crate::time::{format_rfc3339, format_time_of_day};
 
 /// One line describing a node, dense enough to identify it without a lookup.
@@ -245,17 +245,50 @@ fn walk(
     }
 }
 
-pub fn render_text_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
-    let Some(p) = p else {
+/// Whether a path answer can be believed, and what was lost if it cannot.
+///
+/// Never empty: the statement line is printed on both outcomes, for the reason
+/// `completeness_statement` records. Only the `severed:` lines below it are
+/// conditional, and they appear exactly when `severed_at` is non-empty.
+///
+/// The statement is one line and is not wrapped. An earlier shape broke the
+/// sentence with a hard-coded mid-sentence `\n`, which is a fixed break and
+/// not a wrap: a two-digit severed count pushed the first line longer, and
+/// `grep "so this absence is unproven"` never matched the output. This project
+/// shipped a mis-rendered summary line for its whole life from exactly that
+/// construct. The terminal wraps; the renderer does not.
+///
+/// Node labels and reasons use `describe_node` and `severance_reason`, the same
+/// two pieces the closure renderer's `label` is built from, so a severed node
+/// reads the same whichever query printed it. The reason is read PER NODE, not
+/// once for the list: an operator told by Appendix A to read it is pointed at
+/// one telemetry record, and the wrong node's reason points at the wrong one.
+fn completeness_block(g: &Graph, a: &PathAnswer, proven: &str, unproven: &str) -> String {
+    let mut out = completeness_statement(a, proven, unproven);
+    out.push('\n');
+    for n in &a.severed_at {
+        match g.node(*n).severance_reason() {
+            Some(reason) => {
+                out.push_str(&format!("  severed: {} ({reason})\n", describe_node(g, *n)))
+            }
+            None => out.push_str(&format!("  severed: {}\n", describe_node(g, *n))),
+        }
+    }
+    out
+}
+
+pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
+    let Some(p) = a.route.as_ref() else {
         // Still an answer, and still carries the anchor and the match counts:
         // "no route from either of the two files you named" is a different
         // statement from "no route from the one file you named".
         return format!(
-            "no path from {} to {} at or after {}\n{}\n",
+            "no path from {} to {} at or after {}\n{}\n{}",
             q.from,
             q.to,
             format_rfc3339(q.after),
-            q.counts()
+            q.counts(),
+            completeness_block(g, a, "this absence is proven", "this absence is unproven")
         );
     };
     let mut out = String::new();
@@ -270,9 +303,17 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, p: Option<&Path>) -> String {
         format_rfc3339(q.after),
         q.counts()
     ));
-    if let (Some(a), Some(b)) = (p.nodes.first(), p.nodes.last()) {
-        out.push_str(&format!("resolved: node#{} -> node#{}\n", a.0, b.0));
+    if let (Some(first), Some(last)) = (p.nodes.first(), p.nodes.last()) {
+        out.push_str(&format!("resolved: node#{} -> node#{}\n", first.0, last.0));
     }
+    // Before the route, not after it: a reader who stops at the first screenful
+    // must still see that the route below may not be the shortest.
+    out.push_str(&completeness_block(
+        g,
+        a,
+        "no shorter route is hidden",
+        "a shorter route may exist that this graph cannot show",
+    ));
     out.push('\n');
     for (i, node) in p.nodes.iter().enumerate() {
         out.push_str(&format!("{}{}\n", "   ".repeat(i), describe_node(g, *node)));
