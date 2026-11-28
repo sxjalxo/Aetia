@@ -536,16 +536,97 @@ v0.1:        no path count, no k-path enumeration
 `start_at` is **required**. `path` has two endpoints and no natural observation
 time, and inferring `now()` would be meaningless over a recorded trace.
 
-**Known limitation: `path` has no completeness concept.** "No path from X to Y"
-is a confident negative, and it is the answer a dropped record most easily
-falsifies, yet `path` carries no `complete` flag, honours no
-`--fail-on-truncated`, and says nothing about severance along the route it
-searched. The omission is deliberate in v0.1 and is not yet addressed:
-extending the flag means first deciding what a severed negative asserts —
-whether a route the data cannot show is reported as "no path" or as "unknown" —
-and that decision belongs with the work, not ahead of it. Until then a `path`
-negative must be read as "no route in this graph", never as "no route
-happened".
+**What `complete` means for `path`.** `path` walks forward in time, so the
+severance that matters is `severed_outbound`: edges leaving a node that were
+dropped at ingest. A node is **expanded** when the search enumerated its
+outgoing time-valid edges. The rule is one sentence: `complete` is false if and
+only if some expanded node had its outbound edges dropped at ingest. It covers
+both outcomes:
+
+| outcome | `complete` | what it asserts |
+|---|---|---|
+| route found, nothing severed | true | a fewest-hop time-respecting route |
+| route found, severance expanded | false | a route, but a shorter one may be hidden |
+| no route, nothing severed | true | no route exists in this graph, and the graph is whole here |
+| no route, severance expanded | false | no route in this graph, and the absence is unproven |
+
+A negative is therefore never a bare "no path": it says whether the graph was
+whole where the search looked. `from == to` is a zero-hop route that expanded
+nothing, so it is complete. The result is a `PathAnswer`: `route: Option<Path>`
+(`None` means no route in this graph, never "no route happened"), `complete`,
+`severed_at` (sorted ascending), and `stats`. `Path` is the route alone.
+
+**This is deliberately not the closure rule, and the difference is not drift.**
+`closure.rs` counts only terminals as severed: a severed node the walk
+terminated on is a severed frontier, and one it passed through is not. That is
+right for a closure and wrong for a path. A closure's answer is a node set, and
+a severed interior node still contributed its surviving edges to that set, so
+the answer is diminished at the frontier and not in the middle. A path's answer
+is an existence and minimality claim, which any dropped edge anywhere in the
+explored region can falsify: that edge could have been the route, or a shorter
+one. Different claims, different rules. Do not unify them. The implementation
+carries the same warning at the point where `path` collects severance.
+
+**How conservative the rule is.** Less than it sounds. The search stops when the
+target appears at level *k*, having expanded only levels 0..*k*-1, so severance
+deeper than the answer is already excluded. The one remaining over-report is
+severance at level *k*-1, which could hide a route of length *k*: equal, not
+shorter. That is one level of conservatism, bounded and accepted in preference
+to tracking a per-level severance set. A test pins it so it cannot widen
+silently.
+
+**Invariant, and a third source of incompleteness.** A non-empty `severed_at`
+implies `!complete`. The converse does not hold. The reconstruction walk has
+four defensive exits (step guard exceeded, missing level entry, missing
+predecessor pointer, final `cursor != from` check). They fire after a route was
+found and exist so a violated internal invariant fails closed. Each reports
+`route: None` with `complete: false`, and `severed_at` as measured, which may be
+empty. Reporting `complete: true` there would assert an absence the search had
+already disproved, and it is reachable only through a bug, which is when a wrong
+claim does the most damage.
+
+**Aggregation.** The CLI resolves both selectors and searches every `(from, to)`
+pair, keeping the fewest-hop route. `complete` is the conjunction over all pairs
+searched and `severed_at` the sorted, deduplicated union: a hidden route in any
+pair could have been the shortest or the only one, so one incomplete pair makes
+the answer incomplete even when another pair returned a route.
+
+**CLI.** `path` takes `--fail-on-truncated` like the other queries and exits 3
+when the answer is not complete. A negative is not an error and exits 0 without
+the flag, so a consumer can tell "no route exists" from "the tool broke"; the
+exit-code table in §7 already assigns 3 to a severed frontier and needed no
+change. `path` has no budgets, so truncation cannot arise and `truncated_at` /
+`truncation_reason` have no meaning for it. If budgets are ever added,
+completeness will need a truncation arm.
+
+**Output shapes.** All three formats report the same facts, and on an incomplete
+answer the marker is in the primary output, not a footnote.
+
+- *JSON.* Every outcome emits exactly one result element, so
+  `.results[0].result.complete` works for every query and outcome, and a
+  consumer never branches on document shape. `nodes` and `edges` are present and
+  empty on a negative, never absent. `result` holds scalars: `complete`, `hops`,
+  `start_ts`, `end_ts` (null on a negative) and `route`, which is
+  `{"from": <id>, "to": <id>}` naming the resolved pair the route belongs to
+  (the selectors may each match several nodes) and is null on a negative.
+  `severed_at` and `severed` are siblings of `nodes` and `edges`, not fields of
+  `result`, and render exactly as the closure renderer renders them: `severed_at`
+  is an array of bare node ids, and `severed` is a sibling array of
+  `{node, direction, reason}` objects. `direction` is always `outbound` for
+  `path` and is emitted anyway so a consumer need not know which query produced
+  the document. Both arrays are present and empty on a complete answer.
+- *Text.* An incomplete answer carries an `INCOMPLETE:` block, worded for
+  existence on a negative and for minimality on a route ("a shorter route may
+  exist that this graph cannot show"), followed by one `severed:` line per node,
+  using the same node label and drop reason the closure renderer uses. On a route
+  the block precedes the route, so a reader who stops at the first screenful
+  still sees it.
+- *Dot.* The graph label carries the same note. Severed nodes on the route are
+  marked as the closure renderer marks a severed frontier. Severed nodes the
+  search expanded but the route never visits are counted in the label and not
+  drawn. A negative has no graph, so its "no path" label carries the note.
+
+`--stats` for `path`, path counting and k-path enumeration remain deferred.
 
 The traversal state is `(node, arrival_time)`, not `node`. Given
 `A -10:00-> X`, `A -10:10-> X`, `X -10:05-> B`, marking `X` visited on the

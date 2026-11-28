@@ -151,9 +151,6 @@ Stated here rather than discovered later.
 - **Severance marking is best-effort in one respect.** It no longer depends on
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
-- **`aetia path` has no completeness concept.** "No path from X to Y" is a
-  confident negative and the answer most easily falsified by a dropped record. It
-  carries no severance note today. Recorded in §6 as a deliberate omission.
 - **Batch readers only. No live or streaming source exists.** `Source` now
   carries two structurally unalike adapters — an Avro container of typed CDM
   records with a uuid per entity, and a line-oriented text log carrying no entity
