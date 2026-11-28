@@ -529,7 +529,7 @@ contradicted by the benchmark.
 Goal:        one fewest-hop path from a to b
 Constraint:  edge timestamps non-decreasing along the path; first edge ts >= start_at
 Selection:   among equal-hop valid paths, a deterministic total tie-break
-Output:      nodes, edges, hop count, start_ts, end_ts, complete
+Output:      nodes, edges, hop count, start_ts, end_ts, complete, severed_at
 v0.1:        no path count, no k-path enumeration
 ```
 
@@ -609,10 +609,12 @@ the closure renderer's footer prints `complete: {bool}` either way.
 - *JSON.* Every outcome emits exactly one result element, so
   `.results[0].result.complete` works for every query and outcome, and a
   consumer never branches on document shape. `nodes` and `edges` are present and
-  empty on a negative, never absent. `result` holds scalars: `complete`, `hops`,
-  `start_ts`, `end_ts` (null on a negative) and `route`, which is
-  `{"from": <id>, "to": <id>}` naming the resolved pair the route belongs to
-  (the selectors may each match several nodes) and is null on a negative.
+  empty on a negative, never absent. `result` holds the answer's own properties:
+  `complete`, `hops`, `start_ts`, `end_ts` (null on a negative) and `route`,
+  which is `{"from": <id>, "to": <id>}` naming the resolved pair the route
+  belongs to (the selectors may each match several nodes) and is null on a
+  negative. Not "scalars" — `route` is an object, so the split is per-node lists
+  against the answer's own properties, and not by JSON type.
   `severed_at` and `severed` are siblings of `nodes` and `edges`, not fields of
   `result`, and render exactly as the closure renderer renders them: `severed_at`
   is an array of bare node ids, and `severed` is a sibling array of
@@ -658,30 +660,62 @@ justify a documented definition.
 
 ### Result types
 
-Closure queries return `Subgraph`; `path` returns `Path`. They are different
-concepts and are not forced into one container for superficial uniformity.
+Closure queries return `Subgraph`; `path` returns `PathAnswer`. They are
+different concepts and are not forced into one container for superficial
+uniformity.
+
+`PathAnswer` is what a caller receives, and `Path` is the route alone inside
+it: whether the route can be believed is a property of the SEARCH, of what it
+could and could not see, not of the route, so it lives on the answer and not on
+the path. That split is also why `Path` carries no `stats` — the search
+performed work on every exit, including the ones that return no route at all.
 
 ```rust
 pub struct Subgraph {
     nodes: Vec<NodeId>,             // sorted, deterministic
     edges: Vec<EdgeId>,             // sorted, deterministic
     target: NodeId,
+    at: Timestamp,                  // the observation time actually used, echoed
     roots: Vec<NodeId>,
     truncated_at: Vec<NodeId>,
     severed_at: Vec<NodeId>,
     truncation_reason: Option<TruncationReason>,  // MaxNodes | MaxEdges | MaxDepth
     complete: bool,
-    stats: QueryStats,              // nodes visited, edges examined, depth, elapsed
+    stats: QueryStats,
+}
+
+pub struct QueryStats {
+    nodes_in_result: u64,           // size of the ANSWER, not work done
+    frontier_pops: u64,             // expansions performed, re-expansions counted
+    edges_examined: u64,
+    depth_reached: u32,
+    elapsed: Duration,
+}
+
+pub struct PathAnswer {
+    route: Option<Path>,            // None means no route IN THIS GRAPH
+    complete: bool,
+    severed_at: Vec<NodeId>,        // sorted ascending; non-empty implies !complete
+    stats: QueryStats,
 }
 
 pub struct Path {
-    nodes: Vec<NodeId>,
-    edges: Vec<EdgeId>,
+    nodes: Vec<NodeId>,             // source first, target last
+    edges: Vec<EdgeId>,             // edges[i] connects nodes[i] to nodes[i + 1]
     start_ts: Timestamp,
     end_ts: Timestamp,
-    stats: QueryStats,
 }
 ```
+
+The implication on `severed_at` is one-directional: non-empty implies
+`!complete`, and the converse does not hold, because the reconstruction guards
+report `complete: false` with `severed_at` as measured, which may be empty.
+
+`nodes_in_result` and `frontier_pops` are separate because they measure
+different things: a time-respecting traversal re-expands a node once per
+improving bound, so a two-node answer can cost forty thousand expansions.
+`frontier_pops` is the work metric; `nodes_in_result` is the size of the
+answer, and is never zero for an answer that has nodes in it.
 
 `stats.elapsed` exists for the benchmark harness and never enters comparison,
 output hashing, or machine-readable results.
@@ -879,6 +913,30 @@ The byte-exact expected CLI output lives beside the tests that compare it, in
 | `multi-root` | two independent entry points; both classified as roots, neither dropped |
 | `severed-frontier` | a severed frontier is reported as such and never as a root; `complete` is false; an interior drop leaves it true |
 | `pipe-flow` | pipe-mediated flow reaches the writer through the pipe node, with both pipe edge directions and the time filter respected |
+
+The `path_severed_*` fixtures pin the completeness rule of §6, one claim each.
+They are `Graph`s built through the builder like the table above, and are
+deliberately not in `aetia_fixtures::all()`: `all()` is the set written to disk
+for the CLI's shared snapshot directory, and a test that needs one of these
+writes it under its own name, because tests run concurrently and rewriting a
+snapshot truncates a file another test may be mmapping.
+
+| Fixture | Pins |
+|---|---|
+| `path-severed-shallow` | a route exists and a node expanded before the target was severed outbound; the route is real and its minimality is not |
+| `path-severed-frontier` | no route exists and the node the search exhausted was severed outbound, so the absence is unproven — the counterpart of the proven absence |
+| `path-severed-deeper` | the severance is deeper than the level that found the target, so it is NOT reported: this is the conservatism bound §6 says a test pins so it cannot widen silently |
+| `path-severed-ordered` | two severed nodes entering the search's list in descending id order; `severed_at` comes back sorted ascending whatever order they were found in |
+| `path-severed-off-route` | a severed node the search expanded but the route never visits; the answer is incomplete and dot must count it without drawing it |
+| `path-severed-two-reasons` | two severed nodes with two SEPARATE drops, so each renderer must read the reason per node rather than broadcast the first one |
+
+`path-severed-two-reasons` exists because the other five cannot distinguish a
+per-node reason from a broadcast one: four sever a single node, and
+`path-severed-ordered` severs two through one `note_drop`, so both read the same
+string. One mutation per renderer survived the whole suite until it was added.
+Appendix A tells an operator to read that reason to tell an expected gap from
+real damage, so the wrong node's reason sends an investigation at the wrong
+telemetry record.
 
 `false-dependency` is the decisive test. It fails under a time-blind traversal.
 If it ever passes without the time filter, the time model — and the design's
