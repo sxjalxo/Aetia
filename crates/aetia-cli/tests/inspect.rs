@@ -18,7 +18,7 @@ fn snapshot(name: &str) -> std::path::PathBuf {
 #[test]
 fn text_output_reports_shape_and_provenance_of_the_graph() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
-    assert!(out.contains("format version: 2"), "{out}");
+    assert!(out.contains("format version: 3"), "{out}");
     assert!(out.contains("nodes: 5"), "{out}");
     assert!(out.contains("edges: 4"), "{out}");
     assert!(out.contains("source: fixture"), "{out}");
