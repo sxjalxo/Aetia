@@ -3,7 +3,7 @@ use aetia_query::{PathAnswer, Subgraph};
 
 use crate::render::json::reason_name;
 use crate::render::text::describe_node;
-use crate::render::{collapse, PathQuery};
+use crate::render::{collapse, completeness_statement, PathQuery};
 use crate::time::format_rfc3339;
 
 fn escape(s: &str) -> String {
@@ -87,16 +87,14 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
     out
 }
 
-/// The graph-label note for an incomplete path answer; empty when complete.
-fn incomplete_note(a: &PathAnswer, consequence: &str) -> String {
-    if a.complete {
-        return String::new();
-    }
-    format!(
-        "   INCOMPLETE: {} expanded node{} had outbound edges dropped at ingest, so {consequence}",
-        a.severed_at.len(),
-        if a.severed_at.len() == 1 { "" } else { "s" }
-    )
+/// The graph-label note stating whether a path answer can be believed.
+///
+/// Carried on both outcomes, and worded by the shared `completeness_statement`
+/// so the picture and the text cannot say different things about the same
+/// answer: the count-and-plural wording used to exist here and in `text.rs`
+/// independently, which is one sentence in two places.
+fn completeness_note(a: &PathAnswer, proven: &str, unproven: &str) -> String {
+    format!("   {}", completeness_statement(a, proven, unproven))
 }
 
 pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
@@ -107,7 +105,11 @@ pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
             "path   after: {}   {}{}",
             format_rfc3339(q.after),
             q.counts(),
-            incomplete_note(a, "a shorter route may exist that this graph cannot show")
+            completeness_note(
+                a,
+                "no shorter route is hidden",
+                "a shorter route may exist that this graph cannot show"
+            )
         ),
         // An empty digraph rather than a sentence: a reader piping this into
         // graphviz gets a drawing that says there is no route, not a parse
@@ -118,7 +120,7 @@ pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
             q.to,
             format_rfc3339(q.after),
             q.counts(),
-            incomplete_note(a, "this absence is unproven")
+            completeness_note(a, "this absence is proven", "this absence is unproven")
         ),
     };
     out.push_str(&format!(

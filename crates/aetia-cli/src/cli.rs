@@ -210,9 +210,10 @@ pub enum Command {
         after: String,
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
-        /// Exit 3 when the answer is not the whole story: a budget truncated
-        /// the traversal, or a frontier was severed by records the adapter
-        /// could not use.
+        /// Exit 3 when the answer is not the whole story: the search expanded
+        /// a node whose outbound edges were dropped by records the adapter
+        /// could not use. `path` takes no budgets, so truncation cannot arise
+        /// for it and is not among the causes.
         #[arg(long)]
         fail_on_truncated: bool,
     },

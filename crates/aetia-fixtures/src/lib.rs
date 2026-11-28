@@ -329,6 +329,48 @@ pub fn path_severed_ordered() -> Graph {
     b.freeze()
 }
 
+/// Two expanded nodes are severed outbound by two SEPARATE `note_drop` calls,
+/// so each carries its OWN reason, and `mid` is severed in both directions
+/// while `start` is severed outbound only.
+///
+/// It exists because no other fixture can tell a per-node reason from the
+/// first severed node's reason broadcast to all of them: four sever exactly
+/// one node, and `path_severed_ordered` severs two through a single
+/// `note_drop`, so both read the same string. Appendix A tells an operator to
+/// read that reason to tell an expected gap from real damage, so a renderer
+/// that attached the wrong node's reason would send the investigation at the
+/// wrong telemetry record and nothing would notice.
+///
+/// `mid`'s inbound severance is what makes the two `direction` values differ:
+/// `severed[].direction` reports what the node LOST, so `mid` must read
+/// `both` where `start` reads `outbound`. Inbound severance does not affect
+/// which nodes a forward search reports, so the route and `severed_at` are the
+/// same as they would be without it.
+pub fn path_severed_two_reasons() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-two-reasons");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let mid = || process(READER, 102, "mid", "/usr/bin/mid");
+    let end = || process(WGET, 101, "end", "/usr/bin/end");
+
+    push(&mut b, 1_000, EdgeKind::Spawn, start(), mid(), 1);
+    push(&mut b, 2_000, EdgeKind::Spawn, mid(), end(), 2);
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(SH),
+            severed: Severed::Outbound,
+        }],
+        "an exec by the start process was never recorded",
+    );
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(READER),
+            severed: Severed::Both,
+        }],
+        "a write by the mid process named a file no record defines",
+    );
+    b.freeze()
+}
+
 /// A route exists, and a node the search expanded on the way has had its
 /// outbound edges dropped, but the ROUTE never visits it. The answer is
 /// incomplete (the dropped edges could have been a shorter way), yet the severed

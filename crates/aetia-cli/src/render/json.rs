@@ -140,7 +140,11 @@ pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector:
 /// always present and empty when there is nothing to list.
 ///
 /// `severed_at` and `severed` are siblings of `nodes`/`edges` rather than
-/// fields of `result`: they are node lists, and `result` holds scalars. They
+/// fields of `result`: they are per-node lists, while `result` holds the
+/// answer's own properties — `complete`, `hops`, `start_ts`, `end_ts`, and
+/// `route`, which names the resolved pair the route belongs to. The rationale
+/// is NOT "`result` holds scalars", as this comment once claimed: `route` is an
+/// object, so its own output falsified it. They
 /// have the closure queries' shape exactly: `severed_at` is bare ids, `severed`
 /// is one object per node. A consumer writing `.results[0].severed_at[]` must
 /// get the same type from `why` and from `path`, the same no-branching-on-which-

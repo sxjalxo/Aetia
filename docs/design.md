@@ -599,8 +599,12 @@ change. `path` has no budgets, so truncation cannot arise and `truncated_at` /
 `truncation_reason` have no meaning for it. If budgets are ever added,
 completeness will need a truncation arm.
 
-**Output shapes.** All three formats report the same facts, and on an incomplete
-answer the marker is in the primary output, not a footnote.
+**Output shapes.** All three formats report the same facts, they state
+completeness on **both** outcomes, and the statement is in the primary output,
+not a footnote. Reporting completeness only when it is false would leave a
+reader to conclude "no warning, therefore proven" — the inference this whole
+concept exists to abolish — so a proven absence says so out loud, exactly as
+the closure renderer's footer prints `complete: {bool}` either way.
 
 - *JSON.* Every outcome emits exactly one result element, so
   `.results[0].result.complete` works for every query and outcome, and a
@@ -615,16 +619,27 @@ answer the marker is in the primary output, not a footnote.
   `{node, direction, reason}` objects. `direction` is always `outbound` for
   `path` and is emitted anyway so a consumer need not know which query produced
   the document. Both arrays are present and empty on a complete answer.
-- *Text.* An incomplete answer carries an `INCOMPLETE:` block, worded for
-  existence on a negative and for minimality on a route ("a shorter route may
-  exist that this graph cannot show"), followed by one `severed:` line per node,
-  using the same node label and drop reason the closure renderer uses. On a route
-  the block precedes the route, so a reader who stops at the first screenful
-  still sees it.
-- *Dot.* The graph label carries the same note. Severed nodes on the route are
-  marked as the closure renderer marks a severed frontier. Severed nodes the
-  search expanded but the route never visits are counted in the label and not
-  drawn. A negative has no graph, so its "no path" label carries the note.
+- *Text.* Every answer carries a one-line `complete: <bool>` statement naming
+  the cause and the consequence, worded for existence on a negative ("so this
+  absence is proven" / "unproven") and for minimality on a route ("so no shorter
+  route is hidden" / "so a shorter route may exist that this graph cannot show").
+  An incomplete answer follows it with one `severed:` line per node, using the
+  same node label and drop reason the closure renderer uses, each node's reason
+  read from that node. The line is never broken mid-sentence: a renderer that
+  wraps at a fixed point is not wrapping, and the terminal does it better. On a
+  route the statement precedes the route, so a reader who stops at the first
+  screenful still sees it.
+- *Dot.* The graph label carries the same statement, from the same shared
+  wording so the picture and the text cannot disagree about one answer. Severed
+  nodes on the route are marked as the closure renderer marks a severed
+  frontier, each with its own drop reason. Severed nodes the search expanded but
+  the route never visits are counted in the statement and not drawn. A negative
+  has no graph, so its "no path" label carries the statement.
+- *The third cause.* On the reconstruction-failure arm — `!complete` with
+  `severed_at` empty — the text and dot statement says the search found a route
+  it could not reconstruct, and does not borrow the severed-count wording (which
+  would read "0 expanded nodes had ...") or the negative's word "absence" (that
+  arm fires only after a route was found).
 
 `--stats` for `path`, path counting and k-path enumeration remain deferred.
 

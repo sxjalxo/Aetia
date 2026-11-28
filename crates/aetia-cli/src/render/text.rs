@@ -5,7 +5,7 @@ use aetia_model::{NodeId, NodeKind};
 use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
-use crate::render::{collapse, PathQuery};
+use crate::render::{collapse, completeness_statement, PathQuery};
 use crate::time::{format_rfc3339, format_time_of_day};
 
 /// One line describing a node, dense enough to identify it without a lookup.
@@ -245,30 +245,27 @@ fn walk(
     }
 }
 
-/// `1 expanded node had` / `2 expanded nodes had`.
-fn severed_count_phrase(n: usize) -> String {
-    format!(
-        "{n} expanded node{} had outbound edges dropped at ingest",
-        if n == 1 { "" } else { "s" }
-    )
-}
-
-/// The block that stops a path answer passing for a proof. Empty when the
-/// answer is complete, so a complete answer prints exactly what it always did.
+/// Whether a path answer can be believed, and what was lost if it cannot.
+///
+/// Never empty: the statement line is printed on both outcomes, for the reason
+/// `completeness_statement` records. Only the `severed:` lines below it are
+/// conditional, and they appear exactly when `severed_at` is non-empty.
+///
+/// The statement is one line and is not wrapped. An earlier shape broke the
+/// sentence with a hard-coded mid-sentence `\n`, which is a fixed break and
+/// not a wrap: a two-digit severed count pushed the first line longer, and
+/// `grep "so this absence is unproven"` never matched the output. This project
+/// shipped a mis-rendered summary line for its whole life from exactly that
+/// construct. The terminal wraps; the renderer does not.
 ///
 /// Node labels and reasons use `describe_node` and `severance_reason`, the same
 /// two pieces the closure renderer's `label` is built from, so a severed node
-/// reads the same whichever query printed it. Only the punctuation differs: a
-/// closure prints the reason as a trailing annotation on a tree line, and here
-/// there is no tree line to annotate.
-fn incomplete_block(g: &Graph, a: &PathAnswer, consequence: &str) -> String {
-    if a.complete {
-        return String::new();
-    }
-    let mut out = format!(
-        "INCOMPLETE: {}, so {consequence}\n",
-        severed_count_phrase(a.severed_at.len())
-    );
+/// reads the same whichever query printed it. The reason is read PER NODE, not
+/// once for the list: an operator told by Appendix A to read it is pointed at
+/// one telemetry record, and the wrong node's reason points at the wrong one.
+fn completeness_block(g: &Graph, a: &PathAnswer, proven: &str, unproven: &str) -> String {
+    let mut out = completeness_statement(a, proven, unproven);
+    out.push('\n');
     for n in &a.severed_at {
         match g.node(*n).severance_reason() {
             Some(reason) => {
@@ -291,7 +288,7 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
             q.to,
             format_rfc3339(q.after),
             q.counts(),
-            incomplete_block(g, a, "this\nabsence is unproven")
+            completeness_block(g, a, "this absence is proven", "this absence is unproven")
         );
     };
     let mut out = String::new();
@@ -311,10 +308,11 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
     }
     // Before the route, not after it: a reader who stops at the first screenful
     // must still see that the route below may not be the shortest.
-    out.push_str(&incomplete_block(
+    out.push_str(&completeness_block(
         g,
         a,
-        "a shorter\nroute may exist that this graph cannot show",
+        "no shorter route is hidden",
+        "a shorter route may exist that this graph cannot show",
     ));
     out.push('\n');
     for (i, node) in p.nodes.iter().enumerate() {

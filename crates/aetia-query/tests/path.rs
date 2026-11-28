@@ -310,6 +310,12 @@ fn a_zero_hop_answer_expands_nothing_and_is_complete() {
     let start = g.nodes_by_pid(100)[0];
 
     let a = path(&g, start, start, Timestamp(0));
+    assert_eq!(a.stats.frontier_pops, 0, "nothing was expanded");
+    assert_eq!(
+        a.stats.nodes_in_result, 1,
+        "the answer is one node, and `stats` must not report zero for \
+         something it did measure"
+    );
     assert_eq!(a.route.expect("from == to is a zero-hop route").hops(), 0);
     assert!(a.complete);
     assert!(a.severed_at.is_empty());

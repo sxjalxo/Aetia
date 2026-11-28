@@ -98,6 +98,11 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAns
     let mut severed: Vec<NodeId> = Vec::new();
 
     if from == to {
+        // The answer is one node, and `nodes_in_result` is the size of the
+        // ANSWER, not the work done. Reporting zero here would report zero for
+        // something the query did measure, which is what this project forbids
+        // of `stats` everywhere else.
+        stats.nodes_in_result = 1;
         stats.elapsed = began.elapsed();
         return answer(
             Some(Path {

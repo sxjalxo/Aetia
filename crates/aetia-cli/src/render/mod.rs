@@ -4,6 +4,7 @@ pub mod text;
 
 use aetia_graph::Graph;
 use aetia_model::{EdgeId, EdgeKind, NodeId, Timestamp};
+use aetia_query::PathAnswer;
 
 /// What `path` was asked, carried into every renderer.
 ///
@@ -88,6 +89,49 @@ pub fn collapse(g: &Graph, edges: &[EdgeId]) -> Vec<CollapsedEdge> {
     out
 }
 
+/// The one-line completeness statement every `path` format carries, on BOTH
+/// outcomes.
+///
+/// Printed when the answer is complete as well as when it is not, the way the
+/// closure renderer's footer always prints `complete: {bool}`. An earlier
+/// shape printed nothing at all on a complete answer, which left a reader to
+/// conclude "no warning, therefore proven" — the exact inference `complete`
+/// exists to abolish. A proven absence is this query's flagship result and it
+/// says so out loud.
+///
+/// Three causes, not two. The third is the reconstruction-failure arm of the
+/// one-directional invariant: `!complete` with `severed_at` empty, where the
+/// severed-count wording printed `0 expanded nodes had outbound edges dropped
+/// at ingest`, a sentence that contradicts itself, and then borrowed the
+/// negative's word "absence" although that arm fires only AFTER a route was
+/// found. It is reachable only through an internal bug, which is when a
+/// message pointing at the wrong cause does the most damage.
+///
+/// Shared by `text.rs` and `dot.rs` because the count-and-plural wording
+/// existed in both, written by different tasks: two copies of one sentence
+/// drift, and a fix to one of them is half a fix.
+///
+/// `proven` and `unproven` are the consequence clauses for the outcome being
+/// rendered — existence on a negative, minimality on a route — and never
+/// reach the reconstruction arm, whose consequence is neither.
+pub(crate) fn completeness_statement(a: &PathAnswer, proven: &str, unproven: &str) -> String {
+    if a.complete {
+        return format!(
+            "complete: true   no expanded node had outbound edges dropped at ingest, so {proven}"
+        );
+    }
+    if a.severed_at.is_empty() {
+        return "complete: false   the search found a route it could not reconstruct, so this \
+                answer is incomplete for a reason unrelated to dropped records"
+            .to_string();
+    }
+    let n = a.severed_at.len();
+    format!(
+        "complete: false   {n} expanded node{} had outbound edges dropped at ingest, so {unproven}",
+        if n == 1 { "" } else { "s" }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +149,53 @@ mod tests {
             ..NodeAttrs::default()
         };
         r
+    }
+
+    fn answer(complete: bool, severed: Vec<NodeId>) -> aetia_query::PathAnswer {
+        aetia_query::PathAnswer {
+            route: None,
+            complete,
+            severed_at: severed,
+            stats: aetia_query::QueryStats::default(),
+        }
+    }
+
+    /// The reconstruction-failure arm of the one-directional invariant:
+    /// `!complete` with `severed_at` empty. It is reachable only through an
+    /// internal bug, which is when a message naming the wrong cause does the
+    /// most damage, and it is why this wording is not built from the severed
+    /// count. The two clauses it must NOT contain are the self-contradicting
+    /// `0 expanded nodes had ...` and the negative's word "absence", since the
+    /// arm fires only after a route was found.
+    #[test]
+    fn the_reconstruction_arm_states_its_own_cause_not_a_zero_count() {
+        let s = completeness_statement(&answer(false, Vec::new()), "proven", "unproven");
+        assert_eq!(
+            s,
+            "complete: false   the search found a route it could not reconstruct, so this \
+             answer is incomplete for a reason unrelated to dropped records"
+        );
+        assert!(!s.contains('0'), "{s}");
+        assert!(!s.contains("absence"), "{s}");
+        assert!(!s.contains("unproven"), "{s}");
+    }
+
+    /// Completeness is stated on BOTH outcomes, and the count phrase is the
+    /// one piece of grammar in it.
+    #[test]
+    fn completeness_is_stated_either_way_with_the_count_in_agreement() {
+        assert_eq!(
+            completeness_statement(&answer(true, Vec::new()), "it is proven", "it is not"),
+            "complete: true   no expanded node had outbound edges dropped at ingest, so it is proven"
+        );
+        assert_eq!(
+            completeness_statement(&answer(false, vec![NodeId(0)]), "p", "u"),
+            "complete: false   1 expanded node had outbound edges dropped at ingest, so u"
+        );
+        assert_eq!(
+            completeness_statement(&answer(false, vec![NodeId(0), NodeId(1)]), "p", "u"),
+            "complete: false   2 expanded nodes had outbound edges dropped at ingest, so u"
+        );
     }
 
     #[test]

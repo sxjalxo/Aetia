@@ -671,7 +671,7 @@ fn an_incomplete_path_says_so_in_text() {
     );
     let (out, _) =
         run_path_query(&g, "pid:100", "pid:101", "0", Format::Text, false).expect("query");
-    assert!(out.contains("INCOMPLETE"), "{out}");
+    assert!(out.contains("complete: false"), "{out}");
 }
 
 // ---- whole-text path output ----------------------------------------------
@@ -706,13 +706,18 @@ fn the_whole_incomplete_negative_is_pinned_byte_for_byte() {
         lines(&[
             "no path from pid:100 to path:/tmp/island at or after 1970-01-01T00:00:00.000000000Z",
             "from: 1 match   to: 1 match",
-            "INCOMPLETE: 1 expanded node had outbound edges dropped at ingest, so this",
-            "absence is unproven",
+            "complete: false   1 expanded node had outbound edges dropped at ingest, so this absence is unproven",
             "  severed: File /tmp/mid (the onward edges of /tmp/mid were dropped)",
-        ])
+        ]),
+        "the statement is one line: the sentence is not broken mid-way"
     );
 }
 
+/// The flagship case: a proven absence. It AFFIRMS its completeness rather
+/// than leaving the reader to infer it from the absence of a warning, which is
+/// the inference this whole concept exists to abolish. An earlier shape printed
+/// nothing here and was byte-identical to a pre-branch binary's output; that
+/// was a choice this test pinned, never a requirement of the spec.
 #[test]
 fn the_whole_complete_negative_is_pinned_byte_for_byte() {
     let out = path_text(
@@ -726,8 +731,9 @@ fn the_whole_complete_negative_is_pinned_byte_for_byte() {
         lines(&[
             "no path from path:/etc/shadow to path:/tmp/vUgefal at or after 1970-01-01T00:00:00.000000000Z",
             "from: 1 match   to: 1 match",
+            "complete: true   no expanded node had outbound edges dropped at ingest, so this absence is proven",
         ]),
-        "a proven absence carries no INCOMPLETE block at all"
+        "a proven absence says so, and never by saying nothing"
     );
 }
 
@@ -748,8 +754,7 @@ fn the_whole_incomplete_route_is_pinned_byte_for_byte() {
             "path   hops: 2   from 1970-01-01T00:00:00.000001000Z to 1970-01-01T00:00:00.000002000Z",
             "after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match",
             "resolved: node#0 -> node#2",
-            "INCOMPLETE: 1 expanded node had outbound edges dropped at ingest, so a shorter",
-            "route may exist that this graph cannot show",
+            "complete: false   1 expanded node had outbound edges dropped at ingest, so a shorter route may exist that this graph cannot show",
             "  severed: Process 100 start (an outbound edge of the start process was dropped)",
             "",
             "Process 100 start",
@@ -775,6 +780,7 @@ fn the_whole_complete_route_is_pinned_byte_for_byte() {
             "path   hops: 3   from 1970-01-01T00:00:00.000002000Z to 1970-01-01T00:00:00.000004000Z",
             "after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match",
             "resolved: node#1 -> node#4",
+            "complete: true   no expanded node had outbound edges dropped at ingest, so no shorter route is hidden",
             "",
             "Process 4721 nginx: worker process",
             "+- Spawn  00:00:00.000  rec#18419006",
@@ -803,8 +809,7 @@ fn two_severed_nodes_are_counted_in_the_plural_and_listed_in_order() {
             "path   hops: 2   from 1970-01-01T00:00:00.000001000Z to 1970-01-01T00:00:00.000003000Z",
             "after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match",
             "resolved: node#2 -> node#3",
-            "INCOMPLETE: 2 expanded nodes had outbound edges dropped at ingest, so a shorter",
-            "route may exist that this graph cannot show",
+            "complete: false   2 expanded nodes had outbound edges dropped at ingest, so a shorter route may exist that this graph cannot show",
             "  severed: Process 102 mid (the outbound edges of both start and mid were dropped)",
             "  severed: Process 100 start (the outbound edges of both start and mid were dropped)",
             "",
@@ -814,5 +819,40 @@ fn two_severed_nodes_are_counted_in_the_plural_and_listed_in_order() {
             "   +- Spawn  00:00:00.000  rec#3",
             "      Process 101 end",
         ])
+    );
+}
+
+/// Each severed node carries ITS OWN drop reason, not the first severed node's
+/// reason repeated. Nothing else in the suite could tell those apart: every
+/// other fixture severs one node, or severs two through a single `note_drop`
+/// so both read the same string. Appendix A tells an operator to read that
+/// reason to tell an expected gap from real damage, so a broadcast reason
+/// sends the investigation at the wrong telemetry record and the output still
+/// looks right.
+#[test]
+fn each_severed_node_reports_its_own_drop_reason_in_text() {
+    let out = path_text(
+        "wt-two-reasons",
+        aetia_fixtures::path_severed_two_reasons(),
+        "pid:100",
+        "pid:101",
+    );
+    assert_eq!(
+        out,
+        lines(&[
+            "path   hops: 2   from 1970-01-01T00:00:00.000001000Z to 1970-01-01T00:00:00.000002000Z",
+            "after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match",
+            "resolved: node#0 -> node#2",
+            "complete: false   2 expanded nodes had outbound edges dropped at ingest, so a shorter route may exist that this graph cannot show",
+            "  severed: Process 100 start (an exec by the start process was never recorded)",
+            "  severed: Process 102 mid (a write by the mid process named a file no record defines)",
+            "",
+            "Process 100 start",
+            "+- Spawn  00:00:00.000  rec#1",
+            "   Process 102 mid",
+            "   +- Spawn  00:00:00.000  rec#2",
+            "      Process 101 end",
+        ]),
+        "two reasons, each beside the node it belongs to"
     );
 }
