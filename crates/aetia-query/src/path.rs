@@ -51,6 +51,10 @@ struct LevelEntry {
 /// duplicate telemetry edges preserved, "distinct path" has several defensible
 /// definitions, and picking one silently would import display semantics into
 /// the query layer.
+///
+/// `from` and `to` must be node ids of `g`. An id out of range cannot have
+/// any route, so it yields a route-less answer; nothing was expanded, so that
+/// answer is complete.
 pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAnswer {
     let began = std::time::Instant::now();
     let mut stats = QueryStats::default();
@@ -71,6 +75,17 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAns
             severed_at: severed,
             stats,
         }
+    }
+
+    // `from` is the one caller-supplied node id in the search: every other
+    // node arrives as an edge destination and is in range by construction.
+    // `severed_outbound` indexes raw slices, so an out-of-range id would
+    // panic rather than fail closed. Guard it here, where the precondition
+    // belongs, rather than widening a graph accessor from another crate.
+    let n = g.counts().nodes as usize;
+    if from.0 as usize >= n || to.0 as usize >= n {
+        stats.elapsed = began.elapsed();
+        return answer(None, Vec::new(), stats, false);
     }
 
     // Severance is collected per EXPANDED node, not per frontier node, which
@@ -171,7 +186,8 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAns
     // The walk takes exactly `found_level` steps by construction; bounding it
     // by the graph's node count is a defensive guard against an unstated
     // invariant ever being violated elsewhere, so a bug there fails closed
-    // (returns an incomplete, route-less answer) rather than looping or panicking on a missing entry.
+    // (returns an incomplete, route-less answer) rather than looping or
+    // panicking on a missing entry.
     let guard = g.counts().nodes as usize;
     let mut nodes = vec![to];
     let mut edges: Vec<EdgeId> = Vec::new();
@@ -181,14 +197,17 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAns
 
     while level_idx > 0 {
         if steps >= guard {
+            stats.elapsed = began.elapsed();
             return answer(None, severed, stats, true);
         }
         steps += 1;
 
         let Some(entry) = levels[level_idx].get(&cursor) else {
+            stats.elapsed = began.elapsed();
             return answer(None, severed, stats, true);
         };
         let Some((prev, edge)) = entry.pred else {
+            stats.elapsed = began.elapsed();
             return answer(None, severed, stats, true);
         };
 
@@ -199,6 +218,7 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAns
     }
 
     if cursor != from {
+        stats.elapsed = began.elapsed();
         return answer(None, severed, stats, true);
     }
 

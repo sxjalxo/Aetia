@@ -336,3 +336,51 @@ fn a_non_empty_severed_list_always_means_incomplete() {
         }
     }
 }
+
+/// The found level is never swept: the target was found there, not expanded.
+#[test]
+fn a_severed_node_at_the_found_level_is_not_reported() {
+    let g = aetia_fixtures::path_severed_deeper();
+    let start = g.nodes_by_pid(100)[0];
+    let beyond = g.nodes_by_pid(101)[0];
+
+    let a = path(&g, start, beyond, Timestamp(0));
+    assert_eq!(a.route.as_ref().expect("two-hop route").hops(), 2);
+    assert!(
+        a.severed_at.is_empty(),
+        "found, not expanded: {:?}",
+        a.severed_at
+    );
+    assert!(a.complete);
+}
+
+#[test]
+fn severed_at_is_sorted_ascending() {
+    let g = aetia_fixtures::path_severed_ordered();
+    let start = g.nodes_by_pid(100)[0];
+    let end = g.nodes_by_pid(101)[0];
+    let mid = g.nodes_by_pid(102)[0];
+    assert!(mid < start, "the fixture must make mid the lower id");
+
+    let a = path(&g, start, end, Timestamp(0));
+    assert_eq!(a.route.expect("route exists").hops(), 2);
+    assert_eq!(a.severed_at, vec![mid, start]);
+    assert!(!a.complete);
+}
+
+#[test]
+fn an_out_of_range_node_is_a_complete_absence_not_a_panic() {
+    let g = aetia_fixtures::path_severed_shallow();
+    let real = g.nodes_by_pid(100)[0];
+    let bogus = NodeId(1_000);
+
+    for a in [
+        path(&g, bogus, real, Timestamp(0)),
+        path(&g, real, bogus, Timestamp(0)),
+        path(&g, bogus, bogus, Timestamp(0)),
+    ] {
+        assert!(a.route.is_none());
+        assert!(a.complete);
+        assert!(a.severed_at.is_empty());
+    }
+}

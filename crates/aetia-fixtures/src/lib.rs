@@ -298,6 +298,37 @@ pub fn path_severed_deeper() -> Graph {
     b.freeze()
 }
 
+/// Two expanded nodes are severed outbound, and they enter the search's
+/// severed list in DESCENDING id order (`start` is expanded first and has the
+/// higher id). Its only job is the ordering contract: `severed_at` must come
+/// back sorted ascending whatever order the search found them in.
+pub fn path_severed_ordered() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "path-severed-ordered");
+    let start = || process(SH, 100, "start", "/usr/bin/start");
+    let mid = || process(READER, 102, "mid", "/usr/bin/mid");
+    let tail = || file(SHARED_FILE, "/tmp/tail");
+    let end = || process(WGET, 101, "end", "/usr/bin/end");
+
+    // Declared first so that `mid` takes the lower node id.
+    push(&mut b, 500, EdgeKind::Write, mid(), tail(), 1);
+    push(&mut b, 1_000, EdgeKind::Spawn, start(), mid(), 2);
+    push(&mut b, 3_000, EdgeKind::Spawn, mid(), end(), 3);
+    b.note_drop(
+        &[
+            Attribution {
+                entity: EntityId(SH),
+                severed: Severed::Outbound,
+            },
+            Attribution {
+                entity: EntityId(READER),
+                severed: Severed::Outbound,
+            },
+        ],
+        "the outbound edges of both start and mid were dropped",
+    );
+    b.freeze()
+}
+
 pub fn all() -> Vec<(&'static str, Graph)> {
     vec![
         ("wget-drop", wget_drop()),
