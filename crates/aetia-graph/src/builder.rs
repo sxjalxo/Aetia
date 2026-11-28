@@ -86,6 +86,17 @@ impl GraphBuilder {
         self
     }
 
+    /// Record that the source's read ended early at a decode error, so the
+    /// graph this builder freezes is PARTIAL.
+    ///
+    /// Deliberately not on the `Source` trait: only an adapter reading a
+    /// framed binary stream has the concept, and §4's seam stays two methods
+    /// wide. The CLI holds both the adapter's counts and this builder, and
+    /// passes the fact across the same way it passes `limit`.
+    pub fn mark_truncated(&mut self) {
+        self.report.truncated = true;
+    }
+
     /// Record that a dropped record would have joined these entities.
     ///
     /// A node named by an attribution may not exist yet: its first mapped edge
@@ -732,5 +743,31 @@ mod tests {
         let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
         assert_eq!(n.severance_reason.as_deref(), Some("first reason"));
         assert_eq!(n.severed, SEVERED_IN | SEVERED_OUT);
+    }
+
+    #[test]
+    fn a_fresh_report_is_not_truncated() {
+        let b = GraphBuilder::new("t", "0");
+        assert!(
+            !b.report().truncated,
+            "a build that was never told otherwise read its whole input"
+        );
+    }
+
+    #[test]
+    fn mark_truncated_records_a_partial_read() {
+        let mut b = GraphBuilder::new("t", "0");
+        b.mark_truncated();
+        assert!(b.report().truncated);
+    }
+
+    #[test]
+    fn a_limit_is_not_a_truncation() {
+        let b = GraphBuilder::new("t", "0").with_limit(10);
+        assert!(
+            !b.report().truncated,
+            "a bound the operator asked for is not a decode error"
+        );
+        assert_eq!(b.report().limit_applied, Some(10));
     }
 }
