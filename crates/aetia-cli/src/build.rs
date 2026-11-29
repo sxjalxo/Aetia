@@ -208,7 +208,8 @@ fn build_cadets(
     limit: Option<u64>,
     schema: Option<&Path>,
 ) -> Result<String, CliError> {
-    let mut source = CadetsSource::open_limited(input, schema, limit)?;
+    let mut source =
+        CadetsSource::open_limited(std::slice::from_ref(&input.to_path_buf()), schema, limit)?;
     let index = source.index_counts();
 
     // Strict asserts "this input is clean": a truncated read, an entity whose

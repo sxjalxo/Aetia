@@ -38,7 +38,8 @@ pub fn ingest(input: &Path, snapshot_out: &Path) -> Result<Ingested, SourceError
     };
 
     let t = Instant::now();
-    let mut source = CadetsSource::open_limited(input, None, None)?;
+    let mut source =
+        CadetsSource::open_limited(std::slice::from_ref(&input.to_path_buf()), None, None)?;
     stage("open_and_index", t);
 
     let mut builder = GraphBuilder::new(source.name(), ADAPTER_VERSION);

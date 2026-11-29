@@ -509,7 +509,24 @@ fn write_trace(
 /// which forks wget, which writes the dropped file. Five entity records
 /// (ordinals 0-4) then four events (ordinals 5-8).
 pub fn wget_drop_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
-    let records = vec![
+    write_trace(dir, "wget-drop-cdm.bin", &wget_records())
+}
+
+/// A wget-drop trace cut across two container files, with the Write event in
+/// the second file and the File entity it names defined in the first. Reading
+/// the two as one logical trace is the only way that edge exists.
+pub fn split_trace(dir: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let all = wget_records();
+    // The last record is the EVENT_WRITE; everything it names is before it.
+    let cut = all.len() - 1;
+    Ok(vec![
+        write_trace(dir, "split-a.bin", &all[..cut])?,
+        write_trace(dir, "split-b.bin", &all[cut..])?,
+    ])
+}
+
+fn wget_records() -> Vec<Value> {
+    vec![
         datum(
             "NetFlowObject",
             vec![
@@ -528,8 +545,7 @@ pub fn wget_drop_trace(dir: &std::path::Path) -> std::io::Result<std::path::Path
         event_record(91, "EVENT_FORK", 2, 3, 2000, None),
         event_record(92, "EVENT_FORK", 3, 4, 3000, None),
         event_record(93, "EVENT_WRITE", 4, 5, 4000, Some("/tmp/vUgefal")),
-    ];
-    write_trace(dir, "wget-drop-cdm.bin", &records)
+    ]
 }
 
 /// A known mix of what a build cannot use, plus one mappable event, so drop

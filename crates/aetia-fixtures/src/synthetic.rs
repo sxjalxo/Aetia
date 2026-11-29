@@ -397,7 +397,9 @@ mod tests {
     fn read_events_and_drops(
         path: &std::path::Path,
     ) -> (aetia_cadets::CadetsSource, Vec<aetia_model::Event>, u64) {
-        let mut src = aetia_cadets::CadetsSource::open(path, None).expect("open");
+        let mut src =
+            aetia_cadets::CadetsSource::open(std::slice::from_ref(&path.to_path_buf()), None)
+                .expect("open");
         let mut out = Vec::new();
         let mut dropped = 0u64;
         for ev in src.events() {

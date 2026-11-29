@@ -19,32 +19,36 @@ pub const ADAPTER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// so without the index the adapter would have to buffer every unresolved
 /// event on a stream that can run to tens of gigabytes.
 pub struct CadetsSource {
-    path: PathBuf,
+    paths: Vec<PathBuf>,
     schema: Option<PathBuf>,
     index: KindIndex,
-    limit: Option<u64>,
 }
 
 impl CadetsSource {
-    pub fn open(path: &Path, schema: Option<&Path>) -> Result<CadetsSource, SourceError> {
-        CadetsSource::open_limited(path, schema, None)
+    pub fn open(paths: &[PathBuf], schema: Option<&Path>) -> Result<CadetsSource, SourceError> {
+        CadetsSource::open_limited(paths, schema, None)
     }
 
     /// Like `open`, but both passes read only the first `limit` source records
-    /// (malformed ones counted). An event in that prefix whose entity is
-    /// defined later in the file does not resolve, and is reported as
-    /// "never defined".
+    /// of the whole logical trace (malformed ones counted). An event in that
+    /// prefix whose entity is defined later does not resolve, and is reported
+    /// as "never defined". Several paths are read as one stream, in order.
     pub fn open_limited(
-        path: &Path,
+        paths: &[PathBuf],
         schema: Option<&Path>,
         limit: Option<u64>,
     ) -> Result<CadetsSource, SourceError> {
         Ok(CadetsSource {
-            index: KindIndex::build_limited(path, schema, limit)?,
-            path: path.to_path_buf(),
+            index: KindIndex::build_limited(paths, schema, limit)?,
+            paths: paths.to_vec(),
             schema: schema.map(Path::to_path_buf),
-            limit,
         })
+    }
+
+    /// Source records read from each input, in the order given. Zero for an
+    /// input the read never reached.
+    pub fn input_record_counts(&self) -> &[u64] {
+        &self.index.input_records
     }
 
     pub fn index_counts(&self) -> IndexCounts {
@@ -76,49 +80,97 @@ impl Source for CadetsSource {
     /// so a decode error that fuses this pass fused pass one at the same
     /// record. That rests on the file being unchanged between the passes.
     fn events(&mut self) -> Self::Events<'_> {
-        // A failure to re-open for pass two is surfaced as the iterator's
-        // first item rather than swallowed: the file was readable moments ago,
-        // so if it is not now the caller needs to hear why.
-        match RecordStream::open(&self.path, self.schema.as_deref()) {
-            Ok(stream) => EventIter {
-                index: &self.index,
-                stream: Some(
-                    stream.take(
-                        self.limit
-                            .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX)),
-                    ),
-                ),
-                opened: None,
-            },
-            Err(e) => EventIter {
-                index: &self.index,
-                stream: None,
-                opened: Some(e),
-            },
+        // A failure to open a file for pass two is surfaced as an item rather
+        // than swallowed: the file was readable moments ago, so if it is not
+        // now the caller needs to hear why.
+        EventIter {
+            index: &self.index,
+            paths: &self.paths,
+            schema: self.schema.as_deref(),
+            next_file: 0,
+            base: 0,
+            stream: None,
+            opened: None,
         }
     }
 }
 
 pub struct EventIter<'a> {
     index: &'a KindIndex,
+    paths: &'a [PathBuf],
+    schema: Option<&'a Path>,
+    next_file: usize,
+    /// Records in the files already finished, so ordinals run on across a
+    /// file boundary.
+    base: u64,
     stream: Option<std::iter::Take<RecordStream>>,
     opened: Option<SourceError>,
+}
+
+impl EventIter<'_> {
+    /// Opens the next input that pass one read any records from. Each file is
+    /// taken for exactly the records pass one counted in it, which is what
+    /// keeps a `limit` over the whole trace, not per file. Returns false when
+    /// the inputs are exhausted.
+    fn advance(&mut self) -> bool {
+        while let Some(path) = self.paths.get(self.next_file) {
+            let count = self
+                .index
+                .input_records
+                .get(self.next_file)
+                .copied()
+                .unwrap_or(0);
+            self.next_file += 1;
+            if count == 0 {
+                continue;
+            }
+            match RecordStream::open(path, self.schema) {
+                Ok(stream) => {
+                    self.stream = Some(stream.take(usize::try_from(count).unwrap_or(usize::MAX)));
+                    return true;
+                }
+                Err(e) => {
+                    // One stream: an input that will not open ends the read.
+                    self.next_file = self.paths.len();
+                    self.opened = Some(e);
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 impl Iterator for EventIter<'_> {
     type Item = Result<Event, SourceError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if let Some(e) = self.opened.take() {
-            return Some(Err(e));
-        }
-        let stream = self.stream.as_mut()?;
-
         loop {
-            let (ordinal, value) = match stream.next()? {
+            if let Some(e) = self.opened.take() {
+                return Some(Err(e));
+            }
+            let Some(stream) = self.stream.as_mut() else {
+                if self.advance() {
+                    continue;
+                }
+                return None;
+            };
+            let Some(item) = stream.next() else {
+                // This file is done; the next one numbers on from here.
+                self.base += self
+                    .index
+                    .input_records
+                    .get(self.next_file - 1)
+                    .copied()
+                    .unwrap_or(0);
+                self.stream = None;
+                continue;
+            };
+            let (ordinal, value) = match item {
                 Ok(pair) => pair,
                 Err(e) => return Some(Err(e)),
             };
+            let ordinal = self.base + ordinal;
             let Some((name, record)) = variant(&value) else {
                 return Some(Err(SourceError::Malformed {
                     offset: ordinal,

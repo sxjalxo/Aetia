@@ -1,6 +1,6 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aetia_model::{EntityId, EntityRef, SourceError};
 
@@ -50,44 +50,77 @@ pub struct KindIndex {
     /// `counts.unsupported`, broken down by CDM record type name. Bounded by
     /// the number of distinct type names, not by the number of records.
     unsupported_reasons: HashMap<String, u64>,
+    /// Source records read from each input, in the order given. Zero for an
+    /// input the read never reached, or reached with nothing left of a limit.
+    pub(crate) input_records: Vec<u64>,
 }
 
 impl KindIndex {
     #[cfg(test)]
-    pub fn build(path: &Path, schema: Option<&Path>) -> Result<KindIndex, SourceError> {
-        KindIndex::build_limited(path, schema, None)
+    pub fn build(paths: &[PathBuf], schema: Option<&Path>) -> Result<KindIndex, SourceError> {
+        KindIndex::build_limited(paths, schema, None)
     }
 
     /// Like `build`, but reads at most `limit` source records, malformed ones
-    /// included. Pass two must read the same prefix, or the two passes disagree.
+    /// included, across the whole logical trace. Pass two must read the same
+    /// prefix, or the two passes disagree.
+    ///
+    /// Several inputs are one stream: every file is indexed before any event is
+    /// mapped, so an event in a later file resolves an entity defined in an
+    /// earlier one.
     pub fn build_limited(
-        path: &Path,
+        paths: &[PathBuf],
         schema: Option<&Path>,
         limit: Option<u64>,
     ) -> Result<KindIndex, SourceError> {
         let mut index = KindIndex::default();
+        for path in paths {
+            let before = index.counts.records;
+            // The limit bounds the whole logical trace, so each file gets what
+            // is left of it. A file reached with nothing left is still opened
+            // and recorded with zero records, so the manifest lists it.
+            index.build_one(path, schema, limit)?;
+            index.input_records.push(index.counts.records - before);
+            if index.counts.truncated || index.counts.cut_short {
+                // One stream: a decode error or an exhausted bound stops the
+                // rest. Remaining inputs are recorded with zero records.
+                for _ in index.input_records.len()..paths.len() {
+                    index.input_records.push(0);
+                }
+                break;
+            }
+        }
+        Ok(index)
+    }
+
+    fn build_one(
+        &mut self,
+        path: &Path,
+        schema: Option<&Path>,
+        limit: Option<u64>,
+    ) -> Result<(), SourceError> {
         let mut stream = RecordStream::open(path, schema)?;
 
         loop {
-            if limit.is_some_and(|n| index.counts.records >= n) {
-                index.counts.cut_short = stream.next().is_some();
+            if limit.is_some_and(|n| self.counts.records >= n) {
+                self.counts.cut_short = stream.next().is_some();
                 break;
             }
             let Some(item) = stream.next() else { break };
-            index.counts.records += 1;
+            self.counts.records += 1;
             let (_, value) = match item {
                 Ok(pair) => pair,
                 Err(_) => {
                     // The stream fuses after an error, so nothing after this
                     // record is read. The partial index is still returned.
-                    index.counts.malformed += 1;
-                    index.counts.truncated = true;
+                    self.counts.malformed += 1;
+                    self.counts.truncated = true;
                     break;
                 }
             };
 
             let Some((name, record)) = variant(&value) else {
-                index.counts.malformed += 1;
+                self.counts.malformed += 1;
                 continue;
             };
 
@@ -100,27 +133,27 @@ impl KindIndex {
             match entity_from_record(name, record) {
                 // First record for a UUID wins, matching how the graph builder
                 // merges attributes. A later record is dropped and counted.
-                Some(entity) => match index.entities.entry(entity.id) {
+                Some(entity) => match self.entities.entry(entity.id) {
                     Entry::Vacant(slot) => {
-                        index.counts.entities += 1;
+                        self.counts.entities += 1;
                         slot.insert(entity);
                     }
                     Entry::Occupied(slot) => {
-                        index.counts.duplicates += 1;
+                        self.counts.duplicates += 1;
                         if slot.get().kind != entity.kind {
-                            index.counts.kind_conflicts += 1;
+                            self.counts.kind_conflicts += 1;
                         }
                     }
                 },
                 None => {
-                    index.counts.unsupported += 1;
+                    self.counts.unsupported += 1;
                     let reason = crate::entity::unsupported_reason(name, record);
-                    *index.unsupported_reasons.entry(reason).or_default() += 1;
+                    *self.unsupported_reasons.entry(reason).or_default() += 1;
                 }
             }
         }
 
-        Ok(index)
+        Ok(())
     }
 
     pub fn entity(&self, id: EntityId) -> Option<&EntityRef> {
@@ -223,7 +256,7 @@ mod tests {
             ],
         );
 
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::Process));
         assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
         assert_eq!(kind_of(&idx, EntityId(3)), Some(NodeKind::NetworkEndpoint));
@@ -246,7 +279,7 @@ mod tests {
                 ],
             )],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         let e = idx.entity(EntityId(1)).expect("indexed");
         assert_eq!(e.attrs.pid, Some(4991));
     }
@@ -268,7 +301,7 @@ mod tests {
                 ),
             ],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert_eq!(idx.counts().entities, 1, "only the file is an entity");
         assert_eq!(kind_of(&idx, EntityId(50)), None);
         assert_eq!(idx.counts().records, 2);
@@ -298,7 +331,7 @@ mod tests {
                 ),
             ],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert_eq!(idx.counts().entities, 0);
         assert_eq!(
             idx.counts().unsupported,
@@ -317,7 +350,7 @@ mod tests {
                 vec![("uuid", Value::String("not-a-uuid".into()))],
             )],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert_eq!(idx.counts().entities, 0);
         assert_eq!(idx.counts().unsupported, 1);
         assert_eq!(idx.counts().malformed, 0);
@@ -349,7 +382,7 @@ mod tests {
                 ),
             ],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert_eq!(idx.counts().entities, 1);
         assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(111));
         let c = idx.counts();
@@ -377,7 +410,7 @@ mod tests {
                 datum("FileObject", vec![("uuid", uuid(1))]),
             ],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert_eq!(
             kind_of(&idx, EntityId(1)),
             Some(NodeKind::Process),
@@ -410,7 +443,7 @@ mod tests {
             "envelope.bin",
             &[two_branches, datum("FileObject", vec![("uuid", uuid(9))])],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         let c = idx.counts();
         assert_eq!(c.malformed, 1);
         assert!(!c.truncated, "a skipped envelope does not end the read");
@@ -435,7 +468,8 @@ mod tests {
         bytes.pop();
         std::fs::write(&path, bytes).expect("truncate");
 
-        let idx = KindIndex::build(&path, Some(&schema)).expect("partial index is Ok");
+        let idx = KindIndex::build(std::slice::from_ref(&path), Some(&schema))
+            .expect("partial index is Ok");
         let c = idx.counts();
         assert!(c.truncated);
         assert_eq!(c.malformed, 1);
@@ -467,7 +501,7 @@ mod tests {
                 datum("FileObject", vec![("uuid", uuid(2))]),
             ],
         );
-        let idx = KindIndex::build(&path, Some(&schema)).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), Some(&schema)).expect("index");
         assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::Process));
         assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
         assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(4991));
@@ -484,7 +518,7 @@ mod tests {
             "empty.bin",
             &[],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert!((idx.counts().entities == 0));
         assert_eq!(idx.counts().records, 0);
     }
@@ -517,7 +551,7 @@ mod tests {
                 datum("Subject", vec![("uuid", uuid(7))]),
             ],
         );
-        let idx = KindIndex::build(&path, None).expect("index");
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         let reasons = idx.unsupported_reasons();
         let want: [(&str, u64); 7] = [
             ("SrcSinkObject", 2),
@@ -547,7 +581,7 @@ mod tests {
             "t.bin",
             &[datum("FileObject", vec![("uuid", uuid(1))])],
         );
-        assert!(KindIndex::build(&path, None)
+        assert!(KindIndex::build(std::slice::from_ref(&path), None)
             .unwrap()
             .unsupported_reasons()
             .is_empty());
