@@ -98,7 +98,11 @@ jobs:
           fi
 
           ACTUAL=$(tr -d '\r' < "$BASELINE" | sha256sum | cut -d' ' -f1)
-          RECORDED=$(grep '^digest:' "$EVIDENCE" | cut -d' ' -f2)
+          # tr -d here as well as on the baseline: a CRLF evidence file otherwise
+          # gives RECORDED a trailing CR, and the failure then reads as two
+          # identical digests differing, which is the worst kind of error
+          # message. The digest is deliberately CR-insensitive; so is this.
+          RECORDED=$(grep '^digest:' "$EVIDENCE" | cut -d' ' -f2 | tr -d '\r')
           if [ "$ACTUAL" != "$RECORDED" ]; then
             echo "::error::the platform evidence names a different baseline. Recorded $RECORDED, committed $ACTUAL. The section 9 observation is stale: re-establish it from this run's bench log, or delete $EVIDENCE and the claim together."
             exit 1
