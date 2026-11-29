@@ -751,6 +751,20 @@ fn a_bounded_build_is_not_marked_truncated() {
 }
 
 #[test]
+fn inspect_does_not_call_a_bounded_snapshot_complete() {
+    let input = wget_drop_trace("inspect_does_not_call_a_bounded_snapshot_complete");
+    let out = input.with_file_name("bounded-inspect.aetia");
+    build(&input, &out, SourceKind::Cadets, false, Some(5), None).expect("build");
+
+    let text = aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Text).unwrap();
+    assert!(
+        text.contains("read: no decode error"),
+        "a bounded snapshot must not claim the whole file was read:\n{text}"
+    );
+    assert!(!text.contains("read: complete"), "{text}");
+}
+
+#[test]
 fn a_complete_build_is_not_marked_truncated() {
     let input = wget_drop_trace("a_complete_build_is_not_marked_truncated");
     let out = input.with_file_name("complete.aetia");

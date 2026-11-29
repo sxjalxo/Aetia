@@ -51,15 +51,15 @@ fn text(g: &Graph, verified: bool) -> String {
     // vocabulary covers both commands. Placed before `verified:` so the
     // checksum line stays the last word when `--verify` is on.
     if r.truncated {
-        out.push_str(
-            "read: TRUNCATED (this graph is PARTIAL)
-",
-        );
+        out.push_str("read: TRUNCATED (this graph is PARTIAL)\n");
+    } else if r.limit_applied.is_some() {
+        // The snapshot records that a limit was applied, never whether it was
+        // reached, so this cannot say "complete" the way an unbounded build can.
+        // `no decode error` is build's own phrase for the bounded case and is
+        // true either way.
+        out.push_str("read: no decode error (a --limit was applied, see above)\n");
     } else {
-        out.push_str(
-            "read: complete
-",
-        );
+        out.push_str("read: complete\n");
     }
     if verified {
         out.push_str("verified: every section checksum matches\n");

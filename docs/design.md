@@ -401,12 +401,16 @@ an export and display format via `aetia inspect --format json`.
 `truncated` as a `u64` holding 0 or 1, the way `limit_present` already encodes a
 bool in a `Pod` struct, and that slot is what moved the format version to 3:
 the struct is `#[repr(C)]` with no reserved padding, so a new field changes its
-size. The flag is stored rather than derived for the `severed_nodes` reason —
-`inspect` stays O(1) and can call a graph partial long after the build. It is
+size. The flag has to be stored, because a frozen graph cannot reconstruct it at
+any price: it exists only at build time and nothing in the snapshot implies it.
+`severed_nodes` is the precedent for persisting a build-time fact so that
+`inspect` can answer after the build, not for leaving one to be derived. It is
 kept distinct from `limit_applied`, because one is a decode error that ended
 the read and the other is a bound the operator asked for; conflating them is
 the confusion Appendix A §2 exists to prevent. An adapter with no notion of a
-truncated read, such as auditd, leaves the flag false.
+truncated read, such as auditd, leaves the flag false, vacuously: so
+`read: complete` means no adapter reported a truncated read, not that the input
+was proven whole.
 
 The report contains **no wall-clock build time and no host identity**. Either
 would make the snapshot differ between two runs over identical input and break

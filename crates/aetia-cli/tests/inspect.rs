@@ -124,3 +124,22 @@ fn a_complete_snapshot_says_so_in_json() {
     assert_eq!(v["read"]["truncated"], serde_json::json!(false));
     assert_eq!(v["schema_version"], serde_json::json!(2));
 }
+
+#[test]
+fn the_checksum_line_keeps_the_last_word_under_verify() {
+    let out = inspect(&snapshot("wget-drop"), true, InspectFormat::Text).unwrap();
+    let read_at = out.find("read:").expect("read line");
+    let verified_at = out.find("verified:").expect("verified line");
+    assert!(
+        read_at < verified_at,
+        "design.md binds read: before verified::\n{out}"
+    );
+    assert!(
+        out.trim_end()
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("verified:"),
+        "{out}"
+    );
+}
