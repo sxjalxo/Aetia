@@ -713,3 +713,25 @@ fn a_limited_read_spanning_two_files_emits_the_events_inside_the_limit() {
         .collect();
     assert_eq!(offsets, vec![5, 6, 7], "pass two honours the same bound");
 }
+
+#[test]
+fn files_passed_out_of_order_are_detected() {
+    let d = tmp("files_passed_out_of_order_are_detected");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let reversed = vec![paths[1].clone(), paths[0].clone()];
+
+    let s = CadetsSource::open(&reversed, None).expect("open");
+    assert_eq!(
+        s.index_counts().out_of_order,
+        Some((0, 1)),
+        "the second file begins before the first one ends"
+    );
+}
+
+#[test]
+fn files_in_order_are_not_flagged() {
+    let d = tmp("files_in_order_are_not_flagged");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let s = CadetsSource::open(&paths, None).expect("open");
+    assert_eq!(s.index_counts().out_of_order, None);
+}

@@ -6,7 +6,7 @@ use aetia_model::{EntityId, EntityRef, SourceError};
 
 use crate::entity::entity_from_record;
 use crate::reader::RecordStream;
-use crate::value::variant;
+use crate::value::{as_i64, field, variant};
 
 /// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +33,11 @@ pub struct IndexCounts {
     /// True when a `limit` stopped the read with records still unread. A
     /// bounded index holds only the entities defined in those first records.
     pub cut_short: bool,
+    /// Indices of the earlier and the later input whose time spans overlap:
+    /// the later one holds an event stamped before the earlier one's last.
+    /// `None` when the inputs run in stream order. An input with no timestamped
+    /// event has no span and is never flagged. Only the first overlap is kept.
+    pub out_of_order: Option<(usize, usize)>,
 }
 
 /// What every entity in a trace is, built by reading the file once.
@@ -74,14 +79,23 @@ impl KindIndex {
         limit: Option<u64>,
     ) -> Result<KindIndex, SourceError> {
         let mut index = KindIndex::default();
-        for path in paths {
+        // The last input that had a span, and where that span ended.
+        let mut prev: Option<(usize, i64)> = None;
+        for (i, path) in paths.iter().enumerate() {
             let before = index.counts.records;
             // The limit bounds the whole logical trace, so each file gets what
             // is left of it. The first file reached with nothing left is still
             // opened and recorded with zero records. After that, or after a
             // decode error, the loop breaks: later files are never opened and
             // are recorded with zero without being read.
-            index.build_one(path, schema, limit)?;
+            if let Some((first, last)) = index.build_one(path, schema, limit)? {
+                if let Some((p, p_last)) = prev {
+                    if first < p_last && index.counts.out_of_order.is_none() {
+                        index.counts.out_of_order = Some((p, i));
+                    }
+                }
+                prev = Some((i, last));
+            }
             index.input_records.push(index.counts.records - before);
             if index.counts.truncated || index.counts.cut_short {
                 // One stream: a decode error or an exhausted bound stops the
@@ -100,8 +114,11 @@ impl KindIndex {
         path: &Path,
         schema: Option<&Path>,
         limit: Option<u64>,
-    ) -> Result<(), SourceError> {
+    ) -> Result<Option<(i64, i64)>, SourceError> {
         let mut stream = RecordStream::open(path, schema)?;
+        // First and last positive event timestamp in this file. Pass two drops
+        // a zero or negative one, so it is no part of the span.
+        let mut span: Option<(i64, i64)> = None;
 
         loop {
             if limit.is_some_and(|n| self.counts.records >= n) {
@@ -129,6 +146,12 @@ impl KindIndex {
             // Events are relationships, not entities; they are pass two's job
             // and are neither indexed nor counted as unsupported here.
             if name == "Event" {
+                if let Some(ts) = field(record, "timestampNanos")
+                    .and_then(as_i64)
+                    .filter(|&t| t > 0)
+                {
+                    span = Some((span.map_or(ts, |(f, _)| f), ts));
+                }
                 continue;
             }
 
@@ -155,7 +178,7 @@ impl KindIndex {
             }
         }
 
-        Ok(())
+        Ok(span)
     }
 
     pub fn entity(&self, id: EntityId) -> Option<&EntityRef> {
