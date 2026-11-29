@@ -1274,17 +1274,25 @@ baseline fails the run, and `UPDATE_BASELINE` is refused outright when `CI` is
 set, because blessing there would overwrite the gate instead of running it. `results.json` is uploaded as an artifact so the
 machine-dependent figures are inspectable without gating anything.
 
-Platform status: **observed, for this baseline.** `bench/baselines/quick.json`
-as blessed by commit `e7c2120` — 200 nodes, six query cases, non-zero
-severance — was blessed on Windows and reproduced exactly on `ubuntu-latest`
-in run 44939187435: the step printed `baseline: matches` with 200 nodes and
-5,049 edges and no metric differing anywhere in the `deterministic` subtree.
-The machine-dependent tier differed as it should — 261,858 events/sec and
-12.2 MB peak RSS on the runner against 214,893 and 14.4 MB on the blessing
-machine — which is the two-tier split doing what it was built for. The
-previous baseline was separately observed to reproduce (PR #1, run
-43924041343, 300 nodes), so the property has now held across two distinct
-blessings.
+Platform status: **not currently observed.** `bench/baselines/quick.json` was
+re-blessed for snapshot format 3, which added a `truncated: u64` to the report
+block and moved `section_bytes.60` from 272 to 280. That is the only metric
+that moved. The cross-platform observation described below was made against
+the superseded baseline and does not transfer, so it is recorded here as
+history rather than as a live claim, and
+`bench/baselines/quick.platform-verified` is absent until a CI run re-earns
+it.
+
+Previously observed, against baselines this one supersedes: the file blessed
+by commit `e7c2120` — 200 nodes, six query cases, non-zero severance — was
+blessed on Windows and reproduced exactly on `ubuntu-latest` in run
+44939187435, the step printing `baseline: matches` with 200 nodes and 5,049
+edges and no metric differing anywhere in the `deterministic` subtree. The
+machine-dependent tier differed as it should — 261,858 events/sec and 12.2 MB
+peak RSS on the runner against 214,893 and 14.4 MB on the blessing machine —
+which is the two-tier split doing what it was built for. The baseline before
+that was separately observed to reproduce (PR #1, run 43924041343, 300
+nodes), so the property held across two distinct blessings.
 
 That is two observations on one Linux runner, not a proof. The reasons the
 design expects it — explicit widths, fixed 64-byte alignment,
