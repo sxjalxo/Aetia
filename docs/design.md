@@ -1275,10 +1275,21 @@ baseline fails the run, and `UPDATE_BASELINE` is refused outright when `CI` is
 set, because blessing there would overwrite the gate instead of running it. `results.json` is uploaded as an artifact so the
 machine-dependent figures are inspectable without gating anything.
 
-Platform status: **observed, for this baseline.** `bench/baselines/quick.json`
-as re-blessed for snapshot format 3 — 200 nodes, six query cases, non-zero
+Platform status: **not currently observed.** `bench/baselines/quick.json` was
+re-blessed for snapshot format 4, which added an input-manifest section: a new
+`section_bytes.80` of 16 bytes, and two growths from the input file name the
+manifest records, `section_bytes.40` from 1511 to 1532 (the string blob) and
+`section_bytes.41` from 616 to 620 (the string offsets). Those three are the
+only metrics that moved. The cross-platform observation described below was
+made against the superseded baseline and does not transfer, so it is recorded
+here as history rather than as a live claim, and
+`bench/baselines/quick.platform-verified` is absent until a CI run re-earns
+it.
+
+Previously observed, against baselines this one supersedes: the file
+re-blessed for snapshot format 3 — 200 nodes, six query cases, non-zero
 severance — was blessed on Windows and reproduced exactly on `ubuntu-latest`
-in run 46275411866: the step printed `baseline: matches` with 200 nodes and
+in run 46275411866, the step printing `baseline: matches` with 200 nodes and
 5,049 edges and no metric differing anywhere in the `deterministic` subtree.
 The machine-dependent tier differed as it should — 332,008 events/sec and
 12.3 MB peak RSS on the runner against 236,288 and 14.6 MB on the blessing
@@ -1286,10 +1297,10 @@ machine — which is the two-tier split doing what it was built for.
 
 Two earlier baselines were separately observed to reproduce: the file blessed
 by commit `e7c2120` (run 44939187435, 200 nodes) and the one before it
-(PR #1, run 43924041343, 300 nodes). So the property has now held across
-**three distinct blessings**, the third of them across a snapshot format
-change — format 3 moved `section_bytes.60` from 272 to 280 and that was the
-only metric that moved, on either platform.
+(PR #1, run 43924041343, 300 nodes). So the property held across **three
+distinct blessings**, the third of them across a snapshot format change —
+format 3 moved `section_bytes.60` from 272 to 280 and that was the only metric
+that moved, on either platform.
 
 That is three observations on one Linux runner, not a proof. The reasons the
 design expects it — explicit widths, fixed 64-byte alignment,
