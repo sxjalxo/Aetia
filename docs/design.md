@@ -224,19 +224,32 @@ pub struct Event {
     pub kind: EdgeKind,
     pub src: EntityRef,      // EntityId + NodeKind + attributes if first seen
     pub dst: EntityRef,
-    pub source_offset: u64,  // record ordinal within the origin file
+    pub source_offset: u64,  // record ordinal within the whole logical trace
 }
 ```
 
 `source_offset` is the provenance of the provenance: whatever the adapter can
 publish that finds the origin record again, and never a byte offset. CADETS uses
-the record's ordinal (the Nth record in the file), because Avro records are
-variable-length and the container reader does not expose byte positions. auditd
-uses the **audit serial**, which is what correlates the several lines of one
-logical event and so is what a reader would search the log for. Either way it
-yields an unbroken chain: query result → causal edge → canonical event →
+the record's ordinal (the Nth record of the logical trace), because Avro records
+are variable-length and the container reader does not expose byte positions.
+auditd uses the **audit serial**, which is what correlates the several lines of
+one logical event and so is what a reader would search the log for. Either way
+it yields an unbroken chain: query result → causal edge → canonical event →
 original telemetry record. It is mandatory on every edge and must not be
 compromised for space.
+
+A CADETS trace may be several files read as one stream (§7), and then the
+ordinal runs **continuously across all of them**: the first record of the second
+file is numbered one past the last record of the first, not zero. The model does
+not widen to carry a file index. `source_offset` stays a `u64`, because packing
+a `(file, ordinal)` pair into it would be a hidden structure every consumer must
+know, the same instinct that refuses a generic attribute map below. What keeps
+the chain unbroken is the **input manifest** the snapshot carries (§5): an
+ordinal is resolved back to a file and an ordinal within that file by walking
+the manifest and subtracting each input's record count. Without the manifest the
+chain would depend on knowledge that lives in the operator's shell history, so a
+snapshot records its own inputs. `IngestReport::resolve_offset` performs the
+walk; no command prints the resolved file yet.
 
 There is **no generic attribute map**. A `HashMap<String, Value>` would be the
 back door through which source-specific fields reach queries, defeating the
@@ -280,6 +293,13 @@ the file, while `aetia-auditd` reads the whole file into a `String` before
 iterating (Appendix C states the ceiling and why). Neither is a live or
 incremental reader — see §11. A malformed record is counted and skipped;
 `--strict` promotes it to a fatal error for CI use.
+
+`aetia-cadets` accepts several input files and reads them as one logical
+stream. Its pass one indexes entities across **every** input before pass two
+maps any event, so an event in a later file resolves an entity defined in an
+earlier one; read file by file instead, each boundary would manufacture
+`never defined` drops, which Appendix A classes as damage, and would sever the
+causal chain at every cut. `aetia-auditd` reads one log.
 
 ### Stage 2 — Build (mutable, construction-optimized)
 
@@ -370,6 +390,8 @@ Sections (each 64-byte aligned):
   out_offsets, out_edges, in_offsets, in_edges
   string_blob, string_table
   ingest_report            (typed binary, see below)
+  node_severed, severed_node, severed_reason   (the severance sections)
+  manifest                 (one ManifestEntry per input, section id 80)
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
@@ -395,7 +417,8 @@ inside the snapshot would put key ordering, escaping, and whitespace on the
 critical path of byte-identical reproducibility. Fields: source name, adapter
 version, events seen/mapped/dropped/malformed, per-kind counts, attribute
 conflicts, duplicate-edge ratio, the severance counts, the applied `--limit` as
-a value and a presence flag, and whether the read was truncated. JSON remains
+a value and a presence flag, whether the read was truncated, and the input
+manifest (below). JSON remains
 an export and display format via `aetia inspect --format json`.
 
 **The report says whether the read was complete.** `ReportBlock` stores
@@ -412,6 +435,40 @@ the confusion Appendix A §2 exists to prevent. An adapter with no notion of a
 truncated read, such as auditd, leaves the flag false, vacuously: so
 `read: complete` means no adapter reported a truncated read, not that the input
 was proven whole.
+
+**The snapshot records what it was built from.** Section `manifest` holds one
+fixed-size row per input, in the order the inputs were given:
+
+```rust
+#[repr(C)]
+pub struct ManifestEntry {
+    pub name: u32,      // string-blob id of the input's file name
+    pub _pad: u32,
+    pub records: u64,   // source records read from this input
+}
+```
+
+It is `Pod` like every other section's element, so it follows the shape the
+severance sections set: variable-length facts live in a section of fixed-size
+rows with their strings interned in the existing blob, not in `ReportBlock`,
+which is fixed-size and cannot hold a list. It is O(inputs), not O(edges), and
+costs nothing measurable. A single-input build writes a one-row manifest; the
+auditd adapter writes none, so its snapshot reports no inputs. `inspect` prints
+the manifest (§7), so a snapshot states what it was built from after the
+console output is gone, which is the same reason `truncated` is stored.
+
+Two properties of the rows are deliberate. `name` is the input's **file name,
+not its path**: a manifest is evidence about the trace, not about one machine's
+directory layout. And `records` counts the records actually read, so under
+`--limit` or after a decode error the inputs the read never reached are
+recorded with **0**, and a zero does not say whether the input was empty or
+never reached. The counts sum to the records the read consumed; they are not a
+claim about how large each file is.
+
+Adding the section moved `FORMAT_VERSION` from 3 to 4, which is why the version
+paragraph above names it. Like the earlier bumps it is forward-only with no
+migration: a version 4 binary refuses a version 3 snapshot, and rebuilding
+from the original input is the upgrade path.
 
 The report contains **no wall-clock build time and no host identity**. Either
 would make the snapshot differ between two runs over identical input and break
@@ -780,7 +837,7 @@ echoed in output. It is never silently `now()`.
 ## 7. Command-Line Interface (`aetia-cli`)
 
 ```
-aetia build       <input> [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE]
+aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE]
 aetia inspect     trace.aetia [--verify] [--format text|json]
 aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
@@ -790,10 +847,25 @@ aetia path        trace.aetia <from-selector> <to-selector> --after TS [--format
 aetia bench       <build|all> --out results.json [--scale N] [--seed N] [--iterations N] [--quick]
 ```
 
+`<input>...` is one or more files **in stream order**. One input behaves exactly
+as it always did. Several are read as one logical trace: pass one indexes
+entities across every input before pass two maps any event, `source_offset`
+ordinals run continuously across them (§4), and a decode error in any input
+stops the whole read and marks it truncated, because it is one stream and
+records after a break are not a trustworthy continuation. The shell expands
+globs, not `build`, and shells sort `…bin.10` before `…bin.2`, so `build` checks
+the order itself: each input's first event timestamp is compared with the
+previous input's last, and an input that begins before its predecessor ends
+makes the summary print `INPUTS OUT OF ORDER`, naming both files. That is
+reported always and is fatal only under `--strict`, in line with the other
+suspicious-but-not-certainly-wrong conditions. The check is conservative by
+design and is a guard, not a proof of order (Appendix A §2).
+
 `--limit N` on `build` bounds both passes to the first N source records
-(counting malformed ones), for fast iteration over a large trace. Both passes
+(counting malformed ones), for fast iteration over a large trace. With several
+inputs N bounds the **whole trace**, not each file. Both passes
 read the same prefix, so the entity set is bounded too: an event in that prefix
-whose subject or object is defined later in the file is counted as "never
+whose subject or object is defined later in the trace is counted as "never
 defined", which a bounded run expects and which is not evidence of damage. It is
 recorded in the `IngestReport`, so a bounded build can never be mistaken for
 a full one — and it is kept distinct there from `truncated`, which records a
@@ -801,7 +873,8 @@ decode error that ended the read rather than a bound the operator asked for.
 
 `--schema FILE` on `build` supplies the Avro schema for a raw datum stream (no
 container header). A container file carries its own schema, so the flag is
-unneeded for one; a raw stream without it is rejected.
+unneeded for one; a raw stream without it is rejected. With several inputs the
+one schema applies to all of them, which are chunks of one topic.
 
 `--source` selects the adapter and defaults to `cadets`. `--limit` and
 `--schema` are both CADETS pre-flight concepts — one bounds a two-pass read, the
@@ -809,7 +882,9 @@ other describes a raw Avro datum stream — so under `--source auditd` they are
 **refused with an error, not ignored**. A bounded auditd build does not exist
 and the error says so; accepting a flag that cannot mean what it says is the
 same class of dishonesty as reporting an unmeasured number as zero, and silently
-giving it a different meaning per adapter is worse. Under `--source auditd`,
+giving it a different meaning per adapter is worse. The same holds for more
+than one input: `--source auditd` reads one log and **refuses several**, saying
+so. An empty input list is an error under either adapter. Under `--source auditd`,
 `--strict` has exactly one live effect, an event the graph rejects: that adapter
 reports no truncated read, no kind conflict and no malformed record.
 
@@ -895,21 +970,35 @@ breaking consumers:
 Arrays are sorted; no timings are present. Output is byte-stable across runs
 and diffable in tests.
 
+`inspect` text ends with the manifest, on lines after `read:` and before
+`verified:`. For a two-input snapshot:
+
+```
+read: complete
+inputs: 2
+  1: split-a.bin (8 records)
+  2: split-b.bin (1 records)
+```
+
+The count is not pluralised, so a one-record input reads `(1 records)`. A
+snapshot with no manifest, which an auditd build is, prints no `inputs:` line.
+
 `inspect --format json` is a **separate document with its own
-`schema_version`**, currently **2**. It is four top-level groups beside that
-version — `graph`, `read`, `report` and `severance`. Keys are emitted in sorted
-order, which is how they are shown here:
+`schema_version`**, currently **3**. It is five top-level groups beside that
+version — `graph`, `inputs`, `read`, `report` and `severance`. Keys are emitted
+in sorted order, which is how they are shown here:
 
 ```json
 {
   "graph":     { "edge_count": 0, "format_version": 4, "node_count": 0 },
+  "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
   "report":    { "adapter_version": "", "attr_conflicts": 0, "duplicate_edges": 0,
                  "events_dropped": 0, "events_malformed": 0, "events_mapped": 0,
                  "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
                  "limit_applied": null, "source_name": "",
                  "unattributable_drops": 0 },
-  "schema_version": 2,
+  "schema_version": 3,
   "severance": { "inbound": 0, "nodes": 0, "outbound": 0 }
 }
 ```
@@ -918,10 +1007,13 @@ order, which is how they are shown here:
 because `truncated` already means a **budget cap** in the query document above.
 Keeping the read's completeness in its own group stops one word carrying two
 meanings on the machine-readable surface, as the `read:` noun does in text.
-`schema_version` moved from 1 to 2 when `read` was added, since this object is
-a documented contract and that is a new top-level key. The two other JSON
-documents version independently and are both still at `schema_version` 1: the
-query document above, and `aetia bench --out`.
+`inputs` is an array in the order the inputs were given, one object per input,
+and is empty (`[]`) for a snapshot with no manifest. `schema_version` moved
+from 1 to 2 when `read` was added and from 2 to 3 when `inputs` was added,
+since this object is a documented contract and each was a new top-level key. The
+two other JSON documents version independently and are both still at
+`schema_version` 1: the query document above, and `aetia bench --out`. Adding the
+manifest touched neither.
 
 **`dot`** — Graphviz, for visual inspection. No stability guarantee.
 
@@ -1685,8 +1777,9 @@ in this document rather than a file of its own so the project ships one
 specification, not a shelf of documents.
 
 This is a manual gate, executed once when the data is available. It is
-deliberately not part of CI: the input is large — the README states no size —
-and lives behind a third-party download.
+deliberately not part of CI: the input is large — the README states no size,
+and the CADETS topic measures 3.17 GB across its three files — and lives behind
+a third-party download.
 
 Build the binary once with `cargo build --release -p aetia-cli`. Commands below
 are written as `aetia`; run `./target/release/aetia` or put it on your `PATH`.
@@ -1703,10 +1796,26 @@ hosted by Five Directions Inc. From it you need:
   only that some topics do not. It calls these *topics*, not files, and gives
   no filenames, extensions or sizes for what is in the Drive folder — so match
   what you find there against that list rather than expecting those names
-  verbatim. The commands below call the one you picked `<trace>`.
+  verbatim.
+
+  The `ta1-cadets-e3-official` topic is **three files**,
+  `ta1-cadets-e3-official.bin`, `ta1-cadets-e3-official.bin.1` and
+  `ta1-cadets-e3-official.bin.2`, 3.17 GB together. Each is a complete,
+  self-contained Avro object container with its own header and schema, so they
+  **cannot be concatenated** into one file: pass all three to `aetia build`, in
+  stream order. They are chunks of one stream cut at a fixed record count, not
+  three captures: the first holds exactly five million records, and it defines
+  everything it references because it is the start of the stream. The
+  commands below call them `<part1>`, `<part2>` and `<part3>`.
+
+  Take all three. `/tmp/vUgefal`, the path §4 asks about, occurs only in the
+  third, so a build of the first part cannot answer the question this project
+  exists to answer, and the second and third built alone would be full of
+  `whose subject was never defined` drops that are an artefact of where the
+  stream was cut and not damage in the data.
 
   If what you download is compressed or archived, decompress it first: `aetia
-  build` reads an Avro file, not an archive. The README does not say what
+  build` reads Avro files, not archives. The README does not say what
   format the Drive files arrive in.
 - `schema/TCCDMDatum.avsc` — only needed if a file turns out not to be an Avro
   object container. `aetia build` will tell you if so.
@@ -1715,7 +1824,7 @@ There is deliberately no fetch script. The release lives in a Google Drive
 folder and Drive does not serve those files to an unattended downloader;
 anything claiming to automate this would be a script that silently fetches
 nothing. Download by hand: open the Drive folder linked from that README, take
-what corresponds to the three topics above from `data/cadets/`, and take
+what corresponds to the three topic names above from `data/cadets/`, and take
 `schema/TCCDMDatum.avsc` only if a build reports that an input is not an Avro
 object container.
 
@@ -1727,29 +1836,55 @@ a documented gate rather than a checked-in fixture.
 
 ### 2. Build a snapshot
 
-    aetia build path/to/<trace> -o cadets-e3.aetia
+    aetia build path/to/<part1> path/to/<part2> path/to/<part3> -o cadets-e3.aetia
 
 If the build fails with "file is not an Avro object container; pass --schema",
-pass the schema:
+pass the schema, which applies to every input:
 
-    aetia build path/to/<trace> -o cadets-e3.aetia \
-        --schema path/to/TCCDMDatum.avsc
+    aetia build path/to/<part1> path/to/<part2> path/to/<part3> \
+        -o cadets-e3.aetia --schema path/to/TCCDMDatum.avsc
 
-The input is read twice: pass one indexes entities, pass two maps events. Allow
-for twice the I/O of the file size.
+**Order matters.** The inputs are one stream and `source_offset` numbers its
+records continuously across them, so a wrong order yields a valid-looking graph
+whose offsets point at the wrong records. Name the parts explicitly, as above;
+do not rely on a shell glob, which sorts `…bin.10` before `…bin.2`. `build`
+prints `INPUTS OUT OF ORDER` and names both files when an input begins before
+the previous one ends, and `--strict` refuses to write a snapshot in that case.
+
+That check is conservative by design and is a guard against the common
+mistake, not a proof that the inputs are in order. For each input it records the
+first and last event timestamp, in file order (events with a timestamp of zero
+or less are no part of the span), and compares an input's first with the
+previous input's last. It deliberately does not use each file's minimum and
+maximum, and that choice can only produce false negatives, never false
+positives: if the second input's first event is earlier than the first input's
+last, then the second input's minimum is no later than that first event, and
+the first input's maximum is no earlier than that last one, so the two really do
+overlap. Anything it flags is a real overlap, so it never refuses a good build
+under `--strict`. But it can miss an overlap when the records inside a file are
+not themselves ordered by timestamp, so a clean result means only that this
+check found nothing.
+
+Pass one indexes entities across all three inputs before pass two maps any
+event, so an event in the third that names a subject defined in the first
+resolves. Each input is read twice, once per pass: allow for twice the I/O of
+the inputs' combined size.
 
 **Check the read first.** The last line of the summary is one of three forms,
 and it is the line to read before trusting any other number on the page:
 
-- `read: complete` — the whole file was read and nothing stopped it early.
+- `read: complete` — every input was read in full and nothing stopped it early.
 - `READ TRUNCATED: a decode error stopped the Avro stream; …` — the Avro stream
-  hit a decode error, everything after that point in the file was never read,
-  and the graph is partial. This form is a sentence, not a `read:` line.
+  hit a decode error, everything after that point was never read, and the graph
+  is partial. The sentence says "the rest of the file"; with several inputs it
+  means the rest of that input **and every input after it**, because the inputs
+  are one stream and records after a break are not a trustworthy continuation.
+  This form is a sentence, not a `read:` line.
 - `read: no decode error (bounded by --limit, see above)` — printed in place of
   `read: complete` when `--limit` was actually reached, directly under the
   `CUT SHORT BY LIMIT` line it refers to. A bound the operator asked for is not
   damage, and printing `complete` under that line would read as "the whole file
-  was read". A `--limit` the file never reaches is not a bounded run: the
+  was read". A `--limit` the trace never reaches is not a bounded run: the
   summary says `limit: N source records (not reached)` and the last line is
   still `read: complete`.
 
@@ -1760,7 +1895,13 @@ objects, so they are artefacts of the truncation, not real dangling references.
 Record these from the summary. Pass one is the line starting `pass one:`:
 
 - `records`, `entities`, `unsupported`, `malformed`, `duplicates`,
-  `kind conflicts`, and whether the read was truncated (the last line).
+  `kind conflicts`, and whether the read was truncated (the last line). With
+  several inputs `records` is the total across all of them, and it is the
+  figure the manifest's per-input counts add up to.
+
+Note whether an `INPUTS OUT OF ORDER` line is present. It is printed whether or
+not `--strict` was given, and it means every `source_offset` in the snapshot is
+suspect.
 
 Also record the `severed nodes` and `unattributable drops` lines. They do not
 sum to anything and are not two halves of the drop total: `severed nodes`
@@ -1777,12 +1918,12 @@ Pass two is the line starting `events seen:`:
 
 - `events seen`, `mapped`, `dropped`, `malformed`, `unsupported`.
 
-Those two lines are **two passes over the same file, not independent totals**.
+Those two lines are **two passes over the same input, not independent totals**.
 A record whose envelope is damaged is counted malformed by both, so a single
 damaged record shows up as `malformed: 1` on the `pass one:` line *and*
 `malformed: 1` on the `events seen:` line — that is one record, not two. And
 `events seen` counts CDM `Event` records plus the records pass two could not
-identify, not every record in the file: a ten-record file holding three events
+identify, not every record in the trace: a ten-record trace holding three events
 and one damaged record reports `events seen: 4`. Transcribe
 both lines as they are printed, and read them with that in mind; the summary
 itself says so in its `note:` line.
@@ -1795,16 +1936,19 @@ breakdowns under it, and every
 The reason lines say what the unsupported counts are made of; see "Known
 limits" for which are expected.
 
-`--strict` fails the build, and writes no snapshot, on exactly four
-conditions: a malformed record, a kind conflict, a truncated read, and an event
-the graph rejects. It never fails on `unsupported` or `duplicates`. Unsupported
+`--strict` fails the build, and writes no snapshot, on exactly five
+conditions: a malformed record, a kind conflict, a truncated read, inputs given
+out of order, and an event the graph rejects. It never fails on `unsupported`
+or `duplicates`. Unsupported
 records are ubiquitous in a real CADETS trace, so `--strict` is usable on real
 data.
 
-`--limit N` reads only the first N source records, in both passes, for a quick
-sample; the summary says `CUT SHORT BY LIMIT`. The entity set is bounded too,
-so events whose subject or object is defined after record N are counted as
-`never defined`. That is expected under `--limit`, not a damaged file. `--strict`
+`--limit N` reads only the first N source records of the **whole trace**, not of
+each input, in both passes, for a quick sample; the summary says
+`CUT SHORT BY LIMIT`. When N falls inside the first input the later inputs are
+recorded in the manifest with zero records. The entity set is
+bounded too, so events whose subject or object is defined after record N are
+counted as `never defined`. That is expected under `--limit`, not a damaged file. `--strict`
 judges only the records read.
 
 ### 3. Inspect what was built
@@ -1814,6 +1958,22 @@ judges only the records read.
 
 `--verify` checksums every section and is slow by design; the plain form is
 O(1) and is what you would use routinely. `--format json` is also accepted.
+
+`inspect` reports the input manifest, so a snapshot names its own inputs: after
+the `read:` line it prints `inputs: N` and one line per input, in the order they
+were given, each with the file name (not the path) and the number of records
+read from it:
+
+    inputs: 3
+      1: ta1-cadets-e3-official.bin (5000000 records)
+      2: ta1-cadets-e3-official.bin.1 (…)
+      3: ta1-cadets-e3-official.bin.2 (…)
+
+`--format json` carries the same list as `inputs`. The counts are what a record
+ordinal is resolved against: a `source_offset` of 5,000,000 is the first record
+of the second input. A snapshot built from the parts in the wrong order, or one
+whose read stopped early, shows it here: an input after a stop is listed with
+0 records.
 
 `inspect` also reports `severed nodes` (how many nodes lost an edge at ingest,
 and in which direction) and `unattributable drops`, so a snapshot can describe
@@ -1843,9 +2003,9 @@ asked for hit no decode error.
 
 The TA5.1 ground-truth report for E3, under `ground truth/` in the same
 release, is what names the CADETS attack artifacts. `/tmp/vUgefal` is the path
-this project uses as its worked example; `README-E3.md` itself does not mention
-it, so confirm it against that report and substitute whatever path the report
-actually names.
+this project uses as its worked example, and it is confirmed against that
+report: it appears there in the 2018-04-06 1100 CADETS "Nginx Backdoor w/
+Drakon In-Memory" scenario. `README-E3.md` itself does not mention it.
 
     aetia why cadets-e3.aetia /tmp/vUgefal
     aetia why cadets-e3.aetia /tmp/vUgefal --format json > why.json
@@ -1867,7 +2027,10 @@ budget cap.
 ### 5. Record the result
 
 Write the numbers from steps 2 and 4 into the README alongside the exact
-commit hash that produced them. Until that is done, no figure derived from the
+commit hash that produced them, and **every input**: the three file names in the
+order they were passed, which `aetia inspect` prints from the snapshot itself.
+A figure that names one file when three were read describes a build nobody can
+reproduce. Until that is done, no figure derived from the
 fixtures may be presented as a CADETS result.
 
 ### Known limits of this adapter
@@ -1907,7 +2070,7 @@ Event-side reasons (`unsupported events`):
   CDM18 schema, so a null is legal and common; an edge needs two endpoints, so
   there is nothing here to map.
 - `<Type> whose subject was never defined` and `<Type> whose object was never
-  defined`: DAMAGE, a dangling UUID, since no record in the file defines it. A
+  defined`: DAMAGE, a dangling UUID, since no record in the trace defines it. A
   truncated read also produces these, because pass one never reached the
   defining records. Check the last line of the build summary, or the
   snapshot's own `read:` line under `inspect`, to tell the two apart.
@@ -2172,8 +2335,9 @@ Other measured facts the design rests on:
 
 ### C.2 Reading, the ENRICHED format, and grouping
 
-Input is a single file path, matching `CadetsSource::open`'s shape so the seam is
-exercised as it stands rather than widened for convenience. Rotated files are
+Input is a single file path. `CadetsSource::open` has since come to take a list
+of paths (§5), and auditd does not follow it: `aetia build --source auditd`
+refuses more than one input rather than give the seam a meaning it cannot honour. Rotated files are
 concatenated **oldest-first**: reversed, timestamps run backwards and a
 time-respecting traversal silently loses edges rather than erroring, which is the
 worst failure shape this project has, so the build summary reports the first and
