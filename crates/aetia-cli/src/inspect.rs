@@ -62,15 +62,10 @@ fn text(g: &Graph, verified: bool) -> String {
         out.push_str("read: complete\n");
     }
     if !r.inputs.is_empty() {
-        out.push_str(&format!(
-            "inputs: {}
-",
-            r.inputs.len()
-        ));
+        out.push_str(&format!("inputs: {}\n", r.inputs.len()));
         for (i, input) in r.inputs.iter().enumerate() {
             out.push_str(&format!(
-                "  {}: {} ({} records)
-",
+                "  {}: {} ({} records)\n",
                 i + 1,
                 input.name,
                 input.records

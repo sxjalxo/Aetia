@@ -45,6 +45,11 @@ pub fn build(
     limit: Option<u64>,
     schema: Option<&Path>,
 ) -> Result<String, CliError> {
+    // clap enforces this on the command line; a library caller gets an error
+    // rather than an index panic.
+    if inputs.is_empty() {
+        return Err(CliError::Ingest("no input files were given".to_string()));
+    }
     match kind {
         SourceKind::Cadets => build_cadets(inputs, out, strict, limit, schema),
         SourceKind::Auditd => build_auditd(inputs, out, strict, limit, schema),
@@ -275,7 +280,7 @@ fn build_cadets(
     if let Some((a, b)) = index.out_of_order {
         let _ = writeln!(
             s,
-            "INPUTS OUT OF ORDER: input {} begins before input {} ends ({} before {}).              Record ordinals therefore point at the wrong records. Shell globbing              sorts `.bin.10` before `.bin.2`; pass the parts in stream order.",
+            "INPUTS OUT OF ORDER: input {} begins before input {} ends ({} before {}). Record ordinals therefore point at the wrong records. Shell globbing sorts `.bin.10` before `.bin.2`; pass the parts in stream order.",
             b + 1,
             a + 1,
             inputs[b].display(),
@@ -337,7 +342,7 @@ fn build_auditd(
 ) -> Result<String, CliError> {
     if inputs.len() > 1 {
         return Err(CliError::Ingest(
-            "--source auditd reads one input; it has no notion of a trace split              across files. Pass one log."
+            "--source auditd reads one input; it has no notion of a trace split across files. Pass one log."
                 .to_string(),
         ));
     }

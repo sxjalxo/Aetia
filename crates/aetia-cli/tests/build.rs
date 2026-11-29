@@ -980,9 +980,11 @@ fn two_files_build_one_graph_with_the_cross_file_edge() {
         "both inputs are in the manifest"
     );
     assert_eq!(
-        g.report().inputs[0].records + g.report().inputs[1].records,
-        9
+        g.report().inputs[0].records,
+        8,
+        "split-a holds all but the last record"
     );
+    assert_eq!(g.report().inputs[1].records, 1, "split-b holds the last");
 }
 
 #[test]
@@ -1027,4 +1029,46 @@ fn a_strict_build_refuses_out_of_order_inputs() {
     let lenient = d.join("lenient.aetia");
     let s = build(&reversed, &lenient, SourceKind::Cadets, false, None, None).expect("lenient");
     assert!(s.contains("INPUTS OUT OF ORDER"), "{s}");
+}
+
+#[test]
+fn an_in_order_build_does_not_warn_and_the_warning_reads_cleanly() {
+    let d = fresh("an_in_order_build_does_not_warn_and_the_warning_reads_cleanly");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+
+    let ok = build(
+        &paths,
+        &d.join("ok.aetia"),
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+    )
+    .expect("build");
+    assert!(!ok.contains("OUT OF ORDER"), "{ok}");
+
+    let reversed = vec![paths[1].clone(), paths[0].clone()];
+    let s = build(
+        &reversed,
+        &d.join("rev.aetia"),
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+    )
+    .expect("lenient");
+    let l = line(&s, "INPUTS OUT OF ORDER");
+    assert!(!l.contains("  "), "no runs of spaces: {l}");
+    assert!(l.contains("input 2 begins before input 1 ends"), "{l}");
+    assert!(l.contains("split-a.bin before "), "{l}");
+    assert!(l.ends_with("pass the parts in stream order."), "{l}");
+}
+
+#[test]
+fn an_empty_input_list_is_an_error_not_a_panic() {
+    let d = fresh("an_empty_input_list_is_an_error_not_a_panic");
+    for kind in [SourceKind::Cadets, SourceKind::Auditd] {
+        let err = build(&[], &d.join("o.aetia"), kind, false, None, None).unwrap_err();
+        assert!(err.to_string().contains("no input"), "{err}");
+    }
 }
