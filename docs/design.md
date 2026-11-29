@@ -373,11 +373,12 @@ Sections (each 64-byte aligned):
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` is **3**, and a mismatch is a hard error. No migrations in
-  v0.1. Each bump is forward-only: version 3 reads no version 2 file, and a
-  binary built for an older version refuses a version 3 file by the
+- `format_version` is **4**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 4 reads no version 3 file, and a
+  binary built for an older version refuses a version 4 file by the
   magic-and-version check rather than misreading a shorter report block.
-  Version 3 broke for the `truncated` flag below; version 2 broke for the
+  Version 4 broke for the input manifest section; version 3 broke for the
+  `truncated` flag below; version 2 broke for the
   `PipeWrite`/`PipeRead` edge discriminants, the wider per-kind edge block, and
   the severance sections. Snapshots are regenerable build artifacts, excluded
   by `.gitignore`, so a break costs a rebuild; no reserved padding is carried,
