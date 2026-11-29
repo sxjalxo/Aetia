@@ -19,7 +19,7 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
 
     let via_build = d.join("build.aetia");
     aetia_cli::build(
-        &input,
+        std::slice::from_ref(&input),
         &via_build,
         aetia_cli::SourceKind::Cadets,
         false,
@@ -61,7 +61,7 @@ fn the_bench_loop_and_build_agree_on_inputs_with_drops() {
     for (i, input) in inputs.iter().enumerate() {
         let via_build = d.join(format!("build{i}.aetia"));
         aetia_cli::build(
-            input,
+            std::slice::from_ref(input),
             &via_build,
             aetia_cli::SourceKind::Cadets,
             false,

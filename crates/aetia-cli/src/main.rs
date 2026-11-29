@@ -144,13 +144,13 @@ fn main() -> std::process::ExitCode {
         )
         .map(|rendered| (rendered, ExitCode::Ok)),
         Command::Build {
-            input,
+            inputs,
             out,
             source,
             strict,
             limit,
             schema,
-        } => build(&input, &out, source, strict, limit, schema.as_deref())
+        } => build(&inputs, &out, source, strict, limit, schema.as_deref())
             .map(|rendered| (rendered, ExitCode::Ok)),
     };
     match result {

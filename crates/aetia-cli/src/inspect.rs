@@ -61,6 +61,22 @@ fn text(g: &Graph, verified: bool) -> String {
     } else {
         out.push_str("read: complete\n");
     }
+    if !r.inputs.is_empty() {
+        out.push_str(&format!(
+            "inputs: {}
+",
+            r.inputs.len()
+        ));
+        for (i, input) in r.inputs.iter().enumerate() {
+            out.push_str(&format!(
+                "  {}: {} ({} records)
+",
+                i + 1,
+                input.name,
+                input.records
+            ));
+        }
+    }
     if verified {
         out.push_str("verified: every section checksum matches\n");
     }
@@ -71,7 +87,7 @@ fn json(g: &Graph) -> String {
     let c = g.counts();
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 2,
+        "schema_version": 3,
         "graph": {
             "format_version": FORMAT_VERSION,
             "node_count": c.nodes,
@@ -98,7 +114,11 @@ fn json(g: &Graph) -> String {
         },
         "read": {
             "truncated": r.truncated,
-        }
+        },
+        "inputs": r.inputs.iter().map(|i| serde_json::json!({
+            "name": i.name,
+            "records": i.records,
+        })).collect::<Vec<_>>(),
     });
     format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
 }

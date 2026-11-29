@@ -24,7 +24,15 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
     let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
     let out = d.join("g.aetia");
 
-    let summary = build(&input, &out, SourceKind::Auditd, false, None, None).expect("build");
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Auditd,
+        false,
+        None,
+        None,
+    )
+    .expect("build");
 
     assert!(out.exists(), "a snapshot was written");
     assert!(
@@ -96,7 +104,15 @@ fn the_whole_auditd_summary_is_pinned_byte_for_byte() {
     let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
     let out = d.join("g.aetia");
 
-    let summary = build(&input, &out, SourceKind::Auditd, false, None, None).expect("build");
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Auditd,
+        false,
+        None,
+        None,
+    )
+    .expect("build");
 
     assert_eq!(
         summary,
@@ -116,8 +132,24 @@ fn the_enriched_form_builds_an_identical_graph() {
     let a = d.join("raw.aetia");
     let b = d.join("enr.aetia");
 
-    build(&raw, &a, SourceKind::Auditd, false, None, None).expect("build");
-    build(&enr, &b, SourceKind::Auditd, false, None, None).expect("build");
+    build(
+        std::slice::from_ref(&raw),
+        &a,
+        SourceKind::Auditd,
+        false,
+        None,
+        None,
+    )
+    .expect("build");
+    build(
+        std::slice::from_ref(&enr),
+        &b,
+        SourceKind::Auditd,
+        false,
+        None,
+        None,
+    )
+    .expect("build");
 
     let ga = aetia_graph::Graph::open(&a).expect("open");
     let gb = aetia_graph::Graph::open(&b).expect("open");
@@ -134,7 +166,15 @@ fn the_summary_separates_gaps_from_damage() {
     let input = aetia_fixtures::auditd_damaged_trace(&d).expect("trace");
     let out = d.join("g.aetia");
 
-    let summary = build(&input, &out, SourceKind::Auditd, false, None, None).expect("build");
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Auditd,
+        false,
+        None,
+        None,
+    )
+    .expect("build");
 
     assert!(summary.contains("gaps: 1"), "{summary}");
     assert!(summary.contains("damaged: 2"), "{summary}");
@@ -202,12 +242,26 @@ fn limit_and_schema_are_refused_for_auditd() {
     let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
     let out = d.join("g.aetia");
 
-    let err = build(&input, &out, SourceKind::Auditd, false, Some(10), None)
-        .expect_err("--limit must be refused");
+    let err = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Auditd,
+        false,
+        Some(10),
+        None,
+    )
+    .expect_err("--limit must be refused");
     assert!(err.to_string().contains("limit"), "{err}");
 
     let schema = d.join("whatever.avsc");
-    let err = build(&input, &out, SourceKind::Auditd, false, None, Some(&schema))
-        .expect_err("--schema must be refused");
+    let err = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Auditd,
+        false,
+        None,
+        Some(&schema),
+    )
+    .expect_err("--schema must be refused");
     assert!(err.to_string().contains("schema"), "{err}");
 }
