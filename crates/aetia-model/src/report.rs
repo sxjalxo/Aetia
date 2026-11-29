@@ -1,5 +1,20 @@
 use crate::{EdgeKind, NodeKind};
 
+/// One input the build was given, in the order it was given, and how many
+/// source records were counted from it. The manifest of these is what turns a
+/// `source_offset` -- an ordinal over the whole logical trace -- back into a
+/// file and an ordinal within it. Without it the evidence chain design.md §4
+/// calls unbroken would depend on the operator's shell history.
+///
+/// A count of zero does not say why: an input that was read and held no
+/// records, one a decode error or `--limit` stopped the read short of, and one
+/// that was never reached all record `0`. The manifest cannot tell them apart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InputRecord {
+    pub name: String,
+    pub records: u64,
+}
+
 /// How a graph was constructed. Travels inside the snapshot: a graph that
 /// cannot explain its own construction has no standing to explain anything
 /// else.
@@ -75,9 +90,34 @@ pub struct IngestReport {
     /// persisting this is what lets the snapshot answer that question once
     /// the build summary has scrolled away.
     pub truncated: bool,
+    /// The inputs the build was given, in order, with the record count taken
+    /// from each. Empty when none was recorded.
+    pub inputs: Vec<InputRecord>,
 }
 
 impl IngestReport {
+    /// Turn a `source_offset` -- an ordinal over the whole logical trace -- into
+    /// the input it came from and its ordinal within that input. `None` when
+    /// no manifest was recorded, or when the offset is past the last counted
+    /// record.
+    ///
+    /// An input recorded with zero records is skipped, which is correct
+    /// whatever the reason for the zero: it holds no ordinal to resolve.
+    ///
+    /// This is the step that keeps §4's evidence chain unbroken once a trace
+    /// spans several files.
+    pub fn resolve_offset(&self, offset: u64) -> Option<(&str, u64)> {
+        let mut base = 0u64;
+        for input in &self.inputs {
+            let end = base.saturating_add(input.records);
+            if offset < end {
+                return Some((input.name.as_str(), offset - base));
+            }
+            base = end;
+        }
+        None
+    }
+
     fn node_slot(kind: NodeKind) -> usize {
         kind as usize - 1
     }

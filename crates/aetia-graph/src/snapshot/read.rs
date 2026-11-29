@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use aetia_model::{EdgeKind, IngestReport, NodeKind};
+use aetia_model::{EdgeKind, IngestReport, InputRecord, NodeKind};
 use bytemuck::{pod_read_unaligned, Pod};
 
 use super::format::*;
@@ -224,6 +224,22 @@ impl Graph {
             truncated: b.truncated != 0,
             ..IngestReport::default()
         };
+        let rows = self.raw(SectionId::Manifest);
+        let step = std::mem::size_of::<ManifestEntry>();
+        for at in (0..rows.len()).step_by(step) {
+            let e: ManifestEntry = read_pod(rows, at).ok_or(SnapshotError::Truncated)?;
+            // A manifest row always names its input, so an absent id is as
+            // corrupt as one that does not resolve.
+            let name =
+                self.string(crate::StringId(e.name))
+                    .ok_or(SnapshotError::CorruptSection {
+                        id: SectionId::Manifest as u16,
+                    })?;
+            report.inputs.push(InputRecord {
+                name: name.to_string(),
+                records: e.records,
+            });
+        }
         report.nodes_by_kind = b.nodes_by_kind;
         report.edges_by_kind = b.edges_by_kind;
         debug_assert_eq!(report.nodes_by_kind.len(), NodeKind::COUNT);

@@ -75,6 +75,7 @@ impl Graph {
             section(SectionId::NodeSevered, self.node_severed_col()),
             section(SectionId::SeveredNode, self.severed_node_col()),
             section(SectionId::SeveredReason, self.severed_reason_col()),
+            section(SectionId::Manifest, &self.manifest_col()),
         ];
 
         let mut cursor = HEADER_LEN + sections.len() * ENTRY_LEN;
@@ -122,22 +123,40 @@ impl Graph {
         Ok(())
     }
 
+    /// The id of an already-interned string, or `u32::MAX` if absent.
+    fn find_string(&self, needle: &str) -> u32 {
+        let offsets = self.string_offsets_col();
+        let n = offsets.len().saturating_sub(1);
+        (0..n)
+            .find(|&i| {
+                let start = offsets[i] as usize;
+                let end = offsets[i + 1] as usize;
+                &self.text()[start..end] == needle
+            })
+            .map_or(u32::MAX, |i| i as u32)
+    }
+
+    /// The input manifest as fixed-size rows. Names are already interned by
+    /// `freeze()`, so they are looked up, not appended. Empty when no inputs
+    /// were recorded.
+    fn manifest_col(&self) -> Vec<ManifestEntry> {
+        self.report
+            .inputs
+            .iter()
+            .map(|i| ManifestEntry {
+                name: self.find_string(&i.name),
+                _pad: 0,
+                records: i.records,
+            })
+            .collect()
+    }
+
     pub(crate) fn report_block(&self) -> ReportBlock {
         let r = &self.report;
         // Source and adapter names are already interned in the string blob by
         // `freeze()`; look them up rather than appending, so the blob stays
         // identical between runs.
-        let find = |needle: &str| -> u32 {
-            let offsets = self.string_offsets_col();
-            let n = offsets.len().saturating_sub(1);
-            (0..n)
-                .find(|&i| {
-                    let start = offsets[i] as usize;
-                    let end = offsets[i + 1] as usize;
-                    &self.text()[start..end] == needle
-                })
-                .map_or(u32::MAX, |i| i as u32)
-        };
+        let find = |needle: &str| self.find_string(needle);
         ReportBlock {
             source_name: find(&r.source_name),
             adapter_version: find(&r.adapter_version),

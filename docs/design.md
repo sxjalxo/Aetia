@@ -880,7 +880,7 @@ breaking consumers:
 {
   "schema_version": 1,
   "query":  { "kind": "why", "target": "...", "at": "..." },
-  "graph":  { "source": "...", "format_version": 3, "node_count": 0, "edge_count": 0 },
+  "graph":  { "source": "...", "format_version": 4, "node_count": 0, "edge_count": 0 },
   "result": { "complete": true, "truncation_reason": null },
   "nodes":  [],
   "edges":  [],
@@ -901,7 +901,7 @@ order, which is how they are shown here:
 
 ```json
 {
-  "graph":     { "edge_count": 0, "format_version": 3, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 4, "node_count": 0 },
   "read":      { "truncated": false },
   "report":    { "adapter_version": "", "attr_conflicts": 0, "duplicate_edges": 0,
                  "events_dropped": 0, "events_malformed": 0, "events_mapped": 0,

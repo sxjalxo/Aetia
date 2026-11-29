@@ -1,6 +1,10 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 4 for the input manifest section: a trace may be several files,
+/// so a `source_offset` ordinal is only resolvable alongside the ordered list
+/// of inputs and their record counts. Forward-only, as 3 and 2 were.
+///
 /// Bumped to 3 for the `truncated` slot in `ReportBlock`: a read that stopped
 /// at a decode error is now a property of the snapshot, not only of the build
 /// summary. As with 2, the break is forward-only: this version reads no older
@@ -9,7 +13,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 ///
 /// Bumped to 2 for the `PipeWrite`/`PipeRead` edge discriminants, the wider
 /// `edges_by_kind` block, and the severance sections.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -70,6 +74,21 @@ pub struct ReportBlock {
     pub edges_by_kind: [u64; 14],
 }
 
+/// One manifest row: an interned input name and how many source records were
+/// counted from it. Fixed-size and `Pod` like every other section's element,
+/// with the name held in the string blob rather than inline. A count of zero
+/// does not say why -- read and empty, stopped short of, or never reached all
+/// look the same.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct ManifestEntry {
+    pub name: u32,
+    pub _pad: u32,
+    pub records: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<ManifestEntry>() == 16);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
 pub enum SectionId {
@@ -109,13 +128,14 @@ pub enum SectionId {
     NodeSevered = 70,
     SeveredNode = 71,
     SeveredReason = 72,
+    Manifest = 80,
 }
 
 impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 36] = [
+    pub(crate) const ALL: [SectionId; 37] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -152,6 +172,7 @@ impl SectionId {
         SectionId::NodeSevered,
         SectionId::SeveredNode,
         SectionId::SeveredReason,
+        SectionId::Manifest,
     ];
 
     /// The element width each section is cast to when it is read. The
@@ -195,6 +216,7 @@ impl SectionId {
             | SectionId::EdgeOffset => 8,
             SectionId::NodeEntity | SectionId::EntityIndexKey => 16,
             SectionId::Report => std::mem::size_of::<ReportBlock>() as u16,
+            SectionId::Manifest => std::mem::size_of::<ManifestEntry>() as u16,
         }
     }
 
@@ -248,6 +270,9 @@ impl SectionId {
             // length is a property of the data rather than of the header.
             // `open` bounds the pair against each other instead.
             SectionId::SeveredNode | SectionId::SeveredReason => return None,
+            // One row per input the build was given: the operator's argument
+            // list, not a property of the graph, so the header cannot pin it.
+            SectionId::Manifest => return None,
             SectionId::StringBlob
             | SectionId::StringOffsets
             | SectionId::PathIndexKey

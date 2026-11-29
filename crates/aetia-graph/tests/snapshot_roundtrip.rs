@@ -1,5 +1,5 @@
 use aetia_graph::{Graph, GraphBuilder, SnapshotError, FORMAT_VERSION};
-use aetia_model::{Attribution, Severed};
+use aetia_model::{Attribution, IngestReport, InputRecord, Severed};
 use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
 /// The frozen sample. Every test that does not need to record a fact about
@@ -971,11 +971,11 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
     let bytes = mapped.section_bytes().expect("a mapped graph has sections");
     // Every section the format requires is present and reported.
     // Every section the format requires is present and non-empty where the
-    // 36 is the number of sections the format declares, a bare literal because
+    // 37 is the number of sections the format declares, a bare literal because
     // `SectionId` is crate-private; adding a section deliberately fails this.
     assert_eq!(
         bytes.len(),
-        36,
+        37,
         "all declared sections are reported: {bytes:?}"
     );
     assert_eq!(
@@ -1024,4 +1024,85 @@ fn a_complete_read_travels_as_complete() {
 
     let g = Graph::open(&path).expect("open");
     assert!(!g.report().truncated);
+}
+
+#[test]
+fn the_input_manifest_travels_inside_the_snapshot() {
+    let path = tmp("rt-manifest.aetia");
+    let mut b = builder_with_one_write();
+    b.set_inputs(vec![
+        InputRecord {
+            name: "part-a.bin".into(),
+            records: 5_000_000,
+        },
+        InputRecord {
+            name: "part-b.bin".into(),
+            records: 4_200_000,
+        },
+    ]);
+    b.freeze().write_snapshot(&path).expect("write");
+
+    let g = Graph::open(&path).expect("open");
+    let m = &g.report().inputs;
+    assert_eq!(m.len(), 2);
+    assert_eq!(m[0].name, "part-a.bin");
+    assert_eq!(m[0].records, 5_000_000);
+    assert_eq!(m[1].name, "part-b.bin");
+    assert_eq!(m[1].records, 4_200_000);
+}
+
+#[test]
+fn a_snapshot_with_no_inputs_recorded_round_trips_empty() {
+    let path = tmp("rt-manifest-empty.aetia");
+    sample().write_snapshot(&path).expect("write");
+    assert!(Graph::open(&path).expect("open").report().inputs.is_empty());
+}
+
+#[test]
+fn an_ordinal_resolves_to_a_file_and_a_local_ordinal() {
+    let r = IngestReport {
+        inputs: vec![
+            InputRecord {
+                name: "a.bin".into(),
+                records: 10,
+            },
+            InputRecord {
+                name: "b.bin".into(),
+                records: 5,
+            },
+        ],
+        ..IngestReport::default()
+    };
+    assert_eq!(r.resolve_offset(0), Some(("a.bin", 0)));
+    assert_eq!(r.resolve_offset(9), Some(("a.bin", 9)));
+    assert_eq!(r.resolve_offset(10), Some(("b.bin", 0)), "the boundary");
+    assert_eq!(r.resolve_offset(14), Some(("b.bin", 4)));
+    assert_eq!(r.resolve_offset(15), None, "past the end of the trace");
+    assert_eq!(
+        IngestReport::default().resolve_offset(0),
+        None,
+        "no manifest"
+    );
+}
+
+#[test]
+fn an_input_with_zero_records_is_skipped_when_resolving() {
+    let r = IngestReport {
+        inputs: vec![
+            InputRecord {
+                name: "a.bin".into(),
+                records: 3,
+            },
+            InputRecord {
+                name: "unreached.bin".into(),
+                records: 0,
+            },
+            InputRecord {
+                name: "c.bin".into(),
+                records: 2,
+            },
+        ],
+        ..IngestReport::default()
+    };
+    assert_eq!(r.resolve_offset(3), Some(("c.bin", 0)));
 }

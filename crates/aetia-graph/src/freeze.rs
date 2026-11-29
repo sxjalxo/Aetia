@@ -55,6 +55,10 @@ impl GraphBuilder {
         // them by id and the blob stays deterministic.
         strings.intern(&self.report().source_name);
         strings.intern(&self.report().adapter_version);
+        // Then the input names, in the order given, for the manifest section.
+        for input in &self.report().inputs {
+            strings.intern(&input.name);
+        }
         let mut cols = Columns::default();
 
         // Counted here, where the nodes are walked anyway, so `inspect` can
