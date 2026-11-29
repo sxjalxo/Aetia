@@ -54,6 +54,7 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
     assert_eq!(g.report().source_name, "auditd");
     assert_eq!(g.report().adapter_version, aetia_auditd::ADAPTER_VERSION);
     assert_eq!(g.report().adapter_version, "auditd-0.1");
+    assert!(!g.report().truncated, "auditd has no truncation concept");
 }
 
 /// Everything the clean trace's summary prints after the `wrote` line, byte

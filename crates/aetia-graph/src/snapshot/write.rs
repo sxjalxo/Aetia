@@ -155,6 +155,7 @@ impl Graph {
             severed_outbound: r.severed_outbound,
             limit_applied: r.limit_applied.unwrap_or(0),
             limit_present: u64::from(r.limit_applied.is_some()),
+            truncated: u64::from(r.truncated),
             nodes_by_kind: r.nodes_by_kind,
             edges_by_kind: r.edges_by_kind,
         }

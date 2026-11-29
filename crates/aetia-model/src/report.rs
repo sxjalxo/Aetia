@@ -67,6 +67,14 @@ pub struct IngestReport {
     pub severed_inbound: u64,
     pub severed_outbound: u64,
     pub limit_applied: Option<u64>,
+    /// The source's read ended early at a decode error, so this graph is
+    /// PARTIAL: records after that point were never read.
+    ///
+    /// Distinct from `limit_applied`, which is a bound the operator asked
+    /// for. Appendix A tells an operator to tell those two apart, and
+    /// persisting this is what lets the snapshot answer that question once
+    /// the build summary has scrolled away.
+    pub truncated: bool,
 }
 
 impl IngestReport {

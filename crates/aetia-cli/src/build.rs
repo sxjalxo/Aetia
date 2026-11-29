@@ -65,12 +65,18 @@ fn ingest_and_write<S: Source>(
     adapter_version: &str,
     strict: bool,
     limit: Option<u64>,
+    truncated: bool,
 ) -> Result<(Graph, BTreeMap<String, u64>), CliError> {
     let mut builder = GraphBuilder::new(source.name(), adapter_version);
     // Records the limit, so a bounded build is never mistaken for a full one.
     // The adapter already stops at N records, so this can never reject an event.
     if let Some(n) = limit {
         builder = builder.with_limit(n);
+    }
+    // The adapter's own pre-flight already knows this; the trait does not,
+    // and widening it for one adapter's concept is how a seam becomes a hole.
+    if truncated {
+        builder.mark_truncated();
     }
 
     let reasons = ingest(source.events(), &mut builder, strict)?;
@@ -225,7 +231,14 @@ fn build_cadets(
         }
     }
 
-    let (graph, reasons) = ingest_and_write(&mut source, out, CADETS_VERSION, strict, limit)?;
+    let (graph, reasons) = ingest_and_write(
+        &mut source,
+        out,
+        CADETS_VERSION,
+        strict,
+        limit,
+        index.truncated,
+    )?;
     let r = graph.report();
 
     let mut s = render_head(out, &graph);
@@ -310,7 +323,7 @@ fn build_auditd(
     }
 
     let mut source = AuditdSource::open(input)?;
-    let (graph, reasons) = ingest_and_write(&mut source, out, AUDITD_VERSION, strict, None)?;
+    let (graph, reasons) = ingest_and_write(&mut source, out, AUDITD_VERSION, strict, None, false)?;
     let a = source.counts();
 
     let mut s = render_head(out, &graph);
@@ -439,7 +452,7 @@ mod tests {
         let d = tmp("strict_through");
 
         let out = d.join("strict.aetia");
-        let err = ingest_and_write(&mut one_malformed(), &out, "t-0", true, None)
+        let err = ingest_and_write(&mut one_malformed(), &out, "t-0", true, None, false)
             .expect_err("strict must abort on a malformed record");
         assert!(err.to_string().contains("malformed record"), "{err}");
         assert!(
@@ -448,7 +461,7 @@ mod tests {
         );
 
         let out = d.join("lenient.aetia");
-        let (graph, _) = ingest_and_write(&mut one_malformed(), &out, "t-0", false, None)
+        let (graph, _) = ingest_and_write(&mut one_malformed(), &out, "t-0", false, None, false)
             .expect("lenient counts it and continues");
         assert_eq!(graph.report().events_malformed, 1);
         assert!(out.exists());

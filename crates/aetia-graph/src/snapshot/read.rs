@@ -221,6 +221,7 @@ impl Graph {
             severed_inbound: b.severed_inbound,
             severed_outbound: b.severed_outbound,
             limit_applied: (b.limit_present != 0).then_some(b.limit_applied),
+            truncated: b.truncated != 0,
             ..IngestReport::default()
         };
         report.nodes_by_kind = b.nodes_by_kind;

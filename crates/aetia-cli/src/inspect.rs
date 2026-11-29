@@ -47,6 +47,20 @@ fn text(g: &Graph, verified: bool) -> String {
     if let Some(limit) = r.limit_applied {
         out.push_str(&format!("limit applied: {limit} source records\n"));
     }
+    // Wording taken from the build summary rather than invented, so one
+    // vocabulary covers both commands. Placed before `verified:` so the
+    // checksum line stays the last word when `--verify` is on.
+    if r.truncated {
+        out.push_str("read: TRUNCATED (this graph is PARTIAL)\n");
+    } else if r.limit_applied.is_some() {
+        // The snapshot records that a limit was applied, never whether it was
+        // reached, so this cannot say "complete" the way an unbounded build can.
+        // `no decode error` is build's own phrase for the bounded case and is
+        // true either way.
+        out.push_str("read: no decode error (a --limit was applied, see above)\n");
+    } else {
+        out.push_str("read: complete\n");
+    }
     if verified {
         out.push_str("verified: every section checksum matches\n");
     }
@@ -57,7 +71,7 @@ fn json(g: &Graph) -> String {
     let c = g.counts();
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "graph": {
             "format_version": FORMAT_VERSION,
             "node_count": c.nodes,
@@ -81,6 +95,9 @@ fn json(g: &Graph) -> String {
             "nodes": r.severed_nodes,
             "inbound": r.severed_inbound,
             "outbound": r.severed_outbound,
+        },
+        "read": {
+            "truncated": r.truncated,
         }
     });
     format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))

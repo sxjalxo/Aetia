@@ -2,7 +2,15 @@ use aetia_graph::{Graph, GraphBuilder, SnapshotError, FORMAT_VERSION};
 use aetia_model::{Attribution, Severed};
 use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
+/// The frozen sample. Every test that does not need to record a fact about
+/// the build itself uses this.
 fn sample() -> Graph {
+    builder_with_one_write().freeze()
+}
+
+/// `sample()` one step earlier: still a builder, so a test can record a fact
+/// about the read before the freeze seals the report.
+fn builder_with_one_write() -> GraphBuilder {
     let mut b = GraphBuilder::new("test", "0.1.0");
     let mut p = EntityRef::new(EntityId(1), NodeKind::Process);
     p.attrs.pid = Some(4991);
@@ -32,7 +40,7 @@ fn sample() -> Graph {
         dst: f,
         source_offset: 3,
     });
-    b.freeze()
+    b
 }
 
 fn tmp(name: &str) -> std::path::PathBuf {
@@ -991,4 +999,29 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
         total > 0 && total < std::fs::metadata(&path).unwrap().len(),
         "section bodies sum to less than the file, which also holds header and table"
     );
+}
+
+#[test]
+fn a_truncated_read_travels_inside_the_snapshot() {
+    let path = tmp("rt-truncated.aetia");
+    let mut b = builder_with_one_write();
+    b.mark_truncated();
+    let built = b.freeze();
+    built.write_snapshot(&path).expect("write");
+
+    let g = Graph::open(&path).expect("open");
+    assert!(
+        g.report().truncated,
+        "a partial graph must say so after a round trip"
+    );
+}
+
+#[test]
+fn a_complete_read_travels_as_complete() {
+    let path = tmp("rt-complete.aetia");
+    let built = sample();
+    built.write_snapshot(&path).expect("write");
+
+    let g = Graph::open(&path).expect("open");
+    assert!(!g.report().truncated);
 }
