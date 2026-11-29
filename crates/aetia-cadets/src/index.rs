@@ -77,8 +77,10 @@ impl KindIndex {
         for path in paths {
             let before = index.counts.records;
             // The limit bounds the whole logical trace, so each file gets what
-            // is left of it. A file reached with nothing left is still opened
-            // and recorded with zero records, so the manifest lists it.
+            // is left of it. The first file reached with nothing left is still
+            // opened and recorded with zero records. After that, or after a
+            // decode error, the loop breaks: later files are never opened and
+            // are recorded with zero without being read.
             index.build_one(path, schema, limit)?;
             index.input_records.push(index.counts.records - before);
             if index.counts.truncated || index.counts.cut_short {

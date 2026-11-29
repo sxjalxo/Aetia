@@ -631,11 +631,9 @@ fn ordinals_continue_across_a_file_boundary() {
     let mut s = CadetsSource::open(&paths, None).expect("open");
 
     let last = s.events().filter_map(Result::ok).last().expect("an event");
-    assert!(
-        last.source_offset >= 6,
-        "the second file's records continue the first file's numbering, \
-         got {}",
-        last.source_offset
+    assert_eq!(
+        last.source_offset, 8,
+        "the second file's first record continues the first file's 8"
     );
 }
 
@@ -672,13 +670,46 @@ fn a_decode_error_in_the_second_file_truncates_the_whole_read() {
     bytes.pop();
     std::fs::write(&paths[1], bytes).expect("truncate");
 
-    let s = CadetsSource::open(&paths, None).expect("partial index is Ok");
+    let mut s = CadetsSource::open(&paths, None).expect("partial index is Ok");
     assert!(
         s.index_counts().truncated,
         "one stream, one truncation flag"
     );
-    assert!(
-        s.input_record_counts()[0] > 0,
-        "the first file's records survive the second file's damage"
+    assert_eq!(
+        s.input_record_counts(),
+        &[8, 1],
+        "the first file survives; the damaged record is counted in the second"
     );
+
+    // Pass two sees the same damage, in trace coordinates: the failed record
+    // is the first of file 2, so ordinal 8, not file-local 0.
+    let items: Vec<_> = s.events().collect();
+    match items.last().expect("an item") {
+        Err(SourceError::Malformed { offset, reason }) => {
+            assert_eq!(*offset, 8, "trace-global, not file-local");
+            assert!(reason.contains("ordinal 8"), "text agrees: {reason}");
+        }
+        other => panic!("the final item must be the decode error: {other:?}"),
+    }
+    assert_eq!(items.iter().filter(|i| i.is_ok()).count(), 3);
+}
+
+#[test]
+fn a_limited_read_spanning_two_files_emits_the_events_inside_the_limit() {
+    let d = tmp("a_limited_read_spanning_two_files_emits_the_events_inside_the_limit");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    // 9 records: a limit of 9 spans both files and drops nothing.
+    let mut s = CadetsSource::open_limited(&paths, None, Some(9)).expect("open");
+    assert_eq!(s.input_record_counts(), &[8, 1]);
+    let events: Vec<_> = s.events().collect();
+    assert_eq!(events.iter().filter(|e| e.is_ok()).count(), 4);
+
+    // A limit of 8 stops at the file boundary: the file-2 write is not read.
+    let mut s = CadetsSource::open_limited(&paths, None, Some(8)).expect("open");
+    let offsets: Vec<_> = s
+        .events()
+        .filter_map(Result::ok)
+        .map(|e| e.source_offset)
+        .collect();
+    assert_eq!(offsets, vec![5, 6, 7], "pass two honours the same bound");
 }

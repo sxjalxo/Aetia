@@ -76,9 +76,10 @@ impl Source for CadetsSource {
     /// A decode error ends the stream with a final `Err` and nothing after it
     /// is read. That `Err` looks like a per-event `Malformed`;
     /// `index_counts().truncated` is how a caller tells them apart. The
-    /// signal is sound because both passes read the same file from the start,
-    /// so a decode error that fuses this pass fused pass one at the same
-    /// record. That rests on the file being unchanged between the passes.
+    /// signal is sound because pass two reads each file for exactly the records
+    /// pass one counted in it, so a decode error that fuses this pass fused
+    /// pass one at the same record. That rests on the files being unchanged
+    /// between the passes.
     fn events(&mut self) -> Self::Events<'_> {
         // A failure to open a file for pass two is surfaced as an item rather
         // than swallowed: the file was readable moments ago, so if it is not
@@ -108,6 +109,23 @@ pub struct EventIter<'a> {
 }
 
 impl EventIter<'_> {
+    /// Puts a read error's offset in trace coordinates, the same as every
+    /// ordinal this iterator reports. `RecordStream` numbers records within
+    /// one file, and its message names that local ordinal too, so both are
+    /// rewritten or the text would contradict the number.
+    fn rebase(&self, e: SourceError) -> SourceError {
+        match e {
+            SourceError::Malformed { offset, reason } if self.base > 0 => SourceError::Malformed {
+                offset: self.base + offset,
+                reason: reason.replace(
+                    &format!("records after ordinal {offset} were not read"),
+                    &format!("records after ordinal {} were not read", self.base + offset),
+                ),
+            },
+            other => other,
+        }
+    }
+
     /// Opens the next input that pass one read any records from. Each file is
     /// taken for exactly the records pass one counted in it, which is what
     /// keeps a `limit` over the whole trace, not per file. Returns false when
@@ -168,7 +186,7 @@ impl Iterator for EventIter<'_> {
             };
             let (ordinal, value) = match item {
                 Ok(pair) => pair,
-                Err(e) => return Some(Err(e)),
+                Err(e) => return Some(Err(self.rebase(e))),
             };
             let ordinal = self.base + ordinal;
             let Some((name, record)) = variant(&value) else {
