@@ -1106,3 +1106,80 @@ fn an_empty_input_list_is_an_error_not_a_panic() {
         assert!(err.to_string().contains("no input"), "{err}");
     }
 }
+
+/// The query document is what Appendix A section 5 tells an operator to publish
+/// figures from, and section 5 requires a recorded result to name every input.
+/// These three pin that it can.
+fn why_doc_of(snapshot: &std::path::Path, selector: &str) -> serde_json::Value {
+    let (out, _) = aetia_cli::run_closure_query(
+        snapshot,
+        aetia_cli::QueryKind::Why,
+        selector,
+        None,
+        None,
+        aetia_cli::cli::BudgetArgs {
+            max_nodes: None,
+            max_edges: None,
+            max_depth: None,
+        },
+        aetia_cli::Format::Json,
+        false,
+        false,
+    )
+    .expect("query");
+    serde_json::from_str(&out).expect("valid json")
+}
+
+#[test]
+fn a_query_document_names_every_input_in_order() {
+    let d = fresh("a_query_document_names_every_input_in_order");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let out = d.join("two.aetia");
+    build(&paths, &out, SourceKind::Cadets, false, None, None).expect("build");
+
+    let doc = why_doc_of(&out, "/tmp/vUgefal");
+    let inputs = doc["provenance"]["inputs"]
+        .as_array()
+        .expect("inputs array");
+    assert_eq!(inputs.len(), 2, "{doc}");
+    assert_eq!(inputs[0]["name"], "split-a.bin");
+    assert_eq!(inputs[1]["name"], "split-b.bin");
+    assert_eq!(inputs[0]["records"], 8);
+    assert_eq!(inputs[1]["records"], 1);
+}
+
+/// The decisive one. A snapshot built from a truncated read is PARTIAL, and an
+/// answer published from it must say so even when the answer itself traversed
+/// nothing severed — `complete` describes the walk, this describes the graph.
+#[test]
+fn a_query_document_reports_a_truncated_build() {
+    let d = fresh("a_query_document_reports_a_truncated_build");
+    let (input, schema_path) = truncated_trace("a_query_document_reports_a_truncated_build");
+    let _ = &d;
+    let out = input.with_file_name("trunc.aetia");
+    build(
+        &[input],
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        Some(&schema_path),
+    )
+    .expect("lenient build writes");
+
+    let doc = why_doc_of(&out, "pid:4721");
+    assert_eq!(
+        doc["provenance"]["read"]["truncated"], true,
+        "a published answer must disclose a partial graph:\n{doc}"
+    );
+}
+
+#[test]
+fn a_query_document_reports_a_bounded_build() {
+    let input = wget_drop_trace("a_query_document_reports_a_bounded_build");
+    let out = input.with_file_name("bounded.aetia");
+    build(&[input], &out, SourceKind::Cadets, false, Some(8), None).expect("build");
+
+    let doc = why_doc_of(&out, "pid:4721");
+    assert_eq!(doc["provenance"]["limit_applied"], 8, "{doc}");
+}

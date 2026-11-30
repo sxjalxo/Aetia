@@ -114,7 +114,7 @@ pub fn run_closure_query(
         }
     }
     if format == Format::Json {
-        rendered = wrap_json_results(json_results);
+        rendered = wrap_json_results(&g, json_results);
     }
 
     let code = if !complete && fail_on_truncated {
