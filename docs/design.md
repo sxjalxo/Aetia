@@ -2336,6 +2336,72 @@ asserted.
 The time bound, not the choice of target, is what produces a closure
 resembling a real scoped query.
 
+### B.8 The synthetic workload measured against a real trace
+
+§9 said whether the generator's parameters resemble real telemetry needed the
+E3 gate. The gate's ingest half has now run, so the comparison is possible and
+was made on 2026-11-30.
+
+**Methodology, stated so a later reader does not mistake this for a controlled
+experiment.** Both graphs were measured by the *same* function — this crate's
+own `graph_stats` — so the figures cannot differ because two implementations
+disagree. The real graph is the §10 gate snapshot, built at commit `61d1606`
+from all three parts of `ta1-cadets-e3-official`. The synthetic graph is
+`aetia bench build --scale 13900000 --seed 42`, chosen to put the node counts
+within 13% of each other, because degree distributions compared across a
+2,500× scale gap would say nothing. Measuring the real snapshot needed a
+throwaway binary, since no command measures an existing snapshot's shape; it
+was not kept.
+
+| | Real E3 | Synthetic, scale 13,900,000 |
+|---|---|---|
+| nodes | 503,726 | 568,497 |
+| edges | 6,336,441 | 14,038,999 |
+| `degree_p50` | **1** | **24** |
+| `degree_p99` | 355 | 388 |
+| duplicate-edge ratio | 0.8056 | 0.8986 |
+| distinct edge kinds present | 13 | 3 |
+| `NetworkEndpoint` / `Pipe` nodes | 13,831 / 11,344 | 0 / 0 |
+| Process : File | 1 : 5.5 | 1 : 3.1 |
+
+Three conclusions, and only three.
+
+**The sparse body is not represented.** The synthetic median degree is 24 at
+200 nodes and 24 at 568,497, against 1 in E3. It is a persistent distributional
+mismatch, not a scale effect. Half of a real provenance graph is nodes touched
+exactly once, which follows from 404,420 of its 503,726 nodes being files.
+
+**The aggregate tail is closer, and that is all it is.** A p99 of 388 against
+355 establishes similarity at one aggregate percentile. It does **not**
+establish that the generator models busy nodes in general — the node-kind and
+edge-kind distributions underneath those percentiles differ materially, so the
+two p99 figures are not summarising comparable populations.
+
+**The synthetic graph is denser and less diverse.** Roughly 2.2× the edges at a
+similar node count, three of thirteen edge kinds, and no network or pipe
+entities at all. The absence of `Mmap` matters most: it is 1,479,028 edges in
+E3, 23% of that graph, and the generator emits none.
+
+**A warning, not a measurement.** An unbounded `why path:/tmp/vUgefal` on the
+E3 snapshot reached 7,296 of 503,726 nodes, 1.45%, against the 30–42% B.7
+records for the synthetic. These are **not comparable**: B.7's figure is a
+median over sampled nodes and this is a single query against a single target
+chosen because the TA5.1 report names it. Different sampling and target
+selection could account for much of the gap. It is recorded because the
+direction is worth knowing, not because the ratio means anything yet.
+
+**What this does and does not change.** The benchmark gate is useful because it
+detects regressions in deterministic metrics, and nothing here weakens that —
+it is the job §9 gives it. What the comparison forbids is reading synthetic
+closure-coverage or query-cost figures as predictions of real-trace behaviour.
+The generator is not changed in response: making it resemble E3 would require
+decisions about node populations, sparse connectivity and edge-kind
+proportions, which is a design commitment and not a matter of improving a few
+statistics. If that is ever taken up, the shape to consider is **two workload
+profiles** — a stable regression fixture and a real-trace-informed evaluation
+workload — and the evidence for it should come from the retrieval evaluation
+§9 still awaits, not from this table alone.
+
 ---
 
 ## Appendix C. The Linux auditd adapter

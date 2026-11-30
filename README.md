@@ -32,8 +32,10 @@ adapters — a DARPA Transparent Computing CDM18 reader and a Linux auditd reade
 and the CLI all exist and are tested. What does not exist yet is listed under
 [Limitations](#limitations), and the headline absence is a published throughput
 figure: the benchmark harness exists and CI gates its deterministic metrics, but
-its synthetic workload is not shown to resemble real telemetry, and this project
-does not publish numbers whose meaning it cannot defend.
+its synthetic workload has now been *measured* against the real E3 trace and
+does not resemble it in shape, so its figures gate regressions rather than
+predict real-trace behaviour. This project does not publish numbers whose
+meaning it cannot defend.
 
 ## The two claims
 
@@ -227,15 +229,32 @@ Stated here rather than discovered later.
 - **No published performance figures.** The harness measures, and CI gates its
   deterministic metrics, but no throughput, latency or memory number has been
   measured on a real trace, so none is claimed.
-- **The synthetic workload has locality, but its parameters are not shown to
-  resemble real telemetry.** It has temporal and relational locality (skewed
-  per-process activity windows and file working sets), time-bounded and budgeted
-  query cases, and unmappable records so drop accounting is under test. Its
-  neighbourhood width, working-set sizes and window lengths were chosen and then
-  measured, not derived from real telemetry. `docs/design.md` §9 records the
-  measurements — how closure coverage falls with system size rather than trace
-  length, and what each query case reaches — and Appendix B carries the full
-  tables.
+- **The synthetic workload is a deterministic regression workload, not a model
+  of real telemetry — and that is now measured rather than assumed.** Both
+  graphs were measured by the same function, the real one being the E3 gate
+  snapshot and the synthetic `aetia bench build --scale 13900000 --seed 42`,
+  sized to put the node counts within 13% so the comparison means something:
+
+  | | Real E3 | Synthetic |
+  |---|---|---|
+  | nodes / edges | 503,726 / 6,336,441 | 568,497 / 14,038,999 |
+  | median degree | **1** | **24** |
+  | p99 degree | 355 | 388 |
+  | distinct edge kinds | 13 | 3 |
+  | `NetworkEndpoint` / `Pipe` | 13,831 / 11,344 | 0 / 0 |
+
+  Its degree distribution substantially overrepresents how connected a typical
+  node is — half of a real provenance graph is nodes touched exactly once, and
+  the synthetic median is 24 at every scale tested. Its aggregate p99 is close
+  to E3's, but that is agreement at one percentile between populations whose
+  node-kind and edge-kind distributions differ materially, so it should not be
+  read as the generator modelling busy nodes in general. Edge density is about
+  2.2× higher, and `Mmap` — 23% of the real graph — is absent entirely.
+
+  **So synthetic closure-coverage and query-cost figures must not be read as
+  predictions of real-trace behaviour.** They gate regressions, which is the
+  job they are given. `docs/design.md` Appendix B.8 carries the full comparison
+  and its methodology; B.7 carries the synthetic query cases.
 - **The real-dataset gate is half executed.** Its ingest, drop accounting, graph
   statistics and motivating query have been run against DARPA TC E3 CADETS and
   are reported under [The real-dataset run](#the-real-dataset-run). Its fourth
