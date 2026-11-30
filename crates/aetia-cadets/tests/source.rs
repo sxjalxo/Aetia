@@ -735,3 +735,20 @@ fn files_in_order_are_not_flagged() {
     let s = CadetsSource::open(&paths, None).expect("open");
     assert_eq!(s.index_counts().out_of_order, None);
 }
+
+#[test]
+fn the_first_overlap_is_kept_when_several_exist() {
+    let d = tmp("the_first_overlap_is_kept_when_several_exist");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    // [late, early, early]: input 1 begins (1000) before input 0 ends (4000),
+    // and input 2 begins (1000) before input 1 ends (3000). Two overlaps,
+    // at (0, 1) and (1, 2); only the first is reported.
+    let stream = vec![paths[1].clone(), paths[0].clone(), paths[0].clone()];
+
+    let s = CadetsSource::open(&stream, None).expect("open");
+    assert_eq!(
+        s.index_counts().out_of_order,
+        Some((0, 1)),
+        "the first overlap is kept; a later one does not replace it"
+    );
+}

@@ -182,4 +182,38 @@ mod tests {
         assert_eq!(r.nodes_by_kind, [0; NodeKind::COUNT]);
         assert_eq!(r.edges_by_kind, [0; EdgeKind::COUNT]);
     }
+
+    fn report_with(inputs: &[(&str, u64)]) -> IngestReport {
+        IngestReport {
+            inputs: inputs
+                .iter()
+                .map(|(name, records)| InputRecord {
+                    name: (*name).into(),
+                    records: *records,
+                })
+                .collect(),
+            ..IngestReport::default()
+        }
+    }
+
+    #[test]
+    fn resolve_offset_covers_every_boundary() {
+        // a.bin holds offsets 0..=2, the empty input holds none, b.bin 3..=4.
+        let r = report_with(&[("a.bin", 3), ("empty.bin", 0), ("b.bin", 2)]);
+        assert_eq!(r.resolve_offset(0), Some(("a.bin", 0)), "first of first");
+        assert_eq!(r.resolve_offset(2), Some(("a.bin", 2)), "last of an input");
+        assert_eq!(r.resolve_offset(3), Some(("b.bin", 0)), "first of next");
+        assert_eq!(r.resolve_offset(4), Some(("b.bin", 1)), "last of last");
+        assert_eq!(r.resolve_offset(5), None, "one past the end");
+        assert_eq!(r.resolve_offset(u64::MAX), None, "far past the end");
+    }
+
+    #[test]
+    fn resolve_offset_skips_a_zero_record_input_and_handles_no_manifest() {
+        let leading = report_with(&[("empty.bin", 0), ("a.bin", 2)]);
+        assert_eq!(leading.resolve_offset(0), Some(("a.bin", 0)));
+        let only_empty = report_with(&[("empty.bin", 0)]);
+        assert_eq!(only_empty.resolve_offset(0), None);
+        assert_eq!(IngestReport::default().resolve_offset(0), None);
+    }
 }
