@@ -1301,11 +1301,21 @@ metric is a function of content and read order.
 
 **Status: specified, not implemented.** The retrieval metrics and the
 ground-truth loader below describe a design, not shipped behaviour: `aetia
-bench` has no `eval` subcommand. They need the DARPA TC E3 labels, which are
-not in hand — `README-E3.md` links a TA5.1 ground-truth report that could not
-be retrieved — and they get their own plan once those labels exist, designed
-against the real format rather than a guess at it. The separation of retrieval
-from causal correctness below is a binding requirement on that plan.
+bench` has no `eval` subcommand.
+
+They need the DARPA TC E3 labels. The ground truth has since been obtained —
+`tc_ground_truth_report_e3_update.pdf`, from the `ground truth/` folder of the
+same release — and reading it changed what this work is. **The release ships no
+machine-readable labels at all.** That PDF is a narrative incident report: it
+describes the engagement in prose, and the one artifact this project uses as its
+worked example, `/tmp/vUgefal`, appears there in a transcript of operator
+commands rather than in any entity list.
+
+So the remaining work is transcription against a prose document, not parsing a
+label file, and the format it must be designed against is "whatever a human
+reads out of that report". It still gets its own plan, for that reason rather
+than for the earlier one. The separation of retrieval from causal correctness
+below is a binding requirement on that plan.
 
 The harness will measure **retrieval** quality. It will not, and must not be
 described as, establishing **causal correctness**. These are kept separate in
@@ -1459,8 +1469,24 @@ restated here.
 
 ## 10. Real CADETS E3 Gate
 
-No dataset is present locally. Development proceeds fixture-first; the real run
-is a documented manual gate, never part of CI.
+Development proceeds fixture-first; the real run is a documented manual gate,
+never part of CI.
+
+**Status: the ingest half of this gate has been executed.** It ran on
+2026-11-30 at commit `61d1606`, over the whole `ta1-cadets-e3-official` topic —
+all three Avro files, 3.17 GB, read as one logical trace. The numbers are
+published in `README.md`, which is where §5 of Appendix A requires them, against
+that commit and naming every input. In summary: 13,911,713 records, 503,726
+nodes, 6,336,441 edges, zero malformed records on either pass, zero kind
+conflicts, and a complete read, so `--strict` would have passed. Appendix A §4's
+motivating query returned `complete: false` with eleven severed frontiers, all
+carrying the same reason — `EVENT_CREATE_OBJECT on Pipe`, the modelling gap this
+document describes in §6 — and no damaged input anywhere in the answer.
+
+**What remains is the fourth checklist item below, ground-truth evaluation**,
+for the reason §9 now gives: the release ships no machine-readable labels. Until
+that runs, this gate is half executed, and the restriction at the end of this
+section still binds.
 
 The CADETS CDM18 adapter and `aetia build` exist, so this gate is executable
 rather than aspirational. **Appendix A** at the end of this document is the
@@ -1473,8 +1499,11 @@ Appendix A defines the checklist: full ingest of the trace, `IngestReport`
 captured, graph statistics recorded, ground-truth evaluation executed, and the
 resulting numbers published against the exact commit hash that produced them.
 
-Until that gate is executed, no performance or evaluation figure derived from
-fixtures may be presented as a CADETS result.
+No figure derived from fixtures may be presented as a CADETS result. That
+restriction is not lifted by the run above: the figures in `README.md` are from
+the real trace and name the commit that produced them, which is the only way a
+CADETS result may be stated. No evaluation figure may be stated at all until the
+fourth item runs.
 
 **Appendix C defines a second manual gate** of the same kind, for the auditd
 adapter over a locally produced capture. Its assertion is conservation rather
