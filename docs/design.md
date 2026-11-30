@@ -957,20 +957,48 @@ damage without re-running the query as JSON.
 independent of the internal Rust structures, so internals can change without
 breaking consumers:
 
+One document per invocation, whatever the selector matched, so a consumer never
+branches on whether it got one result or many. Keys are emitted in sorted order,
+which is how they are shown here:
+
 ```json
 {
-  "schema_version": 1,
-  "query":  { "kind": "why", "target": "...", "at": "..." },
-  "graph":  { "source": "...", "format_version": 4, "node_count": 0, "edge_count": 0 },
-  "result": { "complete": true, "truncation_reason": null },
-  "nodes":  [],
-  "edges":  [],
-  "roots":  [],
-  "truncated_at": [],
-  "severed_at": [],
-  "severed": []
+  "identity": "node ids are local to this document and renumber on every build; ...",
+  "provenance": {
+    "inputs": [ { "name": "...", "records": 0 } ],
+    "limit_applied": null,
+    "read": { "truncated": false }
+  },
+  "results": [
+    {
+      "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
+      "graph":  { "source": "...", "format_version": 4, "node_count": 0, "edge_count": 0 },
+      "result": { "complete": true, "truncation_reason": null },
+      "nodes":  [],
+      "edges":  [],
+      "roots":  [],
+      "truncated_at": [],
+      "severed_at": [],
+      "severed": []
+    }
+  ],
+  "schema_version": 2
 }
 ```
+
+**`provenance` says what the snapshot was built from**, so an answer published
+out of this document can be read without the shell history that produced it —
+which Appendix A §5 requires of a recorded result. It is stated once, beside
+`identity`, because it describes the snapshot rather than any one answer, and a
+selector may match several entities. `inputs` is empty when the snapshot
+recorded no manifest, which is a different statement from the key being absent.
+
+**It is not the same fact as `results[].result.complete`.** That describes the
+walk: whether this answer stopped somewhere it should not. `provenance` describes
+the graph underneath it. An answer taken from a truncated build can legitimately
+report `complete: true` when nothing it traversed was severed, and a reader who
+conflates the two will trust a partial graph. `aetia inspect` reports the same
+two facts about the snapshot alone.
 
 Arrays are sorted; no timings are present. Output is byte-stable across runs
 and diffable in tests.
@@ -1016,9 +1044,11 @@ meanings on the machine-readable surface, as the `read:` noun does in text.
 and is empty (`[]`) for a snapshot with no manifest. `schema_version` moved
 from 1 to 2 when `read` was added and from 2 to 3 when `inputs` was added,
 since this object is a documented contract and each was a new top-level key. The
-two other JSON documents version independently and are both still at
-`schema_version` 1: the query document above, and `aetia bench --out`. Adding the
-manifest touched neither.
+two other JSON documents version independently: the query document above, now at
+`schema_version` 2 since it gained its own `provenance` block, and
+`aetia bench --out`, still at 1. Adding the manifest here touched neither, and
+the three versions must never be moved together — they are separate contracts
+that happen to describe the same snapshot.
 
 **`dot`** — Graphviz, for visual inspection. No stability guarantee.
 

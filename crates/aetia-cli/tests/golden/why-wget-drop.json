@@ -1,5 +1,12 @@
 {
   "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
+  "provenance": {
+    "inputs": [],
+    "limit_applied": null,
+    "read": {
+      "truncated": false
+    }
+  },
   "results": [
     {
       "edges": [
@@ -153,5 +160,5 @@
       "truncated_at": []
     }
   ],
-  "schema_version": 1
+  "schema_version": 2
 }

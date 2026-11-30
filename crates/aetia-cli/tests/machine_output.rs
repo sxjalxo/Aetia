@@ -39,7 +39,7 @@ fn why_json(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Valu
 #[test]
 fn json_carries_its_own_schema_version_and_the_query_that_produced_it() {
     let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["schema_version"], 2);
     assert_eq!(v["query"]["kind"], "why");
     assert_eq!(v["query"]["selector"], "/tmp/vUgefal");
     assert!(v["query"]["at"].is_string());
@@ -198,7 +198,7 @@ fn path_doc(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Val
 #[test]
 fn path_json_reports_hops_and_both_endpoints() {
     let v = path_json("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["schema_version"], 2);
     assert_eq!(v["query"]["kind"], "path");
     assert_eq!(v["result"]["hops"], 3);
     assert_eq!(v["nodes"].as_array().unwrap().len(), 4);
@@ -207,7 +207,7 @@ fn path_json_reports_hops_and_both_endpoints() {
 #[test]
 fn an_ambiguous_selector_yields_one_document_with_one_result_per_match() {
     let v = why_doc("recreated-path", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["schema_version"], 2);
     assert_eq!(v["results"].as_array().unwrap().len(), 2);
 }
 
@@ -246,7 +246,7 @@ fn dot_labels_an_incomplete_result_at_graph_level() {
 #[test]
 fn path_json_is_one_results_array_like_every_other_query() {
     let doc = path_doc("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(doc["schema_version"], 2);
     let results = doc["results"].as_array().expect("a results array");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["query"]["kind"], "path");
@@ -268,7 +268,7 @@ fn a_route_that_does_not_exist_is_still_a_json_document() {
     )
     .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&out).expect("valid json");
-    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(doc["schema_version"], 2);
     assert_eq!(
         doc["results"].as_array().unwrap().len(),
         1,
@@ -507,8 +507,13 @@ fn a_path_negative_emits_one_result_element_carrying_completeness() {
     assert_eq!(
         doc,
         serde_json::json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
+            "provenance": {
+                "read": { "truncated": false },
+                "limit_applied": null,
+                "inputs": [],
+            },
             "results": [{
                 "query": {
                     "kind": "path", "from": "pid:100", "to": "path:/tmp/island",
@@ -906,5 +911,41 @@ fn each_severed_route_node_reports_its_own_drop_reason_in_dot() {
             "}",
         ]),
         "two reasons, each on the node it belongs to"
+    );
+}
+
+/// The document says what the snapshot was built from, so a published answer
+/// can be read without the shell history that produced it. It sits beside
+/// `identity` rather than inside each result because it describes the
+/// snapshot, not any one answer, and a selector may match several entities.
+#[test]
+fn the_document_carries_the_snapshot_provenance() {
+    let doc = why_doc("wget-drop", "/tmp/vUgefal", no_budgets());
+
+    assert!(
+        doc["provenance"].is_object(),
+        "provenance is a document-level block:\n{doc}"
+    );
+    assert_eq!(doc["provenance"]["read"]["truncated"], false);
+    assert!(
+        doc["provenance"]["inputs"].is_array(),
+        "inputs is always present, even when empty:\n{doc}"
+    );
+    assert!(
+        doc["results"][0]["provenance"].is_null(),
+        "provenance is stated once, not repeated per result"
+    );
+}
+
+/// A fixture snapshot is built through the builder without `set_inputs`, so it
+/// has no manifest. The block still appears, with an empty list: "nothing was
+/// recorded" is a different statement from "this key is missing", and only the
+/// first one is honest.
+#[test]
+fn a_snapshot_with_no_manifest_still_states_its_provenance() {
+    let doc = why_doc("wget-drop", "/tmp/vUgefal", no_budgets());
+    assert_eq!(
+        doc["provenance"]["inputs"].as_array().map(Vec::len),
+        Some(0)
     );
 }

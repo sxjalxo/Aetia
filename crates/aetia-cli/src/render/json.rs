@@ -133,17 +133,41 @@ pub fn subgraph_json(
 /// the surface that gets stored and compared: node ids are an index into THIS
 /// document and renumber on the next build, while entity ids come from the
 /// telemetry source and do not.
-pub fn wrap_json_results(results: Vec<serde_json::Value>) -> String {
+///
+/// `provenance` says what the snapshot was built from, so an answer published
+/// out of this document can be read without the shell history that produced it
+/// — which Appendix A §5 requires of a recorded result. It sits here rather
+/// than inside each result because it describes the SNAPSHOT, not any one
+/// answer, and a selector may match several entities.
+///
+/// It is a different statement from `results[].result.complete`. That one
+/// describes the walk: whether this answer stopped somewhere it should not.
+/// This one describes the graph underneath it. An answer from a truncated
+/// build can legitimately be `complete: true` when nothing it traversed was
+/// severed, and a reader who conflates the two will trust a partial graph.
+pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
+    let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
+        "provenance": {
+            "read": { "truncated": r.truncated },
+            "limit_applied": r.limit_applied,
+            // Empty when the snapshot recorded no manifest, which is a
+            // different statement from the key being absent: one says nothing
+            // was recorded, the other says nothing about anything.
+            "inputs": r.inputs.iter().map(|i| serde_json::json!({
+                "name": i.name,
+                "records": i.records,
+            })).collect::<Vec<_>>(),
+        },
         "results": results,
     });
     format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
 }
 
 pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector: &str) -> String {
-    wrap_json_results(vec![subgraph_json(g, sg, kind, selector)])
+    wrap_json_results(g, vec![subgraph_json(g, sg, kind, selector)])
 }
 
 /// `path` emits the same document as every other query: one
@@ -228,5 +252,5 @@ pub fn render_json_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         "severed_at": a.severed_at.iter().map(|n| n.0).collect::<Vec<_>>(),
         "severed": severed,
     });
-    wrap_json_results(vec![element])
+    wrap_json_results(g, vec![element])
 }
