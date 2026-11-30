@@ -121,6 +121,67 @@ auditd traces programmatically, including a scalable synthetic one.
 `docs/design.md` is the specification. It is binding: where this README and the
 specification disagree, the specification is right and the README is a bug.
 
+## The real-dataset run
+
+`docs/design.md` §10 makes a run against DARPA Transparent Computing E3 CADETS a
+documented manual gate. **Its ingest half has now been executed**, at commit
+`61d1606`, over the whole `ta1-cadets-e3-official` topic — all three Avro files,
+3.17 GB, read as one logical trace. The evaluation half has not; see
+[Limitations](#limitations).
+
+```
+inputs: 3
+  1: ta1-cadets-e3-official.bin   (5,000,000 records)
+  2: ta1-cadets-e3-official.bin.1 (5,000,000 records)
+  3: ta1-cadets-e3-official.bin.2 (3,911,713 records)
+
+pass one: records 13,911,713   entities 963,054   unsupported 33,063
+          malformed 0   duplicates 0   kind conflicts 0
+events seen 12,915,596   mapped 6,336,441   dropped 0   malformed 0
+          unsupported 6,579,155
+nodes 503,726   edges 6,336,441
+  Process 74,131   File 404,420   NetworkEndpoint 13,831   Pipe 11,344
+attribute conflicts 583,836   kind collisions 0   duplicate edges 5,104,753
+severed nodes 36,414 (inbound 33,517, outbound 14,465)
+unattributable drops 61,416
+read: complete
+```
+
+Snapshot: 267 MB. `aetia inspect --verify` reports every section checksum
+matching. **`--strict` would have passed**: zero malformed on both passes, zero
+kind conflicts, zero rejected events, and a complete read.
+
+Every one of the 6.58M unsupported events is an accounted gap, not damage —
+`EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
+1.27M, `EVENT_OPEN` 1.23M and so on. **No `whose subject was never defined` or
+`whose object was never defined` drop appears at all**, which is the evidence
+that reading the three files as one trace worked: built separately, parts 2 and 3
+would be full of them, and those are classed as damage.
+
+Then the question the project exists to answer, on the attack artifact the TA5.1
+ground-truth report names:
+
+```
+aetia why cadets-e3.aetia path:/tmp/vUgefal
+```
+
+One entity matched, at `2018-04-06T15:33:43Z` — inside the TA5.1 "Nginx Backdoor
+w/ Drakon In-Memory" window. The closure covers 7,296 nodes and 280,584 edges,
+and the verdict is:
+
+```
+complete: false   roots: 1105   truncated: 0   severed: 11
+```
+
+`complete: false` is the honest answer, not a failure. All eleven severed
+frontiers carry the same reason, `EVENT_CREATE_OBJECT on Pipe` — the modelling
+gap already described under [Limitations](#limitations), where the fork edge
+carries the causal link so pipe creation is deliberately not an edge. Nothing
+here is damaged input.
+
+The 1m37s wall clock for 13.9M records is one observation on one machine, not a
+benchmark, and no throughput figure is claimed from it.
+
 ## Limitations
 
 Stated here rather than discovered later.
@@ -142,14 +203,22 @@ Stated here rather than discovered later.
   neighbourhood width, working-set sizes and window lengths were chosen and then
   measured, not derived from real telemetry, so whether they resemble it needs
   the E3 gate below. Recorded in §9.
-- **The real-dataset gate has not been executed.** `docs/design.md` §10 makes the
-  DARPA TC E3 run a documented manual gate. Until it has been run, no figure
-  derived from fixtures may be presented as a CADETS result.
+- **The real-dataset gate is half executed.** Its ingest, drop accounting, graph
+  statistics and motivating query have been run against DARPA TC E3 CADETS and
+  are reported under [The real-dataset run](#the-real-dataset-run). Its fourth
+  checklist item — ground-truth evaluation — has not, for the reason in the next
+  entry. No figure derived from fixtures may be presented as a CADETS result;
+  the figures above are from the real trace and say which commit produced them.
 - **Retrieval evaluation is specified, not implemented.** Precision, recall and
-  F1 against a labelled attack-entity set need the E3 ground truth, which is not
-  in hand. §9 marks those subsections accordingly. Note that retrieval quality
-  and causal correctness are kept strictly separate: node-set F1 says nothing
-  about whether the edges joining those nodes describe real causality.
+  F1 against a labelled attack-entity set need the E3 ground truth. That ground
+  truth exists — `tc_ground_truth_report_e3_update.pdf`, in the same release —
+  but it is a **prose report, not a labelled entity set**: the release ships no
+  machine-readable labels at all. So the work is transcription against a
+  narrative document rather than parsing, and §9 binds it to its own plan
+  designed against the real format rather than a guess at it. §9 marks those
+  subsections accordingly. Note that retrieval quality and causal correctness
+  are kept strictly separate: node-set F1 says nothing about whether the edges
+  joining those nodes describe real causality.
 - **Pipe creation is not an edge.** `PipeWrite` and `PipeRead` are modelled;
   `EVENT_CREATE_OBJECT` on a pipe is an accounted gap, because the fork edge
   already carries the causal link. It over-attributes severance in one narrow
