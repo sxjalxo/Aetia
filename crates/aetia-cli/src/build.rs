@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aetia_auditd::{AuditdCounts, AuditdSource, ADAPTER_VERSION as AUDITD_VERSION};
 use aetia_cadets::{CadetsSource, ADAPTER_VERSION as CADETS_VERSION};
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
-use aetia_model::{EdgeKind, Event, NodeKind, Source, SourceError};
+use aetia_model::{EdgeKind, Event, InputRecord, NodeKind, Source, SourceError};
 
 use crate::cli::{CliError, SourceKind};
 use crate::time::format_rfc3339;
@@ -38,16 +38,21 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 /// Each adapter's pre-flight and its own counts live in its own arm; only the
 /// tail after the source is open is shared. See `ingest_and_write`.
 pub fn build(
-    input: &Path,
+    inputs: &[PathBuf],
     out: &Path,
     kind: SourceKind,
     strict: bool,
     limit: Option<u64>,
     schema: Option<&Path>,
 ) -> Result<String, CliError> {
+    // clap enforces this on the command line; a library caller gets an error
+    // rather than an index panic.
+    if inputs.is_empty() {
+        return Err(CliError::Ingest("no input files were given".to_string()));
+    }
     match kind {
-        SourceKind::Cadets => build_cadets(input, out, strict, limit, schema),
-        SourceKind::Auditd => build_auditd(input, out, strict, limit, schema),
+        SourceKind::Cadets => build_cadets(inputs, out, strict, limit, schema),
+        SourceKind::Auditd => build_auditd(inputs, out, strict, limit, schema),
     }
 }
 
@@ -66,6 +71,7 @@ fn ingest_and_write<S: Source>(
     strict: bool,
     limit: Option<u64>,
     truncated: bool,
+    inputs: Vec<InputRecord>,
 ) -> Result<(Graph, BTreeMap<String, u64>), CliError> {
     let mut builder = GraphBuilder::new(source.name(), adapter_version);
     // Records the limit, so a bounded build is never mistaken for a full one.
@@ -78,6 +84,7 @@ fn ingest_and_write<S: Source>(
     if truncated {
         builder.mark_truncated();
     }
+    builder.set_inputs(inputs);
 
     let reasons = ingest(source.events(), &mut builder, strict)?;
 
@@ -201,14 +208,22 @@ fn render_auditd_counts(a: AuditdCounts) -> String {
     s
 }
 
+/// The file name, or the full path only when there is none. Used for the
+/// manifest and for messages, so neither carries one machine's directory layout.
+fn display_name(p: &Path) -> String {
+    p.file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
 fn build_cadets(
-    input: &Path,
+    inputs: &[PathBuf],
     out: &Path,
     strict: bool,
     limit: Option<u64>,
     schema: Option<&Path>,
 ) -> Result<String, CliError> {
-    let mut source = CadetsSource::open_limited(input, schema, limit)?;
+    let mut source = CadetsSource::open_limited(inputs, schema, limit)?;
     let index = source.index_counts();
 
     // Strict asserts "this input is clean": a truncated read, an entity whose
@@ -223,6 +238,7 @@ fn build_cadets(
             (u64::from(index.truncated), "truncated"),
             (index.kind_conflicts, "kind_conflicts"),
             (index.malformed, "malformed"),
+            (u64::from(index.out_of_order.is_some()), "out_of_order"),
         ];
         if let Some((n, what)) = bad.iter().find(|(n, _)| *n > 0) {
             return Err(CliError::Ingest(format!(
@@ -231,6 +247,17 @@ fn build_cadets(
         }
     }
 
+    let inputs_recorded: Vec<InputRecord> = inputs
+        .iter()
+        .zip(source.input_record_counts())
+        .map(|(p, &records)| InputRecord {
+            // The file name, not the full path: a manifest is evidence about
+            // the trace, not about one machine's directory layout.
+            name: display_name(p),
+            records,
+        })
+        .collect();
+
     let (graph, reasons) = ingest_and_write(
         &mut source,
         out,
@@ -238,6 +265,7 @@ fn build_cadets(
         strict,
         limit,
         index.truncated,
+        inputs_recorded,
     )?;
     let r = graph.report();
 
@@ -254,15 +282,25 @@ fn build_cadets(
         index.kind_conflicts,
     );
     s.push_str(&render_graph_report(&graph));
-    // The two count lines describe two passes over the same file, and a reader
+    if let Some((a, b)) = index.out_of_order {
+        let _ = writeln!(
+            s,
+            "INPUTS OUT OF ORDER: input {} ({}) begins before input {} ({}) ends. Record ordinals therefore point at the wrong records. Shell globbing sorts `.bin.10` before `.bin.2`; pass the parts in stream order.",
+            b + 1,
+            display_name(&inputs[b]),
+            a + 1,
+            display_name(&inputs[a]),
+        );
+    }
+    // The two count lines describe two passes over the same input, and a reader
     // takes them for independent totals. Rather than restructure the counters,
     // say what they are.
     s.push_str(
-        "note: `pass one` and `events seen` are two passes over the same file, not \
+        "note: `pass one` and `events seen` are two passes over the same input, not \
          independent totals: a record whose envelope is damaged is counted malformed by \
          both, so one damaged record can appear as `malformed: 1` on each line. \
          `events seen` counts CDM `Event` records plus the records pass two could not \
-         identify, not every record in the file.\n",
+         identify, not every record in the trace.\n",
     );
     let mut entity_reasons: Vec<_> = source.index_unsupported_reasons().iter().collect();
     entity_reasons.sort();
@@ -275,10 +313,10 @@ fn build_cadets(
             let _ = writeln!(
                 s,
                 "CUT SHORT BY LIMIT: stopped after {n} source records; both passes read only \
-                 those, so counts describe the bounded run, not the whole file. The entity \
+                 those, so counts describe the bounded run, not the whole trace. The entity \
                  set is bounded too: an event whose subject or object is defined after record \
                  {n} counts as \"never defined\", which is expected here and is not evidence \
-                 of a damaged file."
+                 of a damaged input."
             );
         } else {
             let _ = writeln!(s, "limit: {n} source records (not reached)");
@@ -286,13 +324,13 @@ fn build_cadets(
     }
     if index.truncated {
         s.push_str(
-            "READ TRUNCATED: a decode error stopped the Avro stream; the rest of the file \
-             was never read. This graph is PARTIAL, and its last malformed event is that \
+            "READ TRUNCATED: a decode error stopped the Avro stream; nothing after it, in that \
+             input or any later one, was read. This graph is PARTIAL, and its last malformed event is that \
              error, not a bad record.\n",
         );
     } else if index.cut_short {
         // "complete" means no decode error; printed under the CUT SHORT line on
-        // a bounded run it would read as "the whole file was read".
+        // a bounded run it would read as "the whole trace was read".
         s.push_str("read: no decode error (bounded by --limit, see above)\n");
     } else {
         s.push_str("read: complete\n");
@@ -301,12 +339,19 @@ fn build_cadets(
 }
 
 fn build_auditd(
-    input: &Path,
+    inputs: &[PathBuf],
     out: &Path,
     strict: bool,
     limit: Option<u64>,
     schema: Option<&Path>,
 ) -> Result<String, CliError> {
+    if inputs.len() > 1 {
+        return Err(CliError::Ingest(
+            "--source auditd reads one input; it has no notion of a trace split across files. Pass a single log."
+                .to_string(),
+        ));
+    }
+    let input = &inputs[0];
     // Both are CADETS pre-flight concepts and this reader can honour neither,
     // so they are refused rather than silently given another meaning.
     if limit.is_some() {
@@ -323,7 +368,15 @@ fn build_auditd(
     }
 
     let mut source = AuditdSource::open(input)?;
-    let (graph, reasons) = ingest_and_write(&mut source, out, AUDITD_VERSION, strict, None, false)?;
+    let (graph, reasons) = ingest_and_write(
+        &mut source,
+        out,
+        AUDITD_VERSION,
+        strict,
+        None,
+        false,
+        Vec::new(),
+    )?;
     let a = source.counts();
 
     let mut s = render_head(out, &graph);
@@ -452,8 +505,16 @@ mod tests {
         let d = tmp("strict_through");
 
         let out = d.join("strict.aetia");
-        let err = ingest_and_write(&mut one_malformed(), &out, "t-0", true, None, false)
-            .expect_err("strict must abort on a malformed record");
+        let err = ingest_and_write(
+            &mut one_malformed(),
+            &out,
+            "t-0",
+            true,
+            None,
+            false,
+            Vec::new(),
+        )
+        .expect_err("strict must abort on a malformed record");
         assert!(err.to_string().contains("malformed record"), "{err}");
         assert!(
             !out.exists(),
@@ -461,8 +522,16 @@ mod tests {
         );
 
         let out = d.join("lenient.aetia");
-        let (graph, _) = ingest_and_write(&mut one_malformed(), &out, "t-0", false, None, false)
-            .expect("lenient counts it and continues");
+        let (graph, _) = ingest_and_write(
+            &mut one_malformed(),
+            &out,
+            "t-0",
+            false,
+            None,
+            false,
+            Vec::new(),
+        )
+        .expect("lenient counts it and continues");
         assert_eq!(graph.report().events_malformed, 1);
         assert!(out.exists());
     }

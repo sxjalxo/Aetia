@@ -1,5 +1,20 @@
 use crate::{EdgeKind, NodeKind};
 
+/// One input the build was given, in the order it was given, and how many
+/// source records were counted from it. The manifest of these is what turns a
+/// `source_offset` -- an ordinal over the whole logical trace -- back into a
+/// file and an ordinal within it. Without it the evidence chain design.md §4
+/// calls unbroken would depend on the operator's shell history.
+///
+/// A count of zero does not say why: an input that was read and held no
+/// records, one a decode error or `--limit` stopped the read short of, and one
+/// that was never reached all record `0`. The manifest cannot tell them apart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InputRecord {
+    pub name: String,
+    pub records: u64,
+}
+
 /// How a graph was constructed. Travels inside the snapshot: a graph that
 /// cannot explain its own construction has no standing to explain anything
 /// else.
@@ -75,9 +90,34 @@ pub struct IngestReport {
     /// persisting this is what lets the snapshot answer that question once
     /// the build summary has scrolled away.
     pub truncated: bool,
+    /// The inputs the build was given, in order, with the record count taken
+    /// from each. Empty when none was recorded.
+    pub inputs: Vec<InputRecord>,
 }
 
 impl IngestReport {
+    /// Turn a `source_offset` -- an ordinal over the whole logical trace -- into
+    /// the input it came from and its ordinal within that input. `None` when
+    /// no manifest was recorded, or when the offset is past the last counted
+    /// record.
+    ///
+    /// An input recorded with zero records is skipped, which is correct
+    /// whatever the reason for the zero: it holds no ordinal to resolve.
+    ///
+    /// This is the step that keeps §4's evidence chain unbroken once a trace
+    /// spans several files.
+    pub fn resolve_offset(&self, offset: u64) -> Option<(&str, u64)> {
+        let mut base = 0u64;
+        for input in &self.inputs {
+            let end = base.saturating_add(input.records);
+            if offset < end {
+                return Some((input.name.as_str(), offset - base));
+            }
+            base = end;
+        }
+        None
+    }
+
     fn node_slot(kind: NodeKind) -> usize {
         kind as usize - 1
     }
@@ -141,5 +181,39 @@ mod tests {
         assert_eq!(r.limit_applied, None);
         assert_eq!(r.nodes_by_kind, [0; NodeKind::COUNT]);
         assert_eq!(r.edges_by_kind, [0; EdgeKind::COUNT]);
+    }
+
+    fn report_with(inputs: &[(&str, u64)]) -> IngestReport {
+        IngestReport {
+            inputs: inputs
+                .iter()
+                .map(|(name, records)| InputRecord {
+                    name: (*name).into(),
+                    records: *records,
+                })
+                .collect(),
+            ..IngestReport::default()
+        }
+    }
+
+    #[test]
+    fn resolve_offset_covers_every_boundary() {
+        // a.bin holds offsets 0..=2, the empty input holds none, b.bin 3..=4.
+        let r = report_with(&[("a.bin", 3), ("empty.bin", 0), ("b.bin", 2)]);
+        assert_eq!(r.resolve_offset(0), Some(("a.bin", 0)), "first of first");
+        assert_eq!(r.resolve_offset(2), Some(("a.bin", 2)), "last of an input");
+        assert_eq!(r.resolve_offset(3), Some(("b.bin", 0)), "first of next");
+        assert_eq!(r.resolve_offset(4), Some(("b.bin", 1)), "last of last");
+        assert_eq!(r.resolve_offset(5), None, "one past the end");
+        assert_eq!(r.resolve_offset(u64::MAX), None, "far past the end");
+    }
+
+    #[test]
+    fn resolve_offset_skips_a_zero_record_input_and_handles_no_manifest() {
+        let leading = report_with(&[("empty.bin", 0), ("a.bin", 2)]);
+        assert_eq!(leading.resolve_offset(0), Some(("a.bin", 0)));
+        let only_empty = report_with(&[("empty.bin", 0)]);
+        assert_eq!(only_empty.resolve_offset(0), None);
+        assert_eq!(IngestReport::default().resolve_offset(0), None);
     }
 }

@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use aetia_model::{
-    Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid, IngestReport, NodeAttrs,
-    NodeId, NodeKind, Severed, Timestamp,
+    Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid, IngestReport, InputRecord,
+    NodeAttrs, NodeId, NodeKind, Severed, Timestamp,
 };
 
 /// Severance bits on a node, packed into one byte per node in the snapshot.
@@ -97,6 +97,14 @@ impl GraphBuilder {
     /// passes the fact across the same way it passes `limit`.
     pub fn mark_truncated(&mut self) {
         self.report.truncated = true;
+    }
+
+    /// Record the inputs this build was given, in order, with the record count
+    /// taken from each. The CLI holds the paths; the builder does not open
+    /// files and must not learn how. A count of zero does not say whether the
+    /// input was empty or never reached.
+    pub fn set_inputs(&mut self, inputs: Vec<InputRecord>) {
+        self.report.inputs = inputs;
     }
 
     /// Record that a dropped record would have joined these entities.

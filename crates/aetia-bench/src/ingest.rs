@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use aetia_cadets::{CadetsSource, ADAPTER_VERSION};
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
-use aetia_model::{Source, SourceError};
+use aetia_model::{InputRecord, Source, SourceError};
 
 use crate::rss::peak_rss_bytes;
 
@@ -38,10 +38,28 @@ pub fn ingest(input: &Path, snapshot_out: &Path) -> Result<Ingested, SourceError
     };
 
     let t = Instant::now();
-    let mut source = CadetsSource::open_limited(input, None, None)?;
+    let mut source =
+        CadetsSource::open_limited(std::slice::from_ref(&input.to_path_buf()), None, None)?;
     stage("open_and_index", t);
 
     let mut builder = GraphBuilder::new(source.name(), ADAPTER_VERSION);
+    // The manifest `aetia build` records. `tests/bench_parity.rs` asserts the
+    // two agree byte for byte for a single input, which is what the benchmark
+    // measures; the bench gives every manifest row its one `input`, so for
+    // several inputs the two would differ.
+    builder.set_inputs(
+        source
+            .input_record_counts()
+            .iter()
+            .map(|&records| InputRecord {
+                name: input
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| input.display().to_string()),
+                records,
+            })
+            .collect(),
+    );
     let t = Instant::now();
     let mut mapped = 0u64;
     for item in source.events() {

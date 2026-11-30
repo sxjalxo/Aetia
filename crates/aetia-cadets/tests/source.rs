@@ -50,7 +50,7 @@ fn a_write_event_becomes_a_write_edge_from_process_to_file() {
         ],
     );
 
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     assert_eq!(src.name(), "cadets");
     let events: Vec<_> = src.events().collect();
     assert_eq!(events.len(), 1);
@@ -79,7 +79,7 @@ fn the_predicate_object_path_lands_on_the_object_endpoint() {
             event("EVENT_WRITE", 1, 2, 4000, Some("/tmp/vUgefal")),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let e = src.events().next().unwrap().expect("mapped");
     assert_eq!(e.dst.attrs.path.as_deref(), Some("/tmp/vUgefal"));
     assert_eq!(
@@ -98,7 +98,7 @@ fn a_read_event_reverses_the_direction() {
             event("EVENT_READ", 1, 2, 5000, Some("/etc/shadow")),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let e = src.events().next().unwrap().expect("mapped");
     assert_eq!(e.kind, EdgeKind::Read);
     assert_eq!(e.src.id, EntityId(2), "the file influenced the process");
@@ -125,7 +125,7 @@ fn a_write_to_a_socket_is_a_send_not_a_write() {
             event("EVENT_WRITE", 1, 3, 2000, None),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let e = src.events().next().unwrap().expect("mapped");
     assert_eq!(e.kind, EdgeKind::Send);
     assert_eq!(e.dst.attrs.remote_addr.as_deref(), Some("81.49.200.166"));
@@ -141,7 +141,7 @@ fn entity_attributes_from_pass_one_ride_along_on_the_event() {
             event("EVENT_WRITE", 1, 2, 4000, None),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let e = src.events().next().unwrap().expect("mapped");
     assert_eq!(e.src.attrs.pid, Some(4991));
 }
@@ -152,7 +152,7 @@ fn an_event_whose_object_was_never_defined_is_unsupported_not_dropped_silently()
         "unknown.bin",
         &[process(1, 4991), event("EVENT_WRITE", 1, 77, 4000, None)],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let results: Vec<_> = src.events().collect();
     assert_eq!(results.len(), 1);
     assert!(matches!(
@@ -177,7 +177,7 @@ fn an_event_whose_timestamp_is_not_a_time_is_unsupported_rather_than_emitted() {
                 event("EVENT_WRITE", 1, 2, ts, Some("/tmp/vUgefal")),
             ],
         );
-        let mut src = CadetsSource::open(&path, None).expect("open");
+        let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
         let results: Vec<_> = src.events().collect();
         assert_eq!(results.len(), 1);
         assert_eq!(
@@ -198,7 +198,7 @@ fn a_bookkeeping_event_is_unsupported() {
             event("EVENT_OPEN", 1, 2, 3000, Some("/tmp/x")),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let results: Vec<_> = src.events().collect();
     assert!(unsupported_reason(&results[0]).contains("EVENT_OPEN on File"));
 }
@@ -212,7 +212,7 @@ fn entity_records_do_not_themselves_produce_events() {
             datum("FileObject", vec![("uuid", uuid(2))]),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     assert_eq!(src.events().count(), 0);
     assert_eq!(src.index_counts().entities, 2);
 }
@@ -240,7 +240,7 @@ fn every_emitted_event_satisfies_the_models_direction_table() {
             event("EVENT_WRITE", 12, 13, 3000, Some("/tmp/vUgefal")),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let events: Vec<_> = src.events().map(|r| r.expect("mapped")).collect();
     assert_eq!(events.len(), 3);
     for e in &events {
@@ -270,7 +270,7 @@ fn a_fork_runs_from_the_parent_to_the_child() {
             event("EVENT_FORK", 1, 2, 10, None),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let e = src.events().next().unwrap().expect("mapped");
     assert_eq!(e.kind, EdgeKind::Spawn);
     assert_eq!(e.src.id, EntityId(1), "parent is the source");
@@ -287,7 +287,7 @@ fn a_pipe_write_maps_from_the_process_to_the_pipe() {
             event("EVENT_WRITE", 1, 2, 3000, None),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let results: Vec<_> = src.events().collect();
     assert_eq!(results.len(), 1);
     let e = results[0].as_ref().expect("the pipe write maps");
@@ -308,7 +308,7 @@ fn a_pipe_read_reverses_the_direction() {
             event("EVENT_READ", 1, 2, 3000, None),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let results: Vec<_> = src.events().collect();
     let e = results[0].as_ref().expect("the pipe read maps");
     assert_eq!(e.kind, EdgeKind::PipeRead);
@@ -326,7 +326,7 @@ fn creating_a_pipe_is_still_an_accounted_gap() {
             event("EVENT_CREATE_OBJECT", 1, 2, 3000, None),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let results: Vec<_> = src.events().collect();
     assert!(
         unsupported_reason(&results[0]).contains("EVENT_CREATE_OBJECT on Pipe"),
@@ -346,7 +346,7 @@ fn endpoints_matching_neither_orientation_are_unsupported() {
             event("EVENT_WRITE", 1, 2, 10, None),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let results: Vec<_> = src.events().collect();
     assert!(unsupported_reason(&results[0]).contains("from File to File"));
 }
@@ -368,7 +368,7 @@ fn runs_as_places_the_subject_on_the_destination_side() {
             event("EVENT_CHANGE_PRINCIPAL", 1, 2, 10, None),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let e = src.events().next().unwrap().expect("mapped");
     assert_eq!(e.kind, EdgeKind::RunsAs);
     assert_eq!(e.src.id, EntityId(2), "the user is the source");
@@ -395,7 +395,7 @@ fn a_path_is_not_attached_to_a_non_file_object() {
             event("EVENT_WRITE", 1, 3, 10, Some("/bogus")),
         ],
     );
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let e = src.events().next().unwrap().expect("mapped");
     assert_eq!(e.dst.attrs.path, None);
 }
@@ -410,7 +410,7 @@ fn the_source_exposes_why_entity_records_were_unsupported() {
             datum("FileObject", vec![]),
         ],
     );
-    let source = CadetsSource::open(&path, None).expect("open");
+    let source = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let reasons = source.index_unsupported_reasons();
     assert_eq!(source.index_counts().unsupported, 2);
     assert_eq!(reasons.get("SrcSinkObject"), Some(&1));
@@ -429,7 +429,8 @@ fn a_limit_bounds_both_passes_to_the_same_prefix() {
             event("EVENT_WRITE", 1, 2, 5000, None),
         ],
     );
-    let mut src = CadetsSource::open_limited(&path, None, Some(3)).expect("open");
+    let mut src =
+        CadetsSource::open_limited(std::slice::from_ref(&path), None, Some(3)).expect("open");
     let c = src.index_counts();
     assert_eq!((c.records, c.entities, c.cut_short), (3, 2, true));
     assert_eq!(
@@ -438,7 +439,7 @@ fn a_limit_bounds_both_passes_to_the_same_prefix() {
         "pass two stops at record 3 as well"
     );
 
-    let src = CadetsSource::open_limited(&path, None, Some(4)).expect("open");
+    let src = CadetsSource::open_limited(std::slice::from_ref(&path), None, Some(4)).expect("open");
     assert!(!src.index_counts().cut_short, "nothing is left unread");
 }
 
@@ -460,7 +461,7 @@ fn event_missing(ty: &str, subject: Option<u8>, object: Option<u8>, ts: i64) -> 
 
 fn dropped(name: &str, records: &[Value]) -> (String, Vec<Attribution>) {
     let path = write(name, records);
-    let mut src = CadetsSource::open(&path, None).expect("open");
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
     let results: Vec<_> = src.events().collect();
     assert_eq!(results.len(), 1);
     match results.into_iter().next().unwrap() {
@@ -598,5 +599,156 @@ fn a_modelled_flow_on_an_unrepresentable_object_kind_attributes_both_ends() {
     assert_eq!(
         touched,
         vec![att(1, Severed::Outbound), att(2, Severed::Inbound)]
+    );
+}
+
+fn tmp(test: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("aetia-cadets-multi").join(test);
+    std::fs::create_dir_all(&dir).expect("dir");
+    dir
+}
+
+#[test]
+fn an_event_in_the_second_file_resolves_an_entity_from_the_first() {
+    let d = tmp("an_event_in_the_second_file_resolves_an_entity_from_the_first");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let mut s = CadetsSource::open(&paths, None).expect("open");
+
+    let events: Vec<_> = s.events().collect();
+    let ok = events.iter().filter(|e| e.is_ok()).count();
+    assert_eq!(ok, 4, "the cross-file event must map, not drop: {events:?}");
+    assert_eq!(
+        s.index_counts().records,
+        9,
+        "both files are indexed as one trace"
+    );
+}
+
+#[test]
+fn ordinals_continue_across_a_file_boundary() {
+    let d = tmp("ordinals_continue_across_a_file_boundary");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let mut s = CadetsSource::open(&paths, None).expect("open");
+
+    let last = s.events().filter_map(Result::ok).last().expect("an event");
+    assert_eq!(
+        last.source_offset, 8,
+        "the second file's first record continues the first file's 8"
+    );
+}
+
+#[test]
+fn one_input_reads_exactly_as_before() {
+    let d = tmp("one_input_reads_exactly_as_before");
+    let single = aetia_fixtures::wget_drop_trace(&d).expect("fixture");
+    let mut s = CadetsSource::open(std::slice::from_ref(&single), None).expect("open");
+    assert_eq!(s.index_counts().records, 9);
+    assert_eq!(s.events().filter(Result::is_ok).count(), 4);
+}
+
+#[test]
+fn a_limit_bounds_the_trace_not_each_file() {
+    let d = tmp("a_limit_bounds_the_trace_not_each_file");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    // The cut leaves 8 records in the first file; a limit of 8 therefore
+    // consumes it exactly and must leave nothing for the second.
+    let s = CadetsSource::open_limited(&paths, None, Some(8)).expect("open");
+    assert_eq!(s.index_counts().records, 8, "the bound is over the trace");
+    assert_eq!(
+        s.input_record_counts(),
+        &[8, 0],
+        "the second input is reached with nothing left and records zero"
+    );
+}
+
+#[test]
+fn a_decode_error_in_the_second_file_truncates_the_whole_read() {
+    let d = tmp("a_decode_error_in_the_second_file_truncates_the_whole_read");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    // Cut the last byte of the SECOND file: its final record cannot decode.
+    let mut bytes = std::fs::read(&paths[1]).expect("read");
+    bytes.pop();
+    std::fs::write(&paths[1], bytes).expect("truncate");
+
+    let mut s = CadetsSource::open(&paths, None).expect("partial index is Ok");
+    assert!(
+        s.index_counts().truncated,
+        "one stream, one truncation flag"
+    );
+    assert_eq!(
+        s.input_record_counts(),
+        &[8, 1],
+        "the first file survives; the damaged record is counted in the second"
+    );
+
+    // Pass two sees the same damage, in trace coordinates: the failed record
+    // is the first of file 2, so ordinal 8, not file-local 0.
+    let items: Vec<_> = s.events().collect();
+    match items.last().expect("an item") {
+        Err(SourceError::Malformed { offset, reason }) => {
+            assert_eq!(*offset, 8, "trace-global, not file-local");
+            assert!(reason.contains("ordinal 8"), "text agrees: {reason}");
+        }
+        other => panic!("the final item must be the decode error: {other:?}"),
+    }
+    assert_eq!(items.iter().filter(|i| i.is_ok()).count(), 3);
+}
+
+#[test]
+fn a_limited_read_spanning_two_files_emits_the_events_inside_the_limit() {
+    let d = tmp("a_limited_read_spanning_two_files_emits_the_events_inside_the_limit");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    // 9 records: a limit of 9 spans both files and drops nothing.
+    let mut s = CadetsSource::open_limited(&paths, None, Some(9)).expect("open");
+    assert_eq!(s.input_record_counts(), &[8, 1]);
+    let events: Vec<_> = s.events().collect();
+    assert_eq!(events.iter().filter(|e| e.is_ok()).count(), 4);
+
+    // A limit of 8 stops at the file boundary: the file-2 write is not read.
+    let mut s = CadetsSource::open_limited(&paths, None, Some(8)).expect("open");
+    let offsets: Vec<_> = s
+        .events()
+        .filter_map(Result::ok)
+        .map(|e| e.source_offset)
+        .collect();
+    assert_eq!(offsets, vec![5, 6, 7], "pass two honours the same bound");
+}
+
+#[test]
+fn files_passed_out_of_order_are_detected() {
+    let d = tmp("files_passed_out_of_order_are_detected");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let reversed = vec![paths[1].clone(), paths[0].clone()];
+
+    let s = CadetsSource::open(&reversed, None).expect("open");
+    assert_eq!(
+        s.index_counts().out_of_order,
+        Some((0, 1)),
+        "the second file begins before the first one ends"
+    );
+}
+
+#[test]
+fn files_in_order_are_not_flagged() {
+    let d = tmp("files_in_order_are_not_flagged");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let s = CadetsSource::open(&paths, None).expect("open");
+    assert_eq!(s.index_counts().out_of_order, None);
+}
+
+#[test]
+fn the_first_overlap_is_kept_when_several_exist() {
+    let d = tmp("the_first_overlap_is_kept_when_several_exist");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    // [late, early, early]: input 1 begins (1000) before input 0 ends (4000),
+    // and input 2 begins (1000) before input 1 ends (3000). Two overlaps,
+    // at (0, 1) and (1, 2); only the first is reported.
+    let stream = vec![paths[1].clone(), paths[0].clone(), paths[0].clone()];
+
+    let s = CadetsSource::open(&stream, None).expect("open");
+    assert_eq!(
+        s.index_counts().out_of_order,
+        Some((0, 1)),
+        "the first overlap is kept; a later one does not replace it"
     );
 }

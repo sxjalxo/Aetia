@@ -219,7 +219,14 @@ pub enum Command {
     },
     /// Ingest a telemetry file into a snapshot.
     Build {
-        input: PathBuf,
+        /// The telemetry files, in stream order. Several are read as ONE
+        /// logical trace: one entity index spans them all, so an event in a
+        /// later file resolves an entity defined in an earlier one, and
+        /// record ordinals continue across the boundaries. Order matters --
+        /// shell globbing sorts `.bin.10` before `.bin.2`, and the wrong
+        /// order yields a valid graph whose offsets point at wrong records.
+        #[arg(required = true, num_args = 1..)]
+        inputs: Vec<PathBuf>,
         /// Where to write the snapshot.
         #[arg(short, long)]
         out: PathBuf,
@@ -227,23 +234,26 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = SourceKind::Cadets)]
         source: SourceKind,
         /// Fail unless the input is clean: aborts on a truncated read, an
-        /// entity kind conflict, a malformed record, or an event the graph
-        /// rejects. Unsupported records and duplicates are counted, never
-        /// fatal. Under --limit it judges only the records read. For --source
-        /// auditd only the last of those can fire: that reader reports no
-        /// malformed record and cannot truncate, so --strict is there as the
-        /// builder's own safety net against an event it rejects.
+        /// entity kind conflict, a malformed record, inputs given out of
+        /// stream order, or an event the graph rejects. Unsupported records and
+        /// duplicates are counted, never fatal. Under --limit it judges only
+        /// the records read. For --source auditd only the last of those can
+        /// fire: that reader reports no malformed record and cannot truncate,
+        /// so --strict is there as the builder's own safety net against an
+        /// event it rejects.
         #[arg(long)]
         strict: bool,
-        /// Read only the first N source records (malformed ones count), in both
-        /// passes, for fast iteration over a large trace. The entity set is
+        /// Read only the first N source records of the whole logical trace
+        /// (malformed ones count; the bound spans all inputs, not each file),
+        /// in both passes, for fast iteration over a large trace. The entity set is
         /// bounded too, so events that reference an entity defined later are
         /// reported as "never defined". --source cadets only: a
         /// bounded auditd build does not exist, so --limit with --source
         /// auditd is refused rather than quietly ignored.
         #[arg(long)]
         limit: Option<u64>,
-        /// Schema for a raw Avro datum stream. Not needed for a container file.
+        /// Schema for a raw Avro datum stream, applied to every input. Not
+        /// needed for a container file.
         #[arg(long)]
         schema: Option<PathBuf>,
     },

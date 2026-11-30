@@ -55,7 +55,7 @@ The binary is `target/release/aetia`.
 ## Using it
 
 ```
-aetia build    <input> -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S]
+aetia build    <input>... -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]
@@ -65,7 +65,10 @@ aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N]
 
 `aetia build` ingests a CDM18 Avro trace, or a Linux audit log with
 `--source auditd`, into a snapshot — an mmap-backed file whose adjacency is read
-without parsing anything at query time. Its summary is the drop-accounting
+without parsing anything at query time. A CDM18 trace may be split across
+several files: name them in stream order and they are read as one logical trace
+(auditd takes a single log). The snapshot records which file each source record
+came from. The build summary is the drop-accounting
 report, and it is meant to be read rather than skimmed. The CDM18 form:
 
 ```
