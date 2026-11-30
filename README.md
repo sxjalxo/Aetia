@@ -1,5 +1,7 @@
 # Aetia
 
+[![CI](https://github.com/sxjalxo/Aetia/actions/workflows/ci.yml/badge.svg)](https://github.com/sxjalxo/Aetia/actions/workflows/ci.yml)
+
 A provenance substrate for security telemetry: it turns a stream of system events
 into an immutable graph you can ask causal questions of, and it is explicit about
 what it could not use.
@@ -8,13 +10,30 @@ Aetia is **not** an attack detector. It is the layer underneath one — a
 dependable, reusable way to construct and query security provenance, so that
 tools built on top can argue about detection instead of about plumbing.
 
+## At a glance
+
+Run against the real DARPA Transparent Computing E3 CADETS trace — all three
+Avro files, 3.17 GB, read as one logical trace — at commit `61d1606`:
+
+| | |
+|---|---|
+| Records ingested | 13,911,713 |
+| Graph | 503,726 nodes, 6,336,441 edges |
+| Snapshot | 267 MB, mmap-backed, every section checksum verified |
+| Malformed records | 0, on both passes — `--strict` would have passed |
+| Build time | 1m37s (one observation, not a benchmark) |
+| Tests | 620, debug and release, gated in CI |
+
+Details, including the motivating query's answer, are under
+[The real-dataset run](#the-real-dataset-run).
+
 **Status: v0.1, in development.** The model, the graph, the query engine, two
 adapters — a DARPA Transparent Computing CDM18 reader and a Linux auditd reader —
 and the CLI all exist and are tested. What does not exist yet is listed under
-[Limitations](#limitations) — including any published performance figure. The benchmark harness now exists and is gated in
-CI, but its synthetic workload, though it now has locality, is not shown to
-resemble a real trace, and this project does not publish numbers whose meaning
-it cannot defend.
+[Limitations](#limitations), and the headline absence is a published throughput
+figure: the benchmark harness exists and CI gates its deterministic metrics, but
+its synthetic workload is not shown to resemble real telemetry, and this project
+does not publish numbers whose meaning it cannot defend.
 
 ## The two claims
 
@@ -72,24 +91,45 @@ whole trace, and the snapshot stores the inputs it was built from — each file
 name with the number of records read from it — so an ordinal can be resolved
 back to a file without knowing what was on the command line. `aetia inspect`
 prints that list. The build summary is the drop-accounting report, and it is
-meant to be read rather than skimmed. The CDM18 form:
+meant to be read rather than skimmed.
+
+## Try it in three commands
+
+No sample trace is committed — the DARPA TC E3 data is gigabytes behind a
+third-party download, and vendoring it is neither legal nor useful. But the
+benchmark generates a synthetic CDM trace and leaves it on disk, so there is
+something to build without obtaining anything:
+
+```bash
+cargo build --release
+./target/release/aetia bench all --quick -o /tmp/results.json
+./target/release/aetia build bench/bench-work/synthetic-5000-42.bin -o /tmp/sample.aetia
+```
+
+That last command prints the drop-accounting report, which is the thing worth
+reading:
 
 ```
-nodes: 120   edges: 2019
-node kinds: Process 20   File 100
-edge kinds: Spawn 19   Write 1000   Read 1000
-pass one: records: 2139   entities: 120   unsupported: 0   malformed: 0   duplicates: 0   kind conflicts: 0
-events seen: 2019   mapped: 2019   dropped: 0   malformed: 0   unsupported: 0
-attribute conflicts: 0   kind collisions: 0   duplicate edges: 1003
-severed nodes: 0 (inbound 0, outbound 0; ...)
-unattributable drops: 0 (...)
+nodes: 200   edges: 5049
+node kinds: Process 50   File 150
+edge kinds: Spawn 49   Write 2500   Read 2500
+pass one: records: 5449   entities: 300   unsupported: 0   malformed: 0   duplicates: 0   kind conflicts: 0
+events seen: 5149   mapped: 5049   dropped: 0   malformed: 0   unsupported: 100
+attribute conflicts: 0   kind collisions: 0   duplicate edges: 4527
+severed nodes: 67 (inbound 40, outbound 27; ...)
+unattributable drops: 110 (...)
+  unsupported events: 50 x EVENT_WRITE whose object was never defined
+  unsupported events: 50 x EVENT_WRITE whose subject was never defined
 read: complete
 ```
 
-Then ask a question:
+The generator deliberately emits unmappable records, so drop accounting is under
+test rather than merely present: 100 events could not be used, every one is
+counted with its reason, and 67 nodes are marked as having lost an edge. Then
+ask a question:
 
 ```bash
-aetia why snapshot.aetia path:/tmp/payload
+./target/release/aetia why /tmp/sample.aetia pid:1001
 ```
 
 `why` returns the backward closure over a time-respecting walk, with every
@@ -98,12 +138,10 @@ stopped the walk, or a `[severed frontier]` where records the adapter could not
 use would have continued it. `complete: false` means this answer stops somewhere
 it should not — never merely that the input had drops.
 
-**You will need an input.** No sample trace is committed: the DARPA TC E3 data is
-tens of gigabytes behind a third-party download, and vendoring it is neither
-legal nor useful. `docs/design.md` Appendix A is the runbook for obtaining it and
-running this pipeline against it, and Appendix C is the same for a Linux audit
-log you capture yourself. For development, `aetia-fixtures` generates CDM and
-auditd traces programmatically, including a scalable synthetic one.
+For real data, `docs/design.md` Appendix A is the runbook for DARPA TC E3 and
+Appendix C is the same for a Linux audit log you capture yourself. For
+development, `aetia-fixtures` generates CDM and auditd traces programmatically,
+including the scalable synthetic one used above.
 
 ## Layout
 
@@ -190,19 +228,14 @@ Stated here rather than discovered later.
   deterministic metrics, but no throughput, latency or memory number has been
   measured on a real trace, so none is claimed.
 - **The synthetic workload has locality, but its parameters are not shown to
-  resemble real telemetry.** It now has temporal and relational locality (skewed
+  resemble real telemetry.** It has temporal and relational locality (skewed
   per-process activity windows and file working sets), time-bounded and budgeted
-  query cases, and unmappable records so drop accounting is under test. As the
-  system grows, a typical closure covers a smaller fraction of it (median over
-  sampled files at three seeds, ratios 0.23 to 0.53 between 2,000 and 20,000
-  events), because the entity population grows with scale. With the population
-  held constant, a longer trace still saturates (0.9465), so this is a claim
-  about system size, not trace length. Every
-  unbounded `why` still reaches 30-42% of the graph at `--quick`, `impact`
-  reaches 70%, and it is the time bound that brings a query down to 4%. The
+  query cases, and unmappable records so drop accounting is under test. Its
   neighbourhood width, working-set sizes and window lengths were chosen and then
-  measured, not derived from real telemetry, so whether they resemble it needs
-  the E3 gate below. Recorded in §9.
+  measured, not derived from real telemetry. `docs/design.md` §9 records the
+  measurements — how closure coverage falls with system size rather than trace
+  length, and what each query case reaches — and Appendix B carries the full
+  tables.
 - **The real-dataset gate is half executed.** Its ingest, drop accounting, graph
   statistics and motivating query have been run against DARPA TC E3 CADETS and
   are reported under [The real-dataset run](#the-real-dataset-run). Its fourth
