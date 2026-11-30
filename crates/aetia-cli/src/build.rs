@@ -287,15 +287,15 @@ fn build_cadets(
             inputs[a].display()
         );
     }
-    // The two count lines describe two passes over the same file, and a reader
+    // The two count lines describe two passes over the same input, and a reader
     // takes them for independent totals. Rather than restructure the counters,
     // say what they are.
     s.push_str(
-        "note: `pass one` and `events seen` are two passes over the same file, not \
+        "note: `pass one` and `events seen` are two passes over the same input, not \
          independent totals: a record whose envelope is damaged is counted malformed by \
          both, so one damaged record can appear as `malformed: 1` on each line. \
          `events seen` counts CDM `Event` records plus the records pass two could not \
-         identify, not every record in the file.\n",
+         identify, not every record in the trace.\n",
     );
     let mut entity_reasons: Vec<_> = source.index_unsupported_reasons().iter().collect();
     entity_reasons.sort();
@@ -308,10 +308,10 @@ fn build_cadets(
             let _ = writeln!(
                 s,
                 "CUT SHORT BY LIMIT: stopped after {n} source records; both passes read only \
-                 those, so counts describe the bounded run, not the whole file. The entity \
+                 those, so counts describe the bounded run, not the whole trace. The entity \
                  set is bounded too: an event whose subject or object is defined after record \
                  {n} counts as \"never defined\", which is expected here and is not evidence \
-                 of a damaged file."
+                 of a damaged input."
             );
         } else {
             let _ = writeln!(s, "limit: {n} source records (not reached)");
@@ -319,13 +319,13 @@ fn build_cadets(
     }
     if index.truncated {
         s.push_str(
-            "READ TRUNCATED: a decode error stopped the Avro stream; the rest of the file \
-             was never read. This graph is PARTIAL, and its last malformed event is that \
+            "READ TRUNCATED: a decode error stopped the Avro stream; nothing after it, in that \
+             input or any later one, was read. This graph is PARTIAL, and its last malformed event is that \
              error, not a bad record.\n",
         );
     } else if index.cut_short {
         // "complete" means no decode error; printed under the CUT SHORT line on
-        // a bounded run it would read as "the whole file was read".
+        // a bounded run it would read as "the whole trace was read".
         s.push_str("read: no decode error (bounded by --limit, see above)\n");
     } else {
         s.push_str("read: complete\n");

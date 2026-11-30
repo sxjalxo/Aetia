@@ -182,10 +182,10 @@ const CADETS_SUMMARY_TAIL: &str = concat!(
     "each direction)\n",
     "unattributable drops: 0 (attributions naming an entity no mapped edge ever named, so ",
     "the severance could not be placed on a node)\n",
-    "note: `pass one` and `events seen` are two passes over the same file, not independent ",
+    "note: `pass one` and `events seen` are two passes over the same input, not independent ",
     "totals: a record whose envelope is damaged is counted malformed by both, so one damaged ",
     "record can appear as `malformed: 1` on each line. `events seen` counts CDM `Event` ",
-    "records plus the records pass two could not identify, not every record in the file.\n",
+    "records plus the records pass two could not identify, not every record in the trace.\n",
     "  unsupported entity records: 1 x MemoryObject\n",
     "  unsupported entity records: 1 x SrcSinkObject\n",
     "  unsupported events: 1 x EVENT_OPEN on File\n",
@@ -589,14 +589,14 @@ fn a_limit_stops_both_passes_and_is_recorded() {
     assert!(
         s.contains(
             "CUT SHORT BY LIMIT: stopped after 5 source records; both passes read only \
-             those, so counts describe the bounded run, not the whole file. The entity \
+             those, so counts describe the bounded run, not the whole trace. The entity \
              set is bounded too: an event whose subject or object is defined after record \
              5 counts as \"never defined\", which is expected here and is not evidence \
-             of a damaged file."
+             of a damaged input."
         ),
         "{s}"
     );
-    // Pass one stopped at the limit too, rather than reading the whole file.
+    // Pass one stopped at the limit too, rather than reading the whole trace.
     assert_eq!(
         line(&s, PASS_ONE),
         "pass one: records: 5   entities: 4   unsupported: 0   malformed: 0   \
@@ -662,7 +662,7 @@ fn a_limit_makes_a_later_definition_unresolved_and_says_so() {
         "{s}"
     );
     assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
-    assert!(s.contains("not evidence of a damaged file"), "{s}");
+    assert!(s.contains("not evidence of a damaged input"), "{s}");
 }
 
 #[test]

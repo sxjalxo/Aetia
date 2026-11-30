@@ -855,9 +855,13 @@ stops the whole read and marks it truncated, because it is one stream and
 records after a break are not a trustworthy continuation. The shell expands
 globs, not `build`, and shells sort `…bin.10` before `…bin.2`, so `build` checks
 the order itself: each input's first event timestamp is compared with the
-previous input's last, and an input that begins before its predecessor ends
-makes the summary print `INPUTS OUT OF ORDER`, naming both files. That is
-reported always and is fatal only under `--strict`, in line with the other
+last of the previous input that had any event timestamps (the previous *spanned*
+input). When an input begins before that one ends, a lenient build prints
+`INPUTS OUT OF ORDER` in its summary, naming both files, and writes the
+snapshot. Under `--strict` the build fails with
+`strict: out_of_order = 1 while indexing the input` and writes no snapshot; that
+error is raised before any summary is rendered, so it names no files. It is
+fatal only under `--strict`, in line with the other
 suspicious-but-not-certainly-wrong conditions. The check is conservative by
 design and is a guard, not a proof of order (Appendix A §2).
 
@@ -1849,13 +1853,17 @@ records continuously across them, so a wrong order yields a valid-looking graph
 whose offsets point at the wrong records. Name the parts explicitly, as above;
 do not rely on a shell glob, which sorts `…bin.10` before `…bin.2`. `build`
 prints `INPUTS OUT OF ORDER` and names both files when an input begins before
-the previous one ends, and `--strict` refuses to write a snapshot in that case.
+the previous one ends. That is the lenient build, which still writes a snapshot.
+Under `--strict` the build instead fails with
+`strict: out_of_order = 1 while indexing the input` and writes no snapshot; the
+error names no files, so a `--strict` failure needs the inputs re-run without
+the flag to see which pair overlapped.
 
 That check is conservative by design and is a guard against the common
 mistake, not a proof that the inputs are in order. For each input it records the
 first and last event timestamp, in file order (events with a timestamp of zero
-or less are no part of the span), and compares an input's first with the
-previous input's last. It deliberately does not use each file's minimum and
+or less are no part of the span), and compares an input's first with the last
+of the previous input that had a span; an input with no events is skipped. It deliberately does not use each file's minimum and
 maximum, and that choice can only produce false negatives, never false
 positives: if the second input's first event is earlier than the first input's
 last, then the second input's minimum is no later than that first event, and
@@ -1875,15 +1883,14 @@ and it is the line to read before trusting any other number on the page:
 
 - `read: complete` — every input was read in full and nothing stopped it early.
 - `READ TRUNCATED: a decode error stopped the Avro stream; …` — the Avro stream
-  hit a decode error, everything after that point was never read, and the graph
-  is partial. The sentence says "the rest of the file"; with several inputs it
-  means the rest of that input **and every input after it**, because the inputs
-  are one stream and records after a break are not a trustworthy continuation.
-  This form is a sentence, not a `read:` line.
+  hit a decode error, nothing after it, in that input or any later one, was
+  read, and the graph is partial. The inputs are one stream, and records after a
+  break are not a trustworthy continuation. This form is a sentence, not a
+  `read:` line.
 - `read: no decode error (bounded by --limit, see above)` — printed in place of
   `read: complete` when `--limit` was actually reached, directly under the
   `CUT SHORT BY LIMIT` line it refers to. A bound the operator asked for is not
-  damage, and printing `complete` under that line would read as "the whole file
+  damage, and printing `complete` under that line would read as "the whole trace
   was read". A `--limit` the trace never reaches is not a bounded run: the
   summary says `limit: N source records (not reached)` and the last line is
   still `read: complete`.
@@ -1899,9 +1906,9 @@ Record these from the summary. Pass one is the line starting `pass one:`:
   several inputs `records` is the total across all of them, and it is the
   figure the manifest's per-input counts add up to.
 
-Note whether an `INPUTS OUT OF ORDER` line is present. It is printed whether or
-not `--strict` was given, and it means every `source_offset` in the snapshot is
-suspect.
+Note whether an `INPUTS OUT OF ORDER` line is present. It appears only on a
+lenient build, since `--strict` fails before any summary is printed, and it means
+every `source_offset` in the snapshot is suspect.
 
 Also record the `severed nodes` and `unattributable drops` lines. They do not
 sum to anything and are not two halves of the drop total: `severed nodes`
@@ -1948,7 +1955,7 @@ each input, in both passes, for a quick sample; the summary says
 `CUT SHORT BY LIMIT`. When N falls inside the first input the later inputs are
 recorded in the manifest with zero records. The entity set is
 bounded too, so events whose subject or object is defined after record N are
-counted as `never defined`. That is expected under `--limit`, not a damaged file. `--strict`
+counted as `never defined`. That is expected under `--limit`, not a damaged input. `--strict`
 judges only the records read.
 
 ### 3. Inspect what was built
@@ -1962,7 +1969,8 @@ O(1) and is what you would use routinely. `--format json` is also accepted.
 `inspect` reports the input manifest, so a snapshot names its own inputs: after
 the `read:` line it prints `inputs: N` and one line per input, in the order they
 were given, each with the file name (not the path) and the number of records
-read from it:
+read from it. `inspect` lists the names in the order given and does not itself
+check that order:
 
     inputs: 3
       1: ta1-cadets-e3-official.bin (5000000 records)
@@ -1971,9 +1979,8 @@ read from it:
 
 `--format json` carries the same list as `inputs`. The counts are what a record
 ordinal is resolved against: a `source_offset` of 5,000,000 is the first record
-of the second input. A snapshot built from the parts in the wrong order, or one
-whose read stopped early, shows it here: an input after a stop is listed with
-0 records.
+of the second input. A read that stopped early shows here too: an input the
+read never reached is listed with 0 records.
 
 `inspect` also reports `severed nodes` (how many nodes lost an edge at ingest,
 and in which direction) and `unattributable drops`, so a snapshot can describe
