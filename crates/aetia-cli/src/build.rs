@@ -208,6 +208,14 @@ fn render_auditd_counts(a: AuditdCounts) -> String {
     s
 }
 
+/// The file name, or the full path only when there is none. Used for the
+/// manifest and for messages, so neither carries one machine's directory layout.
+fn display_name(p: &Path) -> String {
+    p.file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
 fn build_cadets(
     inputs: &[PathBuf],
     out: &Path,
@@ -245,10 +253,7 @@ fn build_cadets(
         .map(|(p, &records)| InputRecord {
             // The file name, not the full path: a manifest is evidence about
             // the trace, not about one machine's directory layout.
-            name: p
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| p.display().to_string()),
+            name: display_name(p),
             records,
         })
         .collect();
@@ -280,11 +285,11 @@ fn build_cadets(
     if let Some((a, b)) = index.out_of_order {
         let _ = writeln!(
             s,
-            "INPUTS OUT OF ORDER: input {} begins before input {} ends ({} before {}). Record ordinals therefore point at the wrong records. Shell globbing sorts `.bin.10` before `.bin.2`; pass the parts in stream order.",
+            "INPUTS OUT OF ORDER: input {} ({}) begins before input {} ({}) ends. Record ordinals therefore point at the wrong records. Shell globbing sorts `.bin.10` before `.bin.2`; pass the parts in stream order.",
             b + 1,
+            display_name(&inputs[b]),
             a + 1,
-            inputs[b].display(),
-            inputs[a].display()
+            display_name(&inputs[a]),
         );
     }
     // The two count lines describe two passes over the same input, and a reader
@@ -342,7 +347,7 @@ fn build_auditd(
 ) -> Result<String, CliError> {
     if inputs.len() > 1 {
         return Err(CliError::Ingest(
-            "--source auditd reads one input; it has no notion of a trace split across files. Pass one log."
+            "--source auditd reads one input; it has no notion of a trace split across files. Pass a single log."
                 .to_string(),
         ));
     }

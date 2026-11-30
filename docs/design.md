@@ -858,7 +858,8 @@ the order itself: each input's first event timestamp is compared with the
 last of the previous input that had any event timestamps (the previous *spanned*
 input). When an input begins before that one ends, a lenient build prints
 `INPUTS OUT OF ORDER` in its summary, naming both files, and writes the
-snapshot. Under `--strict` the build fails with
+snapshot. Under `--strict` the build fails, when that is the first condition
+tripped, with
 `strict: out_of_order = 1 while indexing the input` and writes no snapshot; that
 error is raised before any summary is rendered, so it names no files. It is
 fatal only under `--strict`, in line with the other
@@ -1854,7 +1855,8 @@ whose offsets point at the wrong records. Name the parts explicitly, as above;
 do not rely on a shell glob, which sorts `…bin.10` before `…bin.2`. `build`
 prints `INPUTS OUT OF ORDER` and names both files when an input begins before
 the previous one ends. That is the lenient build, which still writes a snapshot.
-Under `--strict` the build instead fails with
+Under `--strict` the build instead fails, when that is the first condition
+tripped, with
 `strict: out_of_order = 1 while indexing the input` and writes no snapshot; the
 error names no files, so a `--strict` failure needs the inputs re-run without
 the flag to see which pair overlapped.
@@ -1863,15 +1865,17 @@ That check is conservative by design and is a guard against the common
 mistake, not a proof that the inputs are in order. For each input it records the
 first and last event timestamp, in file order (events with a timestamp of zero
 or less are no part of the span), and compares an input's first with the last
-of the previous input that had a span; an input with no events is skipped. It deliberately does not use each file's minimum and
-maximum, and that choice can only produce false negatives, never false
-positives: if the second input's first event is earlier than the first input's
-last, then the second input's minimum is no later than that first event, and
-the first input's maximum is no earlier than that last one, so the two really do
-overlap. Anything it flags is a real overlap, so it never refuses a good build
-under `--strict`. But it can miss an overlap when the records inside a file are
-not themselves ordered by timestamp, so a clean result means only that this
-check found nothing.
+of the previous input that had a span; an input with no events is skipped. It
+deliberately does not use each file's minimum and maximum, and that choice can
+only produce false negatives for a mis-ordered pair, never a refusal of a
+well-ordered one. A flag means the later input starts before the earlier one
+finished, and on an ordered trace that cannot happen, so the check never refuses
+a genuinely well-ordered build under `--strict`. A flag is not a proof that the
+two files' full extents intersect: with a file that is internally unordered,
+`[100, 50]` followed by `[40]` flags a pair whose extents are disjoint, and that
+input is mis-ordered all the same. Conversely it can miss a mis-ordering when
+the records inside a file are not themselves ordered by timestamp, so a clean
+result means only that this check found nothing.
 
 Pass one indexes entities across all three inputs before pass two maps any
 event, so an event in the third that names a subject defined in the first
@@ -1955,8 +1959,8 @@ each input, in both passes, for a quick sample; the summary says
 `CUT SHORT BY LIMIT`. When N falls inside the first input the later inputs are
 recorded in the manifest with zero records. The entity set is
 bounded too, so events whose subject or object is defined after record N are
-counted as `never defined`. That is expected under `--limit`, not a damaged input. `--strict`
-judges only the records read.
+counted as `never defined`. That is expected under `--limit`, not a damaged
+input. `--strict` judges only the records read.
 
 ### 3. Inspect what was built
 
@@ -2344,7 +2348,8 @@ Other measured facts the design rests on:
 
 Input is a single file path. `CadetsSource::open` has since come to take a list
 of paths (§5), and auditd does not follow it: `aetia build --source auditd`
-refuses more than one input rather than give the seam a meaning it cannot honour. Rotated files are
+refuses more than one input rather than give the seam a meaning it cannot
+honour. Rotated files are
 concatenated **oldest-first**: reversed, timestamps run backwards and a
 time-respecting traversal silently loses edges rather than erroring, which is the
 worst failure shape this project has, so the build summary reports the first and

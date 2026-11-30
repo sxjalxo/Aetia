@@ -235,11 +235,12 @@ pub enum Command {
         source: SourceKind,
         /// Fail unless the input is clean: aborts on a truncated read, an
         /// entity kind conflict, a malformed record, inputs given out of
-        /// stream order, or an event the graph rejects. Unsupported records and duplicates are counted, never
-        /// fatal. Under --limit it judges only the records read. For --source
-        /// auditd only the last of those can fire: that reader reports no
-        /// malformed record and cannot truncate, so --strict is there as the
-        /// builder's own safety net against an event it rejects.
+        /// stream order, or an event the graph rejects. Unsupported records and
+        /// duplicates are counted, never fatal. Under --limit it judges only
+        /// the records read. For --source auditd only the last of those can
+        /// fire: that reader reports no malformed record and cannot truncate,
+        /// so --strict is there as the builder's own safety net against an
+        /// event it rejects.
         #[arg(long)]
         strict: bool,
         /// Read only the first N source records of the whole logical trace

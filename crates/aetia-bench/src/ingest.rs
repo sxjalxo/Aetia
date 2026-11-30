@@ -43,7 +43,10 @@ pub fn ingest(input: &Path, snapshot_out: &Path) -> Result<Ingested, SourceError
     stage("open_and_index", t);
 
     let mut builder = GraphBuilder::new(source.name(), ADAPTER_VERSION);
-    // The manifest `aetia build` records, so the two stay byte-identical.
+    // The manifest `aetia build` records. `tests/bench_parity.rs` asserts the
+    // two agree byte for byte for a single input, which is what the benchmark
+    // measures; the bench gives every manifest row its one `input`, so for
+    // several inputs the two would differ.
     builder.set_inputs(
         source
             .input_record_counts()

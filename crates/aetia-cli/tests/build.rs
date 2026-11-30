@@ -742,6 +742,10 @@ fn a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph() {
     )
     .expect("lenient build writes");
     assert!(s.contains("READ TRUNCATED"), "{s}");
+    assert!(
+        s.contains("nothing after it, in that input or any later one, was read"),
+        "{s}"
+    );
     assert!(!s.contains("read: complete"), "{s}");
     assert_eq!(
         line(&s, PASS_ONE),
@@ -988,6 +992,33 @@ fn two_files_build_one_graph_with_the_cross_file_edge() {
 }
 
 #[test]
+fn an_edge_ordinal_from_a_two_file_build_resolves_to_its_input() {
+    let d = fresh("an_edge_ordinal_from_a_two_file_build_resolves_to_its_input");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let out = d.join("resolve.aetia");
+    build(&paths, &out, SourceKind::Cadets, false, None, None).expect("build");
+
+    let g = Graph::open(&out).expect("open");
+    let r = g.report();
+
+    // The Write event that names /tmp/vUgefal is the last record of the trace
+    // and lives in the SECOND file, so its ordinal must resolve there.
+    let target = g.nodes_by_path("/tmp/vUgefal");
+    assert_eq!(target.len(), 1, "the cross-file file node exists");
+
+    let last = (0..g.counts().edges)
+        .map(|i| g.edge(aetia_model::EdgeId(i as u32)))
+        .max_by_key(|e| e.source_offset())
+        .expect("an edge");
+
+    assert_eq!(
+        r.resolve_offset(last.source_offset()),
+        Some(("split-b.bin", 0)),
+        "the highest ordinal came from the second input's first record"
+    );
+}
+
+#[test]
 fn auditd_refuses_several_inputs() {
     let d = fresh("auditd_refuses_several_inputs");
     let a = aetia_fixtures::auditd_clean_trace(&d).expect("fixture");
@@ -1059,8 +1090,11 @@ fn an_in_order_build_does_not_warn_and_the_warning_reads_cleanly() {
     .expect("lenient");
     let l = line(&s, "INPUTS OUT OF ORDER");
     assert!(!l.contains("  "), "no runs of spaces: {l}");
-    assert!(l.contains("input 2 begins before input 1 ends"), "{l}");
-    assert!(l.contains("split-a.bin before "), "{l}");
+    assert!(
+        l.contains("input 2 (split-a.bin) begins before input 1 (split-b.bin) ends"),
+        "{l}"
+    );
+    assert!(!l.contains(&d.display().to_string()), "no directory in {l}");
     assert!(l.ends_with("pass the parts in stream order."), "{l}");
 }
 
