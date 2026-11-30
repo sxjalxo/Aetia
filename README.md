@@ -67,9 +67,12 @@ aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N]
 `--source auditd`, into a snapshot — an mmap-backed file whose adjacency is read
 without parsing anything at query time. A CDM18 trace may be split across
 several files: name them in stream order and they are read as one logical trace
-(auditd takes a single log). The snapshot records which file each source record
-came from. The build summary is the drop-accounting
-report, and it is meant to be read rather than skimmed. The CDM18 form:
+(auditd takes a single log). Record ordinals then run continuously across the
+whole trace, and the snapshot stores the inputs it was built from — each file
+name with the number of records read from it — so an ordinal can be resolved
+back to a file without knowing what was on the command line. `aetia inspect`
+prints that list. The build summary is the drop-accounting report, and it is
+meant to be read rather than skimmed. The CDM18 form:
 
 ```
 nodes: 120   edges: 2019
