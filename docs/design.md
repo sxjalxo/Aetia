@@ -1538,8 +1538,10 @@ fourth item runs.
 **Appendix C defines a second manual gate** of the same kind, for the auditd
 adapter over a locally produced capture. Its assertion is conservation rather
 than evaluation — every input line accounted for, with no residue — which is a
-property synthetic fixtures cannot provide. It is likewise never part of CI,
-because the capture is private and uncommitted.
+property synthetic fixtures cannot provide. **That gate has been executed**, and
+C.7 records its result; of this project's two manual gates it is the one that is
+complete. It is likewise never part of CI, because the capture is private and
+uncommitted.
 
 ## 11. Post-v0.1 Checkpoints
 
@@ -2701,6 +2703,27 @@ the capture is private and uncommitted. Its assertion is **conservation**: every
 input line is either unparseable or inside a group, and every group is mapped, a
 gap, or damage, with no residue. Synthetic fixtures cannot provide that property,
 and it is the strongest single check real data buys.
+
+**Status: executed, and re-verified at commit `a0a1d7f` on 2026-12-01.** The
+capture it ran against is the one C.1 describes and is the evidence base for
+this whole appendix. Both conservation identities hold exactly:
+
+```
+auditd: lines: 135842   unparseable: 0   grouped: 135842
+groups: 32236   mapped: 28741   gaps: 2829   damaged: 666   reopened serials: 343
+```
+
+`lines == unparseable + grouped` → 135,842 = 0 + 135,842.
+`mapped + gaps + damaged == groups` → 28,741 + 2,829 + 666 = 32,236.
+
+No residue, on either. It yields 5,710 nodes and 29,150 edges across seven edge
+kinds, with `path-only files: 0` and 102 pid generations — the same figures C.1
+records, so the adapter's behaviour on this input has not moved.
+
+The runbook below is kept because the gate is repeatable and because a reader
+reproducing it needs the rules; it is **not** a statement that the gate is
+pending. This status line exists because its absence misled a reader of this
+document into concluding exactly that.
 
 Capture runbook, on a throwaway VM. A `read`/`write` rule is **deliberately
 absent**: `-F dir=` cannot match fd-bearing syscalls, so it produces nothing.
