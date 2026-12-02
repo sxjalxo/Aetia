@@ -1319,12 +1319,32 @@ fn a_query_against_an_empty_graph_is_no_match_not_a_crash() {
 }
 
 #[test]
-fn the_dedupe_flag_collapses_identical_edges_and_keeps_the_records() {
-    let input = wget_drop_trace("the_dedupe_flag_collapses_identical_edges_and_keeps_the_records");
-    let plain = input.with_file_name("plain.aetia");
-    let dedup = input.with_file_name("dedup.aetia");
+fn dedupe_collapses_a_doubled_trace_and_keeps_every_offset() {
+    let input = wget_drop_trace("dedupe_collapses_a_doubled_trace_and_keeps_every_offset");
+    let dir = input.parent().expect("dir").to_path_buf();
+
+    // The same trace twice: every record appears exactly twice, so every edge
+    // has an exact duplicate in (src, dst, kind, ts) while the two records keep
+    // distinct ordinals. This is the only route to a real collapse through the
+    // public API, and it is the shape the E3 trace actually has: duplicate edge,
+    // distinct provenance.
+    let single = dir.join("single.aetia");
+    let plain = dir.join("doubled-plain.aetia");
+    let dd = dir.join("doubled-dedup.aetia");
+
     build(
         std::slice::from_ref(&input),
+        &single,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        false,
+    )
+    .expect("single");
+    let doubled = vec![input.clone(), input.clone()];
+    build(
+        &doubled,
         &plain,
         SourceKind::Cadets,
         false,
@@ -1333,30 +1353,49 @@ fn the_dedupe_flag_collapses_identical_edges_and_keeps_the_records() {
         false,
     )
     .expect("plain");
-    build(
-        &[input],
-        &dedup,
-        SourceKind::Cadets,
-        false,
-        None,
-        None,
-        true,
-    )
-    .expect("dedup");
+    build(&doubled, &dd, SourceKind::Cadets, false, None, None, true).expect("dedup");
 
-    let a = Graph::open(&plain).expect("open");
-    let b = Graph::open(&dedup).expect("open");
+    let gs = Graph::open(&single).expect("single");
+    let gp = Graph::open(&plain).expect("plain");
+    let gd = Graph::open(&dd).expect("dedup");
+
+    // Every offset, from every edge, sorted. Nothing may be discarded.
+    let offsets = |g: &Graph| {
+        let mut v: Vec<u64> = (0..g.counts().edges as u32)
+            .flat_map(|i| g.edge(aetia_model::EdgeId(i)).source_offsets().to_vec())
+            .collect();
+        v.sort_unstable();
+        v
+    };
+
+    let n = gs.counts().edges;
     assert!(
-        b.counts().edges <= a.counts().edges,
-        "dedupe never adds edges"
+        gp.report().duplicate_edges > 0,
+        "the plain doubled build must report duplicates"
     );
-
-    let total: usize = (0..b.counts().edges as u32)
-        .map(|i| b.edge(aetia_model::EdgeId(i)).source_offsets().len())
-        .sum();
+    assert!(n > 0, "the fixture must produce edges at all");
     assert_eq!(
-        total,
-        a.counts().edges as usize,
-        "every record in the plain build is still reachable from the deduped one"
+        gp.counts().edges,
+        n * 2,
+        "the doubled trace must double the edges"
+    );
+    assert_eq!(
+        gd.counts().edges,
+        n,
+        "dedupe must collapse the doubled trace two-to-one"
+    );
+    assert!(
+        gd.counts().edges < gp.counts().edges,
+        "a real collapse, not a no-op"
+    );
+    assert_eq!(
+        offsets(&gp),
+        offsets(&gd),
+        "every record must stay reachable"
+    );
+    assert_eq!(
+        offsets(&gd).len() as u64,
+        n * 2,
+        "two offsets per collapsed edge"
     );
 }
