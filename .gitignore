@@ -8,10 +8,6 @@
 /docs/CDM18.avdl
 /docs/TCCDMDatum.avsc
 
-# Unimplemented design docs: tracked only once the work they describe ships,
-# at which point they are folded into docs/design.md and deleted.
-/docs/edge-dedup-design.md
-
 # Created by `aetia bench`: the generated trace and snapshot it measured.
 /bench-work/
 /bench/results.json

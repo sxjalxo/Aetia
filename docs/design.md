@@ -224,7 +224,7 @@ pub struct Event {
     pub kind: EdgeKind,
     pub src: EntityRef,      // EntityId + NodeKind + attributes if first seen
     pub dst: EntityRef,
-    pub source_offset: u64,  // record ordinal within the whole logical trace
+    pub source_offset: u64,  // record ordinal within the whole logical trace; one record per event
 }
 ```
 
@@ -237,6 +237,19 @@ one logical event and so is what a reader would search the log for. Either way
 it yields an unbroken chain: query result → causal edge → canonical event →
 original telemetry record. It is mandatory on every edge and must not be
 compromised for space.
+
+**An event carries one offset; an edge carries a list.** Under `aetia build
+--dedupe` (§5) edges identical in `(src, dst, kind, ts)` become one edge, and
+that edge keeps the `source_offset` of every event it stands for. Deduplication
+was the case that tested the rule above: its whole purpose is saving space, and
+the cheap way to save it is one representative offset per collapsed edge. That
+was measured, not assumed, to be unaffordable. On the E3 trace every one of the
+875,552 exact-duplicate groups has entirely distinct offsets, so a single
+representative would have made 4.57 million telemetry records unreachable from
+the graph that describes them. The rule won: **every offset is kept**, and the
+saving comes from the four repeated fields instead. A plain build is the same
+shape with every list of length one, and `EdgeView::source_offsets()` returns
+the list; `source_offset()` survives as its first element.
 
 A CADETS trace may be several files read as one stream (§7), and then the
 ordinal runs **continuously across all of them**: the first record of the second
@@ -344,8 +357,21 @@ representation.
 
 **The edge table is stored once.** CSR arrays hold edge indices into it; edge
 records are never physically duplicated or re-sorted into a second copy. The
-canonical edge columns are `edge_src[]`, `edge_dst[]`, `edge_kind[]`,
-`edge_ts[]`, `edge_offset[]`.
+canonical edge columns are `edge_src[]`, `edge_dst[]`, `edge_kind[]` and
+`edge_ts[]`, beside a CSR-shaped side table for provenance: `edge_offset_start[]`,
+one start index per edge plus a trailing total, and a flat `edge_offset[]`. Edge
+`i` owns `edge_offset[edge_offset_start[i] .. edge_offset_start[i + 1]]`, the
+same shape the adjacency already uses. A plain build writes every list with
+length one, so there is one reader and one code path whether or not the build
+collapsed anything.
+
+**Collapse happens here, and only when asked.** `GraphBuilder::dedupe_edges`
+(`aetia build --dedupe`) makes `freeze()` group edges by `(src, dst, kind, ts)`,
+emit one row per group, and gather the group's offsets in ascending order into
+its list. The builder, the adapters, the `Source` trait and the canonical model
+are untouched; `freeze()` is the one place that sees the whole edge set. The
+adjacency is built from the emitted rows, so a traversal visits one edge where
+it used to visit the group.
 
 `edge_src` and `edge_dst` are retained even though CSR position implies the
 source node. They make `get_edge(id)` O(1), keep the edge table
@@ -365,10 +391,61 @@ snapshot. Reproducibility is verified by hash comparison, not by inspection.
 ### Duplicate edges
 
 Repeated telemetry (a `Read` fired forty thousand times on one descriptor)
-produces forty thousand edges. They are **kept, not merged**, and their ratio
-is reported. That volume is the honest baseline any future reduction technique
-must beat; merging it away in v0.1 would erase the very measurement the project
-exists to produce.
+produces forty thousand edges. By default they are **kept, not merged**, and
+their ratio is reported. That volume is the honest baseline any future reduction
+technique must beat; merging it away in v0.1 would erase the very measurement
+the project exists to produce.
+
+Two different things repeat, and only one of them may be collapsed.
+
+- **Edges identical in all four of `(src, dst, kind, ts)`** admit exactly the
+  same paths under a time-respecting walk, because the walk's only input from an
+  edge is its endpoints, its kind and its timestamp. Under `aetia build
+  --dedupe` these become one edge carrying every one of their `source_offset`s.
+  Nothing is discarded: no record, no timestamp, no edge kind.
+- **Edges sharing only `(src, dst, kind)`** differ in time and are **never
+  merged**, with or without the flag. Collapsing them needs a decision about
+  which timestamp survives, and a wrong answer manufactures a false dependency,
+  the failure the `false-dependency` fixture exists to catch. The forty thousand
+  `Read`s above are this case: they differ in time, so they are still forty
+  thousand edges after `--dedupe`.
+
+`duplicate_edges` keeps its meaning and its value either way. It counts edges
+that repeat an earlier `(src, dst, kind)` and is computed from the edges as
+ingested, so `--dedupe` does not move it, and the baseline above survives for
+anything that wants to beat it. What `--dedupe` changes is the edge count and
+the snapshot size, not that measurement.
+
+**Measured on the E3 trace.** Both forms were built from the three CADETS
+parts (the §10 trace, 13,911,713 records) with the binary at commit `22df86f`,
+and the results below are measurements, not estimates:
+
+| | plain | `--dedupe` |
+|---|---|---|
+| edges | 6,336,441 | 1,761,817 |
+| snapshot size (format 5) | 292,535,536 bytes | 159,871,472 bytes |
+| `duplicate_edges` | 5,104,753 | 5,104,753 |
+| `why path:/tmp/vUgefal`: nodes / roots / severed frontiers | 7,296 / 1,105 / 11 | 7,296 / 1,105 / 11 |
+| `why path:/tmp/vUgefal`: edges in the closure | 280,584 | 104,110 |
+| `why path:/tmp/vUgefal`: offsets across those edges | 280,584 | 280,584 |
+
+The removed edges are 72.2% of the total, exactly the exact-duplicate share
+measured beforehand: 4,574,624 edges repeat all four fields, 530,129 share a
+triple but differ in time and stay, and 100% of the 875,552 exact-duplicate
+groups have entirely distinct `source_offset` values, which is why the offsets
+are kept. The deduplicated snapshot is 45.4% smaller than the format 5 plain
+one and 40.2% smaller than the 267,189,680-byte format 3 snapshot the §10 gate
+recorded; format 5 itself costs a plain build 4 bytes per edge (25.3 MB here)
+for the offset start index. The nodes, roots, severed frontiers and the edge
+multiset by `(src, dst, kind, ts)` of the two `why` answers are identical, and
+so is the sorted list of every `source_offset`; the closure is 280,584 records
+reached through 104,110 edges instead of 280,584. `duplicate_edges` is the same
+5,104,753 in both, the baseline surviving as stated above. Both answers are
+`complete: false` for the eleven severed frontiers §10 describes, which is a
+property of the adapter and is unchanged.
+
+The figures come from a single build of each form on one machine; sizes are
+deterministic for a given binary and input, and no timing is claimed.
 
 ### Stage 4 — Snapshot
 
@@ -386,7 +463,8 @@ Section table (one entry per section):
 
 Sections (each 64-byte aligned):
   node_kind, node_ts, node_path_ref, node_pid, ...
-  edge_src, edge_dst, edge_kind, edge_ts, edge_offset
+  edge_src, edge_dst, edge_kind, edge_ts
+  edge_offset_start, edge_offset   (the offset CSR: section ids 25 and 24)
   out_offsets, out_edges, in_offsets, in_edges
   string_blob, string_table
   ingest_report            (typed binary, see below)
@@ -399,8 +477,9 @@ Sections (each 64-byte aligned):
   v0.1. Each bump is forward-only: version 5 reads no version 4 file, and a
   binary built for an older version refuses a version 5 file by the
   magic-and-version check rather than misreading a shorter report block.
-  Version 5 broke for the edge offset CSR, so an edge carries a list of source
-  offsets; version 4 broke for the input manifest section; version 3 broke for the
+  Version 5 broke for the edge offset CSR (`edge_offset_start`, section id 25,
+  with `edge_offset` re-read as the flat array it indexes), so an edge carries a
+  list of source offsets; version 4 broke for the input manifest section; version 3 broke for the
   `truncated` flag below; version 2 broke for the
   `PipeWrite`/`PipeRead` edge discriminants, the wider per-kind edge block, and
   the severance sections. Snapshots are regenerable build artifacts, excluded
@@ -483,7 +562,8 @@ construction has no standing to explain anything else.
 
 For roughly 30M edges: edge columns approximately 0.75–1.0 GB (`src` u32
 ~120 MB, `dst` u32 ~120 MB, `kind` u8 ~30 MB, `ts` i64 ~240 MB, `offset` u64
-~240 MB); bidirectional CSR adds roughly 240 MB of edge indices (120 MB per
+~240 MB, plus 4 bytes per edge for the offset start index, which a
+deduplicated build recovers many times over); bidirectional CSR adds roughly 240 MB of edge indices (120 MB per
 direction) plus about 8 bytes per node of offsets. With nodes, strings, and
 indexes, the expected snapshot is in the 1.5–2+ GB range and is memory-mapped
 rather than loaded.
@@ -939,7 +1019,7 @@ NetworkEndpoint 81.49.200.166:80                       [root]
          └─ Write ×3  11:32:18.401→11:32:18.442  rec#18_429_372 (+2)
             File /tmp/vUgefal                          [target]
 
-complete: true   roots: 1   truncated: 0   severed: 0   nodes: 5   edges: 6 (4 shown, 2 collapsed)
+complete: true   roots: 1   truncated: 0   severed: 0   nodes: 5   edges: 6 (4 shown after collapse)
 ```
 
 Terminal classification is visible in output: `[root]`,
@@ -983,9 +1063,19 @@ which is how they are shown here:
       "severed": []
     }
   ],
-  "schema_version": 2
+  "schema_version": 3
 }
 ```
+
+**`edges[].source_offsets` is an array.** Each edge object carries `src`, `dst`,
+`kind`, `ts` and `source_offsets`: every record ordinal behind the edge,
+ascending. A plain build emits one-element arrays and a `--dedupe` build emits
+the collapsed groups' full lists, so a consumer never branches on which build it
+is reading, and the query document is where §4's evidence chain is consumed:
+emitting one offset of forty would break the promise at the point it matters
+most. Replacing the scalar `source_offset` is a breaking change to the contract,
+which is why the query document's `schema_version` moved from 2 to 3 and the
+other two documents did not move.
 
 **`provenance` says what the snapshot was built from**, so an answer published
 out of this document can be read without the shell history that produced it —
@@ -1046,8 +1136,9 @@ and is empty (`[]`) for a snapshot with no manifest. `schema_version` moved
 from 1 to 2 when `read` was added and from 2 to 3 when `inputs` was added,
 since this object is a documented contract and each was a new top-level key. The
 two other JSON documents version independently: the query document above, now at
-`schema_version` 2 since it gained its own `provenance` block, and
-`aetia bench --out`, still at 1. Adding the manifest here touched neither, and
+`schema_version` 3 (2 when it gained its own `provenance` block, 3 when
+`edges[].source_offset` became the array `edges[].source_offsets`, which is the
+list of every record behind the edge), and `aetia bench --out`, still at 1. Adding the manifest here touched neither, and
 the three versions must never be moved together — they are separate contracts
 that happen to describe the same snapshot.
 
@@ -1059,6 +1150,39 @@ Forty thousand `Read` edges render as one edge with a count, first and last
 timestamps, and a representative `source_offset`. The graph, the query result,
 and every metric see all forty thousand. No display optimization may propagate
 backward into query semantics.
+
+**This is not the collapse `aetia build --dedupe` performs, and the two must not
+be confused.** The forty thousand `Read`s differ *in time*, which `--dedupe`
+never touches (§5), so they are still forty thousand edges in a deduplicated
+snapshot and this paragraph stands as written. Display collapse groups by
+`(src, dst, kind)` at render time and changes nothing stored; `--dedupe` merges
+edges identical in `(src, dst, kind, ts)` at freeze time and changes what is
+stored.
+
+**A displayed count is a count of records.** An edge's multiplicity is its
+offset-list length, and the renderers sum list lengths rather than counting
+edges, so `Write x3` reads the same whether the three records are three edges
+(a plain build) or one edge with three offsets (`--dedupe`). Counting edges
+there would have understated telemetry on a deduplicated build as `x1`. The
+path renderer, which draws one edge per step, shows the same fact as a `(+N)`
+suffix, N being the offset-list length less one, the idiom the tree already
+used for a collapsed group. In both, `rec#` names the first record and the rest
+are in `source_offsets`.
+
+Checked by comparing one trace built both ways: the tree lines are
+byte-identical, `dot` output is byte-identical whole, and path text is identical
+once the `(+2)` a collapsed edge adds is accounted for.
+
+**One figure does differ, deliberately.** The closure footer's `edges:` is the
+number of edges the traversal visited, which is `counts().edges` by another
+route and the length of the JSON `edges` array. In the small trace the tests
+compare both ways, a plain build prints `edges: 6 (4 shown after collapse)`; the
+deduplicated build of the same trace prints `edges: 4`. The drop in edges
+visited is the point of `--dedupe`, so the footer reports it, and the
+record-level truth lives in the per-edge `(+N)` suffix and in `source_offsets`.
+The node set, roots, severed frontiers, `complete`, and the multiset of edges
+by `(src, dst, kind, ts)` with multiplicity are identical between the two
+builds, which is the sense in which `--dedupe` changes no answer.
 
 ### Timings
 
@@ -1561,8 +1685,14 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   a bounded (`--limit`) auditd build.
 - Sysmon/EVTX, the next structurally distant direction, gated on the
   no-new-dependency decision: EVTX is binary and its XML export needs a parser.
-- Graph reduction: CPR-style merging, duplicate-edge collapse in the graph,
-  redundant-dependency elimination.
+- Graph reduction: CPR-style merging and redundant-dependency elimination.
+  Duplicate-edge collapse has shipped as `aetia build --dedupe` (§5) and is not
+  this: it discards nothing, since every `source_offset` survives and edges that
+  differ in time are never merged. CPR merging and redundant-dependency
+  elimination both discard causal structure on the argument that it is
+  recoverable or uninteresting, so that the shipped technique discarded nothing
+  is no license for either, and each would need its own argument. Making
+  `--dedupe` the default is a separate, later decision.
 - Entity-version materialization as a builder option, behind the existing query
   API.
 - Incremental, mutable, or streaming snapshots; alternate storage engines

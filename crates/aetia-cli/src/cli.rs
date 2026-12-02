@@ -258,8 +258,10 @@ pub enum Command {
         schema: Option<PathBuf>,
         /// Collapse edges identical in source, destination, kind AND timestamp
         /// into one edge carrying every one of their source offsets. No record
-        /// is discarded and no answer changes; edges differing in timestamp are
-        /// never merged. On the DARPA E3 trace this removes 72% of edges.
+        /// is discarded; edges differing in timestamp are never merged. Query
+        /// answers (nodes, roots, severed frontiers, completeness) are
+        /// unchanged, but the number of edges a traversal visits drops. On the
+        /// DARPA E3 trace this removes 72% of edges.
         #[arg(long)]
         dedupe: bool,
     },
