@@ -13,16 +13,21 @@ tools built on top can argue about detection instead of about plumbing.
 ## At a glance
 
 Run against the real DARPA Transparent Computing E3 CADETS trace — all three
-Avro files, 3.17 GB, read as one logical trace — at commit `61d1606`:
+Avro files, 3.17 GB, read as one logical trace. The record and graph figures
+were first recorded at commit `61d1606` and re-measured identically at commit
+`55ed477`; the snapshot is larger than that first run's 267,189,680 bytes
+because the format has since gained a per-edge offset index, and it is the
+current format that is quoted here:
 
 | | |
 |---|---|
 | Records ingested | 13,911,713 |
 | Graph | 503,726 nodes, 6,336,441 edges |
-| Snapshot | 267 MB, mmap-backed, every section checksum verified |
+| Snapshot | 292,535,536 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--dedupe` | 1,761,817 edges, 159,871,472 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
-| Build time | 1m37s (one observation, not a benchmark) |
-| Tests | 620, debug and release, gated in CI |
+| Build time | 1m37s at `61d1606` (one observation, not a benchmark) |
+| Tests | 650, debug and release, gated in CI |
 
 Details, including the motivating query's answer, are under
 [The real-dataset run](#the-real-dataset-run).
@@ -76,7 +81,7 @@ The binary is `target/release/aetia`.
 ## Using it
 
 ```
-aetia build    <input>... -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S]
+aetia build    <input>... -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S] [--dedupe]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]
@@ -221,6 +226,43 @@ here is damaged input.
 
 The 1m37s wall clock for 13.9M records is one observation on one machine, not a
 benchmark, and no throughput figure is claimed from it.
+
+### Edge deduplication, measured on the same trace
+
+`aetia build --dedupe` collapses edges identical in **all four** of source,
+destination, kind and timestamp into one edge that keeps every one of their
+source offsets. Edges that differ in timestamp are never merged, with or without
+the flag: collapsing those needs a decision about which timestamp survives, and
+a wrong answer manufactures the false dependency this project exists to refuse.
+
+Both forms were built at commit `55ed477` from the same three inputs, in the
+same order — `ta1-cadets-e3-official.bin` (5,000,000 records),
+`ta1-cadets-e3-official.bin.1` (5,000,000) and `ta1-cadets-e3-official.bin.2`
+(3,911,713), 13,911,713 records in all — and `aetia why path:/tmp/vUgefal` was
+then run against each:
+
+| | plain | `--dedupe` |
+|---|---|---|
+| edges stored | 6,336,441 | 1,761,817 |
+| snapshot | 292,535,536 bytes | 159,871,472 bytes |
+| `duplicate edges` reported | 5,104,753 | 5,104,753 |
+| `why path:/tmp/vUgefal`: nodes / roots / severed / `complete` | 7,296 / 1,105 / 11 / false | 7,296 / 1,105 / 11 / false |
+| edges in that closure | 280,584 | 104,110 |
+| source offsets across those edges | 280,584 | 280,584 |
+
+**The answers are identical.** Same node set, same 1,105 roots, same eleven
+severed frontiers with the same `EVENT_CREATE_OBJECT on Pipe` reason, same
+`complete: false`, and the sorted list of all 280,584 source offsets in the
+closure is the same list in both — so the deduplicated answer reaches every
+telemetry record the plain one does, through 104,110 edges instead of 280,584.
+`aetia inspect --verify` reports every section checksum matching on both, and
+`inspect` names which build it is reading. The `duplicate edges` figure is the
+honest baseline any reduction must beat, so it is counted before the collapse
+and is deliberately unmoved by the flag.
+
+Deduplication removes 72.2% of the edges and 45.4% of the snapshot. Both
+numbers are from a single build of each form on one machine; sizes are
+deterministic for a given binary and input, and no timing is claimed.
 
 ## Limitations
 

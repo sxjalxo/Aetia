@@ -348,6 +348,98 @@ fn dedupe_keeps_the_false_dependency_guarantee_through_auditd() {
     }
 }
 
+/// `--dedupe` and `--limit` set facts on the same builder in the same place in
+/// `ingest_and_write`, and nothing exercised the two together. The failure this
+/// guards is a bounded deduplicated build that loses the record of its own
+/// bound, which would let a partial graph pass for a whole one.
+#[test]
+fn dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix() {
+    // split-a is eight records (three events); split-b is the final
+    // EVENT_WRITE alone. Three copies of split-b make eleven records, so a
+    // limit of ten cuts the last copy: the Write group is two records rather
+    // than three, and it still collapses.
+    const LIMIT: u64 = 10;
+    let dir = temp("limit");
+    let parts = aetia_fixtures::split_trace(&dir).expect("fixture");
+    let inputs = vec![
+        parts[0].clone(),
+        parts[1].clone(),
+        parts[1].clone(),
+        parts[1].clone(),
+    ];
+    let plain = dir.join("plain.aetia");
+    let dd = dir.join("dedup.aetia");
+    build(
+        &inputs,
+        &plain,
+        SourceKind::Cadets,
+        false,
+        Some(LIMIT),
+        None,
+        false,
+    )
+    .expect("plain");
+    build(
+        &inputs,
+        &dd,
+        SourceKind::Cadets,
+        false,
+        Some(LIMIT),
+        None,
+        true,
+    )
+    .expect("dedup");
+    let (gp, gd) = (
+        Graph::open(&plain).expect("plain"),
+        Graph::open(&dd).expect("dedup"),
+    );
+
+    // The bound survives the flag, on both builds and through the snapshot.
+    for (label, g) in [("plain", &gp), ("dedup", &gd)] {
+        assert_eq!(
+            g.report().limit_applied,
+            Some(LIMIT),
+            "{label}: --limit must still be recorded under --dedupe"
+        );
+        assert!(
+            !g.report().truncated,
+            "{label}: a limit the operator asked for is not a truncated read"
+        );
+    }
+    assert!(!gp.report().deduped, "the plain build is not deduplicated");
+    assert!(gd.report().deduped, "the deduped build says so");
+
+    // The limit must actually bite, or this proves nothing: eleven records
+    // unbounded give six edges, ten give five.
+    println!(
+        "limit: plain={} dedup={}",
+        gp.counts().edges,
+        gd.counts().edges
+    );
+    assert_eq!(
+        gp.counts().edges,
+        5,
+        "ten records are three events plus two"
+    );
+    assert_eq!(gd.counts().edges, 4, "the two Writes collapse into one");
+
+    // And the bounded deduplicated build answers as the bounded plain one.
+    assert_eq!(gp.counts().nodes, gd.counts().nodes, "node count");
+    assert_eq!(edge_multiset(&gp), edge_multiset(&gd), "edge multiset");
+    assert_eq!(offsets(&gp), offsets(&gd), "every record stays reachable");
+    let (qp, qd) = (
+        why_json(&plain, "/tmp/vUgefal"),
+        why_json(&dd, "/tmp/vUgefal"),
+    );
+    assert!(!node_set(&qd).is_empty(), "the query must reach something");
+    assert_same_answer(&qp, &qd, "why(/tmp/vUgefal) on a bounded build");
+    assert_eq!(
+        qp["provenance"]["limit_applied"], qd["provenance"]["limit_applied"],
+        "the query document reports the same bound either way"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
     // split-b.bin is the final EVENT_WRITE alone, so repeating it duplicates
@@ -450,7 +542,20 @@ fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
         "the plain answer must show the group of three, or this proves nothing: {tp}"
     );
     assert_eq!(body(&tp), body(&td), "text tree differs between builds");
+    // §7's worked example. The `(N shown after collapse)` parenthetical appears
+    // when display rows and stored edges disagree, which here is true of the
+    // plain build and false of the deduplicated one -- every group in this
+    // answer sits at a single timestamp. Pinned so the design document's
+    // example cannot drift away from the rule it illustrates.
+    assert!(
+        tp.contains("edges: 6 (4 shown after collapse)"),
+        "plain footer: {tp}"
+    );
     assert!(td.contains("edges: 4"), "footer counts stored edges: {td}");
+    assert!(
+        !td.contains("shown after collapse"),
+        "deduplicated footer must be bare here: {td}"
+    );
 
     let (dp, ddd) = (
         query_text(&plain, QueryKind::Why, "/tmp/vUgefal", Format::Dot),

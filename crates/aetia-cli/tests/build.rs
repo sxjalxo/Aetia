@@ -1036,6 +1036,15 @@ fn an_edge_ordinal_from_a_two_file_build_resolves_to_its_input() {
     let target = g.nodes_by_path("/tmp/vUgefal");
     assert_eq!(target.len(), 1, "the cross-file file node exists");
 
+    // The key is an `Option<u64>` since the offset CSR landed, and ordering an
+    // `Option` is deliberate here rather than incidental. Rust's derived
+    // ordering puts `None` below every `Some`, so an edge whose offset list
+    // read back empty -- which only a rotted index produces -- can never win
+    // this maximum over an edge that has an ordinal. The `expect` below is
+    // therefore reachable only if EVERY edge is rotted, which is the case this
+    // test is entitled to fail loudly on. Comparing `e.source_offset()`
+    // unwrapped would instead have to invent an ordinal for the empty case,
+    // and this crate may not invent a record ordinal.
     let last = (0..g.counts().edges)
         .map(|i| g.edge(aetia_model::EdgeId(i as u32)))
         .max_by_key(|e| e.source_offset())

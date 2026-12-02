@@ -247,11 +247,32 @@ was measured, not assumed, to be unaffordable. On the E3 trace every one of the
 875,552 exact-duplicate groups has entirely distinct offsets, so a single
 representative would have made 4.57 million telemetry records unreachable from
 the graph that describes them. The rule won: **every offset is kept**, and the
-saving comes from the four repeated fields instead. A plain build is the same
-shape with every list of length one, and `EdgeView::source_offsets()` returns
-the list; `source_offset()` survives as its first element, typed
+saving comes from the four repeated fields instead. That E3 figure is about E3
+and nothing more: **the values in an offset list are not guaranteed distinct,
+and a repeated one is not a defect.** auditd's `source_offset` is the audit
+serial, which identifies the logical event rather than the record, so duplicated
+auditd records collapse into an edge whose list repeats a value — the case
+`dedupe_equivalence.rs` builds deliberately. What the rule promises is one
+offset kept per record, distinct or not; a reader who takes the 875,552 figure
+for a uniqueness guarantee has generalised past it. The list is ordered by
+offset ascending, not by the order the records arrived, so it must be read as a
+multiset. A plain build is the same shape with every list of length one, and
+`EdgeView::source_offsets()` returns the list; `source_offset()` survives as
+its first element, typed
 `Option<u64>` because the list it reads fails closed to empty on a rotted
 offset index, and a record ordinal is the one thing this crate may not invent.
+
+**An adapter is expected to emit ordinals that do not decrease with push
+order**, and both do: CADETS counts records as it reads them, and an auditd
+serial rises through the log. Nothing in the graph enforces it and nothing
+breaks structurally without it, but the `rec#` a renderer prints would stop
+agreeing between a plain and a deduplicated build of the same trace. A
+deduplicated edge names the smallest offset in its list as `rec#`, whereas on a
+plain build display collapse names the earliest-*pushed* edge of the group (§7);
+those are the same record only while ordinals rise with push order. An adapter
+that numbered its records against that order would name a different — and
+equally real — representative record in each build, and no test would notice.
+That is why no golden output moved when `collapse` changed.
 
 A CADETS trace may be several files read as one stream (§7), and then the
 ordinal runs **continuously across all of them**: the first record of the second
@@ -443,7 +464,7 @@ measured beforehand: 4,574,624 edges repeat all four fields, 530,129 share a
 triple but differ in time and stay, and 100% of the 875,552 exact-duplicate
 groups have entirely distinct `source_offset` values, which is why the offsets
 are kept. The deduplicated snapshot is 45.4% smaller than the format 5 plain
-one and 40.2% smaller than the 267,189,680-byte format 3 snapshot the §10 gate
+one and 40.2% smaller than the 267,189,680-byte format 4 snapshot the §10 gate
 recorded; format 5 itself costs a plain build 4 bytes per edge (25.3 MB here)
 for the offset start index. The nodes, roots, severed frontiers and the edge
 multiset by `(src, dst, kind, ts)` of the two `why` answers are identical, and
@@ -455,6 +476,16 @@ property of the adapter and is unchanged.
 
 The figures come from a single build of each form on one machine; sizes are
 deterministic for a given binary and input, and no timing is claimed.
+
+**Re-measured at format 6 and unchanged.** Version 6 appended `deduped` to
+`ReportBlock`, taking it from 280 to 288 bytes, so the obvious expectation is
+that both snapshots grew by eight. They did not: the whole table above
+reproduces byte for byte at commit `55ed477`, including both sizes. Section
+bodies are padded to `SECTION_ALIGN`, 64 bytes, and 280 and 288 round up to the
+same 320, so this bump costs nothing on disk. The figure it does move is
+`section_bytes.60`, which is what the benchmark baseline compares and why §9's
+baseline needed re-blessing. `README.md` carries the format 6 measurement
+against the commit that produced it, as §10 requires.
 
 ### Stage 4 — Snapshot
 
@@ -1217,15 +1248,32 @@ byte-identical, `dot` output is byte-identical whole, and path text is identical
 once the `(+2)` a collapsed edge adds is accounted for.
 
 **One figure does differ, deliberately.** The closure footer's `edges:` is the
-number of edges the traversal visited, which is `counts().edges` by another
-route and the length of the JSON `edges` array. In the small trace the tests
-compare both ways, a plain build prints `edges: 6 (4 shown after collapse)`; the
-deduplicated build of the same trace prints `edges: 4`. The drop in edges
-visited is the point of `--dedupe`, so the footer reports it, and the
-record-level truth lives in the per-edge `(+N)` suffix and in `source_offsets`.
-The node set, roots, severed frontiers, `complete`, and the multiset of edges
-by `(src, dst, kind, ts)` with multiplicity are identical between the two
-builds, which is the sense in which `--dedupe` changes no answer.
+number of edges **in the subgraph the query returned** — `sg.edges.len()` — which
+is the same figure as the length of the JSON `edges` array. It is **not**
+`counts().edges`, which is the edge count of the whole graph: in §5's E3
+measurement the same query's closure holds 280,584 edges against the graph's
+6,336,441, so the two are not one number by any route. The footer counts the
+edges the traversal visited, nothing wider.
+
+**The parenthetical that sometimes follows it obeys a rule, not a flag.**
+`(N shown after collapse)` is appended exactly when the number of display rows
+differs from the number of stored edges in the closure — that is, when some
+`(src, dst, kind)` group in the answer holds more than one stored edge — and is
+omitted when they agree. So a deduplicated build is *not* the build that prints
+a bare `edges: N`: it still prints the parenthetical whenever a
+`(src, dst, kind)` group spans several timestamps, which is the common case on
+real telemetry, and omits it only where every group in the answer sits at a
+single timestamp. The small trace the tests compare both ways is such a case,
+which is why a plain build there prints `edges: 6 (4 shown after collapse)` and
+the deduplicated build of the same trace prints `edges: 4`: an illustration of
+the rule above, not a rule of its own.
+
+The drop in edges visited is the point of `--dedupe`, so the footer reports it,
+and the record-level truth lives in the per-edge `x{count}` multiplicity, the
+`(+N)` suffix and `source_offsets`. The node set, roots, severed frontiers,
+`complete`, and the multiset of edges by `(src, dst, kind, ts)` with
+multiplicity are identical between the two builds, which is the sense in which
+`--dedupe` changes no answer.
 
 ### Timings
 
@@ -1325,6 +1373,56 @@ TEST-NET-1 (192.0.2.0/24): nothing from a real capture reaches the repository.
 The equivalence assertion is the one that matters most. §12.5 records why: a test
 that only parses the enriched format would have passed throughout the period
 when the adapter could not read it.
+
+### Edge deduplication
+
+`--dedupe` (§5) makes one claim — that collapsing edges identical in
+`(src, dst, kind, ts)` changes no answer — and the claim is only worth what the
+tests behind it are. They are recorded here because the work's own design
+document was folded into this one and deleted when it shipped, so this table is
+the only place in the repository that says what was promised and where it is
+proved. Every row below was checked against the named test.
+
+| Claim | Where |
+|---|---|
+| over all seven scenario fixtures: node count, the edge multiset weighted by offset count, every offset, `duplicate_edges` and `severed_nodes` all unmoved | `dedupe_preserves_every_scenario_fixture`, `crates/aetia-cli/tests/dedupe_equivalence.rs` |
+| a doubled CADETS trace collapses exactly two-to-one, and `why` answers identically | `dedupe_changes_no_answer_when_it_actually_collapses`, same file |
+| a mixed graph whose offset-list sizes are `[1, 1, 1, 3]` answers identically across five query shapes | `dedupe_collapses_a_mixed_graph_without_moving_an_answer`, same file |
+| the false-dependency guarantee through the auditd adapter, at one copy of the trace and at two | `dedupe_keeps_the_false_dependency_guarantee_through_auditd`, same file |
+| every source offset preserved, compared as sorted multisets, in the graph and again in the JSON document | the `offsets` and `edge_rows` helpers, asserted by all four tests above |
+| `duplicate_edges` is unchanged by `--dedupe`, so §5's baseline survives | `dedupe_preserves_every_scenario_fixture`; and `dedupe_does_not_change_the_duplicate_edge_metric`, `crates/aetia-graph/tests/snapshot_roundtrip.rs` |
+| the same `(src, dst, kind)` at two timestamps stays two edges | `edges_differing_only_in_time_are_not_collapsed`, `snapshot_roundtrip.rs` |
+| `collapse` counts records rather than edges | `collapse_counts_records_not_edges_under_dedupe`, the test module of `crates/aetia-cli/src/render/mod.rs` |
+| a path answer names every record behind a collapsed edge, and a plain path carries no `(+N)` at all | inside `dedupe_collapses_a_mixed_graph_without_moving_an_answer` |
+| `dot` output byte-identical between the two builds | same test |
+| 34 identical edges become one edge carrying 34 offsets, and survive the loader | `identical_edges_collapse_into_one_carrying_every_offset`, `snapshot_roundtrip.rs` |
+| every edge carries a list even when it is one, and `source_offset()` is its first element | `every_edge_carries_a_list_of_offsets_even_when_it_is_one`, same file |
+| a deduplicated graph keeps its adjacency through a reopen, outgoing and incoming both in timestamp order | `a_deduplicated_graph_keeps_its_adjacency_through_a_reopen`, same file |
+| `--dedupe` with `--limit` still records the limit, and answers as a plain build of the same prefix | `dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix`, `dedupe_equivalence.rs` |
+| a short `EdgeOffset` array is rejected on open | `a_deduplicated_snapshot_with_a_short_offset_array_is_rejected`, `snapshot_roundtrip.rs` |
+| an interior rotted `EdgeOffsetStart` entry does not panic a query | `bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query`, same file |
+| a deduplicated snapshot records that it was deduplicated, across a reopen — and a plain one records that it was not | `a_deduplicated_build_travels_inside_the_snapshot` and `a_plain_build_travels_as_not_deduplicated`, same file |
+| `size_of::<ReportBlock>()` has not moved without the format version moving with it | `the_report_block_size_is_pinned_to_the_format_version`, `crates/aetia-graph/src/snapshot/format.rs` |
+| a wrong `FORMAT_VERSION` is a hard error | `a_wrong_format_version_is_a_hard_error`, `snapshot_roundtrip.rs` |
+
+**There is deliberately no test that a format 4 snapshot is refused, and adding
+one would add nothing.** The check in `snapshot/read.rs` is a single `!=` on a
+`u32` against `FORMAT_VERSION`, so "older" and "newer" are not two directions
+through the code — they are the same branch, and the test above already takes
+it. This is recorded so the absence reads as a decision rather than an
+oversight.
+
+The last row is the only one that guards a *process* rather than a behaviour.
+`ReportBlock` is `#[repr(C)]` and `Pod`, and the derive rejects internal
+padding, so an accidental hole cannot appear; what nothing enforced until that
+test was that **appending** a field moves the block's serialized size, which
+moves `section_bytes.60`, which invalidates the benchmark baseline (§9). That
+had already happened here once: format 3 took the block from 272 to 280 bytes
+and the branch merged with the baseline still saying 272, repaired by a chore
+commit afterwards rather than alongside. `fmt`, `clippy` and the two test runs
+cannot see a stale baseline; only the baseline comparison can, and that is the
+one check a local run most easily skips. The test puts the failure in the crate
+that owns the invariant, where the message can say what to do about it.
 
 ### Layers
 
@@ -1688,6 +1786,18 @@ document describes in §6 — and no damaged input anywhere in the answer.
 for the reason §9 now gives: the release ships no machine-readable labels. Until
 that runs, this gate is half executed, and the restriction at the end of this
 section still binds.
+
+**Resuming this gate means rebuilding, not reopening.** The snapshot that run
+produced is a format 4 file, two bumps behind the current `FORMAT_VERSION`;
+the break is forward-only (§5), so no current binary can open
+it, and neither can any snapshot written before format 6. There is no converter
+and none is planned — snapshots are regenerable build artifacts. What resuming
+requires is therefore the **three Avro inputs**, not the snapshot: re-run
+Appendix A §2 against `ta1-cadets-e3-official.bin`, `.bin.1` and `.bin.2` in
+that order, then carry on from Appendix A §3. Budget for it accordingly, and
+re-measure rather than carrying a figure forward: a size stated against an older
+commit describes a file this binary cannot produce, whether or not the bump
+happened to change it (§5 records one that did not).
 
 The CADETS CDM18 adapter and `aetia build` exist, so this gate is executable
 rather than aspirational. **Appendix A** at the end of this document is the

@@ -1317,12 +1317,22 @@ fn a_deduplicated_graph_keeps_its_adjacency_through_a_reopen() {
             .map(|e| (e.ts().0, e.source_offsets().len()))
             .collect();
         assert_eq!(out, vec![(10, 3), (20, 2)]);
-        let inc: Vec<(i64, usize)> = graph
+        // Pinned per edge and in order, not by length and a sum: the file node
+        // has incoming edges from two different sources, and a length-and-sum
+        // assertion passes just as well when the collapse has handed the wrong
+        // offset slice to the wrong edge, or returned them out of time order.
+        // Incoming adjacency is ascending by timestamp (`freeze.rs` pins that),
+        // so the ts 15 edge from node 2 must sit between node 0's two.
+        let inc: Vec<(i64, u32, usize)> = graph
             .incoming(NodeId(1), Timestamp(i64::MAX))
-            .map(|e| (e.ts().0, e.source_offsets().len()))
+            .map(|e| (e.ts().0, e.src().0, e.source_offsets().len()))
             .collect();
-        assert_eq!(inc.len(), 3);
-        assert_eq!(inc.iter().map(|x| x.1).sum::<usize>(), 8);
+        assert_eq!(inc, vec![(10, 0, 3), (15, 2, 3), (20, 0, 2)]);
+        assert_eq!(
+            inc.iter().map(|x| x.2).sum::<usize>(),
+            8,
+            "all eight records are still reachable through the incoming half"
+        );
     }
 }
 
