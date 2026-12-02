@@ -1414,12 +1414,13 @@ set, because blessing there would overwrite the gate instead of running it. `res
 machine-dependent figures are inspectable without gating anything.
 
 Platform status: **not currently observed.** `bench/baselines/quick.json` was
-re-blessed for snapshot format 4, which added an input-manifest section: a new
-`section_bytes.80` of 16 bytes, and two growths from the input file name the
-manifest records, `section_bytes.40` from 1511 to 1532 (the string blob) and
-`section_bytes.41` from 616 to 620 (the string offsets). Those three are the
-only metrics that moved. The cross-platform observation described below was
-made against the superseded baseline and does not transfer, so it is recorded
+re-blessed for snapshot format 5, which added an edge-offset-start section:
+a new `section_bytes.25` of 20,200 bytes. That is the only metric that moved.
+The observations described below were made against superseded baselines and do
+not transfer. The format 4 re-bless added an input-manifest section, a new
+`section_bytes.80` of 16 bytes, and grew `section_bytes.40` from 1511 to 1532
+and `section_bytes.41` from 616 to 620; those three were the only metrics that
+moved then. The cross-platform observation is recorded
 here as history rather than as a live claim, and
 `bench/baselines/quick.platform-verified` is absent until a CI run re-earns
 it.
