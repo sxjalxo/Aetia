@@ -1250,3 +1250,44 @@ fn a_deduplicated_graph_keeps_its_adjacency_through_a_reopen() {
         assert_eq!(inc.iter().map(|x| x.1).sum::<usize>(), 8);
     }
 }
+
+/// With `EdgeOffset`'s length no longer pinned to the edge count, shrinking it
+/// by one element passes every other open-path check. Only the comparison
+/// against the last `EdgeOffsetStart` entry catches it.
+#[test]
+fn a_deduplicated_snapshot_with_a_short_offset_array_is_rejected() {
+    const EDGE_OFFSET: u16 = 24;
+    const EDGE_OFFSET_START: u16 = 25;
+    let mut b = GraphBuilder::new("t", "0.1.0");
+    for off in 0..5u64 {
+        b.push(Event {
+            ts: Timestamp(10),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(1), NodeKind::Process),
+            dst: EntityRef::new(EntityId(2), NodeKind::File),
+            source_offset: off,
+        });
+    }
+    b.dedupe_edges();
+    let path = tmp("short-edge-offset.aetia");
+    b.freeze().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    Graph::open(&path).expect("the unforged file opens");
+
+    let entries = u32_at(&bytes, 32) as usize;
+    let e = entry_of(&bytes, EDGE_OFFSET);
+    let len = u64_at(&bytes, e + 16);
+    let count = u64_at(&bytes, e + 24);
+    assert_eq!(count, 5, "fixture keeps every offset on one edge");
+    bytes[e + 16..e + 24].copy_from_slice(&(len - 8).to_le_bytes());
+    bytes[e + 24..e + 32].copy_from_slice(&(count - 1).to_le_bytes());
+    reseal(&mut bytes, entries);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection {
+            id: EDGE_OFFSET_START
+        }
+    );
+}
