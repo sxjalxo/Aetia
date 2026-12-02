@@ -14,7 +14,9 @@
           "dst": 1,
           "id": 0,
           "kind": "Recv",
-          "source_offset": 18402119,
+          "source_offsets": [
+            18402119
+          ],
           "src": 0,
           "ts": "1970-01-01T00:00:00.000001000Z"
         },
@@ -22,7 +24,9 @@
           "dst": 2,
           "id": 1,
           "kind": "Spawn",
-          "source_offset": 18419006,
+          "source_offsets": [
+            18419006
+          ],
           "src": 1,
           "ts": "1970-01-01T00:00:00.000002000Z"
         },
@@ -30,7 +34,9 @@
           "dst": 3,
           "id": 2,
           "kind": "Spawn",
-          "source_offset": 18419112,
+          "source_offsets": [
+            18419112
+          ],
           "src": 2,
           "ts": "1970-01-01T00:00:00.000003000Z"
         },
@@ -38,7 +44,9 @@
           "dst": 4,
           "id": 3,
           "kind": "Write",
-          "source_offset": 18429372,
+          "source_offsets": [
+            18429372
+          ],
           "src": 3,
           "ts": "1970-01-01T00:00:00.000004000Z"
         }
@@ -160,5 +168,5 @@
       "truncated_at": []
     }
   ],
-  "schema_version": 2
+  "schema_version": 3
 }

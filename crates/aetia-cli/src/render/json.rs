@@ -69,7 +69,7 @@ fn edge_json(g: &Graph, id: aetia_model::EdgeId) -> serde_json::Value {
         "dst": e.dst().0,
         "kind": e.kind().name(),
         "ts": format_rfc3339(e.ts()),
-        "source_offset": e.source_offset(),
+        "source_offsets": e.source_offsets(),
     })
 }
 
@@ -148,7 +148,7 @@ pub fn subgraph_json(
 pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 2,
+        "schema_version": 3,
         "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
         "provenance": {
             "read": { "truncated": r.truncated },

@@ -39,7 +39,7 @@ fn why_json(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Valu
 #[test]
 fn json_carries_its_own_schema_version_and_the_query_that_produced_it() {
     let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     assert_eq!(v["query"]["kind"], "why");
     assert_eq!(v["query"]["selector"], "/tmp/vUgefal");
     assert!(v["query"]["at"].is_string());
@@ -53,7 +53,10 @@ fn json_edges_carry_their_source_offsets() {
     let edges = v["edges"].as_array().unwrap();
     assert_eq!(edges.len(), 4);
     for e in edges {
-        assert!(e["source_offset"].is_u64(), "every edge is traceable: {e}");
+        assert!(
+            e["source_offsets"][0].is_u64(),
+            "every edge is traceable: {e}"
+        );
         assert!(e["ts"].is_string());
         assert!(e["kind"].is_string());
     }
@@ -198,7 +201,7 @@ fn path_doc(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Val
 #[test]
 fn path_json_reports_hops_and_both_endpoints() {
     let v = path_json("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     assert_eq!(v["query"]["kind"], "path");
     assert_eq!(v["result"]["hops"], 3);
     assert_eq!(v["nodes"].as_array().unwrap().len(), 4);
@@ -207,7 +210,7 @@ fn path_json_reports_hops_and_both_endpoints() {
 #[test]
 fn an_ambiguous_selector_yields_one_document_with_one_result_per_match() {
     let v = why_doc("recreated-path", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     assert_eq!(v["results"].as_array().unwrap().len(), 2);
 }
 
@@ -246,7 +249,7 @@ fn dot_labels_an_incomplete_result_at_graph_level() {
 #[test]
 fn path_json_is_one_results_array_like_every_other_query() {
     let doc = path_doc("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(doc["schema_version"], 2);
+    assert_eq!(doc["schema_version"], 3);
     let results = doc["results"].as_array().expect("a results array");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["query"]["kind"], "path");
@@ -268,7 +271,7 @@ fn a_route_that_does_not_exist_is_still_a_json_document() {
     )
     .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&out).expect("valid json");
-    assert_eq!(doc["schema_version"], 2);
+    assert_eq!(doc["schema_version"], 3);
     assert_eq!(
         doc["results"].as_array().unwrap().len(),
         1,
@@ -507,7 +510,7 @@ fn a_path_negative_emits_one_result_element_carrying_completeness() {
     assert_eq!(
         doc,
         serde_json::json!({
-            "schema_version": 2,
+            "schema_version": 3,
             "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
             "provenance": {
                 "read": { "truncated": false },
@@ -947,5 +950,28 @@ fn a_snapshot_with_no_manifest_still_states_its_provenance() {
     assert_eq!(
         doc["provenance"]["inputs"].as_array().map(Vec::len),
         Some(0)
+    );
+}
+
+#[test]
+fn an_edge_lists_every_record_behind_it() {
+    let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
+    assert_eq!(v["schema_version"], 3);
+
+    let edges = v["edges"].as_array().expect("edges");
+    assert!(!edges.is_empty());
+    for e in edges {
+        let offs = e["source_offsets"]
+            .as_array()
+            .unwrap_or_else(|| panic!("edge has no source_offsets array: {e}"));
+        assert!(
+            !offs.is_empty(),
+            "every edge names at least one record: {e}"
+        );
+        assert!(offs.iter().all(|o| o.is_u64()), "{e}");
+    }
+    assert!(
+        edges[0]["source_offset"].is_null(),
+        "the scalar key is replaced, not kept alongside"
     );
 }

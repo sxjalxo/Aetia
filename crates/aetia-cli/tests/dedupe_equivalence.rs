@@ -105,6 +105,46 @@ fn assert_same_answer(a: &serde_json::Value, b: &serde_json::Value, what: &str) 
         a["provenance"]["inputs"], b["provenance"]["inputs"],
         "{what}: provenance.inputs"
     );
+
+    // The evidence chain: a collapsed edge must name every record it stands
+    // for. Compared as rows weighted by offset count, and as the flattened
+    // offset list, because the deduped document has fewer, fatter edges.
+    let (rows_a, offs_a) = edge_rows(a);
+    let (rows_b, offs_b) = edge_rows(b);
+    assert_eq!(rows_a, rows_b, "{what}: edge rows weighted by offset count");
+    assert_eq!(
+        offs_a, offs_b,
+        "{what}: every source offset in the document"
+    );
+}
+
+/// `results[0].edges` as `(src, dst, kind, ts)` rows, one per source offset,
+/// plus the flattened sorted offsets.
+type Row = (String, String, String, String);
+
+fn edge_rows(doc: &serde_json::Value) -> (Vec<Row>, Vec<u64>) {
+    let mut rows = Vec::new();
+    let mut offs = Vec::new();
+    for e in doc["results"][0]["edges"].as_array().expect("edges array") {
+        let o: Vec<u64> = e["source_offsets"]
+            .as_array()
+            .unwrap_or_else(|| panic!("edge has no source_offsets array: {e}"))
+            .iter()
+            .map(|x| x.as_u64().expect("u64 offset"))
+            .collect();
+        for _ in &o {
+            rows.push((
+                e["src"].to_string(),
+                e["dst"].to_string(),
+                e["kind"].to_string(),
+                e["ts"].to_string(),
+            ));
+        }
+        offs.extend(o);
+    }
+    rows.sort();
+    offs.sort_unstable();
+    (rows, offs)
 }
 
 #[test]
