@@ -1183,3 +1183,68 @@ fn a_query_document_reports_a_bounded_build() {
     let doc = why_doc_of(&out, "pid:4721");
     assert_eq!(doc["provenance"]["limit_applied"], 8, "{doc}");
 }
+
+/// A zero-node snapshot is reachable in ordinary use: `--limit` small enough to
+/// be consumed by entity records alone yields a graph with nothing in it. Every
+/// surface has to survive that — the counts, the manifest, both renderers, and
+/// a query — and until now nothing pinned any of it. These are regression pins
+/// on behaviour that is already correct, not the discovery of a defect.
+#[test]
+fn a_zero_node_snapshot_survives_every_surface() {
+    let input = wget_drop_trace("a_zero_node_snapshot_survives_every_surface");
+    let out = input.with_file_name("zero.aetia");
+    let summary = build(&[input], &out, SourceKind::Cadets, false, Some(4), None).expect("build");
+    assert!(summary.contains("nodes: 0   edges: 0"), "{summary}");
+
+    let g = Graph::open(&out).expect("a zero-node snapshot opens");
+    assert_eq!(g.counts().nodes, 0);
+    assert_eq!(g.counts().edges, 0);
+
+    // The manifest still describes the inputs: an empty graph is not an
+    // unprovenanced one, and the read genuinely happened.
+    assert_eq!(g.report().inputs.len(), 1);
+    assert_eq!(g.report().inputs[0].records, 4);
+
+    let text = aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Text).unwrap();
+    assert!(text.contains("nodes: 0"), "{text}");
+    assert!(
+        text.contains("read: no decode error"),
+        "bounded, not complete:\n{text}"
+    );
+
+    let json = aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Json).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&json).expect("json");
+    assert_eq!(v["graph"]["node_count"], 0);
+    assert_eq!(v["inputs"].as_array().map(Vec::len), Some(1));
+}
+
+/// A selector against an empty graph matches nothing, and that is exit 2 —
+/// "the query worked and found nothing" — not a panic and not exit 1. Section 7
+/// makes those three distinct, and an empty graph is the easiest way to get the
+/// middle one wrong.
+#[test]
+fn a_query_against_an_empty_graph_is_no_match_not_a_crash() {
+    let input = wget_drop_trace("a_query_against_an_empty_graph_is_no_match_not_a_crash");
+    let out = input.with_file_name("zero-q.aetia");
+    build(&[input], &out, SourceKind::Cadets, false, Some(4), None).expect("build");
+
+    for selector in ["pid:4991", "path:/tmp/vUgefal"] {
+        let err = aetia_cli::run_closure_query(
+            &out,
+            aetia_cli::QueryKind::Why,
+            selector,
+            None,
+            None,
+            aetia_cli::cli::BudgetArgs {
+                max_nodes: None,
+                max_edges: None,
+                max_depth: None,
+            },
+            aetia_cli::Format::Json,
+            false,
+            false,
+        )
+        .expect_err("nothing can match an empty graph");
+        assert_eq!(err.exit_code().code(), 2, "selector {selector}: {err}");
+    }
+}
