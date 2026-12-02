@@ -47,9 +47,13 @@ fn offsets(g: &Graph) -> Vec<u64> {
 }
 
 fn why_json(snapshot: &Path, selector: &str) -> serde_json::Value {
+    query_json(snapshot, QueryKind::Why, selector)
+}
+
+fn query_json(snapshot: &Path, kind: QueryKind, selector: &str) -> serde_json::Value {
     let (out, _code) = aetia_cli::run_closure_query(
         snapshot,
-        QueryKind::Why,
+        kind,
         selector,
         None,
         None,
@@ -66,13 +70,21 @@ fn why_json(snapshot: &Path, selector: &str) -> serde_json::Value {
     serde_json::from_str(&out).expect("json")
 }
 
-/// The node set of a document's first result, as `(entity, path)` pairs.
-fn node_set(doc: &serde_json::Value) -> BTreeSet<(String, String)> {
+/// The node set of a document's first result, as `(id, entity, path)` triples.
+/// The id is in the key so a node missing both other fields cannot compare
+/// equal to another such node.
+fn node_set(doc: &serde_json::Value) -> BTreeSet<(String, String, String)> {
     doc["results"][0]["nodes"]
         .as_array()
         .expect("nodes array")
         .iter()
-        .map(|n| (n["entity"].to_string(), n["path"].to_string()))
+        .map(|n| {
+            (
+                n["id"].to_string(),
+                n["entity"].to_string(),
+                n["path"].to_string(),
+            )
+        })
         .collect()
 }
 
@@ -206,54 +218,150 @@ fn dedupe_changes_no_answer_when_it_actually_collapses() {
 
 #[test]
 fn dedupe_keeps_the_false_dependency_guarantee_through_auditd() {
-    let dir = temp("auditd");
-    let input = aetia_fixtures::auditd_false_dependency_trace(&dir).expect("trace");
+    // One copy is the no-op parity case. Two copies collapse for real; the
+    // auditd offset is the audit serial, so the duplicates carry IDENTICAL
+    // offsets, and both must still be kept.
+    for copies in [1usize, 2] {
+        let dir = temp("auditd");
+        let single = aetia_fixtures::auditd_false_dependency_trace(&dir).expect("trace");
+        // The auditd adapter reads exactly one input, so the trace is repeated
+        // inside one file rather than passed twice.
+        let input = dir.join("repeated.log");
+        let text = std::fs::read(&single).expect("read trace");
+        std::fs::write(&input, text.repeat(copies)).expect("write repeated");
+        let plain = dir.join("plain.aetia");
+        let dd = dir.join("dedup.aetia");
+        let inputs = vec![input];
+        build(
+            &inputs,
+            &plain,
+            SourceKind::Auditd,
+            false,
+            None,
+            None,
+            false,
+        )
+        .expect("plain");
+        build(&inputs, &dd, SourceKind::Auditd, false, None, None, true).expect("dedup");
+
+        let (gp, gd) = (
+            Graph::open(&plain).expect("plain"),
+            Graph::open(&dd).expect("dedup"),
+        );
+        let n = gp.counts().edges / copies as u64;
+        println!(
+            "auditd x{copies}: edges plain={} dedup={} offsets={}",
+            gp.counts().edges,
+            gd.counts().edges,
+            offsets(&gd).len()
+        );
+        assert!(n > 0, "the trace must produce edges");
+        assert_eq!(gd.counts().edges, n, "dedupe leaves one edge per record");
+        assert_eq!(gp.counts().nodes, gd.counts().nodes, "node count");
+        assert_eq!(edge_multiset(&gp), edge_multiset(&gd), "edge multiset");
+        assert_eq!(offsets(&gp), offsets(&gd), "every offset survives");
+        assert_eq!(
+            offsets(&gd).len() as u64,
+            n * copies as u64,
+            "every record keeps an offset, equal or not"
+        );
+
+        let (qp, qd) = (
+            why_json(&plain, "/var/tmp/payload"),
+            why_json(&dd, "/var/tmp/payload"),
+        );
+        assert_same_answer(&qp, &qd, "why(/var/tmp/payload)");
+        // The decisive claim: the secret is read after the payload is
+        // written, so it is never in the explanation, in either build.
+        for (label, doc) in [("plain", &qp), ("dedup", &qd)] {
+            let nodes = node_set(doc);
+            assert!(
+                nodes.iter().any(|(_, _, p)| p.contains("/var/tmp/payload")),
+                "{label} x{copies}: the payload itself must be in the answer"
+            );
+            assert!(
+                !nodes.iter().any(|(_, _, p)| p.contains("/var/lib/secret")),
+                "{label} x{copies}: the secret must not explain the payload"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
+    // split-b.bin is the final EVENT_WRITE alone, so repeating it duplicates
+    // exactly one of the four edges. The result is the shape E3 actually has:
+    // one group of three alongside three edges that collapse not at all.
+    // Groups of uniform size cannot catch a per-group offset-range bug.
+    let dir = temp("mixed");
+    let parts = aetia_fixtures::split_trace(&dir).expect("fixture");
+    let inputs = vec![
+        parts[0].clone(),
+        parts[1].clone(),
+        parts[1].clone(),
+        parts[1].clone(),
+    ];
     let plain = dir.join("plain.aetia");
     let dd = dir.join("dedup.aetia");
-    let inputs = vec![input];
     build(
         &inputs,
         &plain,
-        SourceKind::Auditd,
+        SourceKind::Cadets,
         false,
         None,
         None,
         false,
     )
     .expect("plain");
-    build(&inputs, &dd, SourceKind::Auditd, false, None, None, true).expect("dedup");
-
+    build(&inputs, &dd, SourceKind::Cadets, false, None, None, true).expect("dedup");
     let (gp, gd) = (
         Graph::open(&plain).expect("plain"),
         Graph::open(&dd).expect("dedup"),
     );
+
+    let mut sizes: Vec<usize> = (0..gd.counts().edges as u32)
+        .map(|i| gd.edge(aetia_model::EdgeId(i)).source_offsets().len())
+        .collect();
+    sizes.sort_unstable();
     println!(
-        "auditd: edges plain={} dedup={}",
+        "mixed: plain={} dedup={} sizes={sizes:?}",
         gp.counts().edges,
         gd.counts().edges
     );
-    assert!(gp.counts().edges > 0, "the trace must produce edges");
+
+    assert_eq!(
+        gp.counts().edges,
+        6,
+        "three copies of the Write plus three singles"
+    );
+    assert_eq!(gd.counts().edges, 4, "only the Write group collapses");
     assert_eq!(gp.counts().nodes, gd.counts().nodes, "node count");
     assert_eq!(edge_multiset(&gp), edge_multiset(&gd), "edge multiset");
-    assert_eq!(offsets(&gp), offsets(&gd), "every offset survives");
-
-    let (qp, qd) = (
-        why_json(&plain, "/var/tmp/payload"),
-        why_json(&dd, "/var/tmp/payload"),
+    assert_eq!(offsets(&gp), offsets(&gd), "every record stays reachable");
+    // The non-uniformity is the point: one edge owns three offsets, three own one.
+    assert_eq!(
+        sizes,
+        vec![1, 1, 1, 3],
+        "a group of three beside three singles"
     );
-    assert_same_answer(&qp, &qd, "why(/var/tmp/payload)");
-    // The decisive claim: the secret is read after the payload is written, so
-    // it is never in the explanation, in either build.
-    for (label, doc) in [("plain", &qp), ("dedup", &qd)] {
-        let nodes = node_set(doc);
-        assert!(
-            nodes.iter().any(|(_, p)| p.contains("/var/tmp/payload")),
-            "{label}: the payload itself must be in the answer"
+
+    for (kind, selector) in [
+        (QueryKind::Why, "/tmp/vUgefal"),
+        (QueryKind::Ancestors, "/tmp/vUgefal"),
+        (QueryKind::Descendants, "/tmp/vUgefal"),
+        (QueryKind::Descendants, "node:0"),
+        (QueryKind::Impact, "node:0"),
+    ] {
+        let (qp, qd) = (
+            query_json(&plain, kind, selector),
+            query_json(&dd, kind, selector),
         );
         assert!(
-            !nodes.iter().any(|(_, p)| p.contains("/var/lib/secret")),
-            "{label}: the secret must not explain the payload"
+            !node_set(&qd).is_empty(),
+            "{kind:?} {selector}: reaches something"
         );
+        assert_same_answer(&qp, &qd, &format!("{kind:?} {selector} on the mixed graph"));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
