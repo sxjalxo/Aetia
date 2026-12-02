@@ -458,5 +458,28 @@ fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
     );
     assert!(dp.contains("x3"), "dot must show the group of three: {dp}");
     assert_eq!(dp, ddd, "dot answer differs between builds");
+
+    // The path renderer names every record behind a collapsed edge too: the
+    // Write standing for three records prints `(+2)`, and a plain build, where
+    // every edge is one record, prints no `(+` anywhere.
+    let path = |snap: &Path| {
+        aetia_cli::run_path_query(snap, "pid:4721", "/tmp/vUgefal", "0", Format::Text, false)
+            .expect("path")
+            .0
+    };
+    let (pp, pd) = (path(&plain), path(&dd));
+    println!(
+        "path plain:
+{pp}
+path dedup:
+{pd}"
+    );
+    assert!(pd.contains("(+2)"), "the collapsed Write must say so: {pd}");
+    assert!(!pp.contains("(+"), "a plain path has no multiplicity: {pp}");
+    assert_eq!(
+        pd.replace(" (+2)", ""),
+        pp,
+        "the path answers differ by more than the (+N) suffix"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
