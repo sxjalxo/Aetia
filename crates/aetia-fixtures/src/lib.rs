@@ -76,9 +76,7 @@ fn push(b: &mut GraphBuilder, ts: i64, kind: EdgeKind, src: EntityRef, dst: Enti
     );
 }
 
-/// The motivating scenario from the spec: an inbound connection reaches nginx,
-/// which spawns a shell, which spawns wget, which writes the dropped file.
-pub fn wget_drop() -> Graph {
+pub fn wget_drop_builder() -> GraphBuilder {
     let mut b = GraphBuilder::new("fixture", "wget-drop");
     let net = || endpoint(NET, "81.49.200.166", 80);
     let nginx = || {
@@ -118,13 +116,16 @@ pub fn wget_drop() -> Graph {
         dropped(),
         18_429_372,
     );
-    b.freeze()
+    b
 }
 
-/// The decisive fixture. wget writes the file at t=4000 and only afterwards
-/// reads /etc/shadow at t=5000. A time-respecting `why(/tmp/vUgefal)` must not
-/// contain the secret; a time-blind one will.
-pub fn false_dependency() -> Graph {
+/// The motivating scenario from the spec: an inbound connection reaches nginx,
+/// which spawns a shell, which spawns wget, which writes the dropped file.
+pub fn wget_drop() -> Graph {
+    wget_drop_builder().freeze()
+}
+
+pub fn false_dependency_builder() -> GraphBuilder {
     let mut b = GraphBuilder::new("fixture", "false-dependency");
     let wget = || process(WGET, 4991, "wget http://host/vUgefal", "/usr/bin/wget");
     let dropped = || file(DROPPED, "/tmp/vUgefal");
@@ -132,12 +133,17 @@ pub fn false_dependency() -> Graph {
 
     push(&mut b, 4_000, EdgeKind::Write, wget(), dropped(), 1);
     push(&mut b, 5_000, EdgeKind::Read, shadow(), wget(), 2);
-    b.freeze()
+    b
 }
 
-/// One filesystem path, two object identities, as happens when a path is
-/// deleted and re-created. Both must be explained, never collapsed.
-pub fn recreated_path() -> Graph {
+/// The decisive fixture. wget writes the file at t=4000 and only afterwards
+/// reads /etc/shadow at t=5000. A time-respecting `why(/tmp/vUgefal)` must not
+/// contain the secret; a time-blind one will.
+pub fn false_dependency() -> Graph {
+    false_dependency_builder().freeze()
+}
+
+pub fn recreated_path_builder() -> GraphBuilder {
     let mut b = GraphBuilder::new("fixture", "recreated-path");
     let wget = || process(WGET, 4991, "wget http://host/vUgefal", "/usr/bin/wget");
     let first = || file(DROPPED, "/tmp/vUgefal");
@@ -147,12 +153,16 @@ pub fn recreated_path() -> Graph {
     push(&mut b, 2_000, EdgeKind::Delete, wget(), first(), 2);
     push(&mut b, 3_000, EdgeKind::Create, wget(), second(), 3);
     push(&mut b, 4_000, EdgeKind::Write, wget(), second(), 4);
-    b.freeze()
+    b
 }
 
-/// Forty thousand reads of one file by one process. The graph keeps every
-/// edge; only the display layer may collapse them.
-pub fn read_storm() -> Graph {
+/// One filesystem path, two object identities, as happens when a path is
+/// deleted and re-created. Both must be explained, never collapsed.
+pub fn recreated_path() -> Graph {
+    recreated_path_builder().freeze()
+}
+
+pub fn read_storm_builder() -> GraphBuilder {
     let mut b = GraphBuilder::new("fixture", "read-storm");
     for i in 0..40_000u64 {
         push(
@@ -164,12 +174,16 @@ pub fn read_storm() -> Graph {
             i,
         );
     }
-    b.freeze()
+    b
 }
 
-/// Mutual influence: the process writes the file, later reads it back, writes
-/// again. A traversal must terminate and must not repeat a node.
-pub fn cycle() -> Graph {
+/// Forty thousand reads of one file by one process. The graph keeps every
+/// edge; only the display layer may collapse them.
+pub fn read_storm() -> Graph {
+    read_storm_builder().freeze()
+}
+
+pub fn cycle_builder() -> GraphBuilder {
     let mut b = GraphBuilder::new("fixture", "cycle");
     let p = || process(READER, 900, "cache-daemon", "/usr/bin/cache-daemon");
     let f = || file(SHARED_FILE, "/var/cache/state");
@@ -178,12 +192,16 @@ pub fn cycle() -> Graph {
     push(&mut b, 2_000, EdgeKind::Read, f(), p(), 2);
     push(&mut b, 3_000, EdgeKind::Write, p(), f(), 3);
     push(&mut b, 4_000, EdgeKind::Read, f(), p(), 4);
-    b.freeze()
+    b
 }
 
-/// Two independent entry points converge on one artifact. Both must be
-/// classified as roots and neither dropped.
-pub fn multi_root() -> Graph {
+/// Mutual influence: the process writes the file, later reads it back, writes
+/// again. A traversal must terminate and must not repeat a node.
+pub fn cycle() -> Graph {
+    cycle_builder().freeze()
+}
+
+pub fn multi_root_builder() -> GraphBuilder {
     let mut b = GraphBuilder::new("fixture", "multi-root");
     let net_a = || endpoint(NET, "81.49.200.166", 80);
     let net_b = || endpoint(SECOND_NET, "10.0.0.9", 443);
@@ -202,19 +220,16 @@ pub fn multi_root() -> Graph {
     push(&mut b, 2_000, EdgeKind::Recv, net_b(), proc_b(), 2);
     push(&mut b, 3_000, EdgeKind::Write, proc_a(), shared(), 3);
     push(&mut b, 4_000, EdgeKind::Write, proc_b(), shared(), 4);
-    b.freeze()
+    b
 }
 
-/// The counterpart to `false_dependency` for the second correctness claim: an
-/// explanation that stops because data is missing must say so. The pipe's only
-/// inbound edge was lost to a dropped write whose subject no record defined,
-/// so `why(/tmp/payload)` ends on the pipe and must report it as a severed
-/// frontier, never as a root, with `complete: false`.
-///
-/// The same scenario as `severed_frontier_trace`, built through the builder
-/// rather than read from CDM, so the rendered output can be pinned by golden
-/// without an adapter in the loop.
-pub fn severed_frontier() -> Graph {
+/// Two independent entry points converge on one artifact. Both must be
+/// classified as roots and neither dropped.
+pub fn multi_root() -> Graph {
+    multi_root_builder().freeze()
+}
+
+pub fn severed_frontier_builder() -> GraphBuilder {
     let mut b = GraphBuilder::new("fixture", "severed-frontier");
     let pipe = || EntityRef::new(EntityId(PIPE), NodeKind::Pipe);
     let writer = || process(WGET, 4991, "payload-writer", "/usr/bin/payload-writer");
@@ -229,7 +244,20 @@ pub fn severed_frontier() -> Graph {
         }],
         "EVENT_WRITE whose subject was never defined",
     );
-    b.freeze()
+    b
+}
+
+/// The counterpart to `false_dependency` for the second correctness claim: an
+/// explanation that stops because data is missing must say so. The pipe's only
+/// inbound edge was lost to a dropped write whose subject no record defined,
+/// so `why(/tmp/payload)` ends on the pipe and must report it as a severed
+/// frontier, never as a root, with `complete: false`.
+///
+/// The same scenario as `severed_frontier_trace`, built through the builder
+/// rather than read from CDM, so the rendered output can be pinned by golden
+/// without an adapter in the loop.
+pub fn severed_frontier() -> Graph {
+    severed_frontier_builder().freeze()
 }
 
 /// A route exists, and a node the search expands BEFORE reaching the target
@@ -395,16 +423,26 @@ pub fn path_severed_off_route() -> Graph {
     b.freeze()
 }
 
-pub fn all() -> Vec<(&'static str, Graph)> {
+/// Every scenario as an unfrozen builder, so a caller can change how it is
+/// frozen. `all()` is this list frozen plainly; the deduplication tests freeze
+/// it a second way and compare.
+pub fn builders() -> Vec<(&'static str, GraphBuilder)> {
     vec![
-        ("wget-drop", wget_drop()),
-        ("false-dependency", false_dependency()),
-        ("recreated-path", recreated_path()),
-        ("read-storm", read_storm()),
-        ("cycle", cycle()),
-        ("multi-root", multi_root()),
-        ("severed-frontier", severed_frontier()),
+        ("wget-drop", wget_drop_builder()),
+        ("false-dependency", false_dependency_builder()),
+        ("recreated-path", recreated_path_builder()),
+        ("read-storm", read_storm_builder()),
+        ("cycle", cycle_builder()),
+        ("multi-root", multi_root_builder()),
+        ("severed-frontier", severed_frontier_builder()),
     ]
+}
+
+pub fn all() -> Vec<(&'static str, Graph)> {
+    builders()
+        .into_iter()
+        .map(|(name, b)| (name, b.freeze()))
+        .collect()
 }
 
 /// Write every scenario into `dir` as `<name>.aetia`.
