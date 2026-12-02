@@ -395,11 +395,12 @@ Sections (each 64-byte aligned):
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` is **4**, and a mismatch is a hard error. No migrations in
-  v0.1. Each bump is forward-only: version 4 reads no version 3 file, and a
-  binary built for an older version refuses a version 4 file by the
+- `format_version` is **5**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 5 reads no version 4 file, and a
+  binary built for an older version refuses a version 5 file by the
   magic-and-version check rather than misreading a shorter report block.
-  Version 4 broke for the input manifest section; version 3 broke for the
+  Version 5 broke for the edge offset CSR, so an edge carries a list of source
+  offsets; version 4 broke for the input manifest section; version 3 broke for the
   `truncated` flag below; version 2 broke for the
   `PipeWrite`/`PipeRead` edge discriminants, the wider per-kind edge block, and
   the severance sections. Snapshots are regenerable build artifacts, excluded
@@ -972,7 +973,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 4, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 5, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1023,7 +1024,7 @@ in sorted order, which is how they are shown here:
 
 ```json
 {
-  "graph":     { "edge_count": 0, "format_version": 4, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 5, "node_count": 0 },
   "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
   "report":    { "adapter_version": "", "attr_conflicts": 0, "duplicate_edges": 0,

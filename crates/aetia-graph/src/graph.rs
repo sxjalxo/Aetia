@@ -41,6 +41,11 @@ pub(crate) struct Columns {
     pub(crate) edge_kind: Vec<u8>,
     pub(crate) edge_ts: Vec<i64>,
     pub(crate) edge_offset: Vec<u64>,
+    /// Start index into `edge_offset` for each edge, with a trailing total so
+    /// edge `i` owns `edge_offset[edge_offset_start[i] .. edge_offset_start[i + 1]]`.
+    /// The same shape the adjacency uses. An undeduplicated build fills it
+    /// `[0, 1, 2, ..., edges]`, so there is one on-disk layout, not two.
+    pub(crate) edge_offset_start: Vec<u32>,
 
     pub(crate) out_offsets: Vec<u32>,
     pub(crate) out_edges: Vec<u32>,
@@ -211,6 +216,13 @@ col!(edge_dst_col, u32s, u32, EdgeDst, edge_dst);
 col!(edge_kind_col, u8s, u8, EdgeKind, edge_kind);
 col!(edge_ts_col, i64s, i64, EdgeTs, edge_ts);
 col!(edge_offset_col, u64s, u64, EdgeOffset, edge_offset);
+col!(
+    edge_offset_start_col,
+    u32s,
+    u32,
+    EdgeOffsetStart,
+    edge_offset_start
+);
 col!(out_offsets_col, u32s, u32, OutOffsets, out_offsets);
 col!(out_edges_col, u32s, u32, OutEdges, out_edges);
 col!(in_offsets_col, u32s, u32, InOffsets, in_offsets);
@@ -556,7 +568,20 @@ impl EdgeView<'_> {
         Timestamp(self.graph.edge_ts_col()[self.i()])
     }
 
+    /// A representative record for this edge: the first of `source_offsets()`.
     pub fn source_offset(&self) -> u64 {
-        self.graph.edge_offset_col()[self.i()]
+        self.source_offsets()[0]
+    }
+
+    /// Every record that produced this edge. Length one unless the snapshot
+    /// was built with `--dedupe`, in which case these are the offsets of all
+    /// the identical edges this one stands for. Section 4 requires the whole
+    /// list: an edge that named one of forty would break the evidence chain
+    /// at the surface where it is actually consumed.
+    pub fn source_offsets(&self) -> &[u64] {
+        let start = self.graph.edge_offset_start_col();
+        let s = start[self.i()] as usize;
+        let e = start[self.i() + 1] as usize;
+        &self.graph.edge_offset_col()[s..e]
     }
 }

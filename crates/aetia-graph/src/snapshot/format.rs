@@ -1,6 +1,11 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 5 for the edge offset CSR: an edge carries a list of source
+/// offsets rather than one, so `--dedupe` can collapse identical edges
+/// without discarding the records they came from. Forward-only, as every
+/// bump before it.
+///
 /// Bumped to 4 for the input manifest section: a trace may be several files,
 /// so a `source_offset` ordinal is only resolvable alongside the ordered list
 /// of inputs and their record counts. Forward-only, as 3 and 2 were.
@@ -13,7 +18,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 ///
 /// Bumped to 2 for the `PipeWrite`/`PipeRead` edge discriminants, the wider
 /// `edges_by_kind` block, and the severance sections.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -112,6 +117,7 @@ pub enum SectionId {
     EdgeKind = 22,
     EdgeTs = 23,
     EdgeOffset = 24,
+    EdgeOffsetStart = 25,
     OutOffsets = 30,
     OutEdges = 31,
     InOffsets = 32,
@@ -135,7 +141,7 @@ impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 37] = [
+    pub(crate) const ALL: [SectionId; 38] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -156,6 +162,7 @@ impl SectionId {
         SectionId::EdgeKind,
         SectionId::EdgeTs,
         SectionId::EdgeOffset,
+        SectionId::EdgeOffsetStart,
         SectionId::OutOffsets,
         SectionId::OutEdges,
         SectionId::InOffsets,
@@ -198,6 +205,7 @@ impl SectionId {
             | SectionId::NodeRemoteAddr
             | SectionId::EdgeSrc
             | SectionId::EdgeDst
+            | SectionId::EdgeOffsetStart
             | SectionId::OutOffsets
             | SectionId::OutEdges
             | SectionId::InOffsets
@@ -259,6 +267,8 @@ impl SectionId {
             // saturating: a forged header may declare u64::MAX nodes, and the
             // comparison must reject it rather than wrap to zero.
             SectionId::OutOffsets | SectionId::InOffsets => node_count.saturating_add(1),
+            // saturating for the same reason: a trailing total follows the edges.
+            SectionId::EdgeOffsetStart => edge_count.saturating_add(1),
             SectionId::Report => 1,
             // Every node enters the entity index, unfiltered, so the header
             // determines this pair exactly.

@@ -104,12 +104,14 @@ impl GraphBuilder {
             }
         }
 
+        cols.edge_offset_start.push(0);
         for e in edges {
             cols.edge_src.push(e.src.0);
             cols.edge_dst.push(e.dst.0);
             cols.edge_kind.push(e.kind as u8);
             cols.edge_ts.push(e.ts.0);
             cols.edge_offset.push(e.source_offset);
+            cols.edge_offset_start.push(cols.edge_offset.len() as u32);
         }
 
         cols.out_edges = permutation(edges, true);

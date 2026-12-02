@@ -971,11 +971,11 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
     let bytes = mapped.section_bytes().expect("a mapped graph has sections");
     // Every section the format requires is present and reported.
     // Every section the format requires is present and non-empty where the
-    // 37 is the number of sections the format declares, a bare literal because
+    // 38 is the number of sections the format declares, a bare literal because
     // `SectionId` is crate-private; adding a section deliberately fails this.
     assert_eq!(
         bytes.len(),
-        37,
+        38,
         "all declared sections are reported: {bytes:?}"
     );
     assert_eq!(
@@ -1105,4 +1105,26 @@ fn an_input_with_zero_records_is_skipped_when_resolving() {
         ..IngestReport::default()
     };
     assert_eq!(r.resolve_offset(3), Some(("c.bin", 0)));
+}
+
+#[test]
+fn every_edge_carries_a_list_of_offsets_even_when_it_is_one() {
+    let path = tmp("rt-offset-csr.aetia");
+    let built = sample();
+    built.write_snapshot(&path).expect("write");
+    let g = Graph::open(&path).expect("open");
+
+    for i in 0..g.counts().edges as u32 {
+        let e = g.edge(aetia_model::EdgeId(i));
+        assert_eq!(
+            e.source_offsets().len(),
+            1,
+            "an undeduplicated build gives every edge exactly one offset"
+        );
+        assert_eq!(
+            e.source_offsets()[0],
+            e.source_offset(),
+            "the scalar accessor is the first of the list"
+        );
+    }
 }
