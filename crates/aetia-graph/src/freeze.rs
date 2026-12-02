@@ -105,19 +105,59 @@ impl GraphBuilder {
         }
 
         cols.edge_offset_start.push(0);
-        for e in edges {
-            cols.edge_src.push(e.src.0);
-            cols.edge_dst.push(e.dst.0);
-            cols.edge_kind.push(e.kind as u8);
-            cols.edge_ts.push(e.ts.0);
-            cols.edge_offset.push(e.source_offset);
-            cols.edge_offset_start.push(cols.edge_offset.len() as u32);
+        // One representative per emitted row, in column order, so edge id i in
+        // the columns IS index i here. The adjacency below is built from this
+        // list, never from the original edges, which under dedupe no longer
+        // line up with the rows.
+        let mut reps: Vec<BuilderEdge> = Vec::new();
+        if self.dedupe {
+            // Group by the four fields the traversal actually reads. Sorting by
+            // that key makes identical edges adjacent and makes the output
+            // order deterministic, which byte-identical reproducibility needs.
+            let mut order: Vec<u32> = (0..edges.len() as u32).collect();
+            order.sort_unstable_by_key(|&i| {
+                let e = &edges[i as usize];
+                (e.src.0, e.dst.0, e.kind as u8, e.ts.0, e.source_offset)
+            });
+
+            let mut i = 0usize;
+            while i < order.len() {
+                let group_start = i;
+                let e = edges[order[group_start] as usize];
+                let key = (e.src.0, e.dst.0, e.kind as u8, e.ts.0);
+
+                cols.edge_src.push(e.src.0);
+                cols.edge_dst.push(e.dst.0);
+                cols.edge_kind.push(e.kind as u8);
+                cols.edge_ts.push(e.ts.0);
+                reps.push(e);
+
+                while i < order.len() {
+                    let d = &edges[order[i] as usize];
+                    if (d.src.0, d.dst.0, d.kind as u8, d.ts.0) != key {
+                        break;
+                    }
+                    cols.edge_offset.push(d.source_offset);
+                    i += 1;
+                }
+                cols.edge_offset_start.push(cols.edge_offset.len() as u32);
+            }
+        } else {
+            for e in edges {
+                cols.edge_src.push(e.src.0);
+                cols.edge_dst.push(e.dst.0);
+                cols.edge_kind.push(e.kind as u8);
+                cols.edge_ts.push(e.ts.0);
+                cols.edge_offset.push(e.source_offset);
+                cols.edge_offset_start.push(cols.edge_offset.len() as u32);
+            }
         }
 
-        cols.out_edges = permutation(edges, true);
-        cols.out_offsets = offsets_from(edges, node_count, true);
-        cols.in_edges = permutation(edges, false);
-        cols.in_offsets = offsets_from(edges, node_count, false);
+        let adjacency_edges: &[BuilderEdge] = if self.dedupe { &reps } else { edges };
+        cols.out_edges = permutation(adjacency_edges, true);
+        cols.out_offsets = offsets_from(adjacency_edges, node_count, true);
+        cols.in_edges = permutation(adjacency_edges, false);
+        cols.in_offsets = offsets_from(adjacency_edges, node_count, false);
 
         cols.string_blob = strings.blob().to_string();
         cols.string_offsets = if strings.is_empty() {

@@ -261,7 +261,6 @@ impl SectionId {
             | SectionId::EdgeDst
             | SectionId::EdgeKind
             | SectionId::EdgeTs
-            | SectionId::EdgeOffset
             | SectionId::OutEdges
             | SectionId::InEdges => edge_count,
             // saturating: a forged header may declare u64::MAX nodes, and the
@@ -269,6 +268,10 @@ impl SectionId {
             SectionId::OutOffsets | SectionId::InOffsets => node_count.saturating_add(1),
             // saturating for the same reason: a trailing total follows the edges.
             SectionId::EdgeOffsetStart => edge_count.saturating_add(1),
+            // One entry per source record, and a deduplicated edge owns many:
+            // the header cannot pin it. `open` checks it against the last
+            // entry of `EdgeOffsetStart` instead.
+            SectionId::EdgeOffset => return None,
             SectionId::Report => 1,
             // Every node enters the entity index, unfiltered, so the header
             // determines this pair exactly.

@@ -55,6 +55,8 @@ pub struct GraphBuilder {
     /// Attributions whose entity was not a node when the drop arrived. Resolved
     /// at freeze, so marking does not depend on record order.
     deferred: Vec<(Attribution, String)>,
+    /// Collapse identical edges at freeze. See `dedupe_edges`.
+    pub(crate) dedupe: bool,
 }
 
 impl GraphBuilder {
@@ -70,6 +72,7 @@ impl GraphBuilder {
             },
             limit: None,
             deferred: Vec::new(),
+            dedupe: false,
         }
     }
 
@@ -97,6 +100,14 @@ impl GraphBuilder {
     /// passes the fact across the same way it passes `limit`.
     pub fn mark_truncated(&mut self) {
         self.report.truncated = true;
+    }
+
+    /// Collapse edges identical in `(src, dst, kind, ts)` at freeze, keeping
+    /// every one of their source offsets. Opt-in: section 5 keeps duplicates
+    /// so the baseline a reduction must beat exists, and a flag is what keeps
+    /// that baseline reproducible rather than historical.
+    pub fn dedupe_edges(&mut self) {
+        self.dedupe = true;
     }
 
     /// Record the inputs this build was given, in order, with the record count

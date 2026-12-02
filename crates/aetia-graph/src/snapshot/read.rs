@@ -105,6 +105,24 @@ impl Graph {
             }
         }
 
+        // An edge owns edge_offset[start[i]..start[i+1]], so the last start
+        // entry is the total and must equal the flat array's length. Constant
+        // time; the entries in between are deliberately not scanned, matching
+        // the unchecked out_offsets/in_offsets CSR. The section's length was
+        // pinned to edge_count + 1 above, so the last entry exists.
+        {
+            let (start_off, start_len) = sections[&(SectionId::EdgeOffsetStart as u16)];
+            let (_, offs_len) = sections[&(SectionId::EdgeOffset as u16)];
+            let total: Option<u32> = start_len
+                .checked_sub(4)
+                .and_then(|last| read_pod(&mmap, start_off + last));
+            if total.map(u64::from) != Some(offs_len as u64 / 8) {
+                return Err(SnapshotError::CorruptSection {
+                    id: SectionId::EdgeOffsetStart as u16,
+                });
+            }
+        }
+
         // The three index pairs are read as one array indexed by a range
         // computed on the other, so a disagreement between them is an
         // out-of-range slice inside a lookup. Two of the pairs filter on the

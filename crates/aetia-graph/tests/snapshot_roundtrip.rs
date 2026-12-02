@@ -1128,3 +1128,125 @@ fn every_edge_carries_a_list_of_offsets_even_when_it_is_one() {
         );
     }
 }
+
+#[test]
+fn identical_edges_collapse_into_one_carrying_every_offset() {
+    let mut b = GraphBuilder::new("t", "0.1.0");
+    let p = || EntityRef::new(EntityId(1), NodeKind::Process);
+    let f = || EntityRef::new(EntityId(2), NodeKind::File);
+    for off in 0..34u64 {
+        b.push(Event {
+            ts: Timestamp(10),
+            kind: EdgeKind::Write,
+            src: p(),
+            dst: f(),
+            source_offset: off,
+        });
+    }
+    b.dedupe_edges();
+    let g = b.freeze();
+
+    assert_eq!(g.counts().edges, 1, "34 identical edges are one edge");
+    let e = g.edge(EdgeId(0));
+    assert_eq!(e.source_offsets().len(), 34, "and it keeps all 34 records");
+    let mut got: Vec<u64> = e.source_offsets().to_vec();
+    got.sort_unstable();
+    assert_eq!(got, (0..34).collect::<Vec<u64>>());
+
+    // Through the loader: the flat offset array no longer has one entry per
+    // edge, and `open` must accept that.
+    let path = tmp("dedupe-collapse.aetia");
+    g.write_snapshot(&path).expect("write");
+    let opened = Graph::open(&path).expect("a deduplicated snapshot opens");
+    assert_eq!(opened.counts().edges, 1);
+    let mut again: Vec<u64> = opened.edge(EdgeId(0)).source_offsets().to_vec();
+    again.sort_unstable();
+    assert_eq!(again, (0..34).collect::<Vec<u64>>());
+}
+
+#[test]
+fn edges_differing_only_in_time_are_not_collapsed() {
+    let mut b = GraphBuilder::new("t", "0.1.0");
+    let p = || EntityRef::new(EntityId(1), NodeKind::Process);
+    let f = || EntityRef::new(EntityId(2), NodeKind::File);
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: p(),
+        dst: f(),
+        source_offset: 1,
+    });
+    b.push(Event {
+        ts: Timestamp(20),
+        kind: EdgeKind::Write,
+        src: p(),
+        dst: f(),
+        source_offset: 2,
+    });
+    b.dedupe_edges();
+    let g = b.freeze();
+
+    assert_eq!(
+        g.counts().edges,
+        2,
+        "a different timestamp is a different edge: collapsing these is how a \
+         false dependency gets manufactured, and it is out of scope"
+    );
+}
+
+#[test]
+fn dedupe_does_not_change_the_duplicate_edge_metric() {
+    let plain = builder_with_one_write();
+    let mut deduped = builder_with_one_write();
+    deduped.dedupe_edges();
+    assert_eq!(
+        plain.freeze().report().duplicate_edges,
+        deduped.freeze().report().duplicate_edges,
+        "section 5 keeps this figure as the baseline a reduction must beat"
+    );
+}
+
+#[test]
+fn a_deduplicated_graph_keeps_its_adjacency_through_a_reopen() {
+    // Duplicates interleaved with distinct edges on several nodes, so a CSR
+    // built from the pre-collapse rows would point at rows that do not exist.
+    let mut b = GraphBuilder::new("t", "0.1.0");
+    let ent = |i, k| EntityRef::new(EntityId(i), k);
+    for (ts, off) in [(10, 0u64), (10, 1), (20, 2), (10, 3), (20, 4)] {
+        b.push(Event {
+            ts: Timestamp(ts),
+            kind: EdgeKind::Write,
+            src: ent(1, NodeKind::Process),
+            dst: ent(2, NodeKind::File),
+            source_offset: off,
+        });
+    }
+    for off in 5..8u64 {
+        b.push(Event {
+            ts: Timestamp(15),
+            kind: EdgeKind::Write,
+            src: ent(3, NodeKind::Process),
+            dst: ent(2, NodeKind::File),
+            source_offset: off,
+        });
+    }
+    b.dedupe_edges();
+    let g = b.freeze();
+    let path = tmp("dedupe-adj.aetia");
+    g.write_snapshot(&path).expect("write");
+    let o = Graph::open(&path).expect("open");
+    for graph in [&g, &o] {
+        assert_eq!(graph.counts().edges, 3);
+        let out: Vec<(i64, usize)> = graph
+            .outgoing(NodeId(0), Timestamp(i64::MIN))
+            .map(|e| (e.ts().0, e.source_offsets().len()))
+            .collect();
+        assert_eq!(out, vec![(10, 3), (20, 2)]);
+        let inc: Vec<(i64, usize)> = graph
+            .incoming(NodeId(1), Timestamp(i64::MAX))
+            .map(|e| (e.ts().0, e.source_offsets().len()))
+            .collect();
+        assert_eq!(inc.len(), 3);
+        assert_eq!(inc.iter().map(|x| x.1).sum::<usize>(), 8);
+    }
+}
