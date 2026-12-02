@@ -2725,6 +2725,42 @@ reproducing it needs the rules; it is **not** a statement that the gate is
 pending. This status line exists because its absence misled a reader of this
 document into concluding exactly that.
 
+**A second capture, 2026-12-02, and conservation holds on it too.** A second
+log was taken from the same VM in a different state — busier, 27 minutes rather
+than 7.4, 38,540,007 bytes over 147,171 lines, `lost 0`, kernel 6.8.0-149 on
+x86_64. It is an independent input: different day, different workload, nothing
+in common with the first but the host.
+
+```
+auditd: lines: 147171   unparseable: 0   grouped: 147171
+groups: 37506   mapped: 32328   gaps: 3901   damaged: 1277   reopened serials: 729
+```
+
+`lines == unparseable + grouped` → 147,171 = 0 + 147,171.
+`mapped + gaps + damaged == groups` → 32,328 + 3,901 + 1,277 = 37,506.
+
+**No new drop reason appeared.** Every reason this capture produced was already
+in the taxonomy the first one established; one reason present in the first
+(`unmapped syscall 44`) is absent from the second, and nothing is new in the
+other direction. So the gate's assertion now rests on two independent captures,
+69 MB combined, with no residue on either and a drop vocabulary that did not
+need widening to describe the second.
+
+Two things this capture adds that the first could not. Its 15 pid generations
+are the first **naturally occurring** pid reuse measured here — the first
+capture's 102 were forced by shrinking `kernel.pid_max`, as the runbook below
+describes. And its `backlog_limit` read 8192 while the rules file asks for
+16384, confirming for a second time the warning below that `-b` in a rules file
+may not take effect; `lost 0` says it did not matter at this rate.
+
+**C.1's figures are not restated from this capture and do not change.** Every
+measurement in this appendix other than the paragraph above is from the first
+capture, which remains the evidence base; the second is a conservation check,
+not a second derivation. It is likewise private and git-ignored. A capture that
+set out to broaden coverage did not: its network and exec counts came in
+*below* the first capture's, so it is recorded for what it establishes —
+conservation on independent input — and not as a richer specimen.
+
 Capture runbook, on a throwaway VM. A `read`/`write` rule is **deliberately
 absent**: `-F dir=` cannot match fd-bearing syscalls, so it produces nothing.
 
