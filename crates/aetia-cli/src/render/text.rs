@@ -319,8 +319,12 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         out.push_str(&format!("{}{}\n", "   ".repeat(i), describe_node(g, *node)));
         if let Some(edge) = p.edges.get(i) {
             let e = g.edge(*edge);
+            let extra = match e.source_offsets().len() {
+                0 | 1 => String::new(),
+                n => format!(" (+{})", n - 1),
+            };
             out.push_str(&format!(
-                "{}+- {:?}  {}  rec#{}\n",
+                "{}+- {:?}  {}  rec#{}{extra}\n",
                 "   ".repeat(i),
                 e.kind(),
                 format_time_of_day(e.ts()),

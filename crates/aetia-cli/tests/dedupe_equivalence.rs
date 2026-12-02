@@ -70,6 +70,26 @@ fn query_json(snapshot: &Path, kind: QueryKind, selector: &str) -> serde_json::V
     serde_json::from_str(&out).expect("json")
 }
 
+fn query_text(snapshot: &Path, kind: QueryKind, selector: &str, format: Format) -> String {
+    let (out, _code) = aetia_cli::run_closure_query(
+        snapshot,
+        kind,
+        selector,
+        None,
+        None,
+        BudgetArgs {
+            max_nodes: None,
+            max_edges: None,
+            max_depth: None,
+        },
+        format,
+        false,
+        false,
+    )
+    .expect("query");
+    out
+}
+
 /// The node set of a document's first result, as `(id, entity, path)` triples.
 /// The id is in the key so a node missing both other fields cannot compare
 /// equal to another such node.
@@ -403,5 +423,40 @@ fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
         );
         assert_same_answer(&qp, &qd, &format!("{kind:?} {selector} on the mixed graph"));
     }
+
+    // The text and dot surfaces answer identically too. `collapse` once counted
+    // edges, so the group of three read `x1` here and `x3` on the plain build.
+    //
+    // Text is compared whole except for its footer. The footer's `edges: N` is
+    // the number of STORED edges (6 plain, 4 deduplicated), the same figure the
+    // JSON document reports as the length of its `edges` array; it is a count
+    // of edges by definition and is meant to differ. Every tree line, which is
+    // where `x{count}`, `(+N)` and `rec#` live, must match byte for byte.
+    let body = |t: &str| -> String {
+        t.lines()
+            .filter(|l| !l.starts_with("complete:"))
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            )
+    };
+    let (tp, td) = (
+        query_text(&plain, QueryKind::Why, "/tmp/vUgefal", Format::Text),
+        query_text(&dd, QueryKind::Why, "/tmp/vUgefal", Format::Text),
+    );
+    assert!(
+        tp.contains("Write x3") && tp.contains("(+2)"),
+        "the plain answer must show the group of three, or this proves nothing: {tp}"
+    );
+    assert_eq!(body(&tp), body(&td), "text tree differs between builds");
+    assert!(td.contains("edges: 4"), "footer counts stored edges: {td}");
+
+    let (dp, ddd) = (
+        query_text(&plain, QueryKind::Why, "/tmp/vUgefal", Format::Dot),
+        query_text(&dd, QueryKind::Why, "/tmp/vUgefal", Format::Dot),
+    );
+    assert!(dp.contains("x3"), "dot must show the group of three: {dp}");
+    assert_eq!(dp, ddd, "dot answer differs between builds");
     let _ = std::fs::remove_dir_all(&dir);
 }
