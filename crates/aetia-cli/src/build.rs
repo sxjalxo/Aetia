@@ -127,7 +127,7 @@ fn render_head(out: &Path, graph: &Graph) -> String {
 /// The builder's own report: events seen, conflicts, severance, drops.
 fn render_graph_report(graph: &Graph) -> String {
     let r = graph.report();
-    format!(
+    let mut s = format!(
         "events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
          attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
          severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
@@ -146,7 +146,19 @@ fn render_graph_report(graph: &Graph) -> String {
         r.severed_inbound,
         r.severed_outbound,
         r.unattributable_drops,
-    )
+    );
+    // Only when it happened, following `limit:` rather than `read:`: the
+    // operator passed the flag, so a line denying it is noise. Said here
+    // because `duplicate edges` two lines up is counted before the collapse
+    // and otherwise reads as larger than the edge count for no reason.
+    if r.deduped {
+        s.push_str(
+            "EDGES DEDUPLICATED: edges identical in src, dst, kind and ts were collapsed into \
+             one keeping every source offset, so `duplicate edges` above was counted before the \
+             collapse and may exceed the edge count. No record was discarded.\n",
+        );
+    }
+    s
 }
 
 /// `  unsupported events: N x reason`, one line per reason, in reason order.

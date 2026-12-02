@@ -90,7 +90,12 @@ fn every_edge_in_the_answer_traces_back_to_its_record_ordinal() {
     let mut got: Vec<(EdgeKind, u64)> = sg
         .edges
         .iter()
-        .map(|e| (g.edge(*e).kind(), g.edge(*e).source_offset()))
+        .map(|e| {
+            (
+                g.edge(*e).kind(),
+                g.edge(*e).source_offset().expect("a sound snapshot"),
+            )
+        })
         .collect();
     got.sort_by_key(|(_, o)| *o);
     assert_eq!(

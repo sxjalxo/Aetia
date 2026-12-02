@@ -8,6 +8,19 @@ use crate::query_cmd::QueryKind;
 use crate::render::{collapse, completeness_statement, PathQuery};
 use crate::time::{format_rfc3339, format_time_of_day};
 
+/// The record ordinal behind an edge, or `?` when the snapshot cannot say.
+///
+/// `None` reaches here only from a rotted offset index, where `source_offsets`
+/// fails closed rather than panicking. Rendered as a visible `?` rather than
+/// substituted with a number: `rec#0` would send an operator to a record that
+/// did not produce this edge, which is worse than admitting the gap. The same
+/// `?` the node columns already use for an absent pid or port.
+fn render_record(offset: Option<u64>) -> String {
+    offset
+        .map(|o| o.to_string())
+        .unwrap_or_else(|| "?".to_string())
+}
+
 /// One line describing a node, dense enough to identify it without a lookup.
 pub fn describe_node(g: &Graph, id: NodeId) -> String {
     let n = g.node(id);
@@ -239,7 +252,7 @@ fn walk(
         out.push_str(&format!(
             "{pad}   +- {:?}{count}  {times}  rec#{}{extra}\n",
             e.kind,
-            g.edge(e.representative).source_offset(),
+            render_record(g.edge(e.representative).source_offset()),
         ));
         walk(g, sg, children, e.dst, depth + 2, seen, out);
     }
@@ -328,7 +341,7 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
                 "   ".repeat(i),
                 e.kind(),
                 format_time_of_day(e.ts()),
-                e.source_offset()
+                render_record(e.source_offset())
             ));
         }
     }

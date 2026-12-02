@@ -143,7 +143,7 @@ fn a_reopened_graph_is_indistinguishable_through_the_public_api() {
 
     // Both adjacency directions, compared as full edge identity rather than a
     // projection, so a swap confined to one CSR array cannot hide either.
-    type Adj = Vec<(u32, u32, u32, EdgeKind, i64, u64)>;
+    type Adj = Vec<(u32, u32, u32, EdgeKind, i64, Option<u64>)>;
     let inc = |g: &Graph, n: u32| -> Adj {
         g.incoming(NodeId(n), Timestamp(i64::MAX))
             .map(|e| {
@@ -354,6 +354,8 @@ const SECTION_NODE_ENTITY: u16 = 4;
 const SECTION_EDGE_KIND: u16 = 22;
 /// `SectionId::StringBlob`, likewise.
 const SECTION_STRING_BLOB: u16 = 40;
+/// `SectionId::EdgeOffsetStart`, likewise.
+const SECTION_EDGE_OFFSET_START: u16 = 25;
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(b[at..at + 2].try_into().unwrap())
@@ -557,6 +559,55 @@ fn bit_rot_inside_the_out_edge_body_does_not_panic_a_query() {
         g.verify_all(),
         Err(SnapshotError::CorruptSection {
             id: SECTION_OUT_EDGES
+        })
+    );
+}
+
+/// (c) The same standard as (b), for the edge offset CSR. `open` compares only
+/// the LAST start entry against the flat array's element count, so an INTERIOR
+/// entry can rot with every declared size and that check still intact. The
+/// accessor must therefore fail closed on the value itself, exactly as
+/// `csr_slice` does for the adjacency, rather than slice with it and panic.
+#[test]
+fn bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query() {
+    let path = tmp("rotted-edge-offset-start.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    // `edge_offset_start` is [0, 1, 2, 3] over three stored offsets. Entry 1
+    // is interior: rotting it leaves the section's declared length at
+    // edge_count + 1 and leaves the last entry equal to 3, so every open-path
+    // check passes. Edge 0's end bound becomes 127 and edge 1's range inverts.
+    let e = entry_of(&bytes, SECTION_EDGE_OFFSET_START);
+    let off = u64_at(&bytes, e + 8) as usize;
+    bytes[off + 4] = 0x7f;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("declared sizes and the last entry are untouched");
+    let mut failed_closed = 0;
+    for i in 0..g.counts().edges as u32 {
+        let edge = g.edge(EdgeId(i));
+        let offs = edge.source_offsets();
+        if offs.is_empty() {
+            failed_closed += 1;
+        }
+        for &o in offs {
+            assert!(
+                (1u64..=3).contains(&o),
+                "edge {i} reported offset {o}, which the writer never stored"
+            );
+        }
+    }
+    assert_eq!(
+        failed_closed, 2,
+        "the two edges whose bounds rotted must yield an empty list, not a panic"
+    );
+
+    // The rot is real, and verify_all is where it is meant to be reported.
+    assert_eq!(
+        g.verify_all(),
+        Err(SnapshotError::CorruptSection {
+            id: SECTION_EDGE_OFFSET_START
         })
     );
 }
@@ -1026,6 +1077,30 @@ fn a_complete_read_travels_as_complete() {
     assert!(!g.report().truncated);
 }
 
+/// A deduplicated snapshot must explain its own construction. Without this the
+/// collapse lives only in the process that performed it, and a reader meeting
+/// `duplicate edges` far above `edges` cannot tell deduplication from a bug.
+#[test]
+fn a_deduplicated_build_travels_inside_the_snapshot() {
+    let path = tmp("rt-deduped.aetia");
+    let mut b = builder_with_one_write();
+    b.dedupe_edges();
+    b.freeze().write_snapshot(&path).expect("write");
+
+    let g = Graph::open(&path).expect("open");
+    assert!(
+        g.report().deduped,
+        "a collapsed edge table must say so after a round trip"
+    );
+}
+
+#[test]
+fn a_plain_build_travels_as_not_deduplicated() {
+    let path = tmp("rt-not-deduped.aetia");
+    sample().write_snapshot(&path).expect("write");
+    assert!(!Graph::open(&path).expect("open").report().deduped);
+}
+
 #[test]
 fn the_input_manifest_travels_inside_the_snapshot() {
     let path = tmp("rt-manifest.aetia");
@@ -1122,7 +1197,7 @@ fn every_edge_carries_a_list_of_offsets_even_when_it_is_one() {
             "an undeduplicated build gives every edge exactly one offset"
         );
         assert_eq!(
-            e.source_offsets()[0],
+            Some(e.source_offsets()[0]),
             e.source_offset(),
             "the scalar accessor is the first of the list"
         );

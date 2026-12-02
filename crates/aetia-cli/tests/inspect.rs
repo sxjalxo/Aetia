@@ -18,7 +18,7 @@ fn snapshot(name: &str) -> std::path::PathBuf {
 #[test]
 fn text_output_reports_shape_and_provenance_of_the_graph() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
-    assert!(out.contains("format version: 5"), "{out}");
+    assert!(out.contains("format version: 6"), "{out}");
     assert!(out.contains("nodes: 5"), "{out}");
     assert!(out.contains("edges: 4"), "{out}");
     assert!(out.contains("source: fixture"), "{out}");
@@ -74,7 +74,7 @@ fn json_output_is_stable_and_parses() {
     assert_eq!(a, b, "machine output must be byte-stable across runs");
 
     let v: serde_json::Value = serde_json::from_str(&a).unwrap();
-    assert_eq!(v["schema_version"], 3);
+    assert_eq!(v["schema_version"], 4);
     assert_eq!(v["graph"]["node_count"], 5);
     assert_eq!(v["graph"]["edge_count"], 4);
     assert_eq!(v["report"]["source_name"], "fixture");
@@ -122,7 +122,70 @@ fn a_complete_snapshot_says_so_in_json() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();
     let v: serde_json::Value = serde_json::from_str(&out).expect("json");
     assert_eq!(v["read"]["truncated"], serde_json::json!(false));
-    assert_eq!(v["schema_version"], serde_json::json!(3));
+    assert_eq!(v["schema_version"], serde_json::json!(4));
+}
+
+/// A deduplicated snapshot and its plain twin, written once per process for
+/// the same reason `snapshot` is. Built here rather than taken from the shared
+/// fixtures because the collapse is the fact under test and no fixture carries
+/// it: four identical records, so the deduplicated build really does collapse.
+fn dedupe_pair() -> &'static (std::path::PathBuf, std::path::PathBuf) {
+    use aetia_graph::GraphBuilder;
+    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeKind, Timestamp};
+
+    static PAIR: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> =
+        std::sync::OnceLock::new();
+    PAIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join("aetia-cli-inspect-dedupe");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let build = |name: &str, dedupe: bool| {
+            let mut b = GraphBuilder::new("fixture", "0.1.0");
+            if dedupe {
+                b.dedupe_edges();
+            }
+            for off in 0..4u64 {
+                b.push(Event {
+                    ts: Timestamp(10),
+                    kind: EdgeKind::Write,
+                    src: EntityRef::new(EntityId(1), NodeKind::Process),
+                    dst: EntityRef::new(EntityId(2), NodeKind::File),
+                    source_offset: off,
+                });
+            }
+            let path = dir.join(name);
+            b.freeze().write_snapshot(&path).expect("write");
+            path
+        };
+        (build("deduped.aetia", true), build("plain.aetia", false))
+    })
+}
+
+/// The finding this pins: an operator reading `duplicate edges: 3` beside
+/// `edges: 1` has no way to tell deduplication from a broken counter unless the
+/// snapshot says which it is.
+#[test]
+fn a_deduplicated_snapshot_says_so_in_text() {
+    let (deduped, _) = dedupe_pair();
+    let out = inspect(deduped, false, InspectFormat::Text).unwrap();
+    assert!(out.contains("deduplicated: YES"), "{out}");
+}
+
+#[test]
+fn a_plain_snapshot_says_it_was_not_deduplicated() {
+    let (_, plain) = dedupe_pair();
+    let out = inspect(plain, false, InspectFormat::Text).unwrap();
+    assert!(out.contains("deduplicated: no"), "{out}");
+    assert!(!out.contains("deduplicated: YES"), "{out}");
+}
+
+#[test]
+fn the_collapse_is_a_key_in_the_inspect_document() {
+    let (deduped, plain) = dedupe_pair();
+    let read = |p: &std::path::Path| -> serde_json::Value {
+        serde_json::from_str(&inspect(p, false, InspectFormat::Json).unwrap()).expect("json")
+    };
+    assert_eq!(read(deduped)["report"]["deduped"], serde_json::json!(true));
+    assert_eq!(read(plain)["report"]["deduped"], serde_json::json!(false));
 }
 
 #[test]

@@ -1,6 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 6 for the `deduped` slot in `ReportBlock`: whether the edge table
+/// was collapsed is a property of the snapshot, not only of the build summary.
+/// `duplicate_edges` is counted before the collapse and can exceed the edge
+/// count, so without this slot that inversion cannot be told from a broken
+/// counter. Forward-only, as every bump before it.
+///
 /// Bumped to 5 for the edge offset CSR: an edge carries a list of source
 /// offsets rather than one, so `--dedupe` can collapse identical edges
 /// without discarding the records they came from. Forward-only, as every
@@ -18,7 +24,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 ///
 /// Bumped to 2 for the `PipeWrite`/`PipeRead` edge discriminants, the wider
 /// `edges_by_kind` block, and the severance sections.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -75,6 +81,10 @@ pub struct ReportBlock {
     pub limit_applied: u64,
     pub limit_present: u64,
     pub truncated: u64,
+    /// Zero or one, like `limit_present`: the block holds no bools, so a flag
+    /// is a `u64` here. Appended after `truncated` and before the arrays, the
+    /// slot `truncated` took for the same reason.
+    pub deduped: u64,
     pub nodes_by_kind: [u64; 5],
     pub edges_by_kind: [u64; 14],
 }

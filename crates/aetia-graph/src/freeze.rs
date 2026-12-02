@@ -140,6 +140,17 @@ impl GraphBuilder {
                     cols.edge_offset.push(d.source_offset);
                     i += 1;
                 }
+                // `offsets_from`'s ceiling assertion watches the edge count it
+                // is handed, which under dedupe is the POST-collapse count;
+                // this array is the only one whose length is the pre-collapse
+                // record count instead, so it needs its own. Not a live bug:
+                // the real ceiling is 2^32 source records and the in-memory
+                // builder dies long before it. This guards a future refactor.
+                debug_assert!(
+                    cols.edge_offset.len() <= u32::MAX as usize,
+                    "source record count exceeds the u32 offset-start ceiling ({})",
+                    cols.edge_offset.len()
+                );
                 cols.edge_offset_start.push(cols.edge_offset.len() as u32);
             }
         } else {
@@ -262,7 +273,13 @@ mod tests {
     #[test]
     fn edge_table_keeps_source_offsets_intact() {
         let g = sample().freeze();
-        let offsets: Vec<u64> = (0..3).map(|i| g.edge(EdgeId(i)).source_offset()).collect();
+        let offsets: Vec<u64> = (0..3)
+            .map(|i| {
+                g.edge(EdgeId(i))
+                    .source_offset()
+                    .expect("a freshly frozen edge has a record")
+            })
+            .collect();
         assert_eq!(
             offsets,
             vec![300, 100, 200],

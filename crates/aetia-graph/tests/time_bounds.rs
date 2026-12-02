@@ -78,7 +78,7 @@ fn a_later_read_is_not_visible_to_an_earlier_write() {
     let g = graph();
     let writes_into_file: Vec<u64> = g
         .incoming(NodeId(1), Timestamp(30))
-        .map(|e| e.source_offset())
+        .map(|e| e.source_offset().expect("a sound snapshot names a record"))
         .collect();
     assert_eq!(writes_into_file, vec![1, 2, 3]);
 

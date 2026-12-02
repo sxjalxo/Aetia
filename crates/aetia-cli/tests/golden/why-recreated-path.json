@@ -1,6 +1,7 @@
 {
   "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
   "provenance": {
+    "deduped": false,
     "inputs": [],
     "limit_applied": null,
     "read": {
@@ -33,7 +34,7 @@
       ],
       "graph": {
         "edge_count": 4,
-        "format_version": 5,
+        "format_version": 6,
         "node_count": 3,
         "source": "fixture"
       },
@@ -118,7 +119,7 @@
       ],
       "graph": {
         "edge_count": 4,
-        "format_version": 5,
+        "format_version": 6,
         "node_count": 3,
         "source": "fixture"
       },
@@ -179,5 +180,5 @@
       "truncated_at": []
     }
   ],
-  "schema_version": 3
+  "schema_version": 4
 }

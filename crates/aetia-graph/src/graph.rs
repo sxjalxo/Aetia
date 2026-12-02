@@ -569,8 +569,16 @@ impl EdgeView<'_> {
     }
 
     /// A representative record for this edge: the first of `source_offsets()`.
-    pub fn source_offset(&self) -> u64 {
-        self.source_offsets()[0]
+    ///
+    /// `None` only when `source_offsets()` failed closed on a rotted offset
+    /// index, since every edge a sound snapshot holds carries at least one
+    /// record. Deliberately NOT an `unwrap_or` of any value: a record ordinal
+    /// is the evidence this crate exists to carry, and inventing one -- 0 or
+    /// `u64::MAX` alike -- would point an operator at a record that did not
+    /// produce this edge. A caller that cannot show the absence should say so
+    /// rather than substitute.
+    pub fn source_offset(&self) -> Option<u64> {
+        self.source_offsets().first().copied()
     }
 
     /// Every record that produced this edge. Length one unless the snapshot
@@ -578,10 +586,22 @@ impl EdgeView<'_> {
     /// the identical edges this one stands for. Section 4 requires the whole
     /// list: an edge that named one of forty would break the evidence chain
     /// at the surface where it is actually consumed.
+    ///
+    /// Read defensively, for the reason `csr_slice` spells out: `open` checks
+    /// only the LAST start entry against the flat array's element count, so an
+    /// interior entry can rot with every declared size intact. Unreachable for
+    /// a snapshot this crate wrote and did not rot; an empty slice is the
+    /// fail-closed answer if one did.
     pub fn source_offsets(&self) -> &[u64] {
         let start = self.graph.edge_offset_start_col();
-        let s = start[self.i()] as usize;
-        let e = start[self.i() + 1] as usize;
-        &self.graph.edge_offset_col()[s..e]
+        let (Some(&a), Some(&b)) = (start.get(self.i()), start.get(self.i() + 1)) else {
+            return &[];
+        };
+        let (a, b) = (a as usize, b as usize);
+        let offs = self.graph.edge_offset_col();
+        if a > b || b > offs.len() {
+            return &[];
+        }
+        &offs[a..b]
     }
 }

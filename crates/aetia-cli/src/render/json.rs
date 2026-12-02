@@ -148,11 +148,16 @@ pub fn subgraph_json(
 pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 3,
+        "schema_version": 4,
         "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
         "provenance": {
             "read": { "truncated": r.truncated },
             "limit_applied": r.limit_applied,
+            // A sibling of `limit_applied`, not a member of `read`: the
+            // collapse happens at freeze. It belongs here because an edge in
+            // this document may stand for several records, and
+            // `edges[].source_offsets` is the only other sign of it.
+            "deduped": r.deduped,
             // Empty when the snapshot recorded no manifest, which is a
             // different statement from the key being absent: one says nothing
             // was recorded, the other says nothing about anything.

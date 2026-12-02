@@ -40,9 +40,13 @@ impl PathQuery<'_> {
 
 /// One rendered line standing for every edge sharing `(src, dst, kind)`.
 ///
-/// Display only. The graph, the query result, and every metric continue to see
-/// every individual edge; collapsing inside the query would corrupt the
-/// benchmark numbers this project exists to produce.
+/// Display only: this collapse never propagates backward into query semantics.
+/// The query result and every metric see whatever edges the snapshot holds, and
+/// collapsing inside the query would corrupt the benchmark numbers this project
+/// exists to produce. What the snapshot holds is a separate question from this
+/// one -- a `--dedupe` build already stores one edge per `(src, dst, kind, ts)`
+/// carrying many offsets -- which is why `count` sums offset-list lengths
+/// rather than counting edges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CollapsedEdge {
     pub src: NodeId,

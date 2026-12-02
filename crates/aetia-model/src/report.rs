@@ -90,6 +90,16 @@ pub struct IngestReport {
     /// persisting this is what lets the snapshot answer that question once
     /// the build summary has scrolled away.
     pub truncated: bool,
+    /// Edges identical in `(src, dst, kind, ts)` were collapsed into one at
+    /// freeze, each keeping every source offset behind it.
+    ///
+    /// A property of how the build was run, like `truncated` and
+    /// `limit_applied`, and persisted for the same reason: `duplicate_edges`
+    /// is counted BEFORE the collapse, so on a deduplicated snapshot it can
+    /// exceed the edge count. Without this flag that inversion is
+    /// indistinguishable from a broken counter, and a deduplicated build that
+    /// happened to collapse nothing is indistinguishable from a plain one.
+    pub deduped: bool,
     /// The inputs the build was given, in order, with the record count taken
     /// from each. Empty when none was recorded.
     pub inputs: Vec<InputRecord>,

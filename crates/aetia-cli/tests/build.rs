@@ -1042,7 +1042,7 @@ fn an_edge_ordinal_from_a_two_file_build_resolves_to_its_input() {
         .expect("an edge");
 
     assert_eq!(
-        r.resolve_offset(last.source_offset()),
+        r.resolve_offset(last.source_offset().expect("a sound snapshot")),
         Some(("split-b.bin", 0)),
         "the highest ordinal came from the second input's first record"
     );
