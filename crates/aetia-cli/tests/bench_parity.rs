@@ -25,6 +25,7 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
         false,
         None,
         None,
+        false,
     )
     .expect("build");
     let built = Graph::open(&via_build).expect("open build output");
@@ -67,6 +68,7 @@ fn the_bench_loop_and_build_agree_on_inputs_with_drops() {
             false,
             None,
             None,
+            false,
         )
         .expect("build");
         let built = Graph::open(&via_build).expect("open");
