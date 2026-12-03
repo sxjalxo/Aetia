@@ -260,16 +260,21 @@ pub enum Command {
         /// is the default. Passing it changes nothing; passing it together
         /// with --no-dedupe is a usage error rather than a silent precedence
         /// rule.
-        #[arg(long)]
+        // Hidden rather than removed: an existing command line keeps working,
+        // but a flag that does nothing has no place in the help a person reads
+        // to decide something.
+        #[arg(long, hide = true)]
         dedupe: bool,
         /// Keep every edge, including those identical in source, destination,
         /// kind AND timestamp. The default collapses such edges into one
         /// carrying every one of their source offsets: no record is discarded,
         /// edges differing in timestamp are never merged, and query answers
-        /// (nodes, roots, severed frontiers, completeness) are unchanged. On
-        /// the DARPA E3 trace the default removes 72% of edges and 45% of the
-        /// snapshot. Pass this to reproduce the pre-collapse graph, which is
-        /// the baseline section 5 measures duplicate volume against.
+        /// (nodes, roots, severed frontiers, completeness) are unchanged -- but
+        /// the number of edges a traversal visits drops, and a closure's
+        /// reported edge count drops with it. On the DARPA E3 trace the default
+        /// removes 72% of edges and 45% of the snapshot. Pass this to reproduce
+        /// the pre-collapse graph, which is the baseline section 5 measures
+        /// duplicate volume against.
         #[arg(long, conflicts_with = "dedupe")]
         no_dedupe: bool,
     },
