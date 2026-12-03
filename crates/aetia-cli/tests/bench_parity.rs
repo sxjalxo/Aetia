@@ -59,8 +59,10 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
 /// deduplicate and deliberately never will (spec section 4), so this is not a
 /// parity assertion -- a deduplicated graph cannot equal a plain one. What it
 /// pins is that the two differ ONLY where they are meant to: the edge count
-/// drops, every source offset survives, and every drop counter in the report
-/// still agrees. A change to either path moves one of these.
+/// drops, every source offset survives, and the ingest report is identical in
+/// every field but the one that records the collapse -- compared as a whole
+/// struct, so a field added later is covered without anyone remembering to add
+/// it here. A change to either path moves one of these.
 #[test]
 fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
     let d = dir("the_default_build_differs_from_the_bench_loop_only_by_the_collapse");
