@@ -131,13 +131,13 @@ mod report_block_size {
         let expected = match FORMAT_VERSION {
             6 => 288,
             v => panic!(
-                "FORMAT_VERSION is {v}, which this test has no ReportBlock size                  for: add `{v} => <size_of::<ReportBlock>()>` above"
+                "FORMAT_VERSION is {v}, which this test has no ReportBlock size for: add `{v} => <size_of::<ReportBlock>()>` above"
             ),
         };
         assert_eq!(
             std::mem::size_of::<ReportBlock>(),
             expected,
-            "ReportBlock changed size without FORMAT_VERSION {FORMAT_VERSION}              moving: bump FORMAT_VERSION and re-bless              bench/baselines/quick.json (section_bytes.60) before changing              this number"
+            "ReportBlock changed size without FORMAT_VERSION {FORMAT_VERSION} moving: bump FORMAT_VERSION and re-bless bench/baselines/quick.json (section_bytes.60) before changing this number"
         );
     }
 }
