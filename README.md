@@ -27,7 +27,7 @@ current format that is quoted here:
 | Same trace, `--dedupe` | 1,761,817 edges, 159,871,472 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
 | Build time | 1m37s at `61d1606` (one observation, not a benchmark) |
-| Tests | 650, debug and release, gated in CI |
+| Tests | 651, debug and release, gated in CI |
 
 Details, including the motivating query's answer, are under
 [The real-dataset run](#the-real-dataset-run).
