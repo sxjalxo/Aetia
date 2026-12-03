@@ -904,6 +904,101 @@ fn a_truncated_build_marks_the_snapshot_partial() {
     );
 }
 
+/// The same raw stream as `truncated_trace`, with the `EVENT_RECVFROM` record
+/// repeated *before* the cut, so the salvaged prefix holds one exact duplicate
+/// pair.
+///
+/// The duplicate has to be inside the prefix. A truncated read stops the whole
+/// ingest — "nothing after it, in that input or any later one, was read" — so
+/// the doubled-input device the other deduplication tests use would never
+/// reach the second copy.
+fn truncated_trace_with_a_repeated_event(test: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let d = fresh(test);
+    let schema = schema();
+    let mut records = wget_records();
+    // Index 4 is EVENT_RECVFROM at ts 1000. The clone is identical in all four
+    // of src, dst, kind and ts, and takes its own ordinal.
+    let duplicate = records[4].clone();
+    records.insert(5, duplicate);
+    let mut bytes = Vec::new();
+    for r in records {
+        bytes.extend(apache_avro::to_avro_datum(&schema, r).expect("encode"));
+    }
+    bytes.pop();
+    let (input, schema_path) = (d.join("raw.bin"), d.join("schema.avsc"));
+    std::fs::write(&input, bytes).expect("write");
+    std::fs::write(&schema_path, schema.canonical_form()).expect("schema");
+    (input, schema_path)
+}
+
+/// Two facts about one build, set in the same place in `ingest_and_write`, and
+/// neither may erase the other: a partial read and a collapse are recorded
+/// together, and the collapse still discards nothing from what was salvaged.
+#[test]
+fn a_truncated_read_and_a_collapse_are_both_recorded() {
+    let test = "a_truncated_read_and_a_collapse_are_both_recorded";
+    let (input, schema_path) = truncated_trace_with_a_repeated_event(test);
+    let dir = input.parent().expect("dir").to_path_buf();
+    let run = |out: &str, dedupe: bool| {
+        let summary = build(
+            std::slice::from_ref(&input),
+            &dir.join(out),
+            SourceKind::Cadets,
+            false,
+            None,
+            Some(&schema_path),
+            dedupe,
+        )
+        .expect("lenient build writes");
+        (summary, Graph::open(&dir.join(out)).expect("open"))
+    };
+
+    let (plain_summary, plain) = run("plain.aetia", false);
+    let (dd_summary, dd) = run("dedup.aetia", true);
+
+    // Every offset in the graph, sorted. Neither fact may discard one.
+    let offsets = |g: &Graph| {
+        let mut v: Vec<u64> = (0..g.counts().edges as u32)
+            .flat_map(|i| g.edge(aetia_model::EdgeId(i)).source_offsets().to_vec())
+            .collect();
+        v.sort_unstable();
+        v
+    };
+
+    // Both facts reach the summary, and both outlive it inside the snapshot.
+    assert!(plain_summary.contains("READ TRUNCATED"), "{plain_summary}");
+    assert!(dd_summary.contains("READ TRUNCATED"), "{dd_summary}");
+    assert!(dd_summary.contains("EDGES DEDUPLICATED"), "{dd_summary}");
+    assert!(
+        plain.report().truncated && !plain.report().deduped,
+        "the plain build is partial and not collapsed"
+    );
+    assert!(
+        dd.report().truncated && dd.report().deduped,
+        "a collapse must not overwrite the record of a partial read"
+    );
+
+    // The collapse is real on the salvaged prefix rather than a no-op: the
+    // repeated RECVFROM becomes one edge of two offsets, beside the intact FORK.
+    assert_eq!(
+        plain.counts().edges,
+        3,
+        "two RECVFROM and one FORK survive the cut"
+    );
+    assert_eq!(dd.counts().edges, 2, "the identical pair collapses");
+    assert_eq!(plain.counts().nodes, dd.counts().nodes, "node count");
+    assert_eq!(
+        offsets(&plain),
+        offsets(&dd),
+        "every salvaged record stays reachable"
+    );
+    let mut sizes: Vec<usize> = (0..dd.counts().edges as u32)
+        .map(|i| dd.edge(aetia_model::EdgeId(i)).source_offsets().len())
+        .collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, vec![1, 2], "one collapsed pair beside one single");
+}
+
 #[test]
 fn a_bounded_build_is_not_marked_truncated() {
     let input = wget_drop_trace("a_bounded_build_is_not_marked_truncated");
