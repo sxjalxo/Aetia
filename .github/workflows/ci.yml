@@ -42,6 +42,14 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      # Release is a separate gate, not a repetition: optimisation and the
+      # absence of debug assertions change behaviour, so a release-only
+      # regression is a real class of defect and this is the only place
+      # upstream that would catch one. It runs here, before the benchmark,
+      # because the benchmark needs a release build anyway and this warms it.
+      - name: Test in release
+        run: cargo test --workspace --release
+
       # The deterministic metrics are asserted exactly against the committed
       # baseline. Machine-dependent figures are written to results.json and
       # ignored here: a shared runner's wall time means nothing. A missing
