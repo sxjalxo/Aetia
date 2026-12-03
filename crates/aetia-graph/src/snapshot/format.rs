@@ -1,6 +1,17 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 6 for the `deduped` slot in `ReportBlock`: whether the edge table
+/// was collapsed is a property of the snapshot, not only of the build summary.
+/// `duplicate_edges` is counted before the collapse and can exceed the edge
+/// count, so without this slot that inversion cannot be told from a broken
+/// counter. Forward-only, as every bump before it.
+///
+/// Bumped to 5 for the edge offset CSR: an edge carries a list of source
+/// offsets rather than one, so `--dedupe` can collapse identical edges
+/// without discarding the records they came from. Forward-only, as every
+/// bump before it.
+///
 /// Bumped to 4 for the input manifest section: a trace may be several files,
 /// so a `source_offset` ordinal is only resolvable alongside the ordered list
 /// of inputs and their record counts. Forward-only, as 3 and 2 were.
@@ -13,7 +24,12 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 ///
 /// Bumped to 2 for the `PipeWrite`/`PipeRead` edge discriminants, the wider
 /// `edges_by_kind` block, and the severance sections.
-pub const FORMAT_VERSION: u32 = 4;
+///
+/// Several of those bumps changed `ReportBlock`'s size, so that size is pinned
+/// by a test beside the struct below. Widening the block without moving this
+/// constant now fails in this crate rather than as a benchmark-baseline diff
+/// in CI later.
+pub const FORMAT_VERSION: u32 = 6;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -70,8 +86,60 @@ pub struct ReportBlock {
     pub limit_applied: u64,
     pub limit_present: u64,
     pub truncated: u64,
+    /// Zero or one, like `limit_present`: the block holds no bools, so a flag
+    /// is a `u64` here. Appended after `truncated` and before the arrays, the
+    /// slot `truncated` took for the same reason.
+    pub deduped: u64,
     pub nodes_by_kind: [u64; 5],
     pub edges_by_kind: [u64; 14],
+}
+
+/// The report block's serialized size, pinned.
+///
+/// `ReportBlock` is `#[repr(C)]` and `Pod`, and the `Pod` derive refuses a type
+/// with internal padding, so an accidental *hole* in this struct cannot compile.
+/// The other direction had nothing watching it: appending a field silently
+/// widens the block, which widens `section_bytes.60`, which invalidates the
+/// benchmark baseline in `bench/baselines/quick.json`. No amount of `fmt`,
+/// `clippy` or `cargo test` sees a stale baseline -- only the baseline
+/// comparison does, and that is the check a local run most easily skips. It has
+/// already happened here: `77e6615` took the block from 272 to 280 bytes for
+/// format 3, the whole
+/// branch merged at `ead9534` with the baseline still saying 272, and `b0dc974`
+/// re-blessed it afterwards rather than alongside.
+///
+/// **When this test fails, the block grew (or shrank), and two things are now
+/// owed:** bump `FORMAT_VERSION` above, with a paragraph saying what the new
+/// slot is for, and re-bless the quick baseline so `section_bytes.60` matches.
+/// Then update the number here. Changing the number alone turns a caught
+/// mistake back into the uncaught one.
+#[cfg(test)]
+mod report_block_size {
+    use super::{ReportBlock, FORMAT_VERSION};
+
+    #[test]
+    fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 288 = source_name (4) + adapter_version (4) + sixteen u64 counters
+        // and flags (128) + nodes_by_kind [u64; 5] (40) + edges_by_kind
+        // [u64; 14] (112). Alignment is 8 and 288 is a multiple of it, so the
+        // struct carries no trailing pad either.
+        //
+        // The size is keyed by the version it belongs to, so the pair is what
+        // is pinned: bumping `FORMAT_VERSION` without adding its row here
+        // fails the `match`, and resizing the block without bumping fails the
+        // `assert_eq!`. Add a row per bump; do not edit the old one.
+        let expected = match FORMAT_VERSION {
+            6 => 288,
+            v => panic!(
+                "FORMAT_VERSION is {v}, which this test has no ReportBlock size for: add `{v} => <size_of::<ReportBlock>()>` above"
+            ),
+        };
+        assert_eq!(
+            std::mem::size_of::<ReportBlock>(),
+            expected,
+            "ReportBlock changed size without FORMAT_VERSION {FORMAT_VERSION} moving: bump FORMAT_VERSION and re-bless bench/baselines/quick.json (section_bytes.60) before changing this number"
+        );
+    }
 }
 
 /// One manifest row: an interned input name and how many source records were
@@ -112,6 +180,7 @@ pub enum SectionId {
     EdgeKind = 22,
     EdgeTs = 23,
     EdgeOffset = 24,
+    EdgeOffsetStart = 25,
     OutOffsets = 30,
     OutEdges = 31,
     InOffsets = 32,
@@ -135,7 +204,7 @@ impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 37] = [
+    pub(crate) const ALL: [SectionId; 38] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -156,6 +225,7 @@ impl SectionId {
         SectionId::EdgeKind,
         SectionId::EdgeTs,
         SectionId::EdgeOffset,
+        SectionId::EdgeOffsetStart,
         SectionId::OutOffsets,
         SectionId::OutEdges,
         SectionId::InOffsets,
@@ -198,6 +268,7 @@ impl SectionId {
             | SectionId::NodeRemoteAddr
             | SectionId::EdgeSrc
             | SectionId::EdgeDst
+            | SectionId::EdgeOffsetStart
             | SectionId::OutOffsets
             | SectionId::OutEdges
             | SectionId::InOffsets
@@ -253,12 +324,17 @@ impl SectionId {
             | SectionId::EdgeDst
             | SectionId::EdgeKind
             | SectionId::EdgeTs
-            | SectionId::EdgeOffset
             | SectionId::OutEdges
             | SectionId::InEdges => edge_count,
             // saturating: a forged header may declare u64::MAX nodes, and the
             // comparison must reject it rather than wrap to zero.
             SectionId::OutOffsets | SectionId::InOffsets => node_count.saturating_add(1),
+            // saturating for the same reason: a trailing total follows the edges.
+            SectionId::EdgeOffsetStart => edge_count.saturating_add(1),
+            // One entry per source record, and a deduplicated edge owns many:
+            // the header cannot pin it. `open` checks it against the last
+            // entry of `EdgeOffsetStart` instead.
+            SectionId::EdgeOffset => return None,
             SectionId::Report => 1,
             // Every node enters the entity index, unfiltered, so the header
             // determines this pair exactly.

@@ -55,6 +55,8 @@ pub struct GraphBuilder {
     /// Attributions whose entity was not a node when the drop arrived. Resolved
     /// at freeze, so marking does not depend on record order.
     deferred: Vec<(Attribution, String)>,
+    /// Collapse identical edges at freeze. See `dedupe_edges`.
+    pub(crate) dedupe: bool,
 }
 
 impl GraphBuilder {
@@ -70,6 +72,7 @@ impl GraphBuilder {
             },
             limit: None,
             deferred: Vec::new(),
+            dedupe: false,
         }
     }
 
@@ -97,6 +100,20 @@ impl GraphBuilder {
     /// passes the fact across the same way it passes `limit`.
     pub fn mark_truncated(&mut self) {
         self.report.truncated = true;
+    }
+
+    /// Collapse edges identical in `(src, dst, kind, ts)` at freeze, keeping
+    /// every one of their source offsets. Opt-in: section 5 keeps duplicates
+    /// so the baseline a reduction must beat exists, and a flag is what keeps
+    /// that baseline reproducible rather than historical.
+    ///
+    /// Recorded in the report as well as held for freeze, so a deduplicated
+    /// snapshot can explain its own edge table once the build summary has
+    /// scrolled away — the same reason `mark_truncated` and `with_limit`
+    /// record theirs.
+    pub fn dedupe_edges(&mut self) {
+        self.dedupe = true;
+        self.report.deduped = true;
     }
 
     /// Record the inputs this build was given, in order, with the record count
@@ -769,6 +786,25 @@ mod tests {
         let mut b = GraphBuilder::new("t", "0");
         b.mark_truncated();
         assert!(b.report().truncated);
+    }
+
+    #[test]
+    fn a_fresh_report_is_not_deduped() {
+        let b = GraphBuilder::new("t", "0");
+        assert!(
+            !b.report().deduped,
+            "a build that was never asked to collapse edges kept every one of them"
+        );
+    }
+
+    #[test]
+    fn dedupe_edges_records_the_collapse_in_the_report() {
+        let mut b = GraphBuilder::new("t", "0");
+        b.dedupe_edges();
+        assert!(
+            b.report().deduped,
+            "an opt-in collapse is a fact about how the build was run, so the report carries it"
+        );
     }
 
     #[test]

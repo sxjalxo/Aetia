@@ -1,6 +1,7 @@
 {
   "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
   "provenance": {
+    "deduped": false,
     "inputs": [],
     "limit_applied": null,
     "read": {
@@ -14,7 +15,9 @@
           "dst": 1,
           "id": 0,
           "kind": "PipeRead",
-          "source_offset": 1,
+          "source_offsets": [
+            1
+          ],
           "src": 0,
           "ts": "1970-01-01T00:00:00.000002000Z"
         },
@@ -22,14 +25,16 @@
           "dst": 2,
           "id": 1,
           "kind": "Write",
-          "source_offset": 2,
+          "source_offsets": [
+            2
+          ],
           "src": 1,
           "ts": "1970-01-01T00:00:00.000003000Z"
         }
       ],
       "graph": {
         "edge_count": 2,
-        "format_version": 4,
+        "format_version": 6,
         "node_count": 3,
         "source": "fixture"
       },
@@ -114,5 +119,5 @@
       "truncated_at": []
     }
   ],
-  "schema_version": 2
+  "schema_version": 4
 }

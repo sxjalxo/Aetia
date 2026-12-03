@@ -44,6 +44,7 @@ pub fn build(
     strict: bool,
     limit: Option<u64>,
     schema: Option<&Path>,
+    dedupe: bool,
 ) -> Result<String, CliError> {
     // clap enforces this on the command line; a library caller gets an error
     // rather than an index panic.
@@ -51,8 +52,8 @@ pub fn build(
         return Err(CliError::Ingest("no input files were given".to_string()));
     }
     match kind {
-        SourceKind::Cadets => build_cadets(inputs, out, strict, limit, schema),
-        SourceKind::Auditd => build_auditd(inputs, out, strict, limit, schema),
+        SourceKind::Cadets => build_cadets(inputs, out, strict, limit, schema, dedupe),
+        SourceKind::Auditd => build_auditd(inputs, out, strict, limit, schema, dedupe),
     }
 }
 
@@ -64,6 +65,7 @@ pub fn build(
 /// pre-flight. CADETS has a two-pass index; auditd has line and group
 /// conservation counts. Neither belongs in the trait, and widening `Source`
 /// to hold one adapter's idea of a pre-flight is how a seam becomes a hole.
+#[allow(clippy::too_many_arguments)] // one parameter per fact about the build; bundling them hides which is which
 fn ingest_and_write<S: Source>(
     source: &mut S,
     out: &Path,
@@ -71,6 +73,7 @@ fn ingest_and_write<S: Source>(
     strict: bool,
     limit: Option<u64>,
     truncated: bool,
+    dedupe: bool,
     inputs: Vec<InputRecord>,
 ) -> Result<(Graph, BTreeMap<String, u64>), CliError> {
     let mut builder = GraphBuilder::new(source.name(), adapter_version);
@@ -83,6 +86,9 @@ fn ingest_and_write<S: Source>(
     // and widening it for one adapter's concept is how a seam becomes a hole.
     if truncated {
         builder.mark_truncated();
+    }
+    if dedupe {
+        builder.dedupe_edges();
     }
     builder.set_inputs(inputs);
 
@@ -121,7 +127,7 @@ fn render_head(out: &Path, graph: &Graph) -> String {
 /// The builder's own report: events seen, conflicts, severance, drops.
 fn render_graph_report(graph: &Graph) -> String {
     let r = graph.report();
-    format!(
+    let mut s = format!(
         "events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
          attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
          severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
@@ -140,7 +146,19 @@ fn render_graph_report(graph: &Graph) -> String {
         r.severed_inbound,
         r.severed_outbound,
         r.unattributable_drops,
-    )
+    );
+    // Only when it happened, following `limit:` rather than `read:`: the
+    // operator passed the flag, so a line denying it is noise. Said here
+    // because `duplicate edges` two lines up is counted before the collapse
+    // and otherwise reads as larger than the edge count for no reason.
+    if r.deduped {
+        s.push_str(
+            "EDGES DEDUPLICATED: edges identical in src, dst, kind and ts were collapsed into \
+             one keeping every source offset, so `duplicate edges` above was counted before the \
+             collapse and may exceed the edge count. No record was discarded.\n",
+        );
+    }
+    s
 }
 
 /// `  unsupported events: N x reason`, one line per reason, in reason order.
@@ -222,6 +240,7 @@ fn build_cadets(
     strict: bool,
     limit: Option<u64>,
     schema: Option<&Path>,
+    dedupe: bool,
 ) -> Result<String, CliError> {
     let mut source = CadetsSource::open_limited(inputs, schema, limit)?;
     let index = source.index_counts();
@@ -265,6 +284,7 @@ fn build_cadets(
         strict,
         limit,
         index.truncated,
+        dedupe,
         inputs_recorded,
     )?;
     let r = graph.report();
@@ -344,6 +364,7 @@ fn build_auditd(
     strict: bool,
     limit: Option<u64>,
     schema: Option<&Path>,
+    dedupe: bool,
 ) -> Result<String, CliError> {
     if inputs.len() > 1 {
         return Err(CliError::Ingest(
@@ -375,6 +396,7 @@ fn build_auditd(
         strict,
         None,
         false,
+        dedupe,
         Vec::new(),
     )?;
     let a = source.counts();
@@ -512,6 +534,7 @@ mod tests {
             true,
             None,
             false,
+            false,
             Vec::new(),
         )
         .expect_err("strict must abort on a malformed record");
@@ -528,6 +551,7 @@ mod tests {
             "t-0",
             false,
             None,
+            false,
             false,
             Vec::new(),
         )

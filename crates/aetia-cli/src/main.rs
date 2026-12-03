@@ -150,8 +150,17 @@ fn main() -> std::process::ExitCode {
             strict,
             limit,
             schema,
-        } => build(&inputs, &out, source, strict, limit, schema.as_deref())
-            .map(|rendered| (rendered, ExitCode::Ok)),
+            dedupe,
+        } => build(
+            &inputs,
+            &out,
+            source,
+            strict,
+            limit,
+            schema.as_deref(),
+            dedupe,
+        )
+        .map(|rendered| (rendered, ExitCode::Ok)),
     };
     match result {
         Ok((rendered, code)) => {

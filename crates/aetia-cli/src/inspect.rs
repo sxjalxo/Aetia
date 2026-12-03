@@ -33,6 +33,19 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(&format!("attribute conflicts: {}\n", r.attr_conflicts));
     out.push_str(&format!("kind collisions: {}\n", r.kind_collisions));
     out.push_str(&format!("duplicate edges: {}\n", r.duplicate_edges));
+    // Printed on both outcomes, and here rather than beside `read:`, because
+    // the line above is what it explains: `duplicate edges` is counted BEFORE
+    // the collapse, so on a deduplicated snapshot it can exceed `edges` and
+    // reads as a broken counter with nothing to say otherwise.
+    if r.deduped {
+        out.push_str(
+            "deduplicated: YES (edges identical in src, dst, kind and ts were collapsed into \
+             one keeping every source offset, so the count above was taken before the collapse \
+             and may exceed the edge count)\n",
+        );
+    } else {
+        out.push_str("deduplicated: no\n");
+    }
     // Read from the report, never derived from the nodes: without `--verify`
     // this command is specified to be O(1), and counting the marks in the
     // severance column would make it O(nodes).
@@ -82,7 +95,7 @@ fn json(g: &Graph) -> String {
     let c = g.counts();
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 3,
+        "schema_version": 4,
         "graph": {
             "format_version": FORMAT_VERSION,
             "node_count": c.nodes,
@@ -99,6 +112,11 @@ fn json(g: &Graph) -> String {
             "attr_conflicts": r.attr_conflicts,
             "kind_collisions": r.kind_collisions,
             "duplicate_edges": r.duplicate_edges,
+            // Beside `duplicate_edges`, which it qualifies, and beside
+            // `limit_applied`, which is the other fact here about how the
+            // build was run rather than about the telemetry. Not under
+            // `read`: the collapse happens at freeze, not during the read.
+            "deduped": r.deduped,
             "unattributable_drops": r.unattributable_drops,
             "limit_applied": r.limit_applied,
         },

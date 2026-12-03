@@ -143,7 +143,7 @@ fn a_reopened_graph_is_indistinguishable_through_the_public_api() {
 
     // Both adjacency directions, compared as full edge identity rather than a
     // projection, so a swap confined to one CSR array cannot hide either.
-    type Adj = Vec<(u32, u32, u32, EdgeKind, i64, u64)>;
+    type Adj = Vec<(u32, u32, u32, EdgeKind, i64, Option<u64>)>;
     let inc = |g: &Graph, n: u32| -> Adj {
         g.incoming(NodeId(n), Timestamp(i64::MAX))
             .map(|e| {
@@ -354,6 +354,8 @@ const SECTION_NODE_ENTITY: u16 = 4;
 const SECTION_EDGE_KIND: u16 = 22;
 /// `SectionId::StringBlob`, likewise.
 const SECTION_STRING_BLOB: u16 = 40;
+/// `SectionId::EdgeOffsetStart`, likewise.
+const SECTION_EDGE_OFFSET_START: u16 = 25;
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(b[at..at + 2].try_into().unwrap())
@@ -557,6 +559,55 @@ fn bit_rot_inside_the_out_edge_body_does_not_panic_a_query() {
         g.verify_all(),
         Err(SnapshotError::CorruptSection {
             id: SECTION_OUT_EDGES
+        })
+    );
+}
+
+/// (c) The same standard as (b), for the edge offset CSR. `open` compares only
+/// the LAST start entry against the flat array's element count, so an INTERIOR
+/// entry can rot with every declared size and that check still intact. The
+/// accessor must therefore fail closed on the value itself, exactly as
+/// `csr_slice` does for the adjacency, rather than slice with it and panic.
+#[test]
+fn bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query() {
+    let path = tmp("rotted-edge-offset-start.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    // `edge_offset_start` is [0, 1, 2, 3] over three stored offsets. Entry 1
+    // is interior: rotting it leaves the section's declared length at
+    // edge_count + 1 and leaves the last entry equal to 3, so every open-path
+    // check passes. Edge 0's end bound becomes 127 and edge 1's range inverts.
+    let e = entry_of(&bytes, SECTION_EDGE_OFFSET_START);
+    let off = u64_at(&bytes, e + 8) as usize;
+    bytes[off + 4] = 0x7f;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("declared sizes and the last entry are untouched");
+    let mut failed_closed = 0;
+    for i in 0..g.counts().edges as u32 {
+        let edge = g.edge(EdgeId(i));
+        let offs = edge.source_offsets();
+        if offs.is_empty() {
+            failed_closed += 1;
+        }
+        for &o in offs {
+            assert!(
+                (1u64..=3).contains(&o),
+                "edge {i} reported offset {o}, which the writer never stored"
+            );
+        }
+    }
+    assert_eq!(
+        failed_closed, 2,
+        "the two edges whose bounds rotted must yield an empty list, not a panic"
+    );
+
+    // The rot is real, and verify_all is where it is meant to be reported.
+    assert_eq!(
+        g.verify_all(),
+        Err(SnapshotError::CorruptSection {
+            id: SECTION_EDGE_OFFSET_START
         })
     );
 }
@@ -971,11 +1022,11 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
     let bytes = mapped.section_bytes().expect("a mapped graph has sections");
     // Every section the format requires is present and reported.
     // Every section the format requires is present and non-empty where the
-    // 37 is the number of sections the format declares, a bare literal because
+    // 38 is the number of sections the format declares, a bare literal because
     // `SectionId` is crate-private; adding a section deliberately fails this.
     assert_eq!(
         bytes.len(),
-        37,
+        38,
         "all declared sections are reported: {bytes:?}"
     );
     assert_eq!(
@@ -1024,6 +1075,30 @@ fn a_complete_read_travels_as_complete() {
 
     let g = Graph::open(&path).expect("open");
     assert!(!g.report().truncated);
+}
+
+/// A deduplicated snapshot must explain its own construction. Without this the
+/// collapse lives only in the process that performed it, and a reader meeting
+/// `duplicate edges` far above `edges` cannot tell deduplication from a bug.
+#[test]
+fn a_deduplicated_build_travels_inside_the_snapshot() {
+    let path = tmp("rt-deduped.aetia");
+    let mut b = builder_with_one_write();
+    b.dedupe_edges();
+    b.freeze().write_snapshot(&path).expect("write");
+
+    let g = Graph::open(&path).expect("open");
+    assert!(
+        g.report().deduped,
+        "a collapsed edge table must say so after a round trip"
+    );
+}
+
+#[test]
+fn a_plain_build_travels_as_not_deduplicated() {
+    let path = tmp("rt-not-deduped.aetia");
+    sample().write_snapshot(&path).expect("write");
+    assert!(!Graph::open(&path).expect("open").report().deduped);
 }
 
 #[test]
@@ -1105,4 +1180,199 @@ fn an_input_with_zero_records_is_skipped_when_resolving() {
         ..IngestReport::default()
     };
     assert_eq!(r.resolve_offset(3), Some(("c.bin", 0)));
+}
+
+#[test]
+fn every_edge_carries_a_list_of_offsets_even_when_it_is_one() {
+    let path = tmp("rt-offset-csr.aetia");
+    let built = sample();
+    built.write_snapshot(&path).expect("write");
+    let g = Graph::open(&path).expect("open");
+
+    for i in 0..g.counts().edges as u32 {
+        let e = g.edge(aetia_model::EdgeId(i));
+        assert_eq!(
+            e.source_offsets().len(),
+            1,
+            "an undeduplicated build gives every edge exactly one offset"
+        );
+        assert_eq!(
+            Some(e.source_offsets()[0]),
+            e.source_offset(),
+            "the scalar accessor is the first of the list"
+        );
+    }
+}
+
+#[test]
+fn identical_edges_collapse_into_one_carrying_every_offset() {
+    let mut b = GraphBuilder::new("t", "0.1.0");
+    let p = || EntityRef::new(EntityId(1), NodeKind::Process);
+    let f = || EntityRef::new(EntityId(2), NodeKind::File);
+    for off in 0..34u64 {
+        b.push(Event {
+            ts: Timestamp(10),
+            kind: EdgeKind::Write,
+            src: p(),
+            dst: f(),
+            source_offset: off,
+        });
+    }
+    b.dedupe_edges();
+    let g = b.freeze();
+
+    assert_eq!(g.counts().edges, 1, "34 identical edges are one edge");
+    let e = g.edge(EdgeId(0));
+    assert_eq!(e.source_offsets().len(), 34, "and it keeps all 34 records");
+    let mut got: Vec<u64> = e.source_offsets().to_vec();
+    got.sort_unstable();
+    assert_eq!(got, (0..34).collect::<Vec<u64>>());
+
+    // Through the loader: the flat offset array no longer has one entry per
+    // edge, and `open` must accept that.
+    let path = tmp("dedupe-collapse.aetia");
+    g.write_snapshot(&path).expect("write");
+    let opened = Graph::open(&path).expect("a deduplicated snapshot opens");
+    assert_eq!(opened.counts().edges, 1);
+    let mut again: Vec<u64> = opened.edge(EdgeId(0)).source_offsets().to_vec();
+    again.sort_unstable();
+    assert_eq!(again, (0..34).collect::<Vec<u64>>());
+}
+
+#[test]
+fn edges_differing_only_in_time_are_not_collapsed() {
+    let mut b = GraphBuilder::new("t", "0.1.0");
+    let p = || EntityRef::new(EntityId(1), NodeKind::Process);
+    let f = || EntityRef::new(EntityId(2), NodeKind::File);
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: p(),
+        dst: f(),
+        source_offset: 1,
+    });
+    b.push(Event {
+        ts: Timestamp(20),
+        kind: EdgeKind::Write,
+        src: p(),
+        dst: f(),
+        source_offset: 2,
+    });
+    b.dedupe_edges();
+    let g = b.freeze();
+
+    assert_eq!(
+        g.counts().edges,
+        2,
+        "a different timestamp is a different edge: collapsing these is how a \
+         false dependency gets manufactured, and it is out of scope"
+    );
+}
+
+#[test]
+fn dedupe_does_not_change_the_duplicate_edge_metric() {
+    let plain = builder_with_one_write();
+    let mut deduped = builder_with_one_write();
+    deduped.dedupe_edges();
+    assert_eq!(
+        plain.freeze().report().duplicate_edges,
+        deduped.freeze().report().duplicate_edges,
+        "section 5 keeps this figure as the baseline a reduction must beat"
+    );
+}
+
+#[test]
+fn a_deduplicated_graph_keeps_its_adjacency_through_a_reopen() {
+    // Duplicates interleaved with distinct edges on several nodes, so a CSR
+    // built from the pre-collapse rows would point at rows that do not exist.
+    let mut b = GraphBuilder::new("t", "0.1.0");
+    let ent = |i, k| EntityRef::new(EntityId(i), k);
+    for (ts, off) in [(10, 0u64), (10, 1), (20, 2), (10, 3), (20, 4)] {
+        b.push(Event {
+            ts: Timestamp(ts),
+            kind: EdgeKind::Write,
+            src: ent(1, NodeKind::Process),
+            dst: ent(2, NodeKind::File),
+            source_offset: off,
+        });
+    }
+    for off in 5..8u64 {
+        b.push(Event {
+            ts: Timestamp(15),
+            kind: EdgeKind::Write,
+            src: ent(3, NodeKind::Process),
+            dst: ent(2, NodeKind::File),
+            source_offset: off,
+        });
+    }
+    b.dedupe_edges();
+    let g = b.freeze();
+    let path = tmp("dedupe-adj.aetia");
+    g.write_snapshot(&path).expect("write");
+    let o = Graph::open(&path).expect("open");
+    for graph in [&g, &o] {
+        assert_eq!(graph.counts().edges, 3);
+        let out: Vec<(i64, usize)> = graph
+            .outgoing(NodeId(0), Timestamp(i64::MIN))
+            .map(|e| (e.ts().0, e.source_offsets().len()))
+            .collect();
+        assert_eq!(out, vec![(10, 3), (20, 2)]);
+        // Pinned per edge and in order, not by length and a sum: the file node
+        // has incoming edges from two different sources, and a length-and-sum
+        // assertion passes just as well when the collapse has handed the wrong
+        // offset slice to the wrong edge, or returned them out of time order.
+        // Incoming adjacency is ascending by timestamp (`freeze.rs` pins that),
+        // so the ts 15 edge from node 2 must sit between node 0's two.
+        let inc: Vec<(i64, u32, usize)> = graph
+            .incoming(NodeId(1), Timestamp(i64::MAX))
+            .map(|e| (e.ts().0, e.src().0, e.source_offsets().len()))
+            .collect();
+        assert_eq!(inc, vec![(10, 0, 3), (15, 2, 3), (20, 0, 2)]);
+        assert_eq!(
+            inc.iter().map(|x| x.2).sum::<usize>(),
+            8,
+            "all eight records are still reachable through the incoming half"
+        );
+    }
+}
+
+/// With `EdgeOffset`'s length no longer pinned to the edge count, shrinking it
+/// by one element passes every other open-path check. Only the comparison
+/// against the last `EdgeOffsetStart` entry catches it.
+#[test]
+fn a_deduplicated_snapshot_with_a_short_offset_array_is_rejected() {
+    const EDGE_OFFSET: u16 = 24;
+    const EDGE_OFFSET_START: u16 = 25;
+    let mut b = GraphBuilder::new("t", "0.1.0");
+    for off in 0..5u64 {
+        b.push(Event {
+            ts: Timestamp(10),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(1), NodeKind::Process),
+            dst: EntityRef::new(EntityId(2), NodeKind::File),
+            source_offset: off,
+        });
+    }
+    b.dedupe_edges();
+    let path = tmp("short-edge-offset.aetia");
+    b.freeze().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    Graph::open(&path).expect("the unforged file opens");
+
+    let entries = u32_at(&bytes, 32) as usize;
+    let e = entry_of(&bytes, EDGE_OFFSET);
+    let len = u64_at(&bytes, e + 16);
+    let count = u64_at(&bytes, e + 24);
+    assert_eq!(count, 5, "fixture keeps every offset on one edge");
+    bytes[e + 16..e + 24].copy_from_slice(&(len - 8).to_le_bytes());
+    bytes[e + 24..e + 32].copy_from_slice(&(count - 1).to_le_bytes());
+    reseal(&mut bytes, entries);
+    std::fs::write(&path, &bytes).unwrap();
+
+    assert_eq!(
+        Graph::open(&path).unwrap_err(),
+        SnapshotError::CorruptSection {
+            id: EDGE_OFFSET_START
+        }
+    );
 }

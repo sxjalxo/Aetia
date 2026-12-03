@@ -49,6 +49,7 @@ impl Graph {
             section(SectionId::EdgeKind, self.edge_kind_col()),
             section(SectionId::EdgeTs, self.edge_ts_col()),
             section(SectionId::EdgeOffset, self.edge_offset_col()),
+            section(SectionId::EdgeOffsetStart, self.edge_offset_start_col()),
             section(SectionId::OutOffsets, self.out_offsets_col()),
             section(SectionId::OutEdges, self.out_edges_col()),
             section(SectionId::InOffsets, self.in_offsets_col()),
@@ -175,6 +176,7 @@ impl Graph {
             limit_applied: r.limit_applied.unwrap_or(0),
             limit_present: u64::from(r.limit_applied.is_some()),
             truncated: u64::from(r.truncated),
+            deduped: u64::from(r.deduped),
             nodes_by_kind: r.nodes_by_kind,
             edges_by_kind: r.edges_by_kind,
         }

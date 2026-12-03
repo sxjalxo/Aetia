@@ -40,9 +40,13 @@ impl PathQuery<'_> {
 
 /// One rendered line standing for every edge sharing `(src, dst, kind)`.
 ///
-/// Display only. The graph, the query result, and every metric continue to see
-/// every individual edge; collapsing inside the query would corrupt the
-/// benchmark numbers this project exists to produce.
+/// Display only: this collapse never propagates backward into query semantics.
+/// The query result and every metric see whatever edges the snapshot holds, and
+/// collapsing inside the query would corrupt the benchmark numbers this project
+/// exists to produce. What the snapshot holds is a separate question from this
+/// one -- a `--dedupe` build already stores one edge per `(src, dst, kind, ts)`
+/// carrying many offsets -- which is why `count` sums offset-list lengths
+/// rather than counting edges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CollapsedEdge {
     pub src: NodeId,
@@ -56,28 +60,40 @@ pub struct CollapsedEdge {
 
 /// Group edges by `(src, dst, kind)`, ascending, with the earliest edge of
 /// each group as its representative.
+///
+/// `count` is the number of records behind the group: the sum of each edge's
+/// offset-list length, not the number of edges. They differ only on a
+/// deduplicated build, where one edge stands for several records.
 pub fn collapse(g: &Graph, edges: &[EdgeId]) -> Vec<CollapsedEdge> {
-    let mut rows: Vec<(NodeId, NodeId, u8, Timestamp, EdgeId, EdgeKind)> = edges
+    let mut rows: Vec<(NodeId, NodeId, u8, Timestamp, EdgeId, EdgeKind, u64)> = edges
         .iter()
         .map(|id| {
             let e = g.edge(*id);
-            (e.src(), e.dst(), e.kind() as u8, e.ts(), *id, e.kind())
+            (
+                e.src(),
+                e.dst(),
+                e.kind() as u8,
+                e.ts(),
+                *id,
+                e.kind(),
+                e.source_offsets().len() as u64,
+            )
         })
         .collect();
     rows.sort_unstable_by_key(|r| (r.0, r.1, r.2, r.3, r.4));
 
     let mut out: Vec<CollapsedEdge> = Vec::new();
-    for (src, dst, kind_u8, ts, id, kind) in rows {
+    for (src, dst, kind_u8, ts, id, kind, records) in rows {
         match out.last_mut() {
             Some(last) if last.src == src && last.dst == dst && last.kind as u8 == kind_u8 => {
-                last.count += 1;
+                last.count += records;
                 last.last_ts = ts;
             }
             _ => out.push(CollapsedEdge {
                 src,
                 dst,
                 kind,
-                count: 1,
+                count: records,
                 first_ts: ts,
                 last_ts: ts,
                 representative: id,
@@ -238,6 +254,51 @@ mod tests {
             (create.first_ts, create.last_ts),
             (Timestamp(150), Timestamp(150))
         );
+    }
+
+    /// Three `Write` edges identical in `(src, dst, kind, ts)` collapse to one
+    /// edge under `--dedupe`, carrying three offsets. `collapse` must report
+    /// the records behind the edge, not the edges: `x3` in both builds.
+    #[test]
+    fn collapse_counts_records_not_edges_under_dedupe() {
+        let build = |dedupe: bool| {
+            let mut b = GraphBuilder::new("t", "t");
+            for (ts, kind, off) in [
+                (100, EdgeKind::Write, 1),
+                (100, EdgeKind::Write, 2),
+                (100, EdgeKind::Write, 3),
+                (150, EdgeKind::Create, 4),
+            ] {
+                b.push(Event {
+                    ts: Timestamp(ts),
+                    kind,
+                    src: proc(),
+                    dst: file(),
+                    source_offset: off,
+                });
+            }
+            if dedupe {
+                b.dedupe_edges();
+            }
+            b.freeze()
+        };
+        let summarise = |g: &Graph| {
+            let ids: Vec<EdgeId> = (0..g.counts().edges as u32).map(EdgeId).collect();
+            collapse(g, &ids)
+                .into_iter()
+                .map(|c| (c.kind as u8, c.count, c.first_ts, c.last_ts))
+                .collect::<Vec<_>>()
+        };
+        let plain = build(false);
+        let deduped = build(true);
+        assert_eq!(plain.counts().edges, 4);
+        assert_eq!(deduped.counts().edges, 2, "dedupe must have collapsed");
+        let (p, d) = (summarise(&plain), summarise(&deduped));
+        assert_eq!(p, d, "plain {p:?} vs deduped {d:?}");
+        let writes = d.iter().find(|r| r.0 == EdgeKind::Write as u8).unwrap();
+        assert_eq!(writes.1, 3);
+        let create = d.iter().find(|r| r.0 == EdgeKind::Create as u8).unwrap();
+        assert_eq!(create.1, 1);
     }
 
     /// Spawn 1 -> 2 with an inbound drop recorded against node 1, asked `why`
