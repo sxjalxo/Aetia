@@ -1533,3 +1533,88 @@ fn the_summary_says_when_edges_were_deduplicated_and_only_then() {
         "a plain build must not mention a collapse it did not do:\n{plain}"
     );
 }
+
+#[test]
+fn a_build_with_no_flag_deduplicates_and_says_so() {
+    let input = wget_drop_trace("a_build_with_no_flag_deduplicates_and_says_so");
+    let out = input.with_file_name("default.aetia");
+    let s = aetia()
+        .arg("build")
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .expect("run");
+    assert!(s.status.success(), "{s:?}");
+    let summary = String::from_utf8_lossy(&s.stdout);
+    assert!(
+        summary.contains("EDGES DEDUPLICATED"),
+        "the default must collapse and say so:\n{summary}"
+    );
+    let g = Graph::open(&out).expect("open");
+    assert!(g.report().deduped, "the snapshot must record the default");
+}
+
+#[test]
+fn no_dedupe_keeps_every_edge_and_records_that_it_did_not_collapse() {
+    let input = wget_drop_trace("no_dedupe_keeps_every_edge_and_records_that_it_did_not_collapse");
+    let out = input.with_file_name("plain.aetia");
+    let s = aetia()
+        .arg("build")
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .arg("--no-dedupe")
+        .output()
+        .expect("run");
+    assert!(s.status.success(), "{s:?}");
+    let summary = String::from_utf8_lossy(&s.stdout);
+    assert!(
+        !summary.contains("EDGES DEDUPLICATED"),
+        "--no-dedupe must not claim a collapse:\n{summary}"
+    );
+    let g = Graph::open(&out).expect("open");
+    assert!(!g.report().deduped, "the snapshot must record the opt-out");
+}
+
+#[test]
+fn the_legacy_dedupe_flag_still_parses_and_still_collapses() {
+    let input = wget_drop_trace("the_legacy_dedupe_flag_still_parses_and_still_collapses");
+    let out = input.with_file_name("legacy.aetia");
+    let s = aetia()
+        .arg("build")
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .arg("--dedupe")
+        .output()
+        .expect("run");
+    assert!(
+        s.status.success(),
+        "an old command line must keep working: {s:?}"
+    );
+    let g = Graph::open(&out).expect("open");
+    assert!(g.report().deduped);
+}
+
+#[test]
+fn asking_for_both_dedupe_and_no_dedupe_is_a_usage_error() {
+    let input = wget_drop_trace("asking_for_both_dedupe_and_no_dedupe_is_a_usage_error");
+    let out = input.with_file_name("never.aetia");
+    let s = aetia()
+        .arg("build")
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .arg("--dedupe")
+        .arg("--no-dedupe")
+        .output()
+        .expect("run");
+    assert_eq!(s.status.code(), Some(1), "clap usage error: {s:?}");
+    let stderr = String::from_utf8_lossy(&s.stderr);
+    assert!(
+        stderr.contains("cannot be used with"),
+        "a contradiction must be reported, not silently resolved:\n{stderr}"
+    );
+    assert!(!out.exists(), "a refused build writes nothing");
+}

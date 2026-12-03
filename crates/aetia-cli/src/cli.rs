@@ -256,14 +256,22 @@ pub enum Command {
         /// needed for a container file.
         #[arg(long)]
         schema: Option<PathBuf>,
-        /// Collapse edges identical in source, destination, kind AND timestamp
-        /// into one edge carrying every one of their source offsets. No record
-        /// is discarded; edges differing in timestamp are never merged. Query
-        /// answers (nodes, roots, severed frontiers, completeness) are
-        /// unchanged, but the number of edges a traversal visits drops. On the
-        /// DARPA E3 trace this removes 72% of edges.
+        /// Accepted for compatibility and ignored: collapsing identical edges
+        /// is the default. Passing it changes nothing; passing it together
+        /// with --no-dedupe is a usage error rather than a silent precedence
+        /// rule.
         #[arg(long)]
         dedupe: bool,
+        /// Keep every edge, including those identical in source, destination,
+        /// kind AND timestamp. The default collapses such edges into one
+        /// carrying every one of their source offsets: no record is discarded,
+        /// edges differing in timestamp are never merged, and query answers
+        /// (nodes, roots, severed frontiers, completeness) are unchanged. On
+        /// the DARPA E3 trace the default removes 72% of edges and 45% of the
+        /// snapshot. Pass this to reproduce the pre-collapse graph, which is
+        /// the baseline section 5 measures duplicate volume against.
+        #[arg(long, conflicts_with = "dedupe")]
+        no_dedupe: bool,
     },
     /// Measure ingest, construction and query cost on a synthetic workload.
     Bench {

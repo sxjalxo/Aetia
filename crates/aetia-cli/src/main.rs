@@ -150,7 +150,10 @@ fn main() -> std::process::ExitCode {
             strict,
             limit,
             schema,
-            dedupe,
+            // Accepted and ignored: the default collapses. clap has already
+            // rejected it alongside --no-dedupe.
+            dedupe: _,
+            no_dedupe,
         } => build(
             &inputs,
             &out,
@@ -158,7 +161,7 @@ fn main() -> std::process::ExitCode {
             strict,
             limit,
             schema.as_deref(),
-            dedupe,
+            !no_dedupe,
         )
         .map(|rendered| (rendered, ExitCode::Ok)),
     };
