@@ -115,7 +115,7 @@ pub struct ReportBlock {
 /// mistake back into the uncaught one.
 #[cfg(test)]
 mod report_block_size {
-    use super::ReportBlock;
+    use super::{ReportBlock, FORMAT_VERSION};
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
@@ -123,12 +123,21 @@ mod report_block_size {
         // and flags (128) + nodes_by_kind [u64; 5] (40) + edges_by_kind
         // [u64; 14] (112). Alignment is 8 and 288 is a multiple of it, so the
         // struct carries no trailing pad either.
+        //
+        // The size is keyed by the version it belongs to, so the pair is what
+        // is pinned: bumping `FORMAT_VERSION` without adding its row here
+        // fails the `match`, and resizing the block without bumping fails the
+        // `assert_eq!`. Add a row per bump; do not edit the old one.
+        let expected = match FORMAT_VERSION {
+            6 => 288,
+            v => panic!(
+                "FORMAT_VERSION is {v}, which this test has no ReportBlock size                  for: add `{v} => <size_of::<ReportBlock>()>` above"
+            ),
+        };
         assert_eq!(
             std::mem::size_of::<ReportBlock>(),
-            288,
-            "ReportBlock changed size: bump FORMAT_VERSION and re-bless \
-             bench/baselines/quick.json (section_bytes.60) before changing \
-             this number"
+            expected,
+            "ReportBlock changed size without FORMAT_VERSION {FORMAT_VERSION}              moving: bump FORMAT_VERSION and re-bless              bench/baselines/quick.json (section_bytes.60) before changing              this number"
         );
     }
 }

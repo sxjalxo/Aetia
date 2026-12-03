@@ -1408,3 +1408,33 @@ fn dedupe_collapses_a_doubled_trace_and_keeps_every_offset() {
         "two offsets per collapsed edge"
     );
 }
+
+#[test]
+fn the_summary_says_when_edges_were_deduplicated_and_only_then() {
+    let input = wget_drop_trace("the_summary_says_when_edges_were_deduplicated_and_only_then");
+    let dir = input.parent().expect("dir").to_path_buf();
+    let run = |out: &str, dedupe: bool| {
+        build(
+            std::slice::from_ref(&input),
+            &dir.join(out),
+            SourceKind::Cadets,
+            false,
+            None,
+            None,
+            dedupe,
+        )
+        .expect("build")
+    };
+
+    let plain = run("plain.aetia", false);
+    let dd = run("dedup.aetia", true);
+
+    assert!(
+        dd.contains("EDGES DEDUPLICATED"),
+        "a --dedupe build must say so:\n{dd}"
+    );
+    assert!(
+        !plain.contains("EDGES DEDUPLICATED"),
+        "a plain build must not mention a collapse it did not do:\n{plain}"
+    );
+}

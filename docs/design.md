@@ -447,13 +447,16 @@ anything that wants to beat it. What `--dedupe` changes is the edge count and
 the snapshot size, not that measurement.
 
 **Measured on the E3 trace.** Both forms were built from the three CADETS
-parts (the §10 trace, 13,911,713 records) with the binary at commit `22df86f`,
-and the results below are measurements, not estimates:
+parts (the §10 trace, 13,911,713 records) with the binary at commit `55ed477`
+(format 6), and the results below are measurements, not estimates. They are
+byte-identical to the first measurement, taken at `22df86f` under format 5,
+because sections are laid out at `next_multiple_of(64)` and the 280- and
+288-byte report blocks both occupy 320 (see below):
 
 | | plain | `--dedupe` |
 |---|---|---|
 | edges | 6,336,441 | 1,761,817 |
-| snapshot size (format 5) | 292,535,536 bytes | 159,871,472 bytes |
+| snapshot size (format 6) | 292,535,536 bytes | 159,871,472 bytes |
 | `duplicate_edges` | 5,104,753 | 5,104,753 |
 | `why path:/tmp/vUgefal`: nodes / roots / severed frontiers | 7,296 / 1,105 / 11 | 7,296 / 1,105 / 11 |
 | `why path:/tmp/vUgefal`: edges in the closure | 280,584 | 104,110 |
@@ -1389,7 +1392,7 @@ proved. Every row below was checked against the named test.
 | a doubled CADETS trace collapses exactly two-to-one, and `why` answers identically | `dedupe_changes_no_answer_when_it_actually_collapses`, same file |
 | a mixed graph whose offset-list sizes are `[1, 1, 1, 3]` answers identically across five query shapes | `dedupe_collapses_a_mixed_graph_without_moving_an_answer`, same file |
 | the false-dependency guarantee through the auditd adapter, at one copy of the trace and at two | `dedupe_keeps_the_false_dependency_guarantee_through_auditd`, same file |
-| every source offset preserved, compared as sorted multisets, in the graph and again in the JSON document | the `offsets` and `edge_rows` helpers, asserted by all four tests above |
+| every source offset preserved, compared as sorted multisets, in the graph and again in the JSON document | the `offsets` and `edge_rows` helpers, asserted by three of the four tests above (the doubled trace, the mixed graph and auditd); `dedupe_preserves_every_scenario_fixture` checks the graph's offsets but never builds a JSON document, and `dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix` below asserts both as well |
 | `duplicate_edges` is unchanged by `--dedupe`, so §5's baseline survives | `dedupe_preserves_every_scenario_fixture`; and `dedupe_does_not_change_the_duplicate_edge_metric`, `crates/aetia-graph/tests/snapshot_roundtrip.rs` |
 | the same `(src, dst, kind)` at two timestamps stays two edges | `edges_differing_only_in_time_are_not_collapsed`, `snapshot_roundtrip.rs` |
 | `collapse` counts records rather than edges | `collapse_counts_records_not_edges_under_dedupe`, the test module of `crates/aetia-cli/src/render/mod.rs` |
@@ -1400,9 +1403,10 @@ proved. Every row below was checked against the named test.
 | a deduplicated graph keeps its adjacency through a reopen, outgoing and incoming both in timestamp order | `a_deduplicated_graph_keeps_its_adjacency_through_a_reopen`, same file |
 | `--dedupe` with `--limit` still records the limit, and answers as a plain build of the same prefix | `dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix`, `dedupe_equivalence.rs` |
 | a short `EdgeOffset` array is rejected on open | `a_deduplicated_snapshot_with_a_short_offset_array_is_rejected`, `snapshot_roundtrip.rs` |
-| an interior rotted `EdgeOffsetStart` entry does not panic a query | `bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query`, same file |
+| an interior rotted `EdgeOffsetStart` entry does not panic: walking every edge's `source_offsets()` yields an empty list for the two edges whose bounds rotted rather than a panic or an offset the writer never stored, and `verify_all` reports the section as corrupt | `bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query`, same file |
 | a deduplicated snapshot records that it was deduplicated, across a reopen — and a plain one records that it was not | `a_deduplicated_build_travels_inside_the_snapshot` and `a_plain_build_travels_as_not_deduplicated`, same file |
-| `size_of::<ReportBlock>()` has not moved without the format version moving with it | `the_report_block_size_is_pinned_to_the_format_version`, `crates/aetia-graph/src/snapshot/format.rs` |
+| `size_of::<ReportBlock>()` has not moved without the format version moving with it: the expected size is looked up by the current `FORMAT_VERSION`, so a version with no row, or a size that differs from its row, fails | `the_report_block_size_is_pinned_to_the_format_version`, `crates/aetia-graph/src/snapshot/format.rs` |
+| a `--dedupe` build's summary carries the `EDGES DEDUPLICATED` line, and a plain build's does not | `the_summary_says_when_edges_were_deduplicated_and_only_then`, `crates/aetia-cli/tests/build.rs` |
 | a wrong `FORMAT_VERSION` is a hard error | `a_wrong_format_version_is_a_hard_error`, `snapshot_roundtrip.rs` |
 
 **There is deliberately no test that a format 4 snapshot is refused, and adding
@@ -1412,7 +1416,7 @@ through the code — they are the same branch, and the test above already takes
 it. This is recorded so the absence reads as a decision rather than an
 oversight.
 
-The last row is the only one that guards a *process* rather than a behaviour.
+The `ReportBlock` size row is the only one that guards a *process* rather than a behaviour.
 `ReportBlock` is `#[repr(C)]` and `Pod`, and the derive rejects internal
 padding, so an accidental hole cannot appear; what nothing enforced until that
 test was that **appending** a field moves the block's serialized size, which
