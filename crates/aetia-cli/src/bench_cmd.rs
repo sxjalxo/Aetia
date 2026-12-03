@@ -70,6 +70,8 @@ pub fn run_bench(
             seed,
             iterations,
             quick,
+            // The benchmark measures the pre-collapse path: see `aetia_bench::ingest`.
+            deduped: false,
         },
         deterministic: det,
         measured: meas,
