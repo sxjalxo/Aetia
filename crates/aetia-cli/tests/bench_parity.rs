@@ -84,7 +84,7 @@ fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
         std::slice::from_ref(&input),
         &dedup_path,
         aetia_cli::SourceKind::Cadets,
-        true,
+        false,
         None,
         None,
         true,
@@ -107,8 +107,14 @@ fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
     assert_eq!(plain.counts().nodes, dedup.counts().nodes, "node count");
     assert!(
         dedup.counts().edges < plain.counts().edges,
-        "the synthetic workload does contain exact duplicates; if this fails the generator changed and the divergence this test pins is gone"
+        "the deduplicated build must have fewer edges: either the collapse stopped working or the generator stopped producing exact duplicates"
     );
+    assert!(
+        plain.counts().edges - dedup.counts().edges <= plain.report().duplicate_edges,
+        "the collapse cannot remove more edges than share (src, dst, kind)"
+    );
+    // The plain count is seed-independent (scale + processes - 1) and tests the
+    // adapter's mapping; the deduplicated count is the pin that does the work.
     assert_eq!(plain.counts().edges, 5_049, "plain edge count, seed 99");
     assert_eq!(
         dedup.counts().edges,
@@ -129,20 +135,26 @@ fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
         "the collapse discards no record"
     );
 
-    // Every drop counter agrees; only the one flag about how the build was run
-    // differs. Compared field-wise rather than wholesale, because the reports
-    // are deliberately not equal.
-    let (p, dd) = (plain.report(), dedup.report());
-    assert!(!p.deduped && dd.deduped, "the flag is the difference");
-    assert_eq!(
-        p.duplicate_edges, dd.duplicate_edges,
-        "counted pre-collapse"
+    // The two reports must be identical except for the single flag that records
+    // how the build was run. Normalising that flag and comparing the whole struct
+    // covers every field -- including any field added later. An enumerated list of
+    // fields is a list that goes stale, and `edges_by_kind` is exactly the kind of
+    // entry such a list forgets.
+    assert!(
+        dedup.report().deduped,
+        "the default build must record the collapse"
     );
-    assert_eq!(p.events_mapped, dd.events_mapped, "events mapped");
-    assert_eq!(p.events_dropped, dd.events_dropped, "events dropped");
-    assert_eq!(p.events_malformed, dd.events_malformed, "malformed");
-    assert_eq!(p.severed_nodes, dd.severed_nodes, "severance marks nodes");
-    assert_eq!(p.unattributable_drops, dd.unattributable_drops, "drops");
+    assert!(
+        !plain.report().deduped,
+        "the opt-out build must record that it did not"
+    );
+    let mut normalised = dedup.report().clone();
+    normalised.deduped = false;
+    assert_eq!(
+        &normalised,
+        plain.report(),
+        "a collapse must change nothing in the report except the flag recording it"
+    );
 }
 
 /// The synthetic trace has no unsupported or malformed records, so the error
