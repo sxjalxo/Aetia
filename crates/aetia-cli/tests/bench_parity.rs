@@ -12,6 +12,11 @@ fn dir(name: &str) -> std::path::PathBuf {
     d
 }
 
+/// Pins the PRE-COLLAPSE path. The bench loop does not deduplicate, so
+/// `build(.., false)` here is `--no-dedupe`, not a default build: a person
+/// running `aetia build` today gets the deduplicated graph. That configuration
+/// is pinned by `the_default_build_differs_from_the_bench_loop_only_by_the_collapse`
+/// below.
 #[test]
 fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
     let d = dir("the_bench_loop_and_build_agree_on_the_graph_and_the_report");
@@ -48,6 +53,110 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
     // The graph the bench returns in memory must match what it wrote.
     assert_eq!(ingested.graph.counts(), benched.counts());
     assert_eq!(ingested.graph.report(), benched.report());
+}
+
+/// The default path, pinned against the benchmark's. The bench loop does not
+/// deduplicate and deliberately never will (spec section 4), so this is not a
+/// parity assertion -- a deduplicated graph cannot equal a plain one. What it
+/// pins is that the two differ ONLY where they are meant to: the edge count
+/// drops, every source offset survives, and the ingest report is identical in
+/// every field but the one that records the collapse -- compared as a whole
+/// struct, so a field added later is covered without anyone remembering to add
+/// it here. A change to either path moves one of these.
+#[test]
+fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
+    let d = dir("the_default_build_differs_from_the_bench_loop_only_by_the_collapse");
+    let (input, _) = aetia_fixtures::synthetic_trace(&d, 5_000, 99).expect("trace");
+
+    let plain_path = d.join("plain.aetia");
+    aetia_cli::build(
+        std::slice::from_ref(&input),
+        &plain_path,
+        aetia_cli::SourceKind::Cadets,
+        false,
+        None,
+        None,
+        false,
+    )
+    .expect("plain build");
+    let plain = Graph::open(&plain_path).expect("open plain");
+
+    let dedup_path = d.join("dedup.aetia");
+    aetia_cli::build(
+        std::slice::from_ref(&input),
+        &dedup_path,
+        aetia_cli::SourceKind::Cadets,
+        false,
+        None,
+        None,
+        true,
+    )
+    .expect("dedup build");
+    let dedup = Graph::open(&dedup_path).expect("open dedup");
+
+    let bench_path = d.join("bench.aetia");
+    aetia_bench::ingest::ingest(&input, &bench_path).expect("bench ingest");
+    let benched = Graph::open(&bench_path).expect("open bench");
+
+    // The benchmark measures the pre-collapse path: it equals the plain build.
+    assert_eq!(
+        benched.counts(),
+        plain.counts(),
+        "the bench loop must still match --no-dedupe"
+    );
+
+    // And the default path differs from it in exactly the intended way.
+    assert_eq!(plain.counts().nodes, dedup.counts().nodes, "node count");
+    assert!(
+        dedup.counts().edges < plain.counts().edges,
+        "the deduplicated build must have fewer edges: either the collapse stopped working or the generator stopped producing exact duplicates"
+    );
+    assert!(
+        plain.counts().edges - dedup.counts().edges <= plain.report().duplicate_edges,
+        "the collapse cannot remove more edges than share (src, dst, kind)"
+    );
+    // The plain count is seed-independent (scale + processes - 1) and tests the
+    // adapter's mapping; the deduplicated count is the pin that does the work.
+    assert_eq!(plain.counts().edges, 5_049, "plain edge count, seed 99");
+    assert_eq!(
+        dedup.counts().edges,
+        4_520,
+        "deduplicated edge count, seed 99"
+    );
+
+    let offsets = |g: &Graph| {
+        let mut v: Vec<u64> = (0..g.counts().edges as u32)
+            .flat_map(|i| g.edge(aetia_model::EdgeId(i)).source_offsets().to_vec())
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    assert_eq!(
+        offsets(&plain),
+        offsets(&dedup),
+        "the collapse discards no record"
+    );
+
+    // The two reports must be identical except for the single flag that records
+    // how the build was run. Normalising that flag and comparing the whole struct
+    // covers every field -- including any field added later. An enumerated list of
+    // fields is a list that goes stale, and `edges_by_kind` is exactly the kind of
+    // entry such a list forgets.
+    assert!(
+        dedup.report().deduped,
+        "the default build must record the collapse"
+    );
+    assert!(
+        !plain.report().deduped,
+        "the opt-out build must record that it did not"
+    );
+    let mut normalised = dedup.report().clone();
+    normalised.deduped = false;
+    assert_eq!(
+        &normalised,
+        plain.report(),
+        "a collapse must change nothing in the report except the flag recording it"
+    );
 }
 
 /// The synthetic trace has no unsupported or malformed records, so the error

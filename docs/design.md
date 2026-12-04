@@ -238,8 +238,9 @@ it yields an unbroken chain: query result → causal edge → canonical event �
 original telemetry record. It is mandatory on every edge and must not be
 compromised for space.
 
-**An event carries one offset; an edge carries a list.** Under `aetia build
---dedupe` (§5) edges identical in `(src, dst, kind, ts)` become one edge, and
+**An event carries one offset; an edge carries a list.** When a build
+deduplicates — which `aetia build` does by default (§5) — edges identical in
+`(src, dst, kind, ts)` become one edge, and
 that edge keeps the `source_offset` of every event it stands for. Deduplication
 was the case that tested the rule above: its whole purpose is saving space, and
 the cheap way to save it is one representative offset per collapsed edge. That
@@ -395,13 +396,25 @@ entry at open would make opening O(edges), which `inspect` is specified not to
 be; failing closed at use costs two comparisons on a path that was already
 indexing.
 
-**Collapse happens here, and only when asked.** `GraphBuilder::dedupe_edges`
-(`aetia build --dedupe`) makes `freeze()` group edges by `(src, dst, kind, ts)`,
+**Collapse happens here, and only when it is asked for.** `GraphBuilder::dedupe_edges`
+makes `freeze()` group edges by `(src, dst, kind, ts)`,
 emit one row per group, and gather the group's offsets in ascending order into
 its list. The builder, the adapters, the `Source` trait and the canonical model
 are untouched; `freeze()` is the one place that sees the whole edge set. The
 adjacency is built from the emitted rows, so a traversal visits one edge where
 it used to visit the group.
+
+**Asking is the library caller's job, and the default is the CLI's.**
+`dedupe_edges` is called only when something calls it; nothing in `aetia-graph`
+decides to. `build(inputs, out, kind, strict, limit, schema, dedupe: bool)`
+keeps its explicit `dedupe` parameter and **its meaning has not changed**: the
+signature did not move and no existing call site was touched, so every one of
+the many that pass an explicit bool still says what it said, and none silently
+inverted. What moved is clap's default: `aetia build` passes `true` unless
+`--no-dedupe` was given (§7). This is deliberate. A library carrying a default
+policy makes every caller's behaviour depend on a decision taken elsewhere, and
+the parameter is the one place the fact is already stated per build. A default
+belongs in the CLI, because the CLI is what a person types.
 
 `edge_src` and `edge_dst` are retained even though CSR position implies the
 source node. They make `get_edge(id)` O(1), keep the edge table
@@ -421,39 +434,59 @@ snapshot. Reproducibility is verified by hash comparison, not by inspection.
 ### Duplicate edges
 
 Repeated telemetry (a `Read` fired forty thousand times on one descriptor)
-produces forty thousand edges. By default they are **kept, not merged**, and
-their ratio is reported. That volume is the honest baseline any future reduction
-technique must beat; merging it away in v0.1 would erase the very measurement
-the project exists to produce.
+produces forty thousand edges, and their ratio is reported. That volume is the
+honest baseline any future reduction technique must beat; merging it away in
+v0.1 would erase the very measurement the project exists to produce.
 
 Two different things repeat, and only one of them may be collapsed.
 
 - **Edges identical in all four of `(src, dst, kind, ts)`** admit exactly the
   same paths under a time-respecting walk, because the walk's only input from an
-  edge is its endpoints, its kind and its timestamp. Under `aetia build
-  --dedupe` these become one edge carrying every one of their `source_offset`s.
-  Nothing is discarded: no record, no timestamp, no edge kind.
+  edge is its endpoints, its kind and its timestamp. `aetia build` **collapses
+  these by default**: they become one edge carrying every one of their
+  `source_offset`s. Nothing is discarded: no record, no timestamp, no edge kind.
 - **Edges sharing only `(src, dst, kind)`** differ in time and are **never
-  merged**, with or without the flag. Collapsing them needs a decision about
+  merged**, with or without a flag. Collapsing them needs a decision about
   which timestamp survives, and a wrong answer manufactures a false dependency,
   the failure the `false-dependency` fixture exists to catch. The forty thousand
   `Read`s above are this case: they differ in time, so they are still forty
-  thousand edges after `--dedupe`.
+  thousand edges after the collapse.
 
-`duplicate_edges` keeps its meaning and its value either way. It counts edges
-that repeat an earlier `(src, dst, kind)` and is computed from the edges as
-ingested, so `--dedupe` does not move it, and the baseline above survives for
-anything that wants to beat it. What `--dedupe` changes is the edge count and
-the snapshot size, not that measurement.
+**The default collapses, and the baseline survives it.** `aetia build`
+deduplicates unless `--no-dedupe` is given (§7). `duplicate_edges` keeps its
+meaning and its value either way: it counts edges that repeat an earlier
+`(src, dst, kind)`, it is computed from the edges **as ingested** — before the
+collapse — and no flag moves it. So the baseline above survives for anything
+that wants to beat it, and it survives where it is read: `inspect` prints it
+beside the edge count, and the build summary's `EDGES DEDUPLICATED` line says
+that it was counted first and may therefore exceed the edge count. What the
+collapse changes is the edge count and the snapshot size, not that measurement.
+And `--no-dedupe` reproduces the pre-collapse graph from the same inputs, which
+is what keeps the baseline **reproducible rather than historical**: the volume a
+future technique must beat is one flag away, not a figure in an old table.
+
+**The argument against defaulting, stated rather than buried.** A default that
+collapses means a bare `aetia build` no longer shows that volume in its
+stored-edge count, and this section calls kept duplicates the honest baseline.
+What is lost is the figure's **visibility** by default, not the figure: it is
+still counted, still printed beside the count it now inverts, and still
+reproducible as a graph via `--no-dedupe`. §4's evidence chain is untouched
+because every offset is kept. The saving is large, measured, and recoverable
+with one flag, so the trade is taken — but it is a trade, and a reader who finds
+`duplicate_edges` larger than `edges` is meeting its cost, not a broken counter.
 
 **Measured on the E3 trace.** Both forms were built from the three CADETS
 parts (the §10 trace, 13,911,713 records) with the binary at commit `55ed477`
 (format 6), and the results below are measurements, not estimates. They are
 byte-identical to the first measurement, taken at `22df86f` under format 5,
 because sections are laid out at `next_multiple_of(64)` and the 280- and
-288-byte report blocks both occupy 320 (see below):
+288-byte report blocks both occupy 320 (see below). The columns are the two
+configurations, not the two command lines: `55ed477` predates the default, where
+the left column was a bare `aetia build` and the right one needed `--dedupe`.
+Today the right column is the bare command and the left one needs
+`--no-dedupe`. Only which is default changed; no figure did.
 
-| | plain | `--dedupe` |
+| | plain (`--no-dedupe`) | deduplicated (default) |
 |---|---|---|
 | edges | 6,336,441 | 1,761,817 |
 | snapshot size (format 6) | 292,535,536 bytes | 159,871,472 bytes |
@@ -566,15 +599,21 @@ was proven whole.
 `deduped` as a `u64` holding 0 or 1, in the slot immediately after `truncated`,
 and that slot is what moved the format version to 6 — by the same argument, and
 for the same reason, as `truncated` moved it to 3. The flag is a property of how
-the build was run, not of the telemetry, and `--dedupe` is the only thing that
-sets it. Storing it is not optional, because `duplicate_edges` is counted
+the build was run, not of the telemetry: it records whether `dedupe_edges` ran,
+which on the command line means the default was left in place rather than
+overridden with `--no-dedupe`. Storing it is not optional, because
+`duplicate_edges` is counted
 **before** the collapse: on a deduplicated snapshot it can exceed the edge count,
 and without the flag that inversion cannot be told from a broken counter. Nor can
 the flag be reconstructed from the columns. Scanning for an edge carrying more
 than one offset answers a different question and answers it wrongly in the case
-that matters — a `--dedupe` build over a trace with no exact duplicates collapses
-nothing and is then indistinguishable from a plain build, which is precisely when
-an operator needs to know which switch was thrown. `inspect` reports the flag
+that matters — a deduplicating build over a trace with no exact duplicates
+collapses nothing and is then indistinguishable from a plain build, which is
+precisely when an operator needs to know which switch was thrown. The default
+makes that argument stronger rather than weaker: a command line that says
+nothing about deduplication has performed one, and this flag is the only thing
+in the snapshot that says so.
+`inspect` reports the flag
 beside `duplicate edges`, the line it qualifies, and the query document carries
 it in `provenance` (§7).
 
@@ -980,7 +1019,7 @@ echoed in output. It is never silently `now()`.
 ## 7. Command-Line Interface (`aetia-cli`)
 
 ```
-aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE]
+aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored]
 aetia inspect     trace.aetia [--verify] [--format text|json]
 aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
@@ -1035,6 +1074,24 @@ than one input: `--source auditd` reads one log and **refuses several**, saying
 so. An empty input list is an error under either adapter. Under `--source auditd`,
 `--strict` has exactly one live effect, an event the graph rejects: that adapter
 reports no truncated read, no kind conflict and no malformed record.
+
+**`build` deduplicates by default; `--no-dedupe` opts out.** The collapse §5
+describes — edges identical in all four of `(src, dst, kind, ts)` become one
+edge keeping every one of their `source_offset`s — is what a bare `aetia build`
+does. `--no-dedupe` keeps every edge and reproduces the pre-collapse graph,
+which is how §5's duplicate-volume baseline stays reproducible rather than
+historical. The default is not a library default: it is clap's, and
+`build()`'s `dedupe` parameter is unchanged (§5, Stage 3).
+
+`--dedupe` is **kept and accepted**, and is now a no-op, because the collapse it
+asked for happens anyway. Command lines, scripts and this document's own earlier
+examples keep working; removing it would break working invocations to save one
+line of help text. It is **hidden** from `--help` (`hide = true`) rather than
+removed, because a flag that does nothing has no place in the help a person
+reads to decide something. Passing `--dedupe` **and** `--no-dedupe` is a clap
+usage error, exit code 1, writing no snapshot — not a silent precedence rule. A
+person who types both has contradicted themselves and is told so rather than
+quietly given one of the two.
 
 `--quick` on `bench` runs a reduced iteration count and fixture-scale inputs
 only; it is the form CI executes.
@@ -1132,8 +1189,9 @@ which is how they are shown here:
 
 **`edges[].source_offsets` is an array.** Each edge object carries `src`, `dst`,
 `kind`, `ts` and `source_offsets`: every record ordinal behind the edge,
-ascending. A plain build emits one-element arrays and a `--dedupe` build emits
-the collapsed groups' full lists, so a consumer never branches on which build it
+ascending. A deduplicating build — the default — emits the collapsed groups'
+full lists and a `--no-dedupe` build emits one-element arrays,
+so a consumer never branches on which build it
 is reading, and the query document is where §4's evidence chain is consumed:
 emitting one offset of forty would break the promise at the point it matters
 most. Replacing the scalar `source_offset` is a breaking change to the contract,
@@ -1141,7 +1199,8 @@ which is why the query document's `schema_version` moved from 2 to 3 and the
 other two documents did not move. It moved again, from 3 to 4, when
 `provenance` gained `deduped`: a new key in a documented contract. The inspect
 document moved 3 to 4 for the same key in the same release, independently and
-for its own reasons, and the bench document did not move at all.
+for its own reasons, and the bench document did not move then — it moved later,
+1 to 2, for a key of its own, described below.
 
 **`provenance` says what the snapshot was built from**, so an answer published
 out of this document can be read without the shell history that produced it —
@@ -1211,10 +1270,19 @@ two other JSON documents version independently: the query document above, now at
 `schema_version` 4 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
 list of every record behind the edge, 4 when `provenance` gained `deduped`), and
-`aetia bench --out`, still at 1. Adding the manifest here touched neither, adding
-`deduped` moved the first two for their own reasons and left bench alone, and
+`aetia bench --out`, now at **2**. Adding the manifest here touched neither, adding
+`deduped` to the snapshot moved the first two for their own reasons and left
+bench alone, and
 the three versions must never be moved together — they are separate contracts
 that happen to describe the same snapshot.
+
+**The bench document's 1 → 2 is the first time it has ever versioned**, and it
+moved for a key of its own: `config.deduped`, which records whether the build
+the benchmark measured collapsed duplicate edges (§9). It did not move when the
+snapshot gained `deduped` and the other two documents did, and they did not move
+when it gained this key. That is the independence rule above being exercised
+rather than merely stated, and it is worth recording because until now the rule
+had only two of its three documents to point at.
 
 **`dot`** — Graphviz, for visual inspection. No stability guarantee.
 
@@ -1225,18 +1293,20 @@ timestamps, and a representative `source_offset`. The graph, the query result,
 and every metric see all forty thousand. No display optimization may propagate
 backward into query semantics.
 
-**This is not the collapse `aetia build --dedupe` performs, and the two must not
-be confused.** The forty thousand `Read`s differ *in time*, which `--dedupe`
-never touches (§5), so they are still forty thousand edges in a deduplicated
-snapshot and this paragraph stands as written. Display collapse groups by
-`(src, dst, kind)` at render time and changes nothing stored; `--dedupe` merges
+**This is not the collapse `aetia build` performs at freeze time, and the two
+must not be confused.** The forty thousand `Read`s differ *in time*, which the
+build-time collapse never touches (§5), so they are still forty thousand edges
+in a deduplicated snapshot and this paragraph stands as written — the default
+changing did not change it. Display collapse groups by
+`(src, dst, kind)` at render time and changes nothing stored; the build-time
+collapse merges
 edges identical in `(src, dst, kind, ts)` at freeze time and changes what is
 stored.
 
 **A displayed count is a count of records.** An edge's multiplicity is its
 offset-list length, and the renderers sum list lengths rather than counting
 edges, so `Write x3` reads the same whether the three records are three edges
-(a plain build) or one edge with three offsets (`--dedupe`). Counting edges
+(`--no-dedupe`) or one edge with three offsets (the default). Counting edges
 there would have understated telemetry on a deduplicated build as `x1`. The
 path renderer, which draws one edge per step, shows the same fact as a `(+N)`
 suffix, N being the offset-list length less one, the idiom the tree already
@@ -1271,12 +1341,14 @@ which is why a plain build there prints `edges: 6 (4 shown after collapse)` and
 the deduplicated build of the same trace prints `edges: 4`: an illustration of
 the rule above, not a rule of its own.
 
-The drop in edges visited is the point of `--dedupe`, so the footer reports it,
+The drop in edges visited is the point of the collapse, so the footer reports
+it,
 and the record-level truth lives in the per-edge `x{count}` multiplicity, the
 `(+N)` suffix and `source_offsets`. The node set, roots, severed frontiers,
 `complete`, and the multiset of edges by `(src, dst, kind, ts)` with
 multiplicity are identical between the two builds, which is the sense in which
-`--dedupe` changes no answer.
+the collapse changes no answer — and the sense in which making it the default
+changed no answer either.
 
 ### Timings
 
@@ -1379,12 +1451,14 @@ when the adapter could not read it.
 
 ### Edge deduplication
 
-`--dedupe` (§5) makes one claim — that collapsing edges identical in
+The collapse (§5) makes one claim — that collapsing edges identical in
 `(src, dst, kind, ts)` changes no answer — and the claim is only worth what the
 tests behind it are. They are recorded here because the work's own design
 document was folded into this one and deleted when it shipped, so this table is
 the only place in the repository that says what was promised and where it is
-proved. Every row below was checked against the named test.
+proved. Every row below was checked against the named test. The last block of
+rows arrived with the second half of the work, when the collapse became the
+default, and was folded in the same way.
 
 | Claim | Where |
 |---|---|
@@ -1393,7 +1467,7 @@ proved. Every row below was checked against the named test.
 | a mixed graph whose offset-list sizes are `[1, 1, 1, 3]` answers identically across five query shapes | `dedupe_collapses_a_mixed_graph_without_moving_an_answer`, same file |
 | the false-dependency guarantee through the auditd adapter, at one copy of the trace and at two | `dedupe_keeps_the_false_dependency_guarantee_through_auditd`, same file |
 | every source offset preserved, compared as sorted multisets, in the graph and again in the JSON document | the `offsets` and `edge_rows` helpers, asserted by three of the four tests above (the doubled trace, the mixed graph and auditd); `dedupe_preserves_every_scenario_fixture` checks the graph's offsets but never builds a JSON document, and `dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix` below asserts both as well |
-| `duplicate_edges` is unchanged by `--dedupe`, so §5's baseline survives | `dedupe_preserves_every_scenario_fixture`; and `dedupe_does_not_change_the_duplicate_edge_metric`, `crates/aetia-graph/tests/snapshot_roundtrip.rs` |
+| `duplicate_edges` is unchanged by the collapse, so §5's baseline survives | `dedupe_preserves_every_scenario_fixture`; and `dedupe_does_not_change_the_duplicate_edge_metric`, `crates/aetia-graph/tests/snapshot_roundtrip.rs` |
 | the same `(src, dst, kind)` at two timestamps stays two edges | `edges_differing_only_in_time_are_not_collapsed`, `snapshot_roundtrip.rs` |
 | `collapse` counts records rather than edges | `collapse_counts_records_not_edges_under_dedupe`, the test module of `crates/aetia-cli/src/render/mod.rs` |
 | a path answer names every record behind a collapsed edge, and a plain path carries no `(+N)` at all | inside `dedupe_collapses_a_mixed_graph_without_moving_an_answer` |
@@ -1401,13 +1475,26 @@ proved. Every row below was checked against the named test.
 | 34 identical edges become one edge carrying 34 offsets, and survive the loader | `identical_edges_collapse_into_one_carrying_every_offset`, `snapshot_roundtrip.rs` |
 | every edge carries a list even when it is one, and `source_offset()` is its first element | `every_edge_carries_a_list_of_offsets_even_when_it_is_one`, same file |
 | a deduplicated graph keeps its adjacency through a reopen, outgoing and incoming both in timestamp order | `a_deduplicated_graph_keeps_its_adjacency_through_a_reopen`, same file |
-| `--dedupe` with `--limit` still records the limit, and answers as a plain build of the same prefix | `dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix`, `dedupe_equivalence.rs` |
+| the collapse with `--limit` still records the limit, and answers as a plain build of the same prefix | `dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix`, `dedupe_equivalence.rs` |
 | a short `EdgeOffset` array is rejected on open | `a_deduplicated_snapshot_with_a_short_offset_array_is_rejected`, `snapshot_roundtrip.rs` |
 | an interior rotted `EdgeOffsetStart` entry does not panic: walking every edge's `source_offsets()` yields an empty list for the two edges whose bounds rotted rather than a panic or an offset the writer never stored, and `verify_all` reports the section as corrupt | `bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query`, same file |
 | a deduplicated snapshot records that it was deduplicated, across a reopen — and a plain one records that it was not | `a_deduplicated_build_travels_inside_the_snapshot` and `a_plain_build_travels_as_not_deduplicated`, same file |
 | `size_of::<ReportBlock>()` has not moved without the format version moving with it: the expected size is looked up by the current `FORMAT_VERSION`, so a version with no row, or a size that differs from its row, fails | `the_report_block_size_is_pinned_to_the_format_version`, `crates/aetia-graph/src/snapshot/format.rs` |
-| a `--dedupe` build's summary carries the `EDGES DEDUPLICATED` line, and a plain build's does not | `the_summary_says_when_edges_were_deduplicated_and_only_then`, `crates/aetia-cli/tests/build.rs` |
+| a deduplicating build's summary carries the `EDGES DEDUPLICATED` line, and a plain build's does not | `the_summary_says_when_edges_were_deduplicated_and_only_then`, `crates/aetia-cli/tests/build.rs` |
 | a wrong `FORMAT_VERSION` is a hard error | `a_wrong_format_version_is_a_hard_error`, `snapshot_roundtrip.rs` |
+
+And the default itself, with the flags and the benchmark's deliberate
+divergence from it:
+
+| Claim | Where |
+|---|---|
+| a `build` with no flag collapses, says so in its summary, and records it in the snapshot | `a_build_with_no_flag_deduplicates_and_says_so`, `crates/aetia-cli/tests/build.rs` |
+| `--no-dedupe` keeps every edge, claims no collapse, and records that it did not collapse | `no_dedupe_keeps_every_edge_and_records_that_it_did_not_collapse`, same file |
+| `--dedupe` alone still parses and still collapses, so an existing command line keeps working | `the_legacy_dedupe_flag_still_parses_and_still_collapses`, same file |
+| `--dedupe` with `--no-dedupe` is a usage error — exit 1, a message naming the conflict, and no snapshot written — rather than a silent precedence rule | `asking_for_both_dedupe_and_no_dedupe_is_a_usage_error`, same file |
+| the benchmark's ingest loop still agrees with the pre-collapse build on counts, the whole `IngestReport` and per-section bytes | `the_bench_loop_and_build_agree_on_the_graph_and_the_report`, `crates/aetia-cli/tests/bench_parity.rs` |
+| the **default** build differs from that loop only by the collapse: same nodes, fewer edges (5,049 → 4,520 at seed 99), the same sorted multiset of every source offset, and an `IngestReport` identical in every field once `deduped` is normalised — compared as a whole struct, not a list of fields | `the_default_build_differs_from_the_bench_loop_only_by_the_collapse`, same file |
+| the results document states the configuration it measured | `the_document_names_the_configuration_it_measured`, the test module of `crates/aetia-bench/src/results.rs`; and `bench_all_writes_a_two_tier_results_document`, `crates/aetia-cli/tests/bench_cmd.rs`, which asserts it against the document the binary really wrote |
 
 **There is deliberately no test that a format 4 snapshot is refused, and adding
 one would add nothing.** The check in `snapshot/read.rs` is a single `!=` on a
@@ -1462,6 +1549,41 @@ mode. `build` measures ingest and graph statistics; `all` adds the query
 benchmark, which at large scale is the slow part and can be skipped.
 
 ### Measurement paths
+
+**Everything here measures the pre-collapse path, and that is not the product's
+default path.** `aetia-bench` drives its own `GraphBuilder`
+(`crates/aetia-bench/src/ingest.rs`) rather than going through `build()`, so it
+inherits no CLI default, and it never calls `dedupe_edges`. `aetia build`
+collapses duplicate edges unless told otherwise (§5, §7). These figures are
+therefore **not a measure of default runtime performance**, and must not be
+quoted as one: since the default changed, the two are different workloads over
+the same input. The results document says so per run — `config.deduped`, below —
+so a reader of `bench/results.json` never has to infer which it was.
+
+**The divergence is a decision, not an oversight**, and it is recorded here with
+its reasons so a later reader does not "fix" it:
+
+- It is the stricter measurement. Every edge goes through the CSR, so
+  construction cost is measured on the full edge set rather than a reduced one.
+- It is the stable yardstick for raw edge volume, which is the quantity §5's
+  baseline argument is about.
+- Following the default would buy no better regression signal and would cost a
+  re-bless.
+- **It would measure a differently *shaped* graph, not merely a smaller one.**
+  This is the strongest of the four and it was measured rather than argued: with
+  the bench loop temporarily made to collapse, the quick workload's edge count
+  fell from 5,049 to 4,533 — about 10% — and the gate failed on
+  `degree_p50` 24 against 21 and `degree_p99` 468 against 455. Collapsing
+  duplicate edges changes the degree distribution, so a benchmark that followed
+  the default would be gating a different distribution against percentiles
+  blessed from this one. The experiment was reverted; nothing in
+  `aetia-bench/src/ingest.rs` was committed.
+
+`bench_parity` pins both configurations rather than only the one the benchmark
+uses, because a test that stays green while the behaviour it guards has moved is
+a failure mode this project has already paid for once: it asserts the
+pre-collapse parity, and separately that the default build differs from the
+bench loop *only* by the collapse (§8).
 
 **Ingestion and construction** — events per second, MB/s, wall time per stage
 (`open_and_index`, `decode_and_push`, `freeze`, `serialize`; parse is not separately
@@ -1748,6 +1870,17 @@ hand-maintained copy that the design exists to abolish — and would be wrong
 already, since an earlier draft of this paragraph omitted the `nodes` and
 `edges` totals. Read the structs.
 
+`Config` is in neither tier, which is why `config.deduped` could be added
+without a re-bless. `bench/baselines/quick.json` holds the `deterministic`
+subtree and nothing else — `config` and `schema_version` are not in the file —
+and the comparator diffs that subtree wholesale. So a new `Config` field moves
+nothing the gate compares, and neither does the document's `schema_version`
+going 1 → 2 for it. `config.deduped` is **measured, not declared**: it is
+`mapped.report().deduped`, read back from the snapshot the benchmark actually
+wrote. A constant `false` would have gone on saying `false` if the bench loop
+ever started collapsing; this field says what happened, which is the whole
+reason for having it.
+
 An earlier draft added a middle tier where performance metrics failed past a
 regression threshold. Nothing occupies it: the only metric that is both
 performance and deterministic is per-section bytes, and that is better
@@ -1791,7 +1924,9 @@ for the reason §9 now gives: the release ships no machine-readable labels. Unti
 that runs, this gate is half executed, and the restriction at the end of this
 section still binds.
 
-**Resuming this gate means rebuilding, not reopening.** The snapshot that run
+**Resuming this gate means rebuilding, not reopening.** Rebuild with
+`--no-dedupe`: that run predates the default collapse, and only a plain build
+reproduces its 6,336,441 edges. The snapshot that run
 produced is a format 4 file, two bumps behind the current `FORMAT_VERSION`;
 the break is forward-only (§5), so no current binary can open
 it, and neither can any snapshot written before format 6. There is no converter
@@ -1845,13 +1980,31 @@ Deliberately excluded from v0.1. Each requires its own design pass.
 - Sysmon/EVTX, the next structurally distant direction, gated on the
   no-new-dependency decision: EVTX is binary and its XML export needs a parser.
 - Graph reduction: CPR-style merging and redundant-dependency elimination.
-  Duplicate-edge collapse has shipped as `aetia build --dedupe` (§5) and is not
-  this: it discards nothing, since every `source_offset` survives and edges that
+  Duplicate-edge collapse has shipped, and is now what `aetia build` does by
+  default (§5), and is not this: it discards nothing, since every
+  `source_offset` survives and edges that
   differ in time are never merged. CPR merging and redundant-dependency
   elimination both discard causal structure on the argument that it is
   recoverable or uninteresting, so that the shipped technique discarded nothing
-  is no license for either, and each would need its own argument. Making
-  `--dedupe` the default is a separate, later decision.
+  is no license for either, and each would need its own argument. **Both remain
+  deferred**, and the decision below does not touch them.
+
+  **The default was the deferred decision, and it has been taken.** This entry
+  used to say that making the collapse the default was a separate, later
+  decision. The evidence it was deferred to now exists, measured on the full E3
+  trace at commit `55ed477` and tabulated in §5: 72% fewer edges, a snapshot 45%
+  smaller, and every answer identical down to the element-wise source-offset
+  multiset — same nodes, same roots, same severed frontiers, same `complete`.
+  Three things made it takeable rather than merely attractive. The saving is
+  measured, not projected. Answer equality is pinned by tests over all seven
+  scenario fixtures, a doubled trace, a mixed graph across five query shapes,
+  the auditd adapter at one copy and two, and a truncated read (§8). And since
+  `FORMAT_VERSION` 6 the snapshot **says which build produced it**, so a
+  collapsed build is no longer indistinguishable from a plain one and
+  `duplicate_edges` exceeding `edges` is explained rather than suspicious. The
+  cost — §5's duplicate volume is no longer visible in a default build's
+  stored-edge count — is recorded in §5 beside the figure, and `--no-dedupe`
+  recovers the pre-collapse graph from the same inputs.
 - Entity-version materialization as a builder option, behind the existing query
   API.
 - Incremental, mutable, or streaming snapshots; alternate storage engines
@@ -2200,6 +2353,19 @@ pass the schema, which applies to every input:
 
     aetia build path/to/<part1> path/to/<part2> path/to/<part3> \
         -o cadets-e3.aetia --schema path/to/TCCDMDatum.avsc
+
+**Which edge count this produces.** The commands above collapse duplicate edges,
+because that is now `aetia build`'s default (§5, §7), so they reproduce the
+**right-hand** column of §5's table: 1,761,817 edges, and a summary carrying the
+`EDGES DEDUPLICATED` line. Add `--no-dedupe` to reproduce the left-hand column
+— 6,336,441 edges — which is the figure §10 and `README.md` publish for the
+executed ingest half of that gate, because it ran before the default existed.
+Everything else in the summary is the same either way: both forms read the same
+records, drop the same records for the same reasons, and report the same
+`duplicate edges`, which is counted before any collapse. Record which form was
+run alongside the numbers, as §5 of this appendix requires of a commit hash and
+for the same reason — and `aetia inspect` reports it from the snapshot, so a
+file whose provenance was not written down can still be asked.
 
 **Order matters.** The inputs are one stream and `source_offset` numbers its
 records continuously across them, so a wrong order yields a valid-looking graph
@@ -2646,6 +2812,13 @@ within 13% of each other, because degree distributions compared across a
 throwaway binary, since no command measures an existing snapshot's shape; it
 was not kept.
 
+**Both columns are pre-collapse graphs**, which is what makes them comparable:
+the real snapshot was built before the collapse existed, and `aetia bench` does
+not collapse and deliberately never will (§9). Anyone reproducing the real
+column today must pass `--no-dedupe`, or they will compare a deduplicated graph
+with a plain one — and the collapse moves degree percentiles (§9), so the
+mismatch below is exactly the statistic such a comparison would corrupt.
+
 | | Real E3 | Synthetic, scale 13,900,000 |
 |---|---|---|
 | nodes | 503,726 | 568,497 |
@@ -2970,6 +3143,14 @@ timestamp range: 2026-11-18T11:06:40.123000000Z .. 2026-11-18T11:06:46.000000000
 events seen: 8   mapped: 7   dropped: 0   malformed: 0   unsupported: 1
   unsupported events: 1 x syscall 257 failed (success=no)
 ```
+
+The block above is the `--no-dedupe` form, which is what the pinning test
+builds. A bare `aetia build` collapses by default (§7), so its summary also
+carries the `EDGES DEDUPLICATED` line (§5). On this trace nothing
+actually collapses — the `edge kinds:` line above shows seven edges of seven
+distinct kinds, so no two of them can share all four fields — which is why
+`edges: 7` is unchanged and that line is the only difference. The line is
+printed because the collapse ran, not because it removed anything (§5).
 
 That block order, those labels and that inner spacing are a contract, so they
 are pinned byte for byte: `the_whole_auditd_summary_is_pinned_byte_for_byte` in

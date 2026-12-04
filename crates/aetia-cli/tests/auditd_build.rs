@@ -123,6 +123,58 @@ fn the_whole_auditd_summary_is_pinned_byte_for_byte() {
     );
 }
 
+/// A bare `aetia build` on the same trace. Nothing collapses here (seven edges
+/// of seven distinct kinds), so the summary differs from the plain one by
+/// exactly the `EDGES DEDUPLICATED` line, which sits after the graph report's
+/// `unattributable drops` line and before the closing `note:`.
+const AUDITD_DEFAULT_SUMMARY_TAIL: &str = concat!(
+    "nodes: 7   edges: 7\n",
+    "node kinds: Process 2   File 3   NetworkEndpoint 1   User 1\n",
+    "edge kinds: Exec 1   Spawn 1   Write 1   Read 1   Create 1   Connect 1   RunsAs 1\n",
+    "auditd: lines: 11   unparseable: 0   grouped: 11\n",
+    "groups: 6   mapped: 6   gaps: 0   damaged: 0   reopened serials: 0\n",
+    "path-only files: 0   pid generations: 0\n",
+    "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:45.000000000Z ",
+    "(file order, not min and max; a reversed range means rotated files were concatenated ",
+    "newest-first)\n",
+    "events seen: 7   mapped: 7   dropped: 0   malformed: 0   unsupported: 0\n",
+    "attribute conflicts: 0   kind collisions: 0   duplicate edges: 0\n",
+    "severed nodes: 0 (inbound 0, outbound 0; a node both ways is counted once here and in ",
+    "each direction)\n",
+    "unattributable drops: 0 (attributions naming an entity no mapped edge ever named, so ",
+    "the severance could not be placed on a node)\n",
+    "EDGES DEDUPLICATED: edges identical in src, dst, kind and ts were collapsed into one ",
+    "keeping every source offset, so `duplicate edges` above was counted before the collapse ",
+    "and may exceed the edge count. No record was discarded.\n",
+    "note: `events unsupported` counts gaps and damaged groups together, because the model ",
+    "has one unsupported-record variant. A gap lost no causal edge; damage did. The split ",
+    "is the `gaps` and `damaged` counts on the groups line above.\n",
+);
+
+#[test]
+fn the_whole_default_auditd_summary_is_pinned_byte_for_byte() {
+    let d = dir("whole_default_summary");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Auditd,
+        false,
+        None,
+        None,
+        true,
+    )
+    .expect("build");
+
+    assert_eq!(
+        summary,
+        format!("wrote {}\n{}", out.display(), AUDITD_DEFAULT_SUMMARY_TAIL),
+        "on the auditd trace the new line is the only difference from the plain summary"
+    );
+}
+
 /// The ENRICHED form of the same trace must build the same graph. This is the
 /// guard for the regression that let the adapter run four tasks unable to read
 /// the format auditd emits by default.

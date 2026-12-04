@@ -27,7 +27,8 @@ fn bench_all_writes_a_two_tier_results_document() {
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out).expect("read")).expect("json");
 
-    assert_eq!(v["schema_version"], serde_json::json!(1));
+    assert_eq!(v["schema_version"], serde_json::json!(2));
+    assert_eq!(v["config"]["deduped"], serde_json::json!(false));
     assert_eq!(v["config"]["scale"], serde_json::json!(2000));
     assert_eq!(v["config"]["seed"], serde_json::json!(17));
     assert!(v["deterministic"]["nodes"].as_u64().unwrap() > 0);

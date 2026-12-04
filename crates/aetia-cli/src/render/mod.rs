@@ -44,7 +44,7 @@ impl PathQuery<'_> {
 /// The query result and every metric see whatever edges the snapshot holds, and
 /// collapsing inside the query would corrupt the benchmark numbers this project
 /// exists to produce. What the snapshot holds is a separate question from this
-/// one -- a `--dedupe` build already stores one edge per `(src, dst, kind, ts)`
+/// one -- a default build already stores one edge per `(src, dst, kind, ts)`
 /// carrying many offsets -- which is why `count` sums offset-list lengths
 /// rather than counting edges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,7 +257,7 @@ mod tests {
     }
 
     /// Three `Write` edges identical in `(src, dst, kind, ts)` collapse to one
-    /// edge under `--dedupe`, carrying three offsets. `collapse` must report
+    /// edge when deduplicating, carrying three offsets. `collapse` must report
     /// the records behind the edge, not the edges: `x3` in both builds.
     #[test]
     fn collapse_counts_records_not_edges_under_dedupe() {

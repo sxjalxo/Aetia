@@ -70,6 +70,12 @@ pub fn run_bench(
             seed,
             iterations,
             quick,
+            // Measured, not assumed: read back from the snapshot the benchmark
+            // actually wrote. The bench loop deliberately does not collapse
+            // (it drives its own GraphBuilder and never calls dedupe_edges),
+            // so this is false today -- but if that ever changed, this field
+            // would say so instead of quietly lying.
+            deduped: mapped.report().deduped,
         },
         deterministic: det,
         measured: meas,

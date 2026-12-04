@@ -13,7 +13,7 @@ pub struct Results {
     pub measured: Measured,
 }
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -21,6 +21,12 @@ pub struct Config {
     pub seed: u64,
     pub iterations: u32,
     pub quick: bool,
+    /// Whether the measured build collapsed exact-duplicate edges. Always
+    /// false: the benchmark measures the pre-collapse path, while `aetia
+    /// build` collapses by default. Stated so a reader of this document never
+    /// has to infer which workload produced the figures -- after the default
+    /// changed, those are different workloads.
+    pub deduped: bool,
 }
 
 /// Is there a float anywhere in this tree? Recurses through arrays and object
@@ -85,6 +91,7 @@ mod tests {
                 seed: 1,
                 iterations: 2,
                 quick: true,
+                deduped: false,
             },
             deterministic: Deterministic {
                 nodes: 3,
@@ -106,6 +113,36 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json).expect("value");
         assert!(v["deterministic"]["nodes"].is_u64());
         assert!(v["measured"]["events_per_sec"].is_f64());
+    }
+
+    /// The document says which configuration it measured, so a reader does not
+    /// infer it from the binary's defaults. It is `false` by design: the
+    /// benchmark measures the pre-collapse path while the CLI's default
+    /// collapses, and that divergence is deliberate.
+    #[test]
+    fn the_document_names_the_configuration_it_measured() {
+        let r = Results {
+            schema_version: SCHEMA_VERSION,
+            config: Config {
+                scale: 10,
+                seed: 1,
+                iterations: 2,
+                quick: true,
+                deduped: false,
+            },
+            deterministic: Deterministic::default(),
+            measured: Measured::default(),
+        };
+        let v = serde_json::to_value(&r).expect("serialize");
+        assert_eq!(v["schema_version"], 2);
+        assert!(
+            v["config"]["deduped"].is_boolean(),
+            "the configuration must be stated, not implied: {v}"
+        );
+        assert_eq!(
+            v["config"]["deduped"], false,
+            "the benchmark measures the plain path"
+        );
     }
 
     /// The struct literal below is exhaustive ON PURPOSE, with no

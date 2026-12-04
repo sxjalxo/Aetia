@@ -13,21 +13,25 @@ tools built on top can argue about detection instead of about plumbing.
 ## At a glance
 
 Run against the real DARPA Transparent Computing E3 CADETS trace — all three
-Avro files, 3.17 GB, read as one logical trace. The record and graph figures
+Avro files, 3.17 GB, read as one logical trace. The record figures
 were first recorded at commit `61d1606` and re-measured identically at commit
-`55ed477`; the snapshot is larger than that first run's 267,189,680 bytes
-because the format has since gained a per-edge offset index, and it is the
-current format that is quoted here:
+`55ed477`, the format 6 binary quoted here, which is also where the plain
+(`--no-dedupe`) row was measured. The deduplicated rows were measured on the
+branch that made the collapse the default. `aetia build` collapses duplicate
+edges by default, so the first three rows are what a build produces today;
+`--no-dedupe` keeps every edge, which is what the first run recorded. That
+plain row is larger than the first run's 267,189,680 bytes because the format
+has since gained a per-edge offset index.
 
 | | |
 |---|---|
 | Records ingested | 13,911,713 |
-| Graph | 503,726 nodes, 6,336,441 edges |
-| Snapshot | 292,535,536 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--dedupe` | 1,761,817 edges, 159,871,472 bytes, identical answers |
+| Graph | 503,726 nodes, 1,761,817 edges |
+| Snapshot | 159,871,472 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,336,441 edges, 292,535,536 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
-| Build time | 1m37s at `61d1606` (one observation, not a benchmark) |
-| Tests | 652, debug and release, gated in CI |
+| Build time | 1m37s at `61d1606`, a build with no collapse (one observation, not a benchmark) |
+| Tests | 658, debug and release, gated in CI |
 
 Details, including the motivating query's answer, are under
 [The real-dataset run](#the-real-dataset-run).
@@ -81,7 +85,7 @@ The binary is `target/release/aetia`.
 ## Using it
 
 ```
-aetia build    <input>... -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S] [--dedupe]
+aetia build    <input>... -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S] [--no-dedupe]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]
@@ -100,6 +104,12 @@ back to a file without knowing what was on the command line. `aetia inspect`
 prints that list. The build summary is the drop-accounting report, and it is
 meant to be read rather than skimmed.
 
+A build collapses duplicate edges by default — see
+[Edge deduplication](#edge-deduplication-measured-on-the-same-trace) — and
+`--no-dedupe` turns that off. `--dedupe` is still accepted, so an existing
+command line keeps working; it now asks for what already happens. Passing both
+is a usage error rather than a silent precedence rule.
+
 ## Try it in three commands
 
 No sample trace is committed — the DARPA TC E3 data is gigabytes behind a
@@ -117,7 +127,7 @@ That last command prints the drop-accounting report, which is the thing worth
 reading:
 
 ```
-nodes: 200   edges: 5049
+nodes: 200   edges: 4533
 node kinds: Process 50   File 150
 edge kinds: Spawn 49   Write 2500   Read 2500
 pass one: records: 5449   entities: 300   unsupported: 0   malformed: 0   duplicates: 0   kind conflicts: 0
@@ -125,6 +135,7 @@ events seen: 5149   mapped: 5049   dropped: 0   malformed: 0   unsupported: 100
 attribute conflicts: 0   kind collisions: 0   duplicate edges: 4527
 severed nodes: 67 (inbound 40, outbound 27; ...)
 unattributable drops: 110 (...)
+EDGES DEDUPLICATED: edges identical in src, dst, kind and ts were collapsed into one keeping every source offset, so `duplicate edges` above was counted before the collapse and may exceed the edge count. No record was discarded.
   unsupported events: 50 x EVENT_WRITE whose object was never defined
   unsupported events: 50 x EVENT_WRITE whose subject was never defined
 read: complete
@@ -132,8 +143,14 @@ read: complete
 
 The generator deliberately emits unmappable records, so drop accounting is under
 test rather than merely present: 100 events could not be used, every one is
-counted with its reason, and 67 nodes are marked as having lost an edge. Then
-ask a question:
+counted with its reason, and 67 nodes are marked as having lost an edge.
+
+`edges: 4533` against `mapped: 5049` is the default collapse, not a loss: 516
+of those events repeated an earlier one in all four of source, destination, kind
+and timestamp, and each such group is now one edge carrying every one of their
+source offsets. The same command with `--no-dedupe` prints `edges: 5049` and no
+`EDGES DEDUPLICATED` line; nothing else in the report moves. Then ask a
+question:
 
 ```bash
 ./target/release/aetia why /tmp/sample.aetia pid:1001
@@ -196,6 +213,11 @@ Snapshot: 267 MB. `aetia inspect --verify` reports every section checksum
 matching. **`--strict` would have passed**: zero malformed on both passes, zero
 kind conflicts, zero rejected events, and a complete read.
 
+That run predates the default collapse, so its 6,336,441 edges are the figure
+`--no-dedupe` reproduces today; the next subsection carries both configurations
+against the same three inputs. The record, drop and severance counts above are
+the same either way, because every one of them is counted before any collapse.
+
 Every one of the 6.58M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
 1.27M, `EVENT_OPEN` 1.23M and so on. **No `whose subject was never defined` or
@@ -211,8 +233,9 @@ aetia why cadets-e3.aetia path:/tmp/vUgefal
 ```
 
 One entity matched, at `2018-04-06T15:33:43Z` — inside the TA5.1 "Nginx Backdoor
-w/ Drakon In-Memory" window. The closure covers 7,296 nodes and 280,584 edges,
-and the verdict is:
+w/ Drakon In-Memory" window. The closure covers 7,296 nodes in either build;
+it holds 280,584 edges in a `--no-dedupe` build and 104,110 in the default
+one, which still carries all 280,584 offsets, and the verdict is:
 
 ```
 complete: false   roots: 1105   truncated: 0   severed: 11
@@ -229,19 +252,26 @@ benchmark, and no throughput figure is claimed from it.
 
 ### Edge deduplication, measured on the same trace
 
-`aetia build --dedupe` collapses edges identical in **all four** of source,
-destination, kind and timestamp into one edge that keeps every one of their
-source offsets. Edges that differ in timestamp are never merged, with or without
-the flag: collapsing those needs a decision about which timestamp survives, and
-a wrong answer manufactures the false dependency this project exists to refuse.
+**This is now what `aetia build` does by default.** It collapses edges identical
+in **all four** of source, destination, kind and timestamp into one edge that
+keeps every one of their source offsets. Edges that differ in timestamp are
+never merged, with or without a flag: collapsing those needs a decision about
+which timestamp survives, and a wrong answer manufactures the false dependency
+this project exists to refuse. `--no-dedupe` keeps every edge and reproduces the
+pre-collapse graph, which is how the duplicate-volume baseline below stays
+reproducible rather than historical. `--dedupe` remains accepted for
+compatibility with existing command lines and now asks for what already
+happens; passing it together with `--no-dedupe` is a usage error.
 
 Both forms were built at commit `55ed477` from the same three inputs, in the
 same order — `ta1-cadets-e3-official.bin` (5,000,000 records),
 `ta1-cadets-e3-official.bin.1` (5,000,000) and `ta1-cadets-e3-official.bin.2`
 (3,911,713), 13,911,713 records in all — and `aetia why path:/tmp/vUgefal` was
-then run against each:
+then run against each. That commit predates the default, so the columns name
+the two configurations rather than the two command lines; only which one is
+default has changed since, and no figure has:
 
-| | plain | `--dedupe` |
+| | plain (`--no-dedupe`) | deduplicated (default) |
 |---|---|---|
 | edges stored | 6,336,441 | 1,761,817 |
 | snapshot | 292,535,536 bytes | 159,871,472 bytes |
@@ -258,7 +288,8 @@ telemetry record the plain one does, through 104,110 edges instead of 280,584.
 `aetia inspect --verify` reports every section checksum matching on both, and
 `inspect` names which build it is reading. The `duplicate edges` figure is the
 honest baseline any reduction must beat, so it is counted before the collapse
-and is deliberately unmoved by the flag.
+and is deliberately unmoved by it — which is what lets that baseline survive a
+collapsing default.
 
 Deduplication removes 72.2% of the edges and 45.4% of the snapshot. Both
 numbers are from a single build of each form on one machine; sizes are
@@ -270,7 +301,10 @@ Stated here rather than discovered later.
 
 - **No published performance figures.** The harness measures, and CI gates its
   deterministic metrics, but no throughput, latency or memory number has been
-  measured on a real trace, so none is claimed.
+  measured on a real trace, so none is claimed. The harness also measures the
+  **pre-collapse** path deliberately, while `aetia build` collapses by default,
+  so even its synthetic figures are not default-path figures. Each results
+  document says which configuration it measured, in `config.deduped`.
 - **The synthetic workload is a deterministic regression workload, not a model
   of real telemetry — and that is now measured rather than assumed.** Both
   graphs were measured by the same function, the real one being the E3 gate
@@ -292,6 +326,12 @@ Stated here rather than discovered later.
   node-kind and edge-kind distributions differ materially, so it should not be
   read as the generator modelling busy nodes in general. Edge density is about
   2.2× higher, and `Mmap` — 23% of the real graph — is absent entirely.
+
+  Both columns are **pre-collapse** graphs, which is what makes them
+  comparable: the real snapshot was built before the collapse existed at all,
+  and the benchmark does not collapse. Reproducing the real column today needs
+  `--no-dedupe`, because the collapse moves degree percentiles — the very
+  statistic the mismatch is about.
 
   **So synthetic closure-coverage and query-cost figures must not be read as
   predictions of real-trace behaviour.** They gate regressions, which is the
