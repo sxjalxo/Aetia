@@ -13,9 +13,11 @@ tools built on top can argue about detection instead of about plumbing.
 ## At a glance
 
 Run against the real DARPA Transparent Computing E3 CADETS trace — all three
-Avro files, 3.17 GB, read as one logical trace. The record and graph figures
+Avro files, 3.17 GB, read as one logical trace. The record figures
 were first recorded at commit `61d1606` and re-measured identically at commit
-`55ed477`, the format 6 binary quoted here. `aetia build` collapses duplicate
+`55ed477`, the format 6 binary quoted here, which is also where the plain
+(`--no-dedupe`) row was measured. The deduplicated rows were measured on the
+branch that made the collapse the default. `aetia build` collapses duplicate
 edges by default, so the first three rows are what a build produces today;
 `--no-dedupe` keeps every edge, which is what the first run recorded. That
 plain row is larger than the first run's 267,189,680 bytes because the format
@@ -231,8 +233,9 @@ aetia why cadets-e3.aetia path:/tmp/vUgefal
 ```
 
 One entity matched, at `2018-04-06T15:33:43Z` — inside the TA5.1 "Nginx Backdoor
-w/ Drakon In-Memory" window. The closure covers 7,296 nodes and 280,584 edges,
-and the verdict is:
+w/ Drakon In-Memory" window. The closure covers 7,296 nodes in either build;
+it holds 280,584 edges in a `--no-dedupe` build and 104,110 in the default
+one, which still carries all 280,584 offsets, and the verdict is:
 
 ```
 complete: false   roots: 1105   truncated: 0   severed: 11

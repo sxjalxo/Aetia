@@ -103,9 +103,11 @@ impl GraphBuilder {
     }
 
     /// Collapse edges identical in `(src, dst, kind, ts)` at freeze, keeping
-    /// every one of their source offsets. Opt-in: section 5 keeps duplicates
-    /// so the baseline a reduction must beat exists, and a flag is what keeps
-    /// that baseline reproducible rather than historical.
+    /// every one of their source offsets. This method runs only when something
+    /// calls it: `aetia-graph` decides nothing, and it is `aetia build` that
+    /// calls it unless `--no-dedupe` is given. Section 5's baseline, the graph
+    /// that keeps every duplicate, is still reproducible, now by `--no-dedupe`
+    /// at the command line or by not calling this method in a library.
     ///
     /// Recorded in the report as well as held for freeze, so a deduplicated
     /// snapshot can explain its own edge table once the build summary has

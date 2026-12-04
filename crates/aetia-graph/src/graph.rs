@@ -581,9 +581,10 @@ impl EdgeView<'_> {
         self.source_offsets().first().copied()
     }
 
-    /// Every record that produced this edge. Length one unless the snapshot
-    /// was built with `--dedupe`, in which case these are the offsets of all
-    /// the identical edges this one stands for. Section 4 requires the whole
+    /// Every record that produced this edge. Length one when the snapshot
+    /// was built plainly (`--no-dedupe` on the command line, or `dedupe: false`
+    /// for a library caller) and otherwise the offsets of all the identical
+    /// edges this one stands for. Section 4 requires the whole
     /// list: an edge that named one of forty would break the evidence chain
     /// at the surface where it is actually consumed.
     ///

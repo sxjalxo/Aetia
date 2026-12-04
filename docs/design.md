@@ -1019,7 +1019,7 @@ echoed in output. It is never silently `now()`.
 ## 7. Command-Line Interface (`aetia-cli`)
 
 ```
-aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe]
+aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored]
 aetia inspect     trace.aetia [--verify] [--format text|json]
 aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
@@ -1924,7 +1924,9 @@ for the reason §9 now gives: the release ships no machine-readable labels. Unti
 that runs, this gate is half executed, and the restriction at the end of this
 section still binds.
 
-**Resuming this gate means rebuilding, not reopening.** The snapshot that run
+**Resuming this gate means rebuilding, not reopening.** Rebuild with
+`--no-dedupe`: that run predates the default collapse, and only a plain build
+reproduces its 6,336,441 edges. The snapshot that run
 produced is a format 4 file, two bumps behind the current `FORMAT_VERSION`;
 the break is forward-only (§5), so no current binary can open
 it, and neither can any snapshot written before format 6. There is no converter

@@ -194,9 +194,9 @@ const CADETS_SUMMARY_TAIL: &str = concat!(
     "read: complete\n",
 );
 
-#[test]
-fn the_whole_cadets_summary_is_pinned_byte_for_byte() {
-    let test = "the_whole_cadets_summary_is_pinned_byte_for_byte";
+/// The trace both whole-summary pins build: the wget trace plus two entity
+/// kinds the adapter does not map and one `EVENT_OPEN` it does not map.
+fn whole_summary_input(test: &str) -> std::path::PathBuf {
     let mut records = wget_records();
     records.push(datum("SrcSinkObject", vec![("uuid", uuid(5))]));
     records.push(datum("MemoryObject", vec![("uuid", uuid(6))]));
@@ -212,6 +212,12 @@ fn the_whole_cadets_summary_is_pinned_byte_for_byte() {
     ));
     let input = fresh(test).join("in.bin");
     aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
+    input
+}
+
+#[test]
+fn the_whole_cadets_summary_is_pinned_byte_for_byte() {
+    let input = whole_summary_input("the_whole_cadets_summary_is_pinned_byte_for_byte");
     let out = input.with_file_name("o.aetia");
     let s = build(
         std::slice::from_ref(&input),
@@ -228,6 +234,58 @@ fn the_whole_cadets_summary_is_pinned_byte_for_byte() {
         s,
         format!("wrote {}\n{}", out.display(), CADETS_SUMMARY_TAIL),
         "the CADETS summary is byte-for-byte what it was"
+    );
+}
+
+/// What a bare `aetia build` prints for the same trace: the plain summary with
+/// the `EDGES DEDUPLICATED` line inserted after the graph report's
+/// `unattributable drops` line and before the `note:` that explains `pass one`.
+/// Pinned whole for the reason the plain one is: placement is part of the
+/// contract, and the `contains` probes cannot see it.
+const CADETS_DEFAULT_SUMMARY_TAIL: &str = concat!(
+    "nodes: 4   edges: 3\n",
+    "node kinds: Process 2   File 1   NetworkEndpoint 1\n",
+    "edge kinds: Spawn 1   Write 1   Recv 1\n",
+    "pass one: records: 10   entities: 4   unsupported: 2   malformed: 0   duplicates: 0   ",
+    "kind conflicts: 0\n",
+    "events seen: 4   mapped: 3   dropped: 0   malformed: 0   unsupported: 1\n",
+    "attribute conflicts: 0   kind collisions: 0   duplicate edges: 0\n",
+    "severed nodes: 0 (inbound 0, outbound 0; a node both ways is counted once here and in ",
+    "each direction)\n",
+    "unattributable drops: 0 (attributions naming an entity no mapped edge ever named, so ",
+    "the severance could not be placed on a node)\n",
+    "EDGES DEDUPLICATED: edges identical in src, dst, kind and ts were collapsed into one ",
+    "keeping every source offset, so `duplicate edges` above was counted before the collapse ",
+    "and may exceed the edge count. No record was discarded.\n",
+    "note: `pass one` and `events seen` are two passes over the same input, not independent ",
+    "totals: a record whose envelope is damaged is counted malformed by both, so one damaged ",
+    "record can appear as `malformed: 1` on each line. `events seen` counts CDM `Event` ",
+    "records plus the records pass two could not identify, not every record in the trace.\n",
+    "  unsupported entity records: 1 x MemoryObject\n",
+    "  unsupported entity records: 1 x SrcSinkObject\n",
+    "  unsupported events: 1 x EVENT_OPEN on File\n",
+    "read: complete\n",
+);
+
+#[test]
+fn the_whole_default_cadets_summary_is_pinned_byte_for_byte() {
+    let input = whole_summary_input("the_whole_default_cadets_summary_is_pinned_byte_for_byte");
+    let out = input.with_file_name("o.aetia");
+    let s = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        true,
+    )
+    .expect("build");
+
+    assert_eq!(
+        s,
+        format!("wrote {}\n{}", out.display(), CADETS_DEFAULT_SUMMARY_TAIL),
+        "the default build's summary is byte-for-byte what a person sees"
     );
 }
 
@@ -1526,7 +1584,7 @@ fn the_summary_says_when_edges_were_deduplicated_and_only_then() {
 
     assert!(
         dd.contains("EDGES DEDUPLICATED"),
-        "a --dedupe build must say so:\n{dd}"
+        "a deduplicating build must say so:\n{dd}"
     );
     assert!(
         !plain.contains("EDGES DEDUPLICATED"),
