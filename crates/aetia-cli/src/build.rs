@@ -147,8 +147,11 @@ fn render_graph_report(graph: &Graph) -> String {
         r.severed_outbound,
         r.unattributable_drops,
     );
-    // Only when it happened, following `limit:` rather than `read:`: the
-    // operator passed the flag, so a line denying it is noise. Said here
+    // Only when it happened, following `limit:` rather than `read:`. It is now
+    // the default rather than something the operator asked for, so the line
+    // carries more weight than it did as a flag's echo: it is where a reader
+    // learns the collapse occurred at all. A line denying it would still be
+    // noise, since `--no-dedupe` is the operator's own choice. Said here
     // because `duplicate edges` two lines up is counted before the collapse
     // and otherwise reads as larger than the edge count for no reason.
     if r.deduped {
