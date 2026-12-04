@@ -61,6 +61,7 @@ dependencies = [
 name = "aetia-eval"
 version = "0.1.0"
 dependencies = [
+ "aetia-fixtures",
  "aetia-graph",
  "aetia-model",
  "aetia-query",
