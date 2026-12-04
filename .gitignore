@@ -13,7 +13,3 @@
 /bench/results.json
 /bench/bench-work/
 /bench/summary.txt
-
-# Unimplemented design doc: tracked only once the work it describes ships,
-# at which point it is folded into docs/design.md and deleted.
-/docs/dedupe-default-design.md
