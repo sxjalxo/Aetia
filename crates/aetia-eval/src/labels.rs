@@ -104,11 +104,28 @@ pub enum LoadError {
         "label file {path} has no entities in any scenario; recall would have a zero denominator"
     )]
     NoEntities { path: String },
+    #[error(
+        "label file {path}: scenario {scenario:?} lists the selector {selector:?} more than once;          a repeated label would be counted twice"
+    )]
+    DuplicateSelector {
+        path: String,
+        scenario: String,
+        selector: String,
+    },
+    #[error(
+        "label file {path}: scenario {scenario:?} labels the selector {selector:?} as both          created and attempted; an entity cannot be both present and absent"
+    )]
+    ContradictorySelector {
+        path: String,
+        scenario: String,
+        selector: String,
+    },
 }
 
 /// Load and validate a label file.
 ///
-/// Order is part of the contract: read, parse, version, non-empty, anchors.
+/// Order is part of the contract: read, parse, version, non-empty, anchors,
+/// entities, then duplicate and contradictory selectors.
 /// The version is judged on the raw JSON before the typed structure is, so a
 /// file from a future schema is refused as a version rather than misdiagnosed
 /// as malformed.
@@ -155,6 +172,30 @@ pub fn load(path: &Path) -> Result<Labels, LoadError> {
     }
     if labels.scenarios.iter().all(|s| s.entities.is_empty()) {
         return Err(LoadError::NoEntities { path: shown });
+    }
+    // Scoring cannot tell a typo from intent, so a label set that cannot mean
+    // one thing is refused here rather than double-counted there.
+    for sc in &labels.scenarios {
+        let mut seen: std::collections::HashMap<&str, Outcome> = std::collections::HashMap::new();
+        for e in &sc.entities {
+            match seen.insert(e.selector.as_str(), e.outcome) {
+                None => {}
+                Some(prev) if prev != e.outcome => {
+                    return Err(LoadError::ContradictorySelector {
+                        path: shown,
+                        scenario: sc.id.clone(),
+                        selector: e.selector.clone(),
+                    })
+                }
+                Some(_) => {
+                    return Err(LoadError::DuplicateSelector {
+                        path: shown,
+                        scenario: sc.id.clone(),
+                        selector: e.selector.clone(),
+                    })
+                }
+            }
+        }
     }
     Ok(labels)
 }
@@ -278,6 +319,52 @@ mod tests {
         let err = load(&p).expect_err("a label set with no entities would score 0 of 0");
         assert!(matches!(err, LoadError::NoEntities { .. }), "{err:?}");
         assert!(err.to_string().contains("labels.json"), "{err}");
+    }
+
+    fn one_scenario(entities: &str) -> String {
+        format!(
+            r#"{{"schema_version":1,"dataset":{{"name":"d","source":"s","sections":[]}},"scenarios":[{{"id":"sc1","date":"d","name":"n","entities":[{entities}],"anchors":[{{"kind":"why","selector":"path:/a"}}]}}]}}"#
+        )
+    }
+
+    fn ent(selector: &str, outcome: &str) -> String {
+        format!(
+            r#"{{"selector":"{selector}","as_written":"w","role":"artifact","outcome":"{outcome}"}}"#
+        )
+    }
+
+    #[test]
+    fn a_selector_listed_twice_in_a_scenario_is_refused_by_name() {
+        let body = one_scenario(&format!(
+            "{},{}",
+            ent("path:/x", "created"),
+            ent("path:/x", "created")
+        ));
+        let p = write(&tmp("dup"), "labels.json", &body);
+        let err = load(&p).expect_err("must fail");
+        assert!(
+            matches!(err, LoadError::DuplicateSelector { .. }),
+            "{err:?}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("path:/x") && msg.contains("sc1"), "{msg}");
+    }
+
+    #[test]
+    fn a_selector_both_created_and_attempted_is_a_contradiction() {
+        let body = one_scenario(&format!(
+            "{},{}",
+            ent("path:/x", "created"),
+            ent("path:/x", "attempted")
+        ));
+        let p = write(&tmp("contradiction"), "labels.json", &body);
+        let err = load(&p).expect_err("must fail");
+        assert!(
+            matches!(err, LoadError::ContradictorySelector { .. }),
+            "{err:?}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("path:/x") && msg.contains("sc1"), "{msg}");
     }
 
     #[test]

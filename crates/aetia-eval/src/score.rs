@@ -34,6 +34,8 @@ pub enum SelectorError {
 
 /// Resolve a label selector. An empty `Ok` means well-formed but matching
 /// nothing, which is a different fact from `Err`.
+// The uuid arm mirrors the CLI's `parse_uuid`. It is copied, not shared: sharing
+// would invert the dependency direction design.md section 1 forbids.
 pub fn resolve_selector(g: &Graph, selector: &str) -> Result<Vec<NodeId>, SelectorError> {
     let malformed = || SelectorError::Malformed {
         selector: selector.to_string(),
@@ -61,26 +63,54 @@ pub fn resolve_selector(g: &Graph, selector: &str) -> Result<Vec<NodeId>, Select
     }
 }
 
+/// One scenario's result. The counts live inside `ScoreOutcome::Evaluated`, so
+/// they cannot be read without first deciding what to do about a scenario that
+/// was never scored: an anchor failure carries no counts to misread as `0 of 0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScenarioScore {
     pub id: String,
     pub anchor: String,
+    pub outcome: ScoreOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScoreOutcome {
+    Evaluated(Counts),
+    /// An anchor did not resolve. The scenario was not evaluated at all.
+    AnchorFailed {
+        error: String,
+    },
+}
+
+impl ScenarioScore {
+    /// True when the scenario was not evaluated. This is what drives the exit code.
+    pub fn failed(&self) -> bool {
+        matches!(self.outcome, ScoreOutcome::AnchorFailed { .. })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counts {
     /// Nodes the anchor query returned.
     pub result_size: u64,
-    /// The recall denominator, always shown.
+    /// Every `created` label, resolved or not.
     pub created_total: u64,
+    /// `created` labels that resolved to at least one node: the recall
+    /// denominator. Label quality must not be folded into retrieval quality.
+    pub created_resolved: u64,
     pub created_found: u64,
     pub attempted_total: u64,
     pub attempted_correctly_absent: u64,
-    /// Selectors matching no node, or not resolvable at all: label-file defects.
-    pub unresolved: Vec<String>,
+    /// `created` selectors matching no node, or unreadable: label-file defects,
+    /// reported as their own figure and kept out of the denominator.
+    pub unresolved_created: Vec<String>,
+    /// `attempted` selectors that cannot be read. (One that is well-formed but
+    /// matches nothing is correctly absent, not unresolved.)
+    pub unresolved_attempted: Vec<String>,
     /// Created, resolved, absent from the closure.
     pub misses: Vec<String>,
     /// Attempted, yet present.
     pub false_presences: Vec<String>,
-    /// Set when an anchor did not resolve. The scenario is then not scored at
-    /// all: every count is zero and means "not evaluated", not "found nothing".
-    pub anchor_error: Option<String>,
 }
 
 pub fn score(g: &Graph, labels: &Labels) -> Vec<ScenarioScore> {
@@ -94,18 +124,10 @@ pub fn score(g: &Graph, labels: &Labels) -> Vec<ScenarioScore> {
                 .map(|a| a.selector.as_str())
                 .collect::<Vec<_>>()
                 .join("; ");
-            let mut out = ScenarioScore {
+            let failed = |error: String| ScenarioScore {
                 id: sc.id.clone(),
-                anchor,
-                result_size: 0,
-                created_total: 0,
-                created_found: 0,
-                attempted_total: 0,
-                attempted_correctly_absent: 0,
-                unresolved: Vec::new(),
-                misses: Vec::new(),
-                false_presences: Vec::new(),
-                anchor_error: None,
+                anchor: anchor.clone(),
+                outcome: ScoreOutcome::AnchorFailed { error },
             };
 
             // Closure: the union over every anchor. Unlimited budgets, because
@@ -114,16 +136,12 @@ pub fn score(g: &Graph, labels: &Labels) -> Vec<ScenarioScore> {
             let mut closure: BTreeSet<NodeId> = BTreeSet::new();
             for a in &sc.anchors {
                 match resolve_selector(g, &a.selector) {
-                    Err(e) => {
-                        out.anchor_error = Some(e.to_string());
-                        return out;
-                    }
+                    Err(e) => return failed(e.to_string()),
                     Ok(targets) if targets.is_empty() => {
-                        out.anchor_error = Some(format!(
+                        return failed(format!(
                             "anchor {:?} matches no node in this graph",
                             a.selector
-                        ));
-                        return out;
+                        ))
                     }
                     Ok(targets) => {
                         for t in targets {
@@ -133,40 +151,57 @@ pub fn score(g: &Graph, labels: &Labels) -> Vec<ScenarioScore> {
                     }
                 }
             }
-            out.result_size = closure.len() as u64;
+            let mut c = Counts {
+                result_size: closure.len() as u64,
+                ..Counts::default()
+            };
 
+            // `any` is chosen on both arms. A `created` selector may match
+            // several nodes (a re-created path has one per identity); reaching
+            // one of them is a retrieval of an entity the analyst cares about.
+            // Multiplicity of a partial match is deliberately not recorded.
+            // An `attempted` selector asserts TOTAL absence, so any one
+            // present node defeats it.
             for e in &sc.entities {
                 let resolved = resolve_selector(g, &e.selector);
                 match e.outcome {
                     Outcome::Created => {
-                        out.created_total += 1;
+                        c.created_total += 1;
                         match resolved {
-                            Err(_) => out.unresolved.push(e.selector.clone()),
+                            Err(_) => c.unresolved_created.push(e.selector.clone()),
                             Ok(nodes) if nodes.is_empty() => {
-                                out.unresolved.push(e.selector.clone())
+                                c.unresolved_created.push(e.selector.clone())
                             }
-                            Ok(nodes) if nodes.iter().any(|n| closure.contains(n)) => {
-                                out.created_found += 1
+                            Ok(nodes) => {
+                                c.created_resolved += 1;
+                                if nodes.iter().any(|n| closure.contains(n)) {
+                                    c.created_found += 1;
+                                } else {
+                                    c.misses.push(e.selector.clone());
+                                }
                             }
-                            Ok(_) => out.misses.push(e.selector.clone()),
                         }
                     }
                     Outcome::Attempted => {
-                        out.attempted_total += 1;
+                        c.attempted_total += 1;
                         match resolved {
                             // A selector that cannot be read cannot assert an absence.
-                            Err(_) => out.unresolved.push(e.selector.clone()),
+                            Err(_) => c.unresolved_attempted.push(e.selector.clone()),
                             // Never created, so no node: correctly absent.
-                            Ok(nodes) if nodes.is_empty() => out.attempted_correctly_absent += 1,
+                            Ok(nodes) if nodes.is_empty() => c.attempted_correctly_absent += 1,
                             Ok(nodes) if nodes.iter().any(|n| closure.contains(n)) => {
-                                out.false_presences.push(e.selector.clone())
+                                c.false_presences.push(e.selector.clone())
                             }
-                            Ok(_) => out.attempted_correctly_absent += 1,
+                            Ok(_) => c.attempted_correctly_absent += 1,
                         }
                     }
                 }
             }
-            out
+            ScenarioScore {
+                id: sc.id.clone(),
+                anchor,
+                outcome: ScoreOutcome::Evaluated(c),
+            }
         })
         .collect()
 }
@@ -208,6 +243,28 @@ mod tests {
         }
     }
 
+    fn with_anchors(mut labels: Labels, anchors: &[&str]) -> Labels {
+        labels.scenarios[0].anchors = anchors
+            .iter()
+            .map(|a| Anchor {
+                kind: AnchorKind::Why,
+                selector: (*a).into(),
+            })
+            .collect();
+        labels
+    }
+
+    fn counts(s: &ScenarioScore) -> &Counts {
+        match &s.outcome {
+            ScoreOutcome::Evaluated(c) => c,
+            ScoreOutcome::AnchorFailed { error } => panic!("anchor failed: {error}"),
+        }
+    }
+
+    fn uuid(id: u128) -> String {
+        format!("uuid:{id:032x}")
+    }
+
     #[test]
     fn recall_counts_created_entities_and_ignores_attempted_ones() {
         let g = aetia_fixtures::wget_drop();
@@ -219,66 +276,62 @@ mod tests {
 
         let scores = score(&g, &labels);
         assert_eq!(scores.len(), 1);
-        let s = &scores[0];
+        assert!(!scores[0].failed());
+        let c = counts(&scores[0]);
 
-        // Two `created` labels, both resolvable in this fixture.
+        assert_eq!(c.created_total, 2, "created entities only");
+        assert_eq!(c.created_resolved, 2, "the recall denominator");
         assert_eq!(
-            s.created_total, 2,
-            "the denominator is the created entities only"
-        );
-        assert_eq!(
-            s.created_found, 2,
+            c.created_found, 2,
             "both are in the why closure of /tmp/vUgefal"
         );
-        // One `attempted` label, which must be correctly absent.
-        assert_eq!(s.attempted_total, 1);
-        assert_eq!(s.attempted_correctly_absent, 1);
-        assert!(s.false_presences.is_empty(), "{:?}", s.false_presences);
-        assert!(s.result_size > 0, "the closure must reach something");
-        assert!(s.misses.is_empty(), "{:?}", s.misses);
-        assert!(s.unresolved.is_empty(), "{:?}", s.unresolved);
-        assert_eq!(s.anchor_error, None);
+        assert_eq!(c.attempted_total, 1);
+        assert_eq!(c.attempted_correctly_absent, 1);
+        assert!(c.false_presences.is_empty(), "{:?}", c.false_presences);
+        assert!(c.result_size > 0, "the closure must reach something");
+        assert!(c.misses.is_empty(), "{:?}", c.misses);
+        assert!(c.unresolved_created.is_empty() && c.unresolved_attempted.is_empty());
     }
 
     #[test]
     fn an_attempted_entity_that_is_present_is_reported_not_ignored() {
         // `path:/tmp/vUgefal` exists in the fixture. Labelling it `attempted`
-        // must surface as a false presence rather than passing quietly: that is
-        // the assertion that makes the absence check mean anything.
+        // must surface as a false presence rather than passing quietly.
         let g = aetia_fixtures::wget_drop();
         let labels = labels_of(vec![
             entity("path:/tmp/vUgefal", Outcome::Attempted),
             entity("pid:4721", Outcome::Created),
         ]);
         let scores = score(&g, &labels);
-        assert_eq!(
-            scores[0].false_presences,
-            vec!["path:/tmp/vUgefal".to_string()]
-        );
-        assert_eq!(scores[0].attempted_correctly_absent, 0);
+        let c = counts(&scores[0]);
+        assert_eq!(c.false_presences, vec!["path:/tmp/vUgefal".to_string()]);
+        assert_eq!(c.attempted_correctly_absent, 0);
+        assert_eq!(c.created_found, 1, "the created pid is in the closure");
+        assert!(c.misses.is_empty());
     }
 
     #[test]
     fn a_selector_matching_no_node_is_reported_as_unresolved_not_as_a_miss() {
         // A `created` label that resolves to nothing is a defect in the LABEL
-        // FILE, not a retrieval miss, and conflating them would blame Aetia for
-        // a transcription error.
+        // FILE, not a retrieval miss.
         let g = aetia_fixtures::wget_drop();
-        let labels = labels_of(vec![entity(
-            "path:/tmp/not-in-this-graph",
-            Outcome::Created,
-        )]);
+        let labels = labels_of(vec![
+            entity("path:/tmp/not-in-this-graph", Outcome::Created),
+            entity("pid:4721", Outcome::Created),
+        ]);
         let scores = score(&g, &labels);
+        let c = counts(&scores[0]);
         assert_eq!(
-            scores[0].unresolved,
+            c.unresolved_created,
             vec!["path:/tmp/not-in-this-graph".to_string()]
         );
-        assert_eq!(scores[0].created_found, 0);
+        assert_eq!(c.created_total, 2, "all labels stay visible");
         assert_eq!(
-            scores[0].created_total, 1,
-            "still in the visible denominator"
+            c.created_resolved, 1,
+            "but only the resolved one is the denominator"
         );
-        assert!(scores[0].misses.is_empty(), "unresolved is not a miss");
+        assert_eq!(c.created_found, 1);
+        assert!(c.misses.is_empty(), "unresolved is not a miss");
     }
 
     #[test]
@@ -298,38 +351,153 @@ mod tests {
             entity("node:3", Outcome::Created),
             entity("pid:also-bad", Outcome::Attempted),
         ]);
-        let s = &score(&g, &labels)[0];
-        assert_eq!(s.unresolved.len(), 3);
-        assert!(s.misses.is_empty());
-        assert_eq!(s.created_found, 0);
+        let scores = score(&g, &labels);
+        let c = counts(&scores[0]);
+        assert_eq!(c.unresolved_created.len(), 2);
+        assert_eq!(c.unresolved_attempted, vec!["pid:also-bad".to_string()]);
+        assert!(c.misses.is_empty());
+        assert_eq!(c.created_resolved, 0);
+        assert_eq!(c.created_found, 0);
         assert_eq!(
-            s.attempted_correctly_absent, 0,
+            c.attempted_correctly_absent, 0,
             "a malformed selector asserts nothing"
         );
     }
 
     #[test]
     fn a_created_node_outside_the_closure_is_a_miss() {
-        // The fixture's wget process is in the closure of the dropped file, but
-        // the anchor's own descendants are not: anchor on nginx and ask for the
-        // dropped file, which `why` (backward) cannot reach.
+        // `why` walks backward: anchored on nginx, the dropped file is a
+        // descendant and not reachable.
         let g = aetia_fixtures::wget_drop();
-        let mut labels = labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Created)]);
-        labels.scenarios[0].anchors[0].selector = "pid:4721".into();
-        let s = &score(&g, &labels)[0];
-        assert_eq!(s.misses, vec!["path:/tmp/vUgefal".to_string()]);
-        assert!(s.unresolved.is_empty());
-        assert_eq!(s.created_found, 0);
+        let labels = with_anchors(
+            labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Created)]),
+            &["pid:4721"],
+        );
+        let scores = score(&g, &labels);
+        let c = counts(&scores[0]);
+        assert_eq!(c.misses, vec!["path:/tmp/vUgefal".to_string()]);
+        assert!(c.unresolved_created.is_empty());
+        assert_eq!(c.created_resolved, 1, "a miss is in the denominator");
+        assert_eq!(c.created_found, 0);
     }
 
     #[test]
     fn an_unresolvable_anchor_is_an_error_not_a_zero_score() {
+        // Fails if the empty-anchor arm stops returning AnchorFailed.
         let g = aetia_fixtures::wget_drop();
-        let mut labels = labels_of(vec![entity("pid:4721", Outcome::Created)]);
-        labels.scenarios[0].anchors[0].selector = "path:/tmp/nope".into();
-        let s = &score(&g, &labels)[0];
-        assert!(s.anchor_error.is_some());
-        assert_eq!(s.created_found, 0);
-        assert!(s.misses.is_empty());
+        let labels = with_anchors(
+            labels_of(vec![entity("pid:4721", Outcome::Created)]),
+            &["path:/tmp/nope"],
+        );
+        let scores = score(&g, &labels);
+        assert!(scores[0].failed());
+        assert!(matches!(
+            &scores[0].outcome,
+            ScoreOutcome::AnchorFailed { error } if error.contains("matches no node")
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_anchor_is_an_error_carrying_the_selector_error() {
+        // Fails if the anchor `Err` arm is dropped, swallowed, or treated as empty.
+        let g = aetia_fixtures::wget_drop();
+        let labels = with_anchors(
+            labels_of(vec![entity("pid:4721", Outcome::Created)]),
+            &["node:3"],
+        );
+        let scores = score(&g, &labels);
+        assert!(matches!(
+            &scores[0].outcome,
+            ScoreOutcome::AnchorFailed { error } if error.contains("renumber")
+        ));
+    }
+
+    #[test]
+    fn an_attempted_entity_that_resolves_but_is_outside_the_closure_is_correctly_absent() {
+        // Fails if the final attempted arm stops counting as absent (for
+        // example if it became a false presence or an unresolved).
+        let g = aetia_fixtures::wget_drop();
+        let labels = with_anchors(
+            labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Attempted)]),
+            &["pid:4721"],
+        );
+        let scores = score(&g, &labels);
+        let c = counts(&scores[0]);
+        assert_eq!(c.attempted_correctly_absent, 1);
+        assert!(c.false_presences.is_empty() && c.unresolved_attempted.is_empty());
+    }
+
+    #[test]
+    fn a_uuid_selector_resolves_to_the_node_with_that_entity_id() {
+        // Fails if the uuid arm returns nothing, parses the wrong radix, or
+        // rejects the dashed form.
+        let g = aetia_fixtures::wget_drop();
+        let by_path = g.nodes_by_path("/tmp/vUgefal").to_vec();
+        assert_eq!(by_path.len(), 1);
+        assert_eq!(
+            resolve_selector(&g, &uuid(aetia_fixtures::DROPPED)).unwrap(),
+            by_path
+        );
+        assert_eq!(
+            resolve_selector(&g, "uuid:00000000-0000-0000-0000-000000000005").unwrap(),
+            by_path
+        );
+        assert_eq!(resolve_selector(&g, &uuid(0xdead)).unwrap(), vec![]);
+        assert!(matches!(
+            resolve_selector(&g, "uuid:xyz"),
+            Err(SelectorError::Malformed { .. })
+        ));
+    }
+
+    #[test]
+    fn a_created_selector_matching_several_nodes_is_found_if_any_is_in_the_closure() {
+        // recreated-path: one path, two identities. Anchored on the second,
+        // only the second is in the closure. Fails under `all`.
+        let g = aetia_fixtures::recreated_path();
+        assert_eq!(g.nodes_by_path("/tmp/vUgefal").len(), 2, "precondition");
+        let labels = with_anchors(
+            labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Created)]),
+            &[&uuid(aetia_fixtures::SECOND_DROPPED)],
+        );
+        let scores = score(&g, &labels);
+        let c = counts(&scores[0]);
+        assert_eq!(c.created_found, 1);
+        assert!(c.misses.is_empty());
+    }
+
+    #[test]
+    fn an_attempted_selector_is_a_false_presence_if_any_matching_node_is_present() {
+        // Same graph and anchor. Absence must be total, so one present
+        // identity defeats it. Fails under `all`.
+        let g = aetia_fixtures::recreated_path();
+        let labels = with_anchors(
+            labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Attempted)]),
+            &[&uuid(aetia_fixtures::SECOND_DROPPED)],
+        );
+        let scores = score(&g, &labels);
+        let c = counts(&scores[0]);
+        assert_eq!(c.false_presences, vec!["path:/tmp/vUgefal".to_string()]);
+        assert_eq!(c.attempted_correctly_absent, 0);
+    }
+
+    #[test]
+    fn several_anchors_are_unioned() {
+        // Each anchor reaches one identity the other does not. Fails if only
+        // the first, or only the last, anchor is used.
+        let g = aetia_fixtures::recreated_path();
+        let first = uuid(aetia_fixtures::DROPPED);
+        let second = uuid(aetia_fixtures::SECOND_DROPPED);
+        let labels = with_anchors(
+            labels_of(vec![
+                entity(&first, Outcome::Created),
+                entity(&second, Outcome::Created),
+            ]),
+            &[&first, &second],
+        );
+        let scores = score(&g, &labels);
+        let c = counts(&scores[0]);
+        assert_eq!(c.created_found, 2, "{:?}", c.misses);
+        assert_eq!(c.result_size, 3, "both files and the shared writer");
+        assert_eq!(scores[0].anchor, format!("{first}; {second}"));
     }
 }
