@@ -58,6 +58,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aetia-eval"
+version = "0.1.0"
+dependencies = [
+ "aetia-graph",
+ "aetia-model",
+ "aetia-query",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "aetia-fixtures"
 version = "0.1.0"
 dependencies = [
