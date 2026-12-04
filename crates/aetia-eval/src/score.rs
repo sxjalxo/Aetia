@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use aetia_graph::Graph;
 use aetia_model::{EntityId, NodeId};
 use aetia_query::{default_observation_time, why, Budgets};
+use serde::Serialize;
 
 use crate::labels::{Labels, Outcome};
 
@@ -66,14 +67,17 @@ pub fn resolve_selector(g: &Graph, selector: &str) -> Result<Vec<NodeId>, Select
 /// One scenario's result. The counts live inside `ScoreOutcome::Evaluated`, so
 /// they cannot be read without first deciding what to do about a scenario that
 /// was never scored: an anchor failure carries no counts to misread as `0 of 0`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScenarioScore {
     pub id: String,
     pub anchor: String,
     pub outcome: ScoreOutcome,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Serialized with an explicit `status` tag, so a reader sees at once whether a
+/// scenario was scored, and an anchor failure has no count fields to misread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
 pub enum ScoreOutcome {
     Evaluated(Counts),
     /// An anchor did not resolve. The scenario was not evaluated at all.
@@ -89,7 +93,7 @@ impl ScenarioScore {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Counts {
     /// Nodes the anchor query returned.
     pub result_size: u64,

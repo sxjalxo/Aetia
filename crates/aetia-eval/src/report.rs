@@ -1,0 +1,284 @@
+//! The evaluation document: what `aetia eval` emits.
+//!
+//! Deterministic by construction: integers, strings and booleans only. Nothing
+//! here is a float, a timestamp or a machine-dependent figure.
+
+use aetia_graph::Graph;
+use serde::Serialize;
+
+use crate::score::{ScenarioScore, ScoreOutcome};
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Evaluation {
+    pub schema_version: u32,
+    pub inputs: Inputs,
+    pub methodology: Methodology,
+    pub scenarios: Vec<ScenarioScore>,
+    pub aggregate: Aggregate,
+}
+
+impl Evaluation {
+    pub fn new(inputs: Inputs, scenarios: Vec<ScenarioScore>) -> Self {
+        let aggregate = Aggregate::fold(&scenarios);
+        Evaluation {
+            schema_version: SCHEMA_VERSION,
+            inputs,
+            methodology: Methodology::recall(),
+            scenarios,
+            aggregate,
+        }
+    }
+}
+
+/// What was evaluated. The fingerprints identify the exact bytes; they are
+/// 64-bit FNV-1a, a change detector and not a cryptographic digest. The
+/// snapshot's own identity (source, adapter version, counts, `deduped`) is the
+/// semantic half and comes from its report block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Inputs {
+    pub snapshot_path: String,
+    pub snapshot_fingerprint: String,
+    pub labels_path: String,
+    pub labels_fingerprint: String,
+    pub snapshot_source_name: String,
+    pub snapshot_adapter_version: String,
+    pub snapshot_nodes: u64,
+    pub snapshot_edges: u64,
+    pub snapshot_deduped: bool,
+}
+
+impl Inputs {
+    pub fn describe(
+        snapshot_path: &str,
+        snapshot_bytes: &[u8],
+        labels_path: &str,
+        labels_bytes: &[u8],
+        g: &Graph,
+    ) -> Self {
+        let r = g.report();
+        let c = g.counts();
+        Inputs {
+            snapshot_path: snapshot_path.to_string(),
+            snapshot_fingerprint: fingerprint(snapshot_bytes),
+            labels_path: labels_path.to_string(),
+            labels_fingerprint: fingerprint(labels_bytes),
+            snapshot_source_name: r.source_name.clone(),
+            snapshot_adapter_version: r.adapter_version.clone(),
+            snapshot_nodes: c.nodes,
+            snapshot_edges: c.edges,
+            snapshot_deduped: r.deduped,
+        }
+    }
+}
+
+/// 64-bit FNV-1a. Start from the offset basis `0xcbf29ce484222325`; for each
+/// byte, XOR it into the state, then multiply (wrapping) by the prime
+/// `0x100000001b3`. Written out here because `std`'s `DefaultHasher` is not
+/// stable across Rust releases, and this project adds no hashing dependency.
+pub fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// `fnv1a64:` followed by the 16 lowercase hex digits.
+pub fn fingerprint(bytes: &[u8]) -> String {
+    format!("fnv1a64:{:016x}", fnv1a64(bytes))
+}
+
+/// The document states what it measures and what it refuses to. A fixed shape
+/// of one string, one flag and one sentence: the flag is `false`, and the sole
+/// free-text field explains why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Methodology {
+    pub metric: String,
+    pub precision_reported: bool,
+    pub note: String,
+}
+
+impl Methodology {
+    pub fn recall() -> Self {
+        Methodology {
+            metric: "labelled-entity recall".into(),
+            precision_reported: false,
+            note: "No precision is reported: the labels list only entities the ground truth names,                    so an entity returned but not labelled is unlabelled rather than wrong, and                    there is no denominator for false positives."
+                .into(),
+        }
+    }
+}
+
+/// Sums over evaluated scenarios only. A scenario whose anchor failed was never
+/// scored and contributes nothing, so unscored labels cannot depress recall.
+/// `created_resolved` is the recall denominator; `created_total` and
+/// `created_unresolved` sit beside it so label quality stays visible.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Aggregate {
+    pub scenarios: u64,
+    pub scenarios_evaluated: u64,
+    pub scenarios_anchor_failed: u64,
+    pub created_total: u64,
+    pub created_resolved: u64,
+    pub created_unresolved: u64,
+    pub created_found: u64,
+    pub attempted_total: u64,
+    pub attempted_correctly_absent: u64,
+    pub result_size_total: u64,
+}
+
+impl Aggregate {
+    pub fn fold(scenarios: &[ScenarioScore]) -> Self {
+        let mut a = Aggregate {
+            scenarios: scenarios.len() as u64,
+            ..Aggregate::default()
+        };
+        for s in scenarios {
+            match &s.outcome {
+                ScoreOutcome::Evaluated(c) => {
+                    a.scenarios_evaluated += 1;
+                    a.created_total += c.created_total;
+                    a.created_resolved += c.created_resolved;
+                    a.created_found += c.created_found;
+                    a.attempted_total += c.attempted_total;
+                    a.attempted_correctly_absent += c.attempted_correctly_absent;
+                    a.result_size_total += c.result_size;
+                }
+                ScoreOutcome::AnchorFailed { .. } => a.scenarios_anchor_failed += 1,
+            }
+        }
+        a.created_unresolved = a.created_total - a.created_resolved;
+        a
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::score::{Counts, ScenarioScore, ScoreOutcome};
+
+    fn evaluated(id: &str, c: Counts) -> ScenarioScore {
+        ScenarioScore {
+            id: id.into(),
+            anchor: "path:/tmp/x".into(),
+            outcome: ScoreOutcome::Evaluated(c),
+        }
+    }
+
+    fn sample_evaluation() -> Evaluation {
+        let g = aetia_fixtures::wget_drop();
+        let inputs = Inputs::describe("snap.aetia", b"snapshot bytes", "labels.json", b"{}", &g);
+        let scenarios = vec![
+            evaluated(
+                "a",
+                Counts {
+                    result_size: 7,
+                    created_total: 5,
+                    created_resolved: 4,
+                    created_found: 3,
+                    attempted_total: 2,
+                    attempted_correctly_absent: 2,
+                    ..Counts::default()
+                },
+            ),
+            ScenarioScore {
+                id: "b".into(),
+                anchor: "path:/nope".into(),
+                outcome: ScoreOutcome::AnchorFailed {
+                    error: "anchor matches no node".into(),
+                },
+            },
+        ];
+        Evaluation::new(inputs, scenarios)
+    }
+
+    #[test]
+    fn the_document_names_its_metric_and_reports_no_precision() {
+        let e = sample_evaluation();
+        let v = serde_json::to_value(&e).expect("serialize");
+        assert_eq!(v["schema_version"], 1);
+        assert_eq!(v["methodology"]["metric"], "labelled-entity recall");
+        assert_eq!(v["methodology"]["precision_reported"], false);
+        let text = serde_json::to_string(&v).expect("string");
+        assert!(
+            !text.contains("precision\":"),
+            "no precision figure may be emitted: {text}"
+        );
+        assert!(
+            !text.to_lowercase().contains("attack reconstruction"),
+            "the document must not claim reconstruction completeness"
+        );
+    }
+
+    #[test]
+    fn the_document_carries_both_fingerprints_and_the_snapshot_identity() {
+        let v = serde_json::to_value(sample_evaluation()).expect("serialize");
+        for k in [
+            "snapshot_path",
+            "snapshot_fingerprint",
+            "labels_path",
+            "labels_fingerprint",
+            "snapshot_source_name",
+            "snapshot_adapter_version",
+            "snapshot_nodes",
+            "snapshot_edges",
+            "snapshot_deduped",
+        ] {
+            assert!(!v["inputs"][k].is_null(), "inputs.{k} must be present");
+        }
+    }
+
+    #[test]
+    fn the_document_is_free_of_floats() {
+        let v = serde_json::to_value(sample_evaluation()).expect("serialize");
+        assert!(
+            !aetia_bench::results::contains_float(&v),
+            "no float may appear: {v}"
+        );
+    }
+
+    #[test]
+    fn the_same_inputs_serialize_identically_twice() {
+        let a = serde_json::to_string_pretty(&sample_evaluation()).expect("a");
+        let b = serde_json::to_string_pretty(&sample_evaluation()).expect("b");
+        assert_eq!(a, b, "requirement 6: identical inputs, identical document");
+    }
+
+    #[test]
+    fn an_unevaluated_scenario_contributes_nothing_to_the_aggregate() {
+        // The failed scenario is given labels that would move every figure if
+        // it were folded in; it carries no counts at all, so it cannot be.
+        let e = sample_evaluation();
+        let a = &e.aggregate;
+        assert_eq!(a.scenarios, 2);
+        assert_eq!(a.scenarios_evaluated, 1);
+        assert_eq!(a.scenarios_anchor_failed, 1);
+        assert_eq!(a.created_total, 5);
+        assert_eq!(a.created_resolved, 4, "the recall denominator");
+        assert_eq!(a.created_unresolved, 1, "label quality sits beside recall");
+        assert_eq!(a.created_found, 3);
+        assert_eq!(a.result_size_total, 7);
+    }
+
+    #[test]
+    fn a_failed_scenario_is_visible_in_the_document_with_its_error() {
+        let v = serde_json::to_value(sample_evaluation()).expect("serialize");
+        assert_eq!(v["scenarios"][0]["outcome"]["status"], "evaluated");
+        assert_eq!(v["scenarios"][1]["outcome"]["status"], "anchor_failed");
+        assert_eq!(
+            v["scenarios"][1]["outcome"]["error"],
+            "anchor matches no node"
+        );
+        assert!(v["scenarios"][1]["outcome"]["created_found"].is_null());
+    }
+
+    #[test]
+    fn fnv1a64_matches_the_published_test_vectors() {
+        assert_eq!(fnv1a64(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fingerprint(b"a"), "fnv1a64:af63dc4c8601ec8c");
+    }
+}
