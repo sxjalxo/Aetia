@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const LABEL_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Labels {
     pub schema_version: u32,
     pub dataset: Dataset,
@@ -18,6 +19,7 @@ pub struct Labels {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Dataset {
     pub name: String,
     pub source: String,
@@ -25,6 +27,7 @@ pub struct Dataset {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Scenario {
     pub id: String,
     pub date: String,
@@ -34,6 +37,7 @@ pub struct Scenario {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Entity {
     pub selector: String,
     pub as_written: String,
@@ -63,6 +67,7 @@ pub enum Outcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Anchor {
     pub kind: AnchorKind,
     pub selector: String,
@@ -95,6 +100,10 @@ pub enum LoadError {
     Empty { path: String },
     #[error("label file {path}: scenario {scenario:?} has no anchor")]
     NoAnchor { path: String, scenario: String },
+    #[error(
+        "label file {path} has no entities in any scenario; recall would have a zero denominator"
+    )]
+    NoEntities { path: String },
 }
 
 /// Load and validate a label file.
@@ -131,6 +140,9 @@ pub fn load(path: &Path) -> Result<Labels, LoadError> {
         });
     }
 
+    // Structural errors from `from_value` carry no line/column. That is the
+    // chosen cost of judging the version first; syntax errors, the common
+    // case, still carry a position.
     let labels: Labels = serde_json::from_value(raw).map_err(json_err)?;
     if labels.scenarios.is_empty() {
         return Err(LoadError::Empty { path: shown });
@@ -140,6 +152,9 @@ pub fn load(path: &Path) -> Result<Labels, LoadError> {
             path: shown,
             scenario: s.id.clone(),
         });
+    }
+    if labels.scenarios.iter().all(|s| s.entities.is_empty()) {
+        return Err(LoadError::NoEntities { path: shown });
     }
     Ok(labels)
 }
@@ -193,6 +208,7 @@ mod tests {
             matches!(err, LoadError::Version { found: 99, .. }),
             "{err:?}"
         );
+        assert!(err.to_string().contains("labels.json"), "{err}");
     }
 
     #[test]
@@ -234,6 +250,7 @@ mod tests {
         );
         let err = load(&p).expect_err("an empty label set would score 0 of 0 and read as success");
         assert!(matches!(err, LoadError::Empty { .. }), "{err:?}");
+        assert!(err.to_string().contains("labels.json"), "{err}");
     }
 
     #[test]
@@ -246,6 +263,36 @@ mod tests {
         );
         let err = load(&p).expect_err("must fail");
         assert!(matches!(err, LoadError::NoAnchor { .. }), "{err:?}");
+        assert!(err.to_string().contains("labels.json"), "{err}");
+    }
+
+    #[test]
+    fn a_label_set_with_no_entities_anywhere_is_an_error_not_a_zero_denominator() {
+        let p = write(
+            &tmp("no_entities"),
+            "labels.json",
+            r#"{"schema_version":1,"dataset":{"name":"d","source":"s","sections":["3.1"]},
+                "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n","entities":[],
+                              "anchors":[{"kind":"why","selector":"path:/tmp/x"}]}]}"#,
+        );
+        let err = load(&p).expect_err("a label set with no entities would score 0 of 0");
+        assert!(matches!(err, LoadError::NoEntities { .. }), "{err:?}");
+        assert!(err.to_string().contains("labels.json"), "{err}");
+    }
+
+    #[test]
+    fn an_unknown_field_is_refused_rather_than_silently_dropped() {
+        let p = write(
+            &tmp("unknown_field"),
+            "labels.json",
+            r#"{"schema_version":1,"dataset":{"name":"d","source":"s","sections":["3.1"]},
+                "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n",
+                  "entities":[{"selector":"pid:1","as_written":"w","role":"entry","outcome":"created","from_figur":true}],
+                  "anchors":[{"kind":"why","selector":"pid:1"}]}]}"#,
+        );
+        let err = load(&p).expect_err("a misspelt from_figure must not become false");
+        assert!(matches!(err, LoadError::Json { .. }), "{err:?}");
+        assert!(err.to_string().contains("from_figur"), "{err}");
     }
 
     #[test]
