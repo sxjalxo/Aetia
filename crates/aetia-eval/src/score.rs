@@ -23,7 +23,7 @@ use aetia_query::{
 };
 use serde::Serialize;
 
-use crate::labels::{AnchorKind, Labels, Outcome};
+use crate::labels::{AnchorKind, Coverage, Labels, Outcome};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SelectorError {
@@ -206,10 +206,27 @@ pub enum ScoreOutcome {
     AnchorFailed {
         error: String,
     },
+    /// Declared outside the dataset's coverage, and every anchor indeed
+    /// resolves to no node. Scored by nothing: neither evaluated nor failed,
+    /// and it does not affect the exit code. It is still reported, by id,
+    /// because the scenario count it belongs to must not shrink.
+    NotCovered {
+        note: String,
+    },
+    /// Declared outside the dataset's coverage, yet an anchor resolved. The
+    /// declaration is wrong about this dataset — a label-file defect, not a
+    /// retrieval finding — so nothing is scored and the run exits non-zero.
+    CoverageContradicted {
+        note: String,
+        resolved_anchor: String,
+    },
 }
 
 impl ScenarioScore {
-    /// True when the scenario was not evaluated. This is what drives the exit code.
+    /// True when the scenario's anchor failed, and that alone. A scenario
+    /// declared outside the dataset's coverage was also not evaluated and is
+    /// deliberately not here: the exit rule lives in `eval_cmd.rs` and treats
+    /// the two differently.
     pub fn failed(&self) -> bool {
         matches!(self.outcome, ScoreOutcome::AnchorFailed { .. })
     }
@@ -293,6 +310,44 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
                 anchor: anchor.clone(),
                 outcome: ScoreOutcome::AnchorFailed { error },
             };
+
+            // A coverage declaration is an assertion, not an exemption: the
+            // anchors are still resolved, before any closure is taken, so a
+            // dataset that has since gained the scenario contradicts the
+            // declaration instead of quietly going on being skipped. A
+            // declaration excuses a dataset gap and never a broken selector,
+            // so the resolver's `Err` is `AnchorFailed` exactly as it is below.
+            if sc.coverage == Coverage::AbsentFromDataset {
+                let note = sc.coverage_note.clone().expect(
+                    "the loader refuses a coverage declaration with no note (CoverageNoteMissing)",
+                );
+                // Any one resolving anchor contradicts the declaration, where
+                // every absent entity must hold for its own: the closure is a
+                // UNION over the anchors, so one resolvable anchor means there
+                // is a closure to take.
+                let mut resolved_anchor = None;
+                for a in &sc.anchors {
+                    match resolver.resolve(&a.selector) {
+                        Err(e) => return failed(e.to_string()),
+                        Ok(targets) if targets.is_empty() => {}
+                        Ok(_) => {
+                            resolved_anchor = Some(format!("{}:{}", a.kind, a.selector));
+                            break;
+                        }
+                    }
+                }
+                return ScenarioScore {
+                    id: sc.id.clone(),
+                    anchor,
+                    outcome: match resolved_anchor {
+                        Some(resolved_anchor) => ScoreOutcome::CoverageContradicted {
+                            note,
+                            resolved_anchor,
+                        },
+                        None => ScoreOutcome::NotCovered { note },
+                    },
+                };
+            }
 
             // Closure: the union over every anchor. Unlimited budgets, because
             // a budgeted anchor would truncate the closure and silently
@@ -394,8 +449,18 @@ mod tests {
                     kind: AnchorKind::Why,
                     selector: "path:/tmp/vUgefal".into(),
                 }],
+                coverage: Coverage::Expected,
+                coverage_note: None,
             }],
         }
+    }
+
+    /// The same label set with its one scenario declared outside the dataset's
+    /// coverage, note and all, exactly as the loader would have admitted it.
+    fn declared_uncovered(mut labels: Labels, note: &str) -> Labels {
+        labels.scenarios[0].coverage = Coverage::AbsentFromDataset;
+        labels.scenarios[0].coverage_note = Some(note.into());
+        labels
     }
 
     fn entity(selector: &str, outcome: Outcome) -> Entity {
@@ -424,6 +489,10 @@ mod tests {
         match &s.outcome {
             ScoreOutcome::Evaluated(c) => c,
             ScoreOutcome::AnchorFailed { error } => panic!("anchor failed: {error}"),
+            ScoreOutcome::NotCovered { note } => panic!("declared not covered: {note}"),
+            ScoreOutcome::CoverageContradicted {
+                resolved_anchor, ..
+            } => panic!("coverage declaration contradicted by {resolved_anchor}"),
         }
     }
 
@@ -699,6 +768,148 @@ mod tests {
         assert_eq!(
             scores[0].anchor,
             "descendants:path:/tmp/vUgefal; why:path:/tmp/vUgefal"
+        );
+    }
+
+    // ---- coverage declarations ---------------------------------------
+
+    const GAP: &str = "zero occurrences of /tmp/absent-day in the published trace";
+
+    #[test]
+    fn a_declared_uncovered_scenario_whose_anchors_match_nothing_is_scored_by_nothing() {
+        let g = aetia_fixtures::wget_drop();
+        let labels = declared_uncovered(
+            with_anchors(
+                labels_of(vec![entity("pid:4721", Outcome::Present)]),
+                &["path:/tmp/absent-day"],
+            ),
+            GAP,
+        );
+        let scores = score(&g, &labels);
+        assert!(
+            !scores[0].failed(),
+            "a dataset gap is not an anchor failure"
+        );
+        assert!(
+            matches!(&scores[0].outcome, ScoreOutcome::NotCovered { note } if note == GAP),
+            "{:?}",
+            scores[0].outcome
+        );
+    }
+
+    #[test]
+    fn a_declared_uncovered_scenario_whose_anchor_resolves_contradicts_its_declaration() {
+        // The declaration is an assertion about the dataset, so a dataset that
+        // does contain the scenario makes the declaration wrong. Fails if the
+        // declaration is treated as an exemption that skips the scenario.
+        let g = aetia_fixtures::wget_drop();
+        let labels = declared_uncovered(
+            labels_of(vec![entity("pid:4721", Outcome::Present)]),
+            "claimed absent from this dataset",
+        );
+        assert!(
+            matches!(
+                &score(&g, &labels)[0].outcome,
+                ScoreOutcome::CoverageContradicted { note, resolved_anchor }
+                    if note == "claimed absent from this dataset"
+                        && resolved_anchor == "why:path:/tmp/vUgefal"
+            ),
+            "the resolving anchor must be named with its kind: {:?}",
+            score(&g, &labels)[0].outcome
+        );
+    }
+
+    #[test]
+    fn a_declared_uncovered_scenario_with_a_broken_anchor_selector_still_fails_its_anchor() {
+        // A declaration excuses a dataset gap and nothing else. Fails if the
+        // declaration swallows a selector the resolver could not read.
+        let g = aetia_fixtures::wget_drop();
+        for (bad, in_message) in [("node:3", "renumber"), ("pid:not-a-number", "malformed")] {
+            let labels = declared_uncovered(
+                with_anchors(
+                    labels_of(vec![entity("pid:4721", Outcome::Present)]),
+                    &[bad],
+                ),
+                GAP,
+            );
+            let scores = score(&g, &labels);
+            assert!(scores[0].failed(), "{bad}: {:?}", scores[0].outcome);
+            assert!(
+                matches!(&scores[0].outcome, ScoreOutcome::AnchorFailed { error } if error.contains(in_message)),
+                "{bad}: {:?}",
+                scores[0].outcome
+            );
+        }
+    }
+
+    #[test]
+    fn one_resolving_anchor_of_two_contradicts_the_declaration() {
+        // Any, not all: the closure is a union over the anchors, so one
+        // resolvable anchor means there is a closure to take. Fails if the
+        // check requires every anchor to resolve.
+        let g = aetia_fixtures::wget_drop();
+        let labels = declared_uncovered(
+            with_anchors(
+                labels_of(vec![entity("pid:4721", Outcome::Present)]),
+                &["path:/tmp/absent-day", "path:/tmp/vUgefal"],
+            ),
+            GAP,
+        );
+        assert!(
+            matches!(
+                &score(&g, &labels)[0].outcome,
+                ScoreOutcome::CoverageContradicted { resolved_anchor, .. }
+                    if resolved_anchor == "why:path:/tmp/vUgefal"
+            ),
+            "{:?}",
+            score(&g, &labels)[0].outcome
+        );
+    }
+
+    #[test]
+    fn entities_in_an_uncovered_scenario_contribute_to_no_aggregate_field() {
+        // Labels chosen to move every figure in the aggregate if they were
+        // ever folded in: one found, one matching no node, one malformed and
+        // one falsely present. The loader would refuse a file whose every
+        // scenario is uncovered; this set is built in memory to put the
+        // scoring of one such scenario under test on its own.
+        let g = aetia_fixtures::wget_drop();
+        let labels = declared_uncovered(
+            with_anchors(
+                labels_of(vec![
+                    entity("path:/tmp/vUgefal", Outcome::Present),
+                    entity("path:/tmp/ghost", Outcome::Present),
+                    entity("pid:not-a-number", Outcome::Present),
+                    entity("pid:4721", Outcome::Absent),
+                ]),
+                &["path:/tmp/absent-day"],
+            ),
+            GAP,
+        );
+        let a = crate::report::Aggregate::fold(&score(&g, &labels));
+        assert_eq!(
+            (a.scenarios, a.scenarios_not_covered, a.scenarios_evaluated),
+            (1, 1, 0),
+            "the scenario is counted, by id, and never as evaluated"
+        );
+        assert_eq!(
+            (
+                a.present_total,
+                a.present_resolved,
+                a.present_unresolved,
+                a.present_found
+            ),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(
+            (
+                a.absent_total,
+                a.absent_confirmed,
+                a.false_presences,
+                a.malformed,
+                a.result_size_total
+            ),
+            (0, 0, 0, 0, 0)
         );
     }
 

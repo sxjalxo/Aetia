@@ -41,27 +41,73 @@ type ScenarioSpec<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
 fn labels_file(dir: &std::path::Path, scenarios: &[ScenarioSpec]) -> std::path::PathBuf {
     let scenarios: Vec<serde_json::Value> = scenarios
         .iter()
-        .map(|(id, anchor, entities)| {
-            serde_json::json!({
-                "id": id,
-                "date": "2018-04-06",
-                "name": "in-test",
-                "entities": entities.iter().map(|(sel, outcome)| serde_json::json!({
-                    "selector": sel, "as_written": sel, "role": "artifact", "outcome": outcome
-                })).collect::<Vec<_>>(),
-                "anchors": [{ "kind": "why", "selector": anchor }],
-            })
-        })
+        .map(|(id, anchor, entities)| scenario(id, anchor, entities))
         .collect();
+    write_labels(dir, "labels.json", scenarios)
+}
+
+/// One scenario, covered: the default, so no `coverage` key is written at all.
+fn scenario(id: &str, anchor: &str, entities: &[(&str, &str)]) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "date": "2018-04-06",
+        "name": "in-test",
+        "entities": entities.iter().map(|(sel, outcome)| serde_json::json!({
+            "selector": sel, "as_written": sel, "role": "artifact", "outcome": outcome
+        })).collect::<Vec<_>>(),
+        "anchors": [{ "kind": "why", "selector": anchor }],
+    })
+}
+
+/// One scenario declared outside the dataset's coverage. Its entities are
+/// deliberately not empty: they must contribute to nothing.
+fn uncovered_scenario(id: &str, anchor: &str, note: &str) -> serde_json::Value {
+    let mut sc = scenario(id, anchor, &[(anchor, "present")]);
+    let o = sc.as_object_mut().unwrap();
+    o.insert("coverage".into(), "absent_from_dataset".into());
+    o.insert("coverage_note".into(), note.into());
+    sc
+}
+
+fn write_labels(
+    dir: &std::path::Path,
+    name: &str,
+    scenarios: Vec<serde_json::Value>,
+) -> std::path::PathBuf {
     let doc = serde_json::json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "dataset": { "name": "in-test", "source": "tests/eval.rs", "sections": [] },
         "scenarios": scenarios,
     });
-    let p = dir.join("labels.json");
+    let p = dir.join(name);
     std::fs::write(&p, serde_json::to_string(&doc).unwrap()).unwrap();
     p
 }
+
+/// The lines one scenario emitted, from its own `scenario <id>` line up to the
+/// next scenario or the aggregate. A document-wide absence check for the word
+/// `recall` would be vacuous: the aggregate legitimately contains it.
+fn scenario_block(text: &str, id: &str) -> String {
+    let head = format!("scenario {id}");
+    // `scenario 3.1` is a prefix of `scenario 3.13`, so the head line is
+    // matched whole or up to its colon and never by prefix alone.
+    let is_head = |l: &str| l == head || l.starts_with(&format!("{head}:"));
+    let mut lines = text.lines().skip_while(|l| !is_head(l));
+    let first = lines
+        .next()
+        .unwrap_or_else(|| panic!("no block for scenario {id} in:\n{text}"))
+        .to_string();
+    lines
+        // The blank line before the aggregate ends the last scenario's block.
+        .take_while(|l| !l.is_empty() && !l.starts_with("scenario "))
+        .fold(first, |mut acc, l| {
+            acc.push('\n');
+            acc.push_str(l);
+            acc
+        })
+}
+
+const UNCOVERED_NOTE: &str = "zero occurrences in the published trace, counted over the raw inputs";
 
 fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -350,6 +396,153 @@ fn an_anchor_that_resolves_to_nothing_fails_the_run_and_shows_no_figure() {
     assert_eq!(v["aggregate"]["scenarios_anchor_failed"], 1);
 }
 
+/// One evaluated scenario and three declared outside the dataset's coverage,
+/// the shape the E3 gate's own finding has.
+fn one_evaluated_three_uncovered(dir: &std::path::Path) -> std::path::PathBuf {
+    write_labels(
+        dir,
+        "uncovered.json",
+        vec![
+            scenario("3.1", GOOD_ANCHOR, &[(GOOD_ANCHOR, "present")]),
+            uncovered_scenario("3.8", "path:/tmp/grain", UNCOVERED_NOTE),
+            uncovered_scenario("3.13", "path:/tmp/XIM", UNCOVERED_NOTE),
+            uncovered_scenario("3.14", "path:/tmp/done.so", UNCOVERED_NOTE),
+        ],
+    )
+}
+
+#[test]
+fn a_run_whose_only_unscored_scenarios_are_declared_uncovered_exits_zero() {
+    // A declared gap is an expected operational state: the declaration held,
+    // and nothing is broken. Fails if `NotCovered` reaches the exit rule.
+    let dir = scratch("uncovered-exit");
+    let out = run(&one_evaluated_three_uncovered(&dir), &[]);
+    let s = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{s}");
+}
+
+#[test]
+fn a_run_that_measured_one_scenario_of_four_still_says_it_is_not_a_result() {
+    // The denominator must not shrink and the caveat must not go quiet: this
+    // is precisely the overclaim the coverage field could have introduced.
+    let dir = scratch("uncovered-text");
+    let s = stdout(&run(&one_evaluated_three_uncovered(&dir), &[]));
+    assert!(
+        s.contains("  scenarios: 4 (1 evaluated, 0 NOT EVALUATED, 3 NOT COVERED)"),
+        "{s}"
+    );
+    assert!(
+        s.contains("  not covered (declared absent from this dataset): 3.8, 3.13, 3.14"),
+        "the excluded scenarios must be named by id: {s}"
+    );
+    assert!(s.contains("this run is not a result"), "{s}");
+    let aggregate = s.split("aggregate").nth(1).expect("aggregate block");
+    assert!(aggregate.contains("labelled-entity recall: 1 of 1"), "{s}");
+    assert!(
+        aggregate.contains("present labels unresolved: 0 of 1 present labels"),
+        "the three uncovered scenarios' labels are in no denominator: {s}"
+    );
+}
+
+#[test]
+fn an_uncovered_scenario_states_its_declaration_and_shows_no_figure() {
+    let dir = scratch("uncovered-block");
+    let s = stdout(&run(&one_evaluated_three_uncovered(&dir), &[]));
+    let block = scenario_block(&s, "3.8");
+    assert_eq!(
+        block,
+        format!("scenario 3.8: NOT COVERED: {UNCOVERED_NOTE}\n  anchor: why:path:/tmp/grain"),
+        "the declaration first, the anchor, and nothing else: {s}"
+    );
+    assert!(
+        !block.contains("recall") && !block.contains(" of "),
+        "{block}"
+    );
+}
+
+#[test]
+fn a_contradicted_coverage_declaration_fails_the_run_and_names_the_resolving_anchor() {
+    // The declaration is an assertion, not an exemption. A dataset that does
+    // contain the scenario makes the label file wrong, and a label-file defect
+    // is non-zero. Fails if a declaration can suppress its own scenario.
+    let dir = scratch("contradicted");
+    let labels = write_labels(
+        &dir,
+        "contradicted.json",
+        vec![
+            scenario("3.1", GOOD_ANCHOR, &[(GOOD_ANCHOR, "present")]),
+            uncovered_scenario("3.8", GOOD_ANCHOR, UNCOVERED_NOTE),
+        ],
+    );
+    let out = run(&labels, &[]);
+    let s = stdout(&out);
+    assert_eq!(out.status.code(), Some(1), "{s}");
+    let block = scenario_block(&s, "3.8");
+    assert_eq!(
+        block,
+        format!(
+            "scenario 3.8: COVERAGE DECLARATION CONTRADICTED: declared absent from this dataset, but the anchor why:path:/tmp/vUgefal resolves\n  anchor: why:path:/tmp/vUgefal\n  declared: {UNCOVERED_NOTE}"
+        ),
+        "{s}"
+    );
+    assert!(
+        s.contains("  scenarios: 2 (1 evaluated, 0 NOT EVALUATED, 1 COVERAGE CONTRADICTED)"),
+        "{s}"
+    );
+    assert!(s.contains("this run is not a result"), "{s}");
+}
+
+#[test]
+fn the_document_tags_both_coverage_statuses_and_gives_neither_any_counts() {
+    let dir = scratch("coverage-json");
+    let labels = write_labels(
+        &dir,
+        "both.json",
+        vec![
+            scenario("3.1", GOOD_ANCHOR, &[(GOOD_ANCHOR, "present")]),
+            uncovered_scenario("3.8", "path:/tmp/grain", UNCOVERED_NOTE),
+            uncovered_scenario("3.13", GOOD_ANCHOR, UNCOVERED_NOTE),
+        ],
+    );
+    let doc = dir.join("doc.json");
+    let out = run(&labels, &["--out", doc.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&doc).unwrap()).unwrap();
+    assert_eq!(v["scenarios"][0]["outcome"]["status"], "evaluated");
+    assert_eq!(v["scenarios"][1]["outcome"]["status"], "not_covered");
+    assert_eq!(v["scenarios"][1]["outcome"]["note"], UNCOVERED_NOTE);
+    assert_eq!(
+        v["scenarios"][2]["outcome"]["status"],
+        "coverage_contradicted"
+    );
+    assert_eq!(
+        v["scenarios"][2]["outcome"]["resolved_anchor"],
+        "why:path:/tmp/vUgefal"
+    );
+    for i in [1, 2] {
+        for k in [
+            "present_total",
+            "present_resolved",
+            "present_found",
+            "absent_total",
+            "absent_confirmed",
+            "result_size",
+            "malformed",
+            "misses",
+        ] {
+            assert!(
+                v["scenarios"][i]["outcome"][k].is_null(),
+                "scenario {i} must carry no {k}: {v}"
+            );
+        }
+    }
+    assert_eq!(v["aggregate"]["scenarios"], 3, "the total never shrinks");
+    assert_eq!(v["aggregate"]["scenarios_not_covered"], 1);
+    assert_eq!(v["aggregate"]["scenarios_coverage_contradicted"], 1);
+    assert_eq!(v["aggregate"]["scenarios_anchor_failed"], 0);
+}
+
 #[test]
 fn the_json_format_and_the_out_file_are_the_same_document() {
     let dir = scratch("json");
@@ -363,7 +556,7 @@ fn the_json_format_and_the_out_file_are_the_same_document() {
     let written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&doc).unwrap()).unwrap();
     assert_eq!(printed, written);
-    assert_eq!(printed["schema_version"], 1);
+    assert_eq!(printed["schema_version"], 2);
     assert_eq!(printed["aggregate"]["present_found"], 2);
     // The list and its count are one concept and must not differ only by word
     // order: the per-scenario key carries `_selectors`, the aggregate's count

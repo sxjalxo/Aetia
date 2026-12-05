@@ -148,7 +148,7 @@ are tabulated apart:
 | Dataset coverage of the four transcribed scenarios | one; the other three days' attack paths are absent from the published trace |
 | Figure-derived labels | none; the report's 21 figures were never read |
 | Total-absence semantics | deferred, needs its own design pass |
-| Scenario self-declared outside a dataset's coverage | in progress; without it the three uncovered scenarios keep `aetia eval` at exit 1 permanently |
+| Scenario self-declared outside a dataset's coverage | in the label schema (version 2), checked rather than trusted; `eval/cadets-e3.json` does not use it, so the gate still exits 1 here |
 
 Everything above the gate row describes committed artifacts and is reproducible
 from this repository. The gate row is *executed*, which is not *passed*: it ran
@@ -418,8 +418,13 @@ Stated here rather than discovered later.
   which nothing here measured. Aetia retained everything the trace contained,
   and the transcription held: **zero malformed selectors** across all 36 labels.
   Because those three anchors are honest and will fail forever here, `aetia eval`
-  exits 1 against this dataset permanently; letting a scenario declare itself
-  outside a dataset's coverage is in progress.
+  exits 1 against this dataset permanently. A scenario can now declare itself
+  outside a dataset's coverage — `coverage: absent_from_dataset`, with its
+  evidence required in a note and its anchors still resolved, so a declaration
+  the dataset contradicts is a label-file defect rather than a free pass. The
+  committed label file **does not use it**, because declaring those three
+  scenarios uncovered is an editorial decision about the ground truth that has
+  not been taken, so the gate still exits 1 on it.
 
   **So `7 of 7` is never stated without `1 of 4 scenarios` beside it.** It is 7
   of the file's 36 entities in one of its four scenarios, and alone it would
