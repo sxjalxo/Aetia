@@ -137,7 +137,7 @@ pub enum LoadError {
     )]
     NoEntities { path: String },
     #[error(
-        "label file {path}: scenario {scenario:?} lists the selector {selector:?} more than once;          a repeated label would be counted twice"
+        "label file {path}: scenario {scenario:?} lists the selector {selector:?} more than once; a repeated label would be counted twice"
     )]
     DuplicateSelector {
         path: String,
@@ -145,7 +145,7 @@ pub enum LoadError {
         selector: String,
     },
     #[error(
-        "label file {path}: scenario {scenario:?} labels the selector {selector:?} as both          present and absent; an entity cannot be both present and absent"
+        "label file {path}: scenario {scenario:?} labels the selector {selector:?} as both present and absent; an entity cannot be both present and absent"
     )]
     ContradictorySelector {
         path: String,
@@ -337,6 +337,57 @@ mod tests {
         let err = load(&p).expect_err("must fail");
         assert!(matches!(err, LoadError::NoAnchor { .. }), "{err:?}");
         assert!(err.to_string().contains("labels.json"), "{err}");
+    }
+
+    /// Every `LoadError` message is read by a person fixing a label file, and a
+    /// lost `\` continuation leaves a run of spaces mid-sentence. That has
+    /// happened six times on this project — in operator strings, a panic
+    /// message, a published design sentence, and twice here — and every time it
+    /// was invisible because nothing asserted the text. This asserts the text.
+    #[test]
+    fn no_load_error_message_carries_a_lost_line_continuation() {
+        let every = [
+            LoadError::Io {
+                path: "p".into(),
+                source: std::io::Error::other("e"),
+            },
+            LoadError::Json {
+                path: "p".into(),
+                detail: "d".into(),
+            },
+            LoadError::Version {
+                path: "p".into(),
+                found: 9,
+                expected: LABEL_SCHEMA_VERSION,
+            },
+            LoadError::Empty { path: "p".into() },
+            LoadError::NoAnchor {
+                path: "p".into(),
+                scenario: "s".into(),
+            },
+            LoadError::NoEntities { path: "p".into() },
+            LoadError::DuplicateSelector {
+                path: "p".into(),
+                scenario: "s".into(),
+                selector: "path:/x".into(),
+            },
+            LoadError::ContradictorySelector {
+                path: "p".into(),
+                scenario: "s".into(),
+                selector: "path:/x".into(),
+            },
+        ];
+        for e in every {
+            let msg = e.to_string();
+            assert!(
+                !msg.contains("  "),
+                "a doubled space means a lost continuation: {msg:?}"
+            );
+            assert!(
+                !msg.contains('\n') && !msg.contains('\t'),
+                "a control character in a one-line message: {msg:?}"
+            );
+        }
     }
 
     #[test]
