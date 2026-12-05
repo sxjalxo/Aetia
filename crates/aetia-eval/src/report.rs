@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::score::{ScenarioScore, ScoreOutcome};
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Evaluation {
@@ -192,8 +192,12 @@ impl Methodology {
     }
 }
 
-/// Sums over evaluated scenarios only. A scenario whose anchor failed was never
-/// scored and contributes nothing, so unscored labels cannot depress recall.
+/// Sums over evaluated scenarios only. The three unscored states — an anchor
+/// that failed, a scenario declared outside the dataset's coverage, and one
+/// whose declaration a resolving anchor contradicted — were never scored and
+/// contribute nothing, so unscored labels cannot depress recall. `scenarios`
+/// stays the count of every scenario in the file, so the denominator a reader
+/// sees never shrinks.
 /// `present_resolved` is the recall denominator; `present_total` and
 /// `present_unresolved` (well-formed, matched nothing) sit beside it so label quality stays visible.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -201,6 +205,14 @@ pub struct Aggregate {
     pub scenarios: u64,
     pub scenarios_evaluated: u64,
     pub scenarios_anchor_failed: u64,
+    /// Declared outside the dataset's coverage and confirmed so. In no other
+    /// denominator here, and deliberately not merged into
+    /// `scenarios_anchor_failed`: a dataset that omits a scenario and a label
+    /// file that names an unresolvable anchor are different findings.
+    pub scenarios_not_covered: u64,
+    /// Declared outside the dataset's coverage, yet an anchor resolved: a
+    /// label-file defect.
+    pub scenarios_coverage_contradicted: u64,
     pub present_total: u64,
     pub present_resolved: u64,
     pub present_unresolved: u64,
@@ -238,6 +250,10 @@ impl Aggregate {
                     a.result_size_total += c.result_size;
                 }
                 ScoreOutcome::AnchorFailed { .. } => a.scenarios_anchor_failed += 1,
+                // Both coverage states are scored by nothing, so neither
+                // touches any other field here.
+                ScoreOutcome::NotCovered { .. } => a.scenarios_not_covered += 1,
+                ScoreOutcome::CoverageContradicted { .. } => a.scenarios_coverage_contradicted += 1,
             }
         }
         a
@@ -291,7 +307,7 @@ mod tests {
     fn the_document_names_its_metric_and_reports_no_precision() {
         let e = sample_evaluation();
         let v = serde_json::to_value(&e).expect("serialize");
-        assert_eq!(v["schema_version"], 1);
+        assert_eq!(v["schema_version"], SCHEMA_VERSION);
         assert_eq!(v["methodology"]["metric"], "labelled-entity recall");
         assert_eq!(v["methodology"]["precision_reported"], false);
         // The word may appear only in the methodology block, where the flag
@@ -375,6 +391,71 @@ mod tests {
         assert_eq!(a.false_presences, 1, "a retrieval finding");
         assert_eq!(a.malformed, 1, "a label-file defect, apart");
         assert_eq!(a.result_size_total, 7);
+    }
+
+    #[test]
+    fn every_scenario_in_the_file_is_in_exactly_one_of_the_four_states() {
+        // The identity that stops the scenario denominator from shrinking: a
+        // scenario declared outside the dataset's coverage is scored by
+        // nothing, and it is still counted. Fails if any state is dropped from
+        // the fold, or if two of them are folded into one field.
+        let g = aetia_fixtures::wget_drop();
+        let scenarios = vec![
+            evaluated(
+                "3.1",
+                Counts {
+                    present_total: 1,
+                    present_resolved: 1,
+                    present_found: 1,
+                    ..Counts::default()
+                },
+            ),
+            ScenarioScore {
+                id: "3.8".into(),
+                anchor: "why:path:/tmp/grain".into(),
+                outcome: ScoreOutcome::AnchorFailed {
+                    error: "anchor matches no node".into(),
+                },
+            },
+            ScenarioScore {
+                id: "3.13".into(),
+                anchor: "why:path:/tmp/XIM".into(),
+                outcome: ScoreOutcome::NotCovered {
+                    note: "zero occurrences in the published trace".into(),
+                },
+            },
+            ScenarioScore {
+                id: "3.14".into(),
+                anchor: "why:path:/tmp/done.so".into(),
+                outcome: ScoreOutcome::CoverageContradicted {
+                    note: "declared absent from this dataset".into(),
+                    resolved_anchor: "why:path:/tmp/done.so".into(),
+                },
+            },
+        ];
+        let a =
+            Evaluation::new(Inputs::describe("s", b"", "l", b"", &g), scenarios.clone()).aggregate;
+        assert_eq!(a.scenarios, scenarios.len() as u64);
+        assert_eq!(
+            a.scenarios_evaluated
+                + a.scenarios_anchor_failed
+                + a.scenarios_not_covered
+                + a.scenarios_coverage_contradicted,
+            a.scenarios,
+            "{a:?}"
+        );
+        assert_eq!(
+            (
+                a.scenarios_evaluated,
+                a.scenarios_anchor_failed,
+                a.scenarios_not_covered,
+                a.scenarios_coverage_contradicted
+            ),
+            (1, 1, 1, 1),
+            "one of each, each counted as itself: {a:?}"
+        );
+        // And only the evaluated scenario carries a figure.
+        assert_eq!((a.present_resolved, a.present_found), (1, 1));
     }
 
     #[test]

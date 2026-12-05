@@ -148,7 +148,7 @@ are tabulated apart:
 | Dataset coverage of the four transcribed scenarios | one; the other three days' attack paths are absent from the published trace |
 | Figure-derived labels | none; the report's 21 figures were never read |
 | Total-absence semantics | deferred, needs its own design pass |
-| Scenario self-declared outside a dataset's coverage | in progress; without it the three uncovered scenarios keep `aetia eval` at exit 1 permanently |
+| Scenario self-declared outside a dataset's coverage | in the label schema (version 2), checked rather than trusted; `eval/cadets-e3.json` declares §3.8, §3.13 and §3.14, each with its evidence, so a re-run reports **1 of 4 scenarios** evaluated, three `NOT COVERED`, the same **7 of 7**, and exit 0 |
 
 Everything above the gate row describes committed artifacts and is reproducible
 from this repository. The gate row is *executed*, which is not *passed*: it ran
@@ -418,8 +418,19 @@ Stated here rather than discovered later.
   which nothing here measured. Aetia retained everything the trace contained,
   and the transcription held: **zero malformed selectors** across all 36 labels.
   Because those three anchors are honest and will fail forever here, `aetia eval`
-  exits 1 against this dataset permanently; letting a scenario declare itself
-  outside a dataset's coverage is in progress.
+  would exit 1 against this dataset permanently. A scenario can now declare
+  itself outside a dataset's coverage — `coverage: absent_from_dataset`, with its
+  evidence required in a note and its anchors still resolved, so a declaration
+  the dataset contradicts is a label-file defect rather than a free pass. The
+  committed label file **declares those three**, each note carrying its zero
+  full-path counts and the snapshot they were checked against. Every one of the
+  seven committed anchors was resolved individually first, because the scorer
+  stops at a scenario's first failing anchor and §3.14's second anchor,
+  `path:/tmp/pEja72mA`, had never been reached by any run. A re-run therefore
+  exits 0 — **with the figure, its denominators and its scenario count
+  unchanged**, the three still named by id, and the run still stating that it is
+  not a result. A permanent failure that would mask a real one is what went
+  away; nothing was measured that was not measured before.
 
   **So `7 of 7` is never stated without `1 of 4 scenarios` beside it.** It is 7
   of the file's 36 entities in one of its four scenarios, and alone it would

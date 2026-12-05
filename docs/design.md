@@ -1042,8 +1042,8 @@ selector, but records neither the observation time — which it derives per anch
 node, backward or forward with the kind — nor that the anchors ran unbudgeted.
 A figure in that document therefore cannot be reproduced from the document
 alone: a reader needs the label file and this section too. No field was added
-for it here, because the document's shape is `schema_version` 1 and widening it
-is a schema decision rather than a wording one; §11 carries it as deferred.
+for it here, because the document's shape is a versioned contract and widening
+it is a schema decision rather than a wording one; §11 carries it as deferred.
 
 ## 7. Command-Line Interface (`aetia-cli`)
 
@@ -1308,8 +1308,9 @@ other JSON documents version independently: the query document above, now at
 `schema_version` 4 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
 list of every record behind the edge, 4 when `provenance` gained `deduped`),
-`aetia bench --out`, now at **2**, and `aetia eval --out`, at **1** and never
-yet moved. Adding the manifest here touched none of them, adding
+`aetia bench --out`, now at **2**, and `aetia eval --out`, now at **2** (1 → 2
+when a scenario gained the two coverage statuses and the aggregate the two
+counts that go with them, §9). Adding the manifest here touched none of them, adding
 `deduped` to the snapshot moved the first two for their own reasons and left
 bench alone, and
 the four versions must never be moved together — they are separate contracts
@@ -1318,15 +1319,26 @@ that happen to describe the same snapshot.
 **Four documents Aetia writes; one schema it reads.** Those four — query,
 inspect, bench, eval — are outputs, and the rule above governs them. The label
 file `aetia eval --labels` consumes is the other direction: an **input** schema,
-at `schema_version` **1**, so a loader can refuse a shape it does not understand
+at `schema_version` **2**, so a loader can refuse a shape it does not understand
 instead of misreading it (§9). Input and output schemas are both versioned,
 independently, and neither set moves with the other: a new key in the label file
 does not touch the eval document, and a new key in the eval document does not
-touch the label file. The eval document's 1 is also the newest contract on this
+touch the label file. The eval document is also the newest contract on this
 project and the one to watch, because its shape changed once — `malformed`
 replaced `unresolved_attempted` — while the version stayed at 1. That was
 correct only because nothing had shipped; from the merge of that work onward any
 change to its shape bumps it like every other document here.
+
+**Two of the five versions moved in one change, and that is coincidence rather
+than coupling.** The coverage declaration (§9) moved the label schema 1 → 2,
+because a scenario gained `coverage` and `coverage_note`, and the eval document
+1 → 2, because a scenario gained two statuses and the aggregate two counts. Both
+moved for a key of their own, each judged on its own shape, and neither moved
+because the other did: a later change to the label file will not touch the eval
+document. The snapshot `FORMAT_VERSION` was **not** involved — that change is
+not a snapshot change — and neither were the query and bench documents. Reading
+the pair as one version would reintroduce exactly the coupling the rule above
+forbids.
 
 **The bench document's 1 → 2 is the first time it has ever versioned**, and it
 moved for a key of its own: `config.deduped`, which records whether the build
@@ -1421,11 +1433,13 @@ was incomplete" (a budget truncated it, or a frontier was severed by records the
 adapter could not use), and "the query failed".
 
 **`eval` obeys the same contract, and its non-zero is 1.** It exits 1 when any
-scenario's anchor did not resolve, when any label selector was malformed, or
-when an evaluated scenario resolved no `present` label at all — one rule, stated
-in `eval_cmd.rs` beside the code that applies it. A well-formed selector that
-matched no node is **not** in that rule: it is a finding about the trace, and
-exits 0. The document is still written on a non-zero exit, so partial results
+scenario's anchor did not resolve, when a scenario's coverage declaration was
+contradicted by an anchor that resolved, when any label selector was malformed,
+or when an evaluated scenario resolved no `present` label at all — one rule,
+stated in `eval_cmd.rs` beside the code that applies it. Two things are **not**
+in that rule: a well-formed selector that matched no node, which is a finding
+about the trace; and a coverage declaration the dataset bore out, which is an
+expected operational state. Both exit 0. The document is still written on a non-zero exit, so partial results
 stay inspectable.
 
 **Why 1 and not 2.** Code 2 has a real claim on it — an unresolvable anchor
@@ -1597,17 +1611,21 @@ in the repository that says what is tested and where.
 | Claim | Where |
 |---|---|
 | both committed label files load under the current schema | `the_committed_fixture_label_file_loads` and `the_committed_cadets_label_file_loads`, `crates/aetia-eval/src/labels.rs` |
-| every way a label file can fail to mean one thing is refused **by name**: no scenarios, no anchor, no entities anywhere, a selector repeated in one scenario, a selector both present and absent, an unknown field, an unknown `outcome` (including the superseded `created` and `attempted`) or anchor kind, and a missing or future `schema_version`; a missing file and malformed JSON each name the path and the defect | the test module of `labels.rs` |
-| no load error message carries a lost line continuation, over all eight `LoadError` variants | `no_load_error_message_carries_a_lost_line_continuation`, same file |
+| every way a label file can fail to mean one thing is refused **by name**: no scenarios, no anchor, no entities in any covered scenario, a selector repeated in one scenario, a selector both present and absent, an unknown field, an unknown `outcome` (including the superseded `created` and `attempted`), `coverage` or anchor kind, and a missing, superseded or future `schema_version`; a missing file and malformed JSON each name the path and the defect | the test module of `labels.rs` |
+| a coverage declaration carries its evidence or is refused: no note, a whitespace-only note, a note beside no declaration, and a file declaring **every** scenario uncovered are each refused by name, and a covered scenario with no entities is refused however many an uncovered one carries | `a_coverage_declaration_with_no_note_is_refused_by_scenario_name`, `a_coverage_note_of_only_whitespace_is_no_note_at_all`, `a_coverage_note_without_a_declaration_is_refused_by_scenario_name`, `a_file_that_declares_every_scenario_uncovered_is_refused` and `a_covered_scenario_with_no_entities_is_refused_however_many_an_uncovered_one_carries`, same file |
+| no load error message carries a lost line continuation, over all eleven `LoadError` variants, and the match that enumerates them has no wildcard, so a new variant cannot quietly escape the check | `no_load_error_message_carries_a_lost_line_continuation`, same file |
 | the displayed anchor kind is spelt exactly as its JSON value, so a reader can look an anchor back up | `the_displayed_kind_is_spelt_as_the_json_value`, same file |
 | the four-way taxonomy: a found label, a miss, a well-formed selector matching no node, and a malformed one are each counted as themselves and never as another | `recall_counts_present_entities_and_ignores_absent_ones`, `a_present_node_outside_the_closure_is_a_miss`, `a_selector_matching_no_node_is_reported_as_unresolved_not_as_a_miss`, `a_malformed_selector_is_a_label_defect_never_a_miss`, `crates/aetia-eval/src/score.rs` |
 | absence is closure-scoped: a selector matching nothing and one whose matches all lie outside the closure are both confirmed absent, while one matching a node inside it is a false presence | `an_absent_entity_that_resolves_but_is_outside_the_closure_is_confirmed_absent` and `an_absent_selector_is_a_false_presence_if_any_matching_node_is_present`, same file |
 | an anchor that resolves to nothing, and one that cannot be read, are errors carrying the selector rather than a zero score | `an_unresolvable_anchor_is_an_error_not_a_zero_score` and `an_unreadable_anchor_is_an_error_carrying_the_selector_error`, same file |
+| a coverage declaration is an assertion the scorer checks, not an exemption: anchors matching nothing confirm it, **any** one resolving anchor contradicts it and names itself, a selector the resolver cannot read is still an anchor failure, and an uncovered scenario's entities reach no aggregate field | `a_declared_uncovered_scenario_whose_anchors_match_nothing_is_scored_by_nothing`, `a_declared_uncovered_scenario_whose_anchor_resolves_contradicts_its_declaration`, `a_declared_uncovered_scenario_with_a_broken_anchor_selector_still_fails_its_anchor`, `one_resolving_anchor_of_two_contradicts_the_declaration` and `entities_in_an_uncovered_scenario_contribute_to_no_aggregate_field`, same file |
 | all four anchor kinds over a graph built to distinguish the two observation times, and a `descendants` anchor reaching a sibling `why` cannot | `every_anchor_kind_uses_the_observation_time_of_its_own_direction` and `a_descendants_anchor_reaches_a_sibling_that_why_cannot`, same file |
 | `addr:` resolution: with and without a port, malformed rather than unmatched, the address map built once for a run that needs it and never for one that does not | `addr_without_a_port_matches_a_node_by_local_and_by_remote_address`, `addr_with_a_port_does_not_match_the_same_ip_at_another_port`, `a_malformed_addr_selector_is_malformed_not_unmatched`, `the_address_map_is_built_once_for_a_run_with_several_addr_selectors` and `a_run_with_no_addr_selector_never_scans_for_addresses`, same file |
 | the document carries no float, no "precision" outside the methodology block, and neither spelling of the forbidden caption; `methodology` is pinned to exactly three keys; identical inputs serialize identically; an unevaluated scenario contributes nothing to the aggregate and carries no count fields | the test module of `crates/aetia-eval/src/report.rs` |
+| the scenario denominator cannot shrink: evaluated + anchor-failed + not-covered + coverage-contradicted equals the file's own scenario count, over a set holding one of each | `every_scenario_in_the_file_is_in_exactly_one_of_the_four_states`, same file |
 | the fingerprint is FNV-1a as documented — the published vectors, and a chunked read equal to a whole one | `fnv1a64_matches_the_published_test_vectors` and `a_chunked_read_gives_the_same_fingerprint_as_a_whole_read`, same file |
-| the exit contract end to end: 0 for a success and for a well-formed selector matching no node, 1 for a missing label file, a failed anchor, a malformed selector and an evaluated scenario with no resolved `present` label — with no figure printed where nothing was measured | `crates/aetia-cli/tests/eval.rs` |
+| the exit contract end to end: 0 for a success, for a well-formed selector matching no node and for a coverage declaration the dataset bore out, 1 for a missing label file, a failed anchor, a contradicted declaration, a malformed selector and an evaluated scenario with no resolved `present` label — with no figure printed where nothing was measured | `crates/aetia-cli/tests/eval.rs` |
+| a run that measured 1 scenario of 4 because three declared themselves uncovered exits **0** and still prints the full scenario total, the three ids, and "this run is not a result"; the uncovered scenario's own block carries no figure; and the document tags both coverage statuses with no counts beside them | `a_run_whose_only_unscored_scenarios_are_declared_uncovered_exits_zero`, `a_run_that_measured_one_scenario_of_four_still_says_it_is_not_a_result`, `an_uncovered_scenario_states_its_declaration_and_shows_no_figure`, `a_contradicted_coverage_declaration_fails_the_run_and_names_the_resolving_anchor` and `the_document_tags_both_coverage_statuses_and_gives_neither_any_counts`, same file |
 | `--format json` and `--out` are the same document, and the anchor's kind appears in both the text output and the document | `the_json_format_and_the_out_file_are_the_same_document` and `the_anchor_line_and_the_document_both_name_the_kind`, same file |
 
 The integration file builds its label sets **in test** rather than committing a
@@ -1932,7 +1950,10 @@ Both inputs are required, with no generated fallback and no default path (§7).
 **What is scored.** Per scenario, the union of its anchors' closures is taken,
 and each `present` label is sought in that node set. Anchors are unlimited
 (`Budgets::unlimited()`): a budgeted anchor would truncate the closure and
-depress recall in the one way that looks like a real result.
+depress recall in the one way that looks like a real result. A scenario the
+label file declares outside this dataset's coverage is scored by **nothing** —
+its anchors are still resolved, because the declaration is an assertion and not
+an exemption, but no closure is taken and none of its labels is counted.
 
 **The denominator is `present_resolved`** — `present` labels whose selector
 resolved to at least one node — and it is always shown beside the numerator.
@@ -1971,16 +1992,43 @@ scenario prints `not measurable (no scenario was evaluated)`, and a scenario
 with no `absent` label prints `no absent entities labelled`. A scenario whose
 anchor did not resolve prints `NOT EVALUATED` with the error **first** and no
 figure at all, contributes nothing to the aggregate, and in the document carries
-a `status` tag with no count fields to misread.
+a `status` tag with no count fields to misread. A scenario declared outside the
+dataset's coverage prints `NOT COVERED` with its note, and one whose declaration
+an anchor contradicted prints `COVERAGE DECLARATION CONTRADICTED` naming that
+anchor; both are shaped the same way, declaration first and no figure at all.
+
+**A scenario scored by nothing is still one of the scenarios.** `scenarios` in
+the aggregate is always the count in the file, and its composition line carries
+a `NOT COVERED` term and a `COVERAGE CONTRADICTED` term whenever those are
+non-zero, with the uncovered scenarios then listed **by id** on a line of their
+own. The caveat that the figures cover the evaluated scenarios only, and that
+the run is **not a result**, fires on any of the three unscored states — a run
+that measured 1 of 4 scenarios is not a result whether the other three failed
+their anchors or declared themselves uncovered. A declaration is therefore in
+that condition while it is deliberately absent from the exit rule: the exit rule
+asks whether anything is broken, and a declaration the dataset bore out is not,
+while this line asks what the figures cover. Shrinking the denominator instead,
+and reporting `scenarios: 1 (1 evaluated)` with exit 0, is precisely the
+overclaim the whole of this section exists to prevent.
 
 **The exit rule** is one sentence and lives in §7's table: non-zero if any
-scenario is `AnchorFailed`, any selector was `malformed`, or any evaluated
-scenario has `present_resolved == 0`. A well-formed label matching nothing exits
-0 and is reported by name. Broken machinery must never be able to masquerade as
-a bad result.
+scenario is `AnchorFailed`, any scenario is `CoverageContradicted`, any selector
+was `malformed`, or any evaluated scenario has `present_resolved == 0`. A
+well-formed label matching nothing exits 0 and is reported by name, and so does
+a coverage declaration the dataset bore out. Broken machinery must never be able
+to masquerade as a bad result.
+
+**Nothing-measured-and-exit-0 is unreachable, and a load-time refusal is what
+makes it so.** A label file whose **every** scenario is declared uncovered is
+refused by the loader, so zero evaluated scenarios can arise only alongside at
+least one `AnchorFailed` or `CoverageContradicted` scenario — and both of those
+exit 1. Without that refusal a file could assert that the dataset measures
+nothing and the run would print `not measurable` and exit 0: a
+successful-looking document over no measurement at all.
 
 **The evaluation document** is the fourth document Aetia writes,
-`schema_version` **1** (§7). It is deterministic by construction — integers,
+`schema_version` **2** (§7) — 1 → 2 for the two coverage statuses a scenario
+can now carry and the two counts the aggregate gained with them. It is deterministic by construction — integers,
 strings and booleans only, no float, no timing, no iteration count — and
 identical inputs on the same machine produce a byte-identical document. It
 records snapshot identity, label-file identity, methodology, and — per scenario
@@ -2042,7 +2090,7 @@ validated; a required field can.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "dataset": {
     "name": "darpa-tc-e3-cadets",
     "source": "TC_Ground_Truth_Report_E3_Update.pdf",
@@ -2091,9 +2139,58 @@ exists to make judgements visible, and a typo that erases one defeats it. A
 `schema_version` is read from the raw JSON **before** the typed conversion, so a
 file from a future schema is refused as a version rather than misdiagnosed as
 corrupt. A label set with no scenarios, a scenario with no anchor, a set with no
-entities at all, a selector repeated in one scenario, and a selector labelled
-both present and absent are each refused by name: a file that cannot mean one
-thing must not be scored at all.
+entities in any **covered** scenario, a selector repeated in one scenario, a
+selector labelled both present and absent, a coverage declaration without its
+note, a note without its declaration, and a file declaring every scenario
+uncovered are each refused by name: a file that cannot mean one thing must not
+be scored at all. The order is part of the contract — read, parse, version,
+non-empty, anchors, entities, duplicate and contradictory selectors, then
+coverage — and this project does **not** migrate a label file forward: a
+`schema_version` of 1 is refused by the same strict `!=` that refuses one from
+the future.
+
+**`coverage` is `expected` | `absent_from_dataset` and is a claim about the
+dataset, not about the graph.** It defaults to `expected`, so an undeclared
+scenario means exactly what it meant before `schema_version` 2, and a declaring
+scenario looks like this:
+
+```json
+{
+  "id": "3.8",
+  "coverage": "absent_from_dataset",
+  "coverage_note": "exact-string counts over the three raw Avro inputs give /tmp/grain zero occurrences"
+}
+```
+
+`coverage_note` is **required** when the declaration is made and **forbidden**
+otherwise: a claim that a dataset omits a scenario must carry the evidence for
+it, evidenced the way §9's own counts are evidenced, and a note beside no
+declaration is either a leftover from a reverted declaration or a declaration
+someone forgot to make. Both are refused at load, by scenario name.
+
+**The declaration is an assertion the scorer checks, never an exemption that
+suppresses.** A declared-uncovered scenario still has every anchor resolved,
+before any closure is taken. If all of them match no node the declaration holds
+and the scenario is scored by nothing. If **any** one of them resolves, the
+declaration is wrong about this dataset — a label-file defect that exits 1 and
+names the resolving anchor — so a declaration cannot rot silently when someone
+later builds a snapshot the scenario is in fact present in. The asymmetry (all
+to hold, any to contradict) is deliberate, because the closure is a **union**
+over the anchors: one resolvable anchor means there is a closure to take. This
+mirrors `absent` one level up — `absent` is a labelled expectation of
+non-presence for an entity, and this is a labelled expectation of non-resolution
+for a scenario's anchors.
+
+**A coverage declaration excuses a dataset gap and nothing else.** A malformed
+or unsupported anchor selector in a declared-uncovered scenario is still an
+anchor failure, exactly as it is in any other scenario. The hazard the field
+carries is the one this section refused once already in another form: a scenario
+that can excuse itself is a scenario a transcriber could use to hide a real
+anchor failure, exactly as an `expected_reachable` flag could excuse a real
+miss. What holds it in place is that the declaration is checked rather than
+trusted, that it needs its evidence in writing, that the scenario stays visible
+by id in the output with the count it belongs to unshrunk, and that the run
+still says it is not a result.
 
 **`role` is descriptive and scores nothing**: `entry`, `payload`, `c2`,
 `artifact`, `target`.
@@ -2172,7 +2269,10 @@ there. The aggregate is the fold over evaluated scenarios, reported with its
 composition rather than as a bare number.
 
 **The label file is an input schema, versioned independently of the four
-documents Aetia writes** (§7).
+documents Aetia writes** (§7), now at **2** for `coverage` and `coverage_note`.
+The eval document moved 1 → 2 in the same change, for two statuses and two
+counts of its own; §7 records why that is coincidence rather than coupling, and
+that the snapshot `FORMAT_VERSION` did not move at all.
 
 **The `uuid`-keyed placeholder that stood here is deleted, not updated**, and
 the wrong prediction is worth more as a record than as a quiet correction. This
@@ -2240,20 +2340,51 @@ matched nothing". So the anchor failures are a fact about the graph by two
 independent routes, and the zero counts above are a fact about the input the
 graph was built from.
 
-**So `aetia eval` exits 1 against this dataset permanently, and the remedy is in
-progress.** Three scenarios will fail their anchors forever here, and the exit
-rule makes any `AnchorFailed` scenario non-zero — which is the standing red that
-refusing to fabricate an anchor for §4.1 was meant to prevent, arriving from the
-other direction. The difference is that these anchors are honest and it is the
-dataset that does not cover them. The label schema therefore needs a way for a
-scenario to **declare itself outside the dataset's coverage**: scored by
-nothing, counted as neither evaluated nor anchor-failed, and not poisoning the
-exit code. **That work is in progress.** It carries the hazard this section
-already refused once in another form: a scenario that can excuse itself is a
-scenario a transcriber could use to hide a real anchor failure, exactly as an
-`expected_reachable` flag could excuse a real miss. The discipline has to be the
-same — such a declaration is a statement about the **dataset**, evidenced the
-way the counts above are evidenced, and never a prediction about the graph.
+**So `aetia eval` would exit 1 against this dataset permanently, and the field
+that changes that is now used here.** Three scenarios will fail their
+anchors forever against this trace, and the exit rule makes any `AnchorFailed`
+scenario non-zero — which is the standing red that refusing to fabricate an
+anchor for §4.1 was meant to prevent, arriving from the other direction. The
+difference is that these anchors are honest and it is the dataset that does not
+cover them. The label schema now carries `coverage` for exactly this
+(`schema_version` 2, documented above): a scenario may declare itself
+`absent_from_dataset` with its evidence in `coverage_note`, and it is then
+scored by nothing, counted as neither evaluated nor anchor-failed, and left out
+of the exit rule — while staying visible by id, inside an unshrunk scenario
+count, under a run that still says it is not a result. The declaration is
+checked rather than trusted: the scorer resolves the anchors anyway, and one
+that resolves contradicts the declaration and exits 1.
+
+**The committed `eval/cadets-e3.json` now declares §3.8, §3.13 and §3.14
+`absent_from_dataset`, and the gate exits 0.** That was an editorial decision
+about the ground truth rather than a consequence of the schema, and it was taken
+deliberately and separately from the field that made it expressible. Each
+scenario carries its evidence in its own `coverage_note`: the zero full-path
+counts, the snapshot fingerprint they were verified against, and the
+generic-string trap that would make a careless substring check contradict
+them — `grain` matching SaltStack, `XIM` matching only `/tmp/.XIM-unix`.
+
+**What the declaration required, and what no earlier run had established.**
+`score_with` returns at the **first** anchor that fails, so the gate's own
+document named one failing anchor per scenario and said nothing about the
+others. §3.13's two anchors share a selector and §3.8 has one, so for those the
+gate's finding was already complete — but §3.14's second anchor is a *different*
+path, `path:/tmp/pEja72mA`, which that run never resolved. Since `NotCovered`
+requires **every** anchor to resolve to nothing and one resolving anchor yields
+`CoverageContradicted` and exit 1, the declaration could not be written from the
+gate's output. All seven committed anchors were therefore resolved individually
+against the snapshot: §3.1's two match, and the other five each exit 2,
+`/tmp/pEja72mA` among them.
+
+**Exit 0 is not a better figure; it is the same figure without a standing red.**
+The recall is what it was — 7 of 7, in 1 of 4 scenarios — the three declared
+scenarios stay listed by id inside a scenario count that still reads 4, and the
+run still prints that it is not a result. What changed is that a permanent,
+uninformative failure no longer masks a real one. And because the declaration is
+checked rather than trusted, a future snapshot that does contain those paths
+contradicts it and exits 1 rather than quietly going on being skipped: the
+declaration is a statement about **this dataset**, evidenced the way the counts
+above are evidenced, and never a prediction about the graph.
 
 **Some misses are not retrieval failures, and this belongs beside the figure
 rather than under it.** A labelled entity can be a sibling or a descendant of
@@ -2526,8 +2657,21 @@ beside it, here or anywhere. Exit 1 is the specified behaviour rather than a
 failure of the machinery, and §9 carries the diagnosis — the three anchor paths
 are absent from the published trace itself, which is a property of the dataset
 and not of Aetia or of the transcription — together with the permanent
-consequence and the schema work now in progress to let a scenario declare itself
-outside a dataset's coverage.
+consequence. The label schema has since gained `coverage`, by which a scenario
+declares itself outside a dataset's coverage (§9, `schema_version` 2), and the
+committed label file **now uses it** for those three.
+
+**That changes what a re-run reports, and changes no figure.** The run recorded
+above is the run that happened: against the label file as it stood at
+`0bba8b7`, three scenarios reported `NOT EVALUATED` and the command exited 1,
+and that record is not revised. Against the label file as it stands now, the
+same snapshot yields `scenarios: 4 (1 evaluated, 0 NOT EVALUATED, 3 NOT
+COVERED)` — still **1 of 4 scenarios** — the three named by id, the same
+`7 of 7` over the same 7,301 nodes, the same statement that this run is not a
+result, and exit **0**. The figure,
+its denominators and its scenario count are identical; what the declaration
+removed is a standing failure that would have masked a real one, and §9 records
+the per-anchor verification that entitled it.
 
 The prediction this section made before the run held exactly: all seven anchors
 are `path:` selectors under `/tmp`, four backward and three forward, and a
@@ -2624,8 +2768,8 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   different for the backward and forward kinds — cannot be read back from it,
   and neither can the fact that the anchors ran unbudgeted (§6, §9). A figure in
   it is therefore not reproducible from it alone. Closing this is a widening of
-  `schema_version` 1 and belongs with the schema's next revision, not with a
-  wording fix; it is recorded here so a reader of a future figure knows what the
+  the eval document's schema and belongs with that document's next revision,
+  not with a wording fix; it is recorded here so a reader of a future figure knows what the
   document does not say.
 - ATLAS adapter; further DARPA TC datasets including E5.
 - PyO3 Python bindings over the stabilized Rust API.

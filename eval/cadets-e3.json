@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "dataset": {
     "name": "darpa-tc-e3-cadets",
     "source": "TC_Ground_Truth_Report_E3_Update.pdf",
@@ -114,7 +114,9 @@
           "note": "The operator-console channel, §3.8.3's 922 `loaderDrakon`, with the pair written in prose in §3.8.4.3. The `putfile` that created /tmp/grain arrived over it, so it is an ancestor of the anchor. The fourth address in §3.8.3, 198.115.236.119, is deliberately NOT labelled: that table marks it `libdrakon (failed)`, and the inject that would have opened it failed and panicked the kernel, so the report itself says no such endpoint exists."
         }
       ],
-      "anchors": [{ "kind": "why", "selector": "path:/tmp/grain" }]
+      "anchors": [{ "kind": "why", "selector": "path:/tmp/grain" }],
+      "coverage": "absent_from_dataset",
+      "coverage_note": "This scenario's anchor is absent from the published CADETS E3 trace: path:/tmp/grain occurs zero times at full path across the three Avro inputs and resolves to no node in the snapshot (verified 2026-12-05 against snapshot fnv1a64:6bf4fd0db95dbba6). Bare `grain` matches 411 times, every one a SaltStack artifact such as salt/grains/core.py, so a substring check suggests otherwise and is wrong. The six entities below are a correct transcription of §3.8; what the dataset lacks is the 2018-04-11 activity they describe."
     },
     {
       "id": "3.13",
@@ -230,7 +232,9 @@
       "anchors": [
         { "kind": "why", "selector": "path:/tmp/XIM" },
         { "kind": "descendants", "selector": "path:/tmp/XIM" }
-      ]
+      ],
+      "coverage": "absent_from_dataset",
+      "coverage_note": "This scenario's anchors are absent from the published CADETS E3 trace: both use path:/tmp/XIM, which occurs zero times at full path across the three Avro inputs and resolves to no node in the snapshot (verified 2026-12-05 against snapshot fnv1a64:6bf4fd0db95dbba6). Bare `XIM` matches 54 times and every one is /tmp/.XIM-unix, an X11 socket directory whose leading dot keeps it distinct: the trace holds an XIM path under /tmp and still holds no /tmp/XIM. The fifteen entities below are a correct transcription of §3.13; what the dataset lacks is the 2018-04-12 activity they describe."
     },
     {
       "id": "3.14",
@@ -297,7 +301,9 @@
       "anchors": [
         { "kind": "why", "selector": "path:/tmp/done.so" },
         { "kind": "descendants", "selector": "path:/tmp/pEja72mA" }
-      ]
+      ],
+      "coverage": "absent_from_dataset",
+      "coverage_note": "This scenario's anchors are absent from the published CADETS E3 trace: path:/tmp/done.so and path:/tmp/pEja72mA each occur zero times at full path across the three Avro inputs and each resolves to no node in the snapshot (verified 2026-12-05 against snapshot fnv1a64:6bf4fd0db95dbba6). The second was resolved separately, because the scorer stops at the first failing anchor and no run had reached it. §3.14's /tmp/eraseme is likewise absent, while 6,237 matches for bare `eraseme` are all /usr/home/user/eraseme from a benign mkdir. The eight entities below are a correct transcription of §3.14; what the dataset lacks is the 2018-04-13 activity they describe."
     }
   ]
 }

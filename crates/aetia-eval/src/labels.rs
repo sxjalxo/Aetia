@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const LABEL_SCHEMA_VERSION: u32 = 1;
+pub const LABEL_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +34,12 @@ pub struct Scenario {
     pub name: String,
     pub entities: Vec<Entity>,
     pub anchors: Vec<Anchor>,
+    #[serde(default)]
+    pub coverage: Coverage,
+    /// Required when `coverage` is `absent_from_dataset`, forbidden otherwise: a
+    /// claim that a dataset omits a scenario must carry the evidence for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +75,24 @@ pub enum Role {
 pub enum Outcome {
     Present,
     Absent,
+}
+
+/// Whether the dataset this label file describes is expected to CONTAIN the
+/// scenario at all. Distinct from `Outcome`, which is about one entity inside
+/// a scenario that the dataset does contain.
+///
+/// The claim is scoped to the dataset the file's own `dataset` block names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Coverage {
+    /// The dataset is expected to contain this scenario. The default, so an
+    /// undeclared scenario means exactly what it meant before version 2.
+    #[default]
+    Expected,
+    /// The scenario's anchors are expected NOT to resolve in this dataset.
+    /// Scored by nothing. NOT an exemption: the scorer still resolves the
+    /// anchors, and a resolving anchor contradicts the declaration.
+    AbsentFromDataset,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,7 +157,7 @@ pub enum LoadError {
     #[error("label file {path}: scenario {scenario:?} has no anchor")]
     NoAnchor { path: String, scenario: String },
     #[error(
-        "label file {path} has no entities in any scenario; recall would have a zero denominator"
+        "label file {path} has no entities in any covered scenario; recall would have a zero denominator"
     )]
     NoEntities { path: String },
     #[error(
@@ -152,12 +176,30 @@ pub enum LoadError {
         scenario: String,
         selector: String,
     },
+    #[error(
+        "label file {path}: scenario {scenario:?} declares coverage absent_from_dataset with no coverage_note; the claim that a dataset omits a scenario must carry the evidence for it"
+    )]
+    CoverageNoteMissing { path: String, scenario: String },
+    #[error(
+        "label file {path}: scenario {scenario:?} carries a coverage_note while its coverage is expected; a note explaining nothing is either a leftover from a reverted declaration or a declaration someone forgot to make"
+    )]
+    CoverageNoteWithoutDeclaration { path: String, scenario: String },
+    // This refusal is what makes "exit 0 with nothing measured" unreachable.
+    // Zero evaluated scenarios can now arise only alongside at least one
+    // `AnchorFailed` or `CoverageContradicted` scenario, and both of those
+    // exit non-zero. Without it, a file declaring its every scenario uncovered
+    // would print "not measurable" and exit 0: a successful-looking document
+    // over no measurement at all.
+    #[error(
+        "label file {path} declares every scenario absent_from_dataset; the file would assert that this dataset measures nothing, and the run would read as a success over no measurement"
+    )]
+    AllScenariosUncovered { path: String },
 }
 
 /// Load and validate a label file.
 ///
 /// Order is part of the contract: read, parse, version, non-empty, anchors,
-/// entities, then duplicate and contradictory selectors.
+/// entities, duplicate and contradictory selectors, then coverage.
 /// The version is judged on the raw JSON before the typed structure is, so a
 /// file from a future schema is refused as a version rather than misdiagnosed
 /// as malformed.
@@ -202,7 +244,17 @@ pub fn load(path: &Path) -> Result<Labels, LoadError> {
             scenario: s.id.clone(),
         });
     }
-    if labels.scenarios.iter().all(|s| s.entities.is_empty()) {
+    // Only a covered scenario can be scored, so only its entities can be a
+    // recall denominator: a file whose sole `expected` scenario is empty
+    // measures nothing however many entities its uncovered scenarios carry.
+    // A file with no covered scenario at all is refused by name below instead,
+    // as `AllScenariosUncovered`, because there the defect is the declaration.
+    let mut covered = labels
+        .scenarios
+        .iter()
+        .filter(|s| s.coverage == Coverage::Expected)
+        .peekable();
+    if covered.peek().is_some() && covered.all(|s| s.entities.is_empty()) {
         return Err(LoadError::NoEntities { path: shown });
     }
     // Scoring cannot tell a typo from intent, so a label set that cannot mean
@@ -228,6 +280,34 @@ pub fn load(path: &Path) -> Result<Labels, LoadError> {
                 }
             }
         }
+    }
+    // A coverage declaration is an assertion about the dataset, so it is held
+    // to the same standard as the rest of the file: it must carry its evidence,
+    // and evidence must not sit beside no declaration.
+    for sc in &labels.scenarios {
+        let note = sc.coverage_note.as_deref();
+        match sc.coverage {
+            Coverage::AbsentFromDataset if note.is_none_or(|n| n.trim().is_empty()) => {
+                return Err(LoadError::CoverageNoteMissing {
+                    path: shown,
+                    scenario: sc.id.clone(),
+                })
+            }
+            Coverage::Expected if note.is_some() => {
+                return Err(LoadError::CoverageNoteWithoutDeclaration {
+                    path: shown,
+                    scenario: sc.id.clone(),
+                })
+            }
+            Coverage::AbsentFromDataset | Coverage::Expected => {}
+        }
+    }
+    if labels
+        .scenarios
+        .iter()
+        .all(|s| s.coverage == Coverage::AbsentFromDataset)
+    {
+        return Err(LoadError::AllScenariosUncovered { path: shown });
     }
     Ok(labels)
 }
@@ -286,20 +366,48 @@ mod tests {
 
     #[test]
     fn a_future_file_of_a_different_shape_is_still_a_version_error() {
-        // Version must be judged before structure: a v2 file whose layout
+        // Version must be judged before structure: a v3 file whose layout
         // this build cannot parse is a version refusal, not "malformed".
         let p = write(
             &tmp("version-shape"),
             "labels.json",
-            r#"{"schema_version":2,"datasets":[{"id":1}],"scenarios":"restructured"}"#,
+            r#"{"schema_version":3,"datasets":[{"id":1}],"scenarios":"restructured"}"#,
         );
         let err = load(&p).expect_err("must fail");
         assert!(
             matches!(
                 err,
                 LoadError::Version {
-                    found: 2,
-                    expected: 1,
+                    found: 3,
+                    expected: 2,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_version_1_file_is_refused_rather_than_migrated_forward() {
+        // This project does not migrate schemas forward. Version 1 knew no
+        // `coverage`, so a v1 file read as v2 would silently mean `expected`
+        // on every scenario — which is what it did mean, and exactly why the
+        // refusal must be the loader's own strict `!=` rather than a default.
+        let p = write(
+            &tmp("version-1"),
+            "labels.json",
+            r#"{"schema_version":1,"dataset":{"name":"d","source":"s","sections":[]},
+                "scenarios":[{"id":"3.1","date":"d","name":"n",
+                  "entities":[{"selector":"pid:1","as_written":"w","role":"entry","outcome":"present"}],
+                  "anchors":[{"kind":"why","selector":"pid:1"}]}]}"#,
+        );
+        let err = load(&p).expect_err("a version-1 file must not load");
+        assert!(
+            matches!(
+                err,
+                LoadError::Version {
+                    found: 1,
+                    expected: 2,
                     ..
                 }
             ),
@@ -319,7 +427,7 @@ mod tests {
         let p = write(
             &tmp("empty"),
             "labels.json",
-            r#"{"schema_version":1,"dataset":{"name":"d","source":"s","sections":[]},"scenarios":[]}"#,
+            r#"{"schema_version":2,"dataset":{"name":"d","source":"s","sections":[]},"scenarios":[]}"#,
         );
         let err = load(&p).expect_err("an empty label set would score 0 of 0 and read as success");
         assert!(matches!(err, LoadError::Empty { .. }), "{err:?}");
@@ -331,7 +439,7 @@ mod tests {
         let p = write(
             &tmp("anchorless"),
             "labels.json",
-            r#"{"schema_version":1,"dataset":{"name":"d","source":"s","sections":["3.1"]},
+            r#"{"schema_version":2,"dataset":{"name":"d","source":"s","sections":["3.1"]},
                 "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n","entities":[],"anchors":[]}]}"#,
         );
         let err = load(&p).expect_err("must fail");
@@ -343,7 +451,8 @@ mod tests {
     /// lost `\` continuation leaves a run of spaces mid-sentence. That has
     /// happened six times on this project — in operator strings, a panic
     /// message, a published design sentence, and twice here — and every time it
-    /// was invisible because nothing asserted the text. This asserts the text.
+    /// was invisible because nothing asserted the text. This asserts the text,
+    /// over all eleven variants.
     #[test]
     fn no_load_error_message_carries_a_lost_line_continuation() {
         let every = [
@@ -376,7 +485,35 @@ mod tests {
                 scenario: "s".into(),
                 selector: "path:/x".into(),
             },
+            LoadError::CoverageNoteMissing {
+                path: "p".into(),
+                scenario: "s".into(),
+            },
+            LoadError::CoverageNoteWithoutDeclaration {
+                path: "p".into(),
+                scenario: "s".into(),
+            },
+            LoadError::AllScenariosUncovered { path: "p".into() },
         ];
+        let mut seen = std::collections::BTreeSet::new();
+        for e in &every {
+            // No wildcard, so a new variant stops this compiling and the
+            // array above cannot quietly fall behind the enum.
+            seen.insert(match e {
+                LoadError::Io { .. } => "io",
+                LoadError::Json { .. } => "json",
+                LoadError::Version { .. } => "version",
+                LoadError::Empty { .. } => "empty",
+                LoadError::NoAnchor { .. } => "no_anchor",
+                LoadError::NoEntities { .. } => "no_entities",
+                LoadError::DuplicateSelector { .. } => "duplicate",
+                LoadError::ContradictorySelector { .. } => "contradictory",
+                LoadError::CoverageNoteMissing { .. } => "note_missing",
+                LoadError::CoverageNoteWithoutDeclaration { .. } => "note_without",
+                LoadError::AllScenariosUncovered { .. } => "all_uncovered",
+            });
+        }
+        assert_eq!(seen.len(), 11, "every variant, once each: {seen:?}");
         for e in every {
             let msg = e.to_string();
             assert!(
@@ -395,7 +532,7 @@ mod tests {
         let p = write(
             &tmp("no_entities"),
             "labels.json",
-            r#"{"schema_version":1,"dataset":{"name":"d","source":"s","sections":["3.1"]},
+            r#"{"schema_version":2,"dataset":{"name":"d","source":"s","sections":["3.1"]},
                 "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n","entities":[],
                               "anchors":[{"kind":"why","selector":"path:/tmp/x"}]}]}"#,
         );
@@ -406,7 +543,7 @@ mod tests {
 
     fn one_scenario(entities: &str) -> String {
         format!(
-            r#"{{"schema_version":1,"dataset":{{"name":"d","source":"s","sections":[]}},"scenarios":[{{"id":"sc1","date":"d","name":"n","entities":[{entities}],"anchors":[{{"kind":"why","selector":"path:/a"}}]}}]}}"#
+            r#"{{"schema_version":2,"dataset":{{"name":"d","source":"s","sections":[]}},"scenarios":[{{"id":"sc1","date":"d","name":"n","entities":[{entities}],"anchors":[{{"kind":"why","selector":"path:/a"}}]}}]}}"#
         )
     }
 
@@ -455,7 +592,7 @@ mod tests {
         let p = write(
             &tmp("unknown_field"),
             "labels.json",
-            r#"{"schema_version":1,"dataset":{"name":"d","source":"s","sections":["3.1"]},
+            r#"{"schema_version":2,"dataset":{"name":"d","source":"s","sections":["3.1"]},
                 "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n",
                   "entities":[{"selector":"pid:1","as_written":"w","role":"entry","outcome":"present","from_figur":true}],
                   "anchors":[{"kind":"why","selector":"pid:1"}]}]}"#,
@@ -530,10 +667,230 @@ mod tests {
         }
     }
 
+    // ---- coverage declarations ---------------------------------------
+
+    /// A two-scenario file: 3.1, covered and carrying one entity, then
+    /// whatever `second` says verbatim.
+    fn with_second(second: &str) -> String {
+        let e = r#"{"selector":"path:/a","as_written":"w","role":"artifact","outcome":"present"}"#;
+        format!(
+            r#"{{"schema_version":2,"dataset":{{"name":"d","source":"s","sections":[]}},
+                "scenarios":[{{"id":"3.1","date":"d","name":"n","entities":[{e}],
+                               "anchors":[{{"kind":"why","selector":"path:/a"}}]}},{second}]}}"#
+        )
+    }
+
+    /// One scenario with the given entities and the given coverage keys,
+    /// both verbatim, so a test can write a malformed declaration.
+    fn scenario_with(id: &str, entities: &str, coverage: &str) -> String {
+        let coverage = match coverage {
+            "" => String::new(),
+            keys => format!(",{keys}"),
+        };
+        format!(
+            r#"{{"id":"{id}","date":"d","name":"n","entities":[{entities}],
+                 "anchors":[{{"kind":"why","selector":"path:/b"}}]{coverage}}}"#
+        )
+    }
+
+    const DECLARED: &str = r#""coverage":"absent_from_dataset","coverage_note":"zero occurrences of /tmp/grain in the published trace""#;
+
+    #[test]
+    fn a_coverage_declaration_with_no_note_is_refused_by_scenario_name() {
+        let body = with_second(&scenario_with(
+            "3.8",
+            "",
+            r#""coverage":"absent_from_dataset""#,
+        ));
+        let err = load(&write(&tmp("note_missing"), "labels.json", &body))
+            .expect_err("a claim about a dataset must carry its evidence");
+        assert!(
+            matches!(err, LoadError::CoverageNoteMissing { .. }),
+            "{err:?}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("3.8") && msg.contains("evidence"), "{msg}");
+    }
+
+    #[test]
+    fn a_coverage_note_of_only_whitespace_is_no_note_at_all() {
+        let body = with_second(&scenario_with(
+            "3.8",
+            "",
+            r#""coverage":"absent_from_dataset","coverage_note":"  \t ""#,
+        ));
+        let err = load(&write(&tmp("note_blank"), "labels.json", &body))
+            .expect_err("whitespace is not evidence");
+        assert!(
+            matches!(err, LoadError::CoverageNoteMissing { .. }),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("3.8"), "{err}");
+    }
+
+    #[test]
+    fn a_coverage_note_without_a_declaration_is_refused_by_scenario_name() {
+        // Either a leftover from a reverted declaration or a declaration
+        // someone forgot to make. Both must be visible.
+        let body = with_second(&scenario_with(
+            "3.8",
+            "",
+            r#""coverage_note":"left over from a reverted declaration""#,
+        ));
+        let err = load(&write(&tmp("note_only"), "labels.json", &body))
+            .expect_err("a note explaining nothing must not sit in the file unnoticed");
+        assert!(
+            matches!(err, LoadError::CoverageNoteWithoutDeclaration { .. }),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("3.8"), "{err}");
+    }
+
+    #[test]
+    fn a_file_that_declares_every_scenario_uncovered_is_refused() {
+        // The file would assert that the dataset measures nothing, and the run
+        // would print "not measurable" and exit 0: a successful-looking
+        // document over no measurement. This refusal is what makes that
+        // unreachable.
+        let body = format!(
+            r#"{{"schema_version":2,"dataset":{{"name":"d","source":"s","sections":[]}},
+                "scenarios":[{},{}]}}"#,
+            scenario_with("3.8", "", DECLARED),
+            scenario_with("3.13", "", DECLARED)
+        );
+        let err = load(&write(&tmp("all_uncovered"), "labels.json", &body))
+            .expect_err("a file that measures nothing must not load");
+        assert!(
+            matches!(err, LoadError::AllScenariosUncovered { .. }),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("labels.json"), "{err}");
+    }
+
+    #[test]
+    fn a_covered_scenario_with_no_entities_is_refused_however_many_an_uncovered_one_carries() {
+        // Entities in an uncovered scenario are never scored, so a file whose
+        // only covered scenario is empty measures nothing — seven labels next
+        // door notwithstanding.
+        let seven = (0..7)
+            .map(|i| ent(&format!("path:/x{i}"), "present"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let body = format!(
+            r#"{{"schema_version":2,"dataset":{{"name":"d","source":"s","sections":[]}},
+                "scenarios":[{},{}]}}"#,
+            scenario_with("3.1", "", ""),
+            scenario_with("3.8", &seven, DECLARED)
+        );
+        let err = load(&write(&tmp("empty_covered"), "labels.json", &body))
+            .expect_err("no covered scenario has an entity, so nothing can be scored");
+        assert!(matches!(err, LoadError::NoEntities { .. }), "{err:?}");
+        assert!(
+            err.to_string().contains("in any covered scenario"),
+            "the message must name what it checks: {err}"
+        );
+    }
+
+    #[test]
+    fn a_scenario_with_no_coverage_field_is_expected() {
+        // The default, so an undeclared scenario means exactly what it meant
+        // before version 2.
+        let l = load(&write(
+            &tmp("coverage_default"),
+            "labels.json",
+            &one_scenario(&ent("path:/x", "present")),
+        ))
+        .expect("loads");
+        assert_eq!(l.scenarios[0].coverage, Coverage::Expected);
+        assert_eq!(l.scenarios[0].coverage_note, None);
+    }
+
+    #[test]
+    fn a_declared_uncovered_scenario_loads_carrying_its_note() {
+        let body = with_second(&scenario_with("3.8", "", DECLARED));
+        let l = load(&write(&tmp("declared"), "labels.json", &body)).expect("loads");
+        assert_eq!(l.scenarios[0].coverage, Coverage::Expected);
+        assert_eq!(l.scenarios[1].coverage, Coverage::AbsentFromDataset);
+        assert_eq!(
+            l.scenarios[1].coverage_note.as_deref(),
+            Some("zero occurrences of /tmp/grain in the published trace")
+        );
+    }
+
+    #[test]
+    fn an_unknown_coverage_value_is_refused_not_defaulted() {
+        // `deny_unknown_fields` covers fields, not enum VALUES. A misspelt
+        // declaration must not become `expected` and score a scenario the
+        // transcriber declared outside the dataset.
+        let body = with_second(&scenario_with(
+            "3.8",
+            "",
+            r#""coverage":"not_in_dataset","coverage_note":"n""#,
+        ));
+        let err = load(&write(&tmp("coverage_unknown"), "labels.json", &body))
+            .expect_err("an unknown coverage value must not load");
+        assert!(matches!(err, LoadError::Json { .. }), "{err:?}");
+        assert!(err.to_string().contains("not_in_dataset"), "{err}");
+    }
+
     #[test]
     fn the_committed_cadets_label_file_loads() {
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/cadets-e3.json");
         let l = load(&p).expect("the committed ground truth must load under the current schema");
+        assert_eq!(l.schema_version, LABEL_SCHEMA_VERSION);
         assert!(l.scenarios.iter().map(|s| s.entities.len()).sum::<usize>() > 0);
+    }
+
+    /// Which scenarios the committed ground truth declares uncovered is an
+    /// editorial claim about the DARPA E3 trace, evidenced per scenario in
+    /// section 9 and resolved anchor by anchor before it was made. The loader's
+    /// own invariants catch the dangerous edits — declaring every scenario is
+    /// refused, and undeclaring one whose anchors are absent turns the run red
+    /// — but neither notices a quiet change to WHICH three are claimed. This
+    /// does.
+    #[test]
+    fn the_committed_cadets_label_file_declares_exactly_the_three_uncovered_scenarios() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/cadets-e3.json");
+        let l = load(&p).expect("the committed ground truth must load");
+
+        let declared: Vec<&str> = l
+            .scenarios
+            .iter()
+            .filter(|s| s.coverage == Coverage::AbsentFromDataset)
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(
+            declared,
+            vec!["3.8", "3.13", "3.14"],
+            "the uncovered scenarios are 3.8, 3.13 and 3.14; 3.1 is the one this \
+             dataset evaluates and must stay covered"
+        );
+
+        // The note is the evidence, and the loader only checks that one exists.
+        // Each of these names the path it verified, so a note replaced by a
+        // placeholder fails here rather than shipping as a bare assertion.
+        for (id, path) in [
+            ("3.8", "/tmp/grain"),
+            ("3.13", "/tmp/XIM"),
+            ("3.14", "/tmp/pEja72mA"),
+        ] {
+            let sc = l
+                .scenarios
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("scenario {id}"));
+            let note = sc
+                .coverage_note
+                .as_deref()
+                .unwrap_or_else(|| panic!("scenario {id} declares coverage with no note"));
+            assert!(
+                note.contains(path),
+                "scenario {id}'s note must name the anchor path it verified ({path}): {note:?}"
+            );
+            assert!(
+                note.contains("zero times at full path"),
+                "scenario {id}'s note must carry the count that evidences it: {note:?}"
+            );
+        }
     }
 }

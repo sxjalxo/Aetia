@@ -64,17 +64,28 @@ fn absent_line(absent: u64, total: u64) -> String {
     }
 }
 
-/// One statement: non-zero if any scenario is `AnchorFailed`, or any selector
-/// was `malformed`, or any evaluated scenario has `present_resolved == 0`.
-/// Each means the inputs were wrong or nothing was measured. A well-formed
-/// `present` selector that matched no node is NOT here: that is a finding about
-/// the trace, reported and exit 0.
+/// One statement: non-zero if any scenario is `AnchorFailed`, any scenario is
+/// `CoverageContradicted`, any selector was `malformed`, or any evaluated
+/// scenario has `present_resolved == 0`. Each means the inputs were wrong or
+/// nothing was measured. Two things are NOT here. A well-formed `present`
+/// selector that matched no node is a finding about the trace, reported and
+/// exit 0. And a scenario declared outside the dataset's coverage whose
+/// anchors indeed resolve to nothing is deliberately not here either: the
+/// declaration held, which is an expected operational state and not a broken
+/// input. A declaration the dataset contradicts is the opposite — a defect in
+/// the label file — so it is.
 fn exit_code(e: &Evaluation) -> ExitCode {
     let nothing_measured = e.scenarios.iter().any(|s| match &s.outcome {
         ScoreOutcome::Evaluated(c) => c.present_resolved == 0,
-        ScoreOutcome::AnchorFailed { .. } => false,
+        ScoreOutcome::AnchorFailed { .. }
+        | ScoreOutcome::NotCovered { .. }
+        | ScoreOutcome::CoverageContradicted { .. } => false,
     });
-    if e.aggregate.scenarios_anchor_failed > 0 || e.aggregate.malformed > 0 || nothing_measured {
+    if e.aggregate.scenarios_anchor_failed > 0
+        || e.aggregate.scenarios_coverage_contradicted > 0
+        || e.aggregate.malformed > 0
+        || nothing_measured
+    {
         ExitCode::Error
     } else {
         ExitCode::Ok
@@ -107,6 +118,25 @@ fn scenario_text(out: &mut String, s: &ScenarioScore) {
         ScoreOutcome::AnchorFailed { error } => {
             let _ = writeln!(out, "scenario {}: NOT EVALUATED: {error}", s.id);
             let _ = writeln!(out, "  anchor: {}", s.anchor);
+        }
+        // Scored by nothing, so shaped like the arm above: the declaration
+        // first and no figure at all. The scenario stays visible by id,
+        // because the count it belongs to does not shrink.
+        ScoreOutcome::NotCovered { note } => {
+            let _ = writeln!(out, "scenario {}: NOT COVERED: {note}", s.id);
+            let _ = writeln!(out, "  anchor: {}", s.anchor);
+        }
+        ScoreOutcome::CoverageContradicted {
+            note,
+            resolved_anchor,
+        } => {
+            let _ = writeln!(
+                out,
+                "scenario {}: COVERAGE DECLARATION CONTRADICTED: declared absent from this dataset, but the anchor {resolved_anchor} resolves",
+                s.id
+            );
+            let _ = writeln!(out, "  anchor: {}", s.anchor);
+            let _ = writeln!(out, "  declared: {note}");
         }
         ScoreOutcome::Evaluated(c) => {
             let _ = writeln!(out, "scenario {}", s.id);
@@ -157,17 +187,54 @@ fn counts_text(out: &mut String, c: &Counts) {
     );
 }
 
-fn aggregate_text(out: &mut String, a: &Aggregate) {
+fn aggregate_text(out: &mut String, a: &Aggregate, scenarios: &[ScenarioScore]) {
     let _ = writeln!(out, "aggregate");
-    let _ = writeln!(
-        out,
-        "  scenarios: {} ({} evaluated, {} NOT EVALUATED)",
-        a.scenarios, a.scenarios_evaluated, a.scenarios_anchor_failed
+    // `scenarios` is always the file's total: a scenario that was scored by
+    // nothing is still one of the scenarios the figures do not cover, and a
+    // shrinking denominator is the overclaim this whole command exists to
+    // prevent. The two coverage terms appear only when they are non-zero, so
+    // a file that declares nothing reads exactly as it did before.
+    let mut composition = format!(
+        "{} evaluated, {} NOT EVALUATED",
+        a.scenarios_evaluated, a.scenarios_anchor_failed
     );
-    if a.scenarios_anchor_failed > 0 {
+    if a.scenarios_not_covered > 0 {
+        let _ = write!(composition, ", {} NOT COVERED", a.scenarios_not_covered);
+    }
+    if a.scenarios_coverage_contradicted > 0 {
+        let _ = write!(
+            composition,
+            ", {} COVERAGE CONTRADICTED",
+            a.scenarios_coverage_contradicted
+        );
+    }
+    let _ = writeln!(out, "  scenarios: {} ({composition})", a.scenarios);
+    // Named by id, so a reader of the aggregate alone can see which scenarios
+    // the figures below exclude.
+    let not_covered: Vec<&str> = scenarios
+        .iter()
+        .filter(|s| matches!(s.outcome, ScoreOutcome::NotCovered { .. }))
+        .map(|s| s.id.as_str())
+        .collect();
+    if !not_covered.is_empty() {
         let _ = writeln!(
             out,
-            "  the figures below cover the evaluated scenarios only; this run is not a result"
+            "  not covered (declared absent from this dataset): {}",
+            not_covered.join(", ")
+        );
+    }
+    // A declared gap is in this condition while it is absent from the exit
+    // rule, and the difference is the point of the two. The exit rule asks
+    // whether anything is broken, and a declaration that held is not; this
+    // line asks what the figures cover, and a run that measured part of its
+    // file is not a result however the rest came to be unscored.
+    if a.scenarios_anchor_failed > 0
+        || a.scenarios_not_covered > 0
+        || a.scenarios_coverage_contradicted > 0
+    {
+        let _ = writeln!(
+            out,
+            "  the figures below cover the evaluated scenarios only; scenarios this label file lists were not evaluated, so this run is not a result"
         );
     }
     if a.scenarios_evaluated == 0 {
@@ -224,6 +291,6 @@ fn text(e: &Evaluation) -> String {
         scenario_text(&mut out, s);
     }
     let _ = writeln!(out);
-    aggregate_text(&mut out, &e.aggregate);
+    aggregate_text(&mut out, &e.aggregate, &e.scenarios);
     out
 }
