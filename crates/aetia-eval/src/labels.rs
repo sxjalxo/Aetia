@@ -840,4 +840,57 @@ mod tests {
         assert_eq!(l.schema_version, LABEL_SCHEMA_VERSION);
         assert!(l.scenarios.iter().map(|s| s.entities.len()).sum::<usize>() > 0);
     }
+
+    /// Which scenarios the committed ground truth declares uncovered is an
+    /// editorial claim about the DARPA E3 trace, evidenced per scenario in
+    /// section 9 and resolved anchor by anchor before it was made. The loader's
+    /// own invariants catch the dangerous edits — declaring every scenario is
+    /// refused, and undeclaring one whose anchors are absent turns the run red
+    /// — but neither notices a quiet change to WHICH three are claimed. This
+    /// does.
+    #[test]
+    fn the_committed_cadets_label_file_declares_exactly_the_three_uncovered_scenarios() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/cadets-e3.json");
+        let l = load(&p).expect("the committed ground truth must load");
+
+        let declared: Vec<&str> = l
+            .scenarios
+            .iter()
+            .filter(|s| s.coverage == Coverage::AbsentFromDataset)
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(
+            declared,
+            vec!["3.8", "3.13", "3.14"],
+            "the uncovered scenarios are 3.8, 3.13 and 3.14; 3.1 is the one this \
+             dataset evaluates and must stay covered"
+        );
+
+        // The note is the evidence, and the loader only checks that one exists.
+        // Each of these names the path it verified, so a note replaced by a
+        // placeholder fails here rather than shipping as a bare assertion.
+        for (id, path) in [
+            ("3.8", "/tmp/grain"),
+            ("3.13", "/tmp/XIM"),
+            ("3.14", "/tmp/pEja72mA"),
+        ] {
+            let sc = l
+                .scenarios
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("scenario {id}"));
+            let note = sc
+                .coverage_note
+                .as_deref()
+                .unwrap_or_else(|| panic!("scenario {id} declares coverage with no note"));
+            assert!(
+                note.contains(path),
+                "scenario {id}'s note must name the anchor path it verified ({path}): {note:?}"
+            );
+            assert!(
+                note.contains("zero times at full path"),
+                "scenario {id}'s note must carry the count that evidences it: {note:?}"
+            );
+        }
+    }
 }

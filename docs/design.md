@@ -2340,8 +2340,8 @@ matched nothing". So the anchor failures are a fact about the graph by two
 independent routes, and the zero counts above are a fact about the input the
 graph was built from.
 
-**So `aetia eval` exits 1 against this dataset permanently, and the field that
-would change that exists but is not used here.** Three scenarios will fail their
+**So `aetia eval` would exit 1 against this dataset permanently, and the field
+that changes that is now used here.** Three scenarios will fail their
 anchors forever against this trace, and the exit rule makes any `AnchorFailed`
 scenario non-zero — which is the standing red that refusing to fabricate an
 anchor for §4.1 was meant to prevent, arriving from the other direction. The
@@ -2355,14 +2355,36 @@ count, under a run that still says it is not a result. The declaration is
 checked rather than trusted: the scorer resolves the anchors anyway, and one
 that resolves contradicts the declaration and exits 1.
 
-**The committed `eval/cadets-e3.json` does not use it, so the gate still exits
-1.** Declaring §3.8, §3.13 and §3.14 uncovered would change what this project
-claims about this dataset and what the gate's exit code is, and that is an
-editorial decision about the ground truth rather than a consequence of the
-schema. It has not been made, and nothing here should be read as having made it.
-The discipline when it is taken up is the one this section already set for
-itself: such a declaration is a statement about the **dataset**, evidenced the
-way the counts above are evidenced, and never a prediction about the graph.
+**The committed `eval/cadets-e3.json` now declares §3.8, §3.13 and §3.14
+`absent_from_dataset`, and the gate exits 0.** That was an editorial decision
+about the ground truth rather than a consequence of the schema, and it was taken
+deliberately and separately from the field that made it expressible. Each
+scenario carries its evidence in its own `coverage_note`: the zero full-path
+counts, the snapshot fingerprint they were verified against, and the
+generic-string trap that would make a careless substring check contradict
+them — `grain` matching SaltStack, `XIM` matching only `/tmp/.XIM-unix`.
+
+**What the declaration required, and what no earlier run had established.**
+`score_with` returns at the **first** anchor that fails, so the gate's own
+document named one failing anchor per scenario and said nothing about the
+others. §3.13's two anchors share a selector and §3.8 has one, so for those the
+gate's finding was already complete — but §3.14's second anchor is a *different*
+path, `path:/tmp/pEja72mA`, which that run never resolved. Since `NotCovered`
+requires **every** anchor to resolve to nothing and one resolving anchor yields
+`CoverageContradicted` and exit 1, the declaration could not be written from the
+gate's output. All seven committed anchors were therefore resolved individually
+against the snapshot: §3.1's two match, and the other five each exit 2,
+`/tmp/pEja72mA` among them.
+
+**Exit 0 is not a better figure; it is the same figure without a standing red.**
+The recall is what it was — 7 of 7, in 1 of 4 scenarios — the three declared
+scenarios stay listed by id inside a scenario count that still reads 4, and the
+run still prints that it is not a result. What changed is that a permanent,
+uninformative failure no longer masks a real one. And because the declaration is
+checked rather than trusted, a future snapshot that does contain those paths
+contradicts it and exits 1 rather than quietly going on being skipped: the
+declaration is a statement about **this dataset**, evidenced the way the counts
+above are evidenced, and never a prediction about the graph.
 
 **Some misses are not retrieval failures, and this belongs beside the figure
 rather than under it.** A labelled entity can be a sibling or a descendant of
@@ -2636,10 +2658,20 @@ failure of the machinery, and §9 carries the diagnosis — the three anchor pat
 are absent from the published trace itself, which is a property of the dataset
 and not of Aetia or of the transcription — together with the permanent
 consequence. The label schema has since gained `coverage`, by which a scenario
-declares itself outside a dataset's coverage (§9, `schema_version` 2); the
-committed label file this gate ran against **does not use it**, so a re-run of
-this gate on this dataset still reports three `NOT EVALUATED` scenarios and
-still exits 1.
+declares itself outside a dataset's coverage (§9, `schema_version` 2), and the
+committed label file **now uses it** for those three.
+
+**That changes what a re-run reports, and changes no figure.** The run recorded
+above is the run that happened: against the label file as it stood at
+`0bba8b7`, three scenarios reported `NOT EVALUATED` and the command exited 1,
+and that record is not revised. Against the label file as it stands now, the
+same snapshot yields `scenarios: 4 (1 evaluated, 0 NOT EVALUATED, 3 NOT
+COVERED)` — still **1 of 4 scenarios** — the three named by id, the same
+`7 of 7` over the same 7,301 nodes, the same statement that this run is not a
+result, and exit **0**. The figure,
+its denominators and its scenario count are identical; what the declaration
+removed is a standing failure that would have masked a real one, and §9 records
+the per-anchor verification that entitled it.
 
 The prediction this section made before the run held exactly: all seven anchors
 are `path:` selectors under `/tmp`, four backward and three forward, and a
