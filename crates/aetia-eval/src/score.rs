@@ -93,6 +93,9 @@ impl ScenarioScore {
     }
 }
 
+// The four selector lists are published on purpose: the spec (section 4)
+// requires unresolved selectors reported by name and false presences never
+// ignored. They carry label-file selectors, not host filesystem paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Counts {
     /// Nodes the anchor query returned.

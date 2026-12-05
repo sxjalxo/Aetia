@@ -37,6 +37,9 @@ impl Evaluation {
 /// snapshot's own identity (source, adapter version, counts, `deduped`) is the
 /// semantic half and comes from its report block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+// Paths are recorded verbatim, as the caller passed them, and so differ by OS
+// separator. That is chosen: determinism here means identical inputs on the
+// same machine give an identical document, and normalising would misreport them.
 pub struct Inputs {
     pub snapshot_path: String,
     pub snapshot_fingerprint: String,
@@ -73,7 +76,8 @@ impl Inputs {
     }
 }
 
-/// 64-bit FNV-1a. Start from the offset basis `0xcbf29ce484222325`; for each
+/// 64-bit FNV-1a over the file's raw bytes, exactly as read from disk: no
+/// decoding, no newline normalisation. Start from the offset basis `0xcbf29ce484222325`; for each
 /// byte, XOR it into the state, then multiply (wrapping) by the prime
 /// `0x100000001b3`. Written out here because `std`'s `DefaultHasher` is not
 /// stable across Rust releases, and this project adds no hashing dependency.
@@ -101,13 +105,17 @@ pub struct Methodology {
     pub note: String,
 }
 
+/// One sentence, on one line: a string continuation here once collapsed into a
+/// run of spaces, and this is the only place a reader of the document alone
+/// learns why precision is refused. A test pins its shape.
+const NOTE: &str = "No precision is reported: the labels name only the entities the ground truth records, so an entity that is returned but not labelled is unlabelled rather than wrong, and there is no denominator for false positives.";
+
 impl Methodology {
     pub fn recall() -> Self {
         Methodology {
             metric: "labelled-entity recall".into(),
             precision_reported: false,
-            note: "No precision is reported: the labels list only entities the ground truth names,                    so an entity returned but not labelled is unlabelled rather than wrong, and                    there is no denominator for false positives."
-                .into(),
+            note: NOTE.into(),
         }
     }
 }
@@ -127,6 +135,11 @@ pub struct Aggregate {
     pub created_found: u64,
     pub attempted_total: u64,
     pub attempted_correctly_absent: u64,
+    /// Attempted, yet present in the closure: a retrieval finding.
+    pub false_presences: u64,
+    /// Attempted selectors that could not be read: a label-file defect, kept
+    /// apart from `false_presences`.
+    pub unresolved_attempted: u64,
     pub result_size_total: u64,
 }
 
@@ -145,12 +158,16 @@ impl Aggregate {
                     a.created_found += c.created_found;
                     a.attempted_total += c.attempted_total;
                     a.attempted_correctly_absent += c.attempted_correctly_absent;
+                    // Counted from the lists they describe, never by
+                    // subtraction, so a figure cannot disagree with its list.
+                    a.created_unresolved += c.unresolved_created.len() as u64;
+                    a.false_presences += c.false_presences.len() as u64;
+                    a.unresolved_attempted += c.unresolved_attempted.len() as u64;
                     a.result_size_total += c.result_size;
                 }
                 ScoreOutcome::AnchorFailed { .. } => a.scenarios_anchor_failed += 1,
             }
         }
-        a.created_unresolved = a.created_total - a.created_resolved;
         a
     }
 }
@@ -179,8 +196,11 @@ mod tests {
                     created_total: 5,
                     created_resolved: 4,
                     created_found: 3,
-                    attempted_total: 2,
-                    attempted_correctly_absent: 2,
+                    attempted_total: 3,
+                    attempted_correctly_absent: 1,
+                    unresolved_created: vec!["pid:1".into()],
+                    false_presences: vec!["path:/a".into()],
+                    unresolved_attempted: vec!["pid:x".into()],
                     ..Counts::default()
                 },
             ),
@@ -202,11 +222,25 @@ mod tests {
         assert_eq!(v["schema_version"], 1);
         assert_eq!(v["methodology"]["metric"], "labelled-entity recall");
         assert_eq!(v["methodology"]["precision_reported"], false);
-        let text = serde_json::to_string(&v).expect("string");
+        // The word may appear only in the methodology block, where the flag
+        // and the note refuse it. Everywhere else, under any key or value, it
+        // is a precision figure in waiting.
+        let mut rest = v.clone();
+        let methodology = rest.as_object_mut().unwrap().remove("methodology").unwrap();
+        let text = serde_json::to_string(&rest).expect("string");
         assert!(
-            !text.contains("precision\":"),
+            !text.to_lowercase().contains("precision"),
             "no precision figure may be emitted: {text}"
         );
+        let mut keys: Vec<&str> = methodology
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, ["metric", "note", "precision_reported"]);
+        let text = serde_json::to_string(&v).expect("string");
         assert!(
             !text.to_lowercase().contains("attack reconstruction"),
             "the document must not claim reconstruction completeness"
@@ -260,6 +294,10 @@ mod tests {
         assert_eq!(a.created_resolved, 4, "the recall denominator");
         assert_eq!(a.created_unresolved, 1, "label quality sits beside recall");
         assert_eq!(a.created_found, 3);
+        assert_eq!(a.attempted_total, 3);
+        assert_eq!(a.attempted_correctly_absent, 1);
+        assert_eq!(a.false_presences, 1, "a retrieval finding");
+        assert_eq!(a.unresolved_attempted, 1, "a label-file defect, apart");
         assert_eq!(a.result_size_total, 7);
     }
 
@@ -279,6 +317,40 @@ mod tests {
     fn fnv1a64_matches_the_published_test_vectors() {
         assert_eq!(fnv1a64(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a64(b"foobar"), 0x8594_4171_f739_67e8);
         assert_eq!(fingerprint(b"a"), "fnv1a64:af63dc4c8601ec8c");
+    }
+
+    #[test]
+    fn the_published_note_is_one_clean_sentence() {
+        let note = Methodology::recall().note;
+        assert!(!note.contains("  "), "a run of spaces: {note:?}");
+        assert!(!note.chars().any(|c| c.is_control()), "{note:?}");
+        assert_eq!(note, note.trim());
+        assert_eq!(note.matches(". ").count(), 0, "more than one sentence");
+        assert!(
+            note.ends_with('.') && note.matches('.').count() == 1,
+            "{note:?}"
+        );
+        assert!(note.starts_with("No precision is reported: "), "{note:?}");
+        assert!(note.contains("and there is no denominator for false positives"));
+    }
+
+    #[test]
+    fn the_unresolved_figure_comes_from_the_list_not_from_subtraction() {
+        // resolved > total is impossible from score() but constructible: it
+        // must neither panic nor wrap.
+        let e = Evaluation::new(
+            Inputs::describe("s", b"", "l", b"", &aetia_fixtures::wget_drop()),
+            vec![evaluated(
+                "x",
+                Counts {
+                    created_total: 1,
+                    created_resolved: 2,
+                    ..Counts::default()
+                },
+            )],
+        );
+        assert_eq!(e.aggregate.created_unresolved, 0);
     }
 }
