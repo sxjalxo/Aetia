@@ -31,7 +31,7 @@ has since gained a per-edge offset index.
 | Same trace, `--no-dedupe` | 6,336,441 edges, 292,535,536 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
 | Build time | 1m37s at `61d1606`, a build with no collapse (one observation, not a benchmark) |
-| Tests | 658, debug and release, gated in CI |
+| Tests | 722, debug and release, gated in CI |
 
 Details, including the motivating query's answer, are under
 [The real-dataset run](#the-real-dataset-run).
@@ -91,6 +91,7 @@ aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]
 aetia ancestors | descendants | path
 aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
+aetia eval     --snapshot S --labels L [--out P] [--format text|json]
 ```
 
 `aetia build` ingests a CDM18 Avro trace, or a Linux audit log with
@@ -109,6 +110,17 @@ A build collapses duplicate edges by default — see
 `--no-dedupe` turns that off. `--dedupe` is still accepted, so an existing
 command line keeps working; it now asks for what already happens. Passing both
 is a usage error rather than a silent precedence rule.
+
+`aetia eval` scores a snapshot against a ground-truth label file and reports
+**labelled-entity recall** — of the entities a label file names, how many a
+scenario's anchor query returned — beside the result size that makes it
+interpretable. Both inputs are required: it never falls back to generated data.
+It reports **no precision**, deliberately and for a stated reason, and it says
+"not measurable" rather than `0 of 0` when nothing was measured. The committed
+label file is `eval/cadets-e3.json`, 36 entities transcribed by hand from the
+DARPA TC E3 ground-truth report; `docs/design.md` §9 is the binding description,
+including what the figure cannot be read as. **No figure from it has been
+produced against the real E3 snapshot** — see [Limitations](#limitations).
 
 ## Try it in three commands
 
@@ -179,6 +191,7 @@ including the scalable synthetic one used above.
 | `aetia-fixtures` | Scenario, CDM and auditd trace fixtures, including a seeded synthetic generator |
 | `aetia-cli` | The `aetia` binary |
 | `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate |
+| `aetia-eval` | Retrieval evaluation: the ground-truth label schema and loader, labelled-entity recall, and the evaluation document |
 
 `docs/design.md` is the specification. It is binding: where this README and the
 specification disagree, the specification is right and the README is a bug.
@@ -340,19 +353,36 @@ Stated here rather than discovered later.
 - **The real-dataset gate is half executed.** Its ingest, drop accounting, graph
   statistics and motivating query have been run against DARPA TC E3 CADETS and
   are reported under [The real-dataset run](#the-real-dataset-run). Its fourth
-  checklist item — ground-truth evaluation — has not, for the reason in the next
-  entry. No figure derived from fixtures may be presented as a CADETS result;
+  checklist item — ground-truth evaluation — has not been run; the next entry
+  says what exists and what does not. No figure derived from fixtures may be
+  presented as a CADETS result;
   the figures above are from the real trace and say which commit produced them.
-- **Retrieval evaluation is specified, not implemented.** Precision, recall and
-  F1 against a labelled attack-entity set need the E3 ground truth. That ground
-  truth exists — `tc_ground_truth_report_e3_update.pdf`, in the same release —
-  but it is a **prose report, not a labelled entity set**: the release ships no
-  machine-readable labels at all. So the work is transcription against a
-  narrative document rather than parsing, and §9 binds it to its own plan
-  designed against the real format rather than a guess at it. §9 marks those
-  subsections accordingly. Note that retrieval quality and causal correctness
-  are kept strictly separate: node-set F1 says nothing about whether the edges
-  joining those nodes describe real causality.
+- **Retrieval evaluation is implemented and has never been run on real data.**
+  `aetia eval`, the label schema, the scoring and the evaluation document all
+  exist and are tested at fixture scale, and `eval/cadets-e3.json` holds 36
+  entities across four scenarios transcribed by hand from
+  `tc_ground_truth_report_e3_update.pdf` — a **prose incident report, not a
+  labelled entity set**, since the release ships no machine-readable labels at
+  all. What does not exist is a single run against the real E3 snapshot, so
+  **this project publishes no evaluation figure**, and the fourth item of §10's
+  checklist stays open. Having the command is not having run it.
+
+  Three things bound what such a figure could ever say, all recorded in §9.
+  Retrieval quality and causal correctness are kept strictly separate: a
+  retrieval figure says nothing about whether the edges joining those nodes
+  describe real causality. Labelled-entity recall is **not**
+  attack-reconstruction completeness — 36 labels cannot establish that an attack
+  was reconstructed, and an unlabelled node is not a negative. And some labelled
+  entities are siblings or descendants of every honest anchor a scenario has, so
+  a miss is not automatically a retrieval failure; §9 states that beside the
+  figure rather than under it, and declines to compute a ceiling that a
+  transcriber could set.
+
+  There is **no precision**, in any form, under any name: the labels name only
+  what the report recorded, so an entity returned but not labelled is unlabelled
+  rather than wrong, and there is no denominator for false positives. §11 keeps
+  it deferred with that reason attached, so it is not added later as the
+  correction of an oversight.
 - **Pipe creation is not an edge.** `PipeWrite` and `PipeRead` are modelled;
   `EVENT_CREATE_OBJECT` on a pipe is an accounted gap, because the fork edge
   already carries the causal link. It over-attributes severance in one narrow
