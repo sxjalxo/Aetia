@@ -1,7 +1,8 @@
 use clap::Parser;
 
 use aetia_cli::{
-    build, inspect, run_bench, run_closure_query, run_path_query, Cli, Command, ExitCode, QueryKind,
+    build, inspect, run_bench, run_closure_query, run_eval, run_path_query, Cli, Command, ExitCode,
+    QueryKind,
 };
 
 /// §7's exit-code table is a public contract whose whole point is that a
@@ -143,6 +144,12 @@ fn main() -> std::process::ExitCode {
             baseline.as_deref(),
         )
         .map(|rendered| (rendered, ExitCode::Ok)),
+        Command::Eval {
+            snapshot,
+            labels,
+            out,
+            format,
+        } => run_eval(&snapshot, &labels, out.as_deref(), format),
         Command::Build {
             inputs,
             out,

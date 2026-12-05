@@ -1,11 +1,14 @@
 # Aetia v0.1 Design — Provenance Substrate for Security Telemetry
 
 Date: 2026-08-30
-Status: Design frozen. Every crate in section 3 is implemented and on `main`,
-including two adapters — `aetia-cadets` and `aetia-auditd` — and the benchmark
-harness. The real-dataset gates in section 10 and Appendix C are manual and have
-not been executed. Section 11 lists what is deliberately deferred past v0.1;
-section 12 records what a second adapter established about the model.
+Status: Design frozen. Every crate in section 3 is implemented and tested,
+including two adapters — `aetia-cadets` and `aetia-auditd` — the benchmark
+harness and the evaluation harness. The real-dataset gates in section 10 and
+Appendix C are manual: Appendix C's has been executed and C.7 records it,
+section 10's has been executed in its ingest half only, and its ground-truth
+evaluation has not been run — the machinery for it exists, the run does not.
+Section 11 lists what is deliberately deferred past v0.1; section 12 records
+what a second adapter established about the model.
 
 ## 1. Purpose and Scope
 
@@ -29,7 +32,10 @@ The v0.1 claim is narrow and testable:
   memory-mappable on-disk snapshot format.
 - Five queries: `why`, `ancestors`, `descendants`, `path`, `impact`.
 - `aetia` CLI with text, JSON, and DOT output.
-- `aetia-bench`: ingestion, storage, query, and evaluation measurement.
+- `aetia-bench`: ingestion, storage, and query measurement.
+- `aetia-eval`: labelled-entity recall against a transcribed ground truth,
+  which is retrieval measurement over supplied inputs rather than a generated
+  workload (§9).
 - Fixture-driven test suite; a real CADETS E3 run and a real auditd capture as
   documented manual gates.
 
@@ -82,9 +88,11 @@ aetia/
 │   ├── aetia-cadets   # DARPA TC E3 CADETS adapter
 │   ├── aetia-auditd   # Linux auditd adapter
 │   ├── aetia-fixtures # hand-written traces, built on demand into a temp dir
-│   ├── aetia-bench    # measurement + evaluation harness
+│   ├── aetia-bench    # ingest / storage / query measurement on a generated workload
+│   ├── aetia-eval     # labelled-entity recall against a supplied label file
 │   └── aetia-cli      # `aetia` binary, with the goldens under tests/golden/
 ├── bench/baselines/   # committed benchmark baselines
+├── eval/              # committed label files: the transcribed ground truth and a fixture one
 └── docs/
 ```
 
@@ -96,6 +104,9 @@ aetia-cli
  │    ├── aetia-query ──▶ aetia-graph ──▶ aetia-model
  │    ├── aetia-graph
  │    └── aetia-cadets ─────────────────▶ aetia-model
+ ├── aetia-eval
+ │    ├── aetia-query ──▶ aetia-graph ──▶ aetia-model
+ │    └── aetia-graph
  ├── aetia-query
  ├── aetia-cadets
  └── aetia-auditd ───────────────────────▶ aetia-model
@@ -103,7 +114,13 @@ aetia-cli
 
 `aetia-bench` depends directly on the public APIs of every layer it measures.
 That is not leakage; separating ingestion, construction, serialization, load,
-query, and evaluation cost is precisely its job.
+and query cost is precisely its job.
+
+`aetia-eval` is a sibling of `aetia-bench`, not a part of it, and neither
+depends on the other in production: `aetia-eval` takes `aetia-bench` as a
+**dev**-dependency only, for the `contains_float` helper its determinism test
+reuses. The crate that evaluates does not link the crate that benchmarks. It
+reads no adapter, because its inputs are a finished snapshot and a label file.
 
 ### Enforced boundaries
 
@@ -1013,8 +1030,17 @@ depends on machine load is not reproducible.
 
 ### Default observation time
 
-`T` defaults to the target node's **last observed activity** and is always
-echoed in output. It is never silently `now()`.
+`T` defaults to the target node's **last observed activity**, and every query
+command echoes it in output. It is never silently `now()`.
+
+**`eval` is the one exception, and it is recorded as a gap rather than
+described away.** The evaluation document (§9) names each anchor by kind and
+selector, but records neither the observation time — which it derives per anchor
+node, backward or forward with the kind — nor that the anchors ran unbudgeted.
+A figure in that document therefore cannot be reproduced from the document
+alone: a reader needs the label file and this section too. No field was added
+for it here, because the document's shape is `schema_version` 1 and widening it
+is a schema decision rather than a wording one; §11 carries it as deferred.
 
 ## 7. Command-Line Interface (`aetia-cli`)
 
@@ -1027,7 +1053,16 @@ aetia descendants trace.aetia <selector> [--after TS] [budgets] [--format ...]
 aetia impact      trace.aetia <selector> [--after TS] [budgets] [--format ...]
 aetia path        trace.aetia <from-selector> <to-selector> --after TS [--format ...]
 aetia bench       <build|all> --out results.json [--scale N] [--seed N] [--iterations N] [--quick]
+aetia eval        --snapshot <path> --labels <path> [--out <path>] [--format text|json]
 ```
+
+`eval` is a **top-level** command, not `aetia bench eval`; §9 gives the reason
+and records the deviation. `--snapshot` and `--labels` are both required and
+neither has a default: there is no fallback to generated data, because an
+evaluation of a snapshot nobody named would be a figure attached to nothing.
+`--out` writes the evaluation document; without it only the chosen format is
+printed. `--format` is `InspectFormat`, reused rather than redefined — `dot` is
+meaningless for an evaluation and is therefore not offered.
 
 `<input>...` is one or more files **in stream order**. One input behaves exactly
 as it always did. Several are read as one logical trace: pass one indexes
@@ -1266,23 +1301,38 @@ carries no such collision. `schema_version` moved
 from 1 to 2 when `read` was added, from 2 to 3 when `inputs` was added, and
 from 3 to 4 when `report` gained `deduped`,
 since this object is a documented contract and each was a new key. The
-two other JSON documents version independently: the query document above, now at
+other JSON documents version independently: the query document above, now at
 `schema_version` 4 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
-list of every record behind the edge, 4 when `provenance` gained `deduped`), and
-`aetia bench --out`, now at **2**. Adding the manifest here touched neither, adding
+list of every record behind the edge, 4 when `provenance` gained `deduped`),
+`aetia bench --out`, now at **2**, and `aetia eval --out`, at **1** and never
+yet moved. Adding the manifest here touched none of them, adding
 `deduped` to the snapshot moved the first two for their own reasons and left
 bench alone, and
-the three versions must never be moved together — they are separate contracts
+the four versions must never be moved together — they are separate contracts
 that happen to describe the same snapshot.
+
+**Four documents Aetia writes; one schema it reads.** Those four — query,
+inspect, bench, eval — are outputs, and the rule above governs them. The label
+file `aetia eval --labels` consumes is the other direction: an **input** schema,
+at `schema_version` **1**, so a loader can refuse a shape it does not understand
+instead of misreading it (§9). Input and output schemas are both versioned,
+independently, and neither set moves with the other: a new key in the label file
+does not touch the eval document, and a new key in the eval document does not
+touch the label file. The eval document's 1 is also the newest contract on this
+project and the one to watch, because its shape changed once — `malformed`
+replaced `unresolved_attempted` — while the version stayed at 1. That was
+correct only because nothing had shipped; from the merge of that work onward any
+change to its shape bumps it like every other document here.
 
 **The bench document's 1 → 2 is the first time it has ever versioned**, and it
 moved for a key of its own: `config.deduped`, which records whether the build
 the benchmark measured collapsed duplicate edges (§9). It did not move when the
 snapshot gained `deduped` and the other two documents did, and they did not move
 when it gained this key. That is the independence rule above being exercised
-rather than merely stated, and it is worth recording because until now the rule
-had only two of its three documents to point at.
+rather than merely stated. The eval document arriving at 1 while none of the
+other three moved is the same rule exercised again, from the other end: a whole
+new contract is not a revision of the existing ones.
 
 **`dot`** — Graphviz, for visual inspection. No stability guarantee.
 
@@ -1366,6 +1416,24 @@ changed no answer either.
 This distinguishes "the query worked and found nothing", "the query worked but
 was incomplete" (a budget truncated it, or a frontier was severed by records the
 adapter could not use), and "the query failed".
+
+**`eval` obeys the same contract, and its non-zero is 1.** It exits 1 when any
+scenario's anchor did not resolve, when any label selector was malformed, or
+when an evaluated scenario resolved no `present` label at all — one rule, stated
+in `eval_cmd.rs` beside the code that applies it. A well-formed selector that
+matched no node is **not** in that rule: it is a finding about the trace, and
+exits 0. The document is still written on a non-zero exit, so partial results
+stay inspectable.
+
+**Why 1 and not 2.** Code 2 has a real claim on it — an unresolvable anchor
+literally is a selector matching nothing — and it was rejected anyway, for two
+reasons. The table's purpose is to separate "the query worked and found nothing"
+from "the query failed", and an evaluation that could not run at all is the
+latter: there is no valid empty answer to report, only bad input. And an anchor
+failure covers both a malformed selector and a well-formed one that matched
+nothing, while `query` already returns **1** for a malformed selector — so one
+code cannot be 2 without making the same defect report two different statuses
+depending on which command met it.
 
 ## 8. Test Strategy
 
@@ -1515,6 +1583,37 @@ cannot see a stale baseline; only the baseline comparison can, and that is the
 one check a local run most easily skips. The test puts the failure in the crate
 that owns the invariant, where the message can say what to do about it.
 
+### Evaluation (`aetia-eval`)
+
+The evaluation harness (§9) is covered at fixture scale, without the E3
+snapshot, across three unit modules and one integration file. It is inventoried
+here for the same reason the deduplication table is: this work's own design
+document was folded into this one and deleted, so this table is the only place
+in the repository that says what is tested and where.
+
+| Claim | Where |
+|---|---|
+| both committed label files load under the current schema | `the_committed_fixture_label_file_loads` and `the_committed_cadets_label_file_loads`, `crates/aetia-eval/src/labels.rs` |
+| every way a label file can fail to mean one thing is refused **by name**: no scenarios, no anchor, no entities anywhere, a selector repeated in one scenario, a selector both present and absent, an unknown field, an unknown `outcome` (including the superseded `created` and `attempted`) or anchor kind, and a missing or future `schema_version`; a missing file and malformed JSON each name the path and the defect | the test module of `labels.rs` |
+| no load error message carries a lost line continuation, over all eight `LoadError` variants | `no_load_error_message_carries_a_lost_line_continuation`, same file |
+| the displayed anchor kind is spelt exactly as its JSON value, so a reader can look an anchor back up | `the_displayed_kind_is_spelt_as_the_json_value`, same file |
+| the four-way taxonomy: a found label, a miss, a well-formed selector matching no node, and a malformed one are each counted as themselves and never as another | `recall_counts_present_entities_and_ignores_absent_ones`, `a_present_node_outside_the_closure_is_a_miss`, `a_selector_matching_no_node_is_reported_as_unresolved_not_as_a_miss`, `a_malformed_selector_is_a_label_defect_never_a_miss`, `crates/aetia-eval/src/score.rs` |
+| absence is closure-scoped: a selector matching nothing and one whose matches all lie outside the closure are both confirmed absent, while one matching a node inside it is a false presence | `an_absent_entity_that_resolves_but_is_outside_the_closure_is_confirmed_absent` and `an_absent_selector_is_a_false_presence_if_any_matching_node_is_present`, same file |
+| an anchor that resolves to nothing, and one that cannot be read, are errors carrying the selector rather than a zero score | `an_unresolvable_anchor_is_an_error_not_a_zero_score` and `an_unreadable_anchor_is_an_error_carrying_the_selector_error`, same file |
+| all four anchor kinds over a graph built to distinguish the two observation times, and a `descendants` anchor reaching a sibling `why` cannot | `every_anchor_kind_uses_the_observation_time_of_its_own_direction` and `a_descendants_anchor_reaches_a_sibling_that_why_cannot`, same file |
+| `addr:` resolution: with and without a port, malformed rather than unmatched, the address map built once for a run that needs it and never for one that does not | `addr_without_a_port_matches_a_node_by_local_and_by_remote_address`, `addr_with_a_port_does_not_match_the_same_ip_at_another_port`, `a_malformed_addr_selector_is_malformed_not_unmatched`, `the_address_map_is_built_once_for_a_run_with_several_addr_selectors` and `a_run_with_no_addr_selector_never_scans_for_addresses`, same file |
+| the document carries no float, no "precision" outside the methodology block, and neither spelling of the forbidden caption; `methodology` is pinned to exactly three keys; identical inputs serialize identically; an unevaluated scenario contributes nothing to the aggregate and carries no count fields | the test module of `crates/aetia-eval/src/report.rs` |
+| the fingerprint is FNV-1a as documented — the published vectors, and a chunked read equal to a whole one | `fnv1a64_matches_the_published_test_vectors` and `a_chunked_read_gives_the_same_fingerprint_as_a_whole_read`, same file |
+| the exit contract end to end: 0 for a success and for a well-formed selector matching no node, 1 for a missing label file, a failed anchor, a malformed selector and an evaluated scenario with no resolved `present` label — with no figure printed where nothing was measured | `crates/aetia-cli/tests/eval.rs` |
+| `--format json` and `--out` are the same document, and the anchor's kind appears in both the text output and the document | `the_json_format_and_the_out_file_are_the_same_document` and `the_anchor_line_and_the_document_both_name_the_kind`, same file |
+
+The integration file builds its label sets **in test** rather than committing a
+second file under `eval/`: a near-duplicate of the fixture file there would sit
+beside real ground truth and could be mistaken for it. The committed
+`eval/fixture-wget-drop.json` is used for the success path, the absence path and
+the two anchor-rewriting tests; every failure mode comes from a label set built
+in the test that needs it.
+
 ### Layers
 
 1. **Unit tests** per crate.
@@ -1529,7 +1628,7 @@ that owns the invariant, where the message can say what to do about it.
    - `n ∈ ancestors(m)` if and only if `m ∈ descendants(n)` under mirrored time
      bounds.
 
-## 9. Benchmark and Evaluation Harness (`aetia-bench`)
+## 9. Benchmark and Evaluation Harness (`aetia-bench`, `aetia-eval`)
 
 ```
 aetia bench <build|all> --out results.json
@@ -1603,7 +1702,9 @@ this section said "nodes-visited", which maps to neither field: a
 time-respecting traversal re-expands a node once per improving bound, so
 expansions and answer size are different numbers.
 
-**Evaluation** — specified, not implemented; see the next subsection.
+**Evaluation** — not measured here at all. It is `aetia-eval`'s, it takes
+supplied inputs rather than a generated workload, and it has its own document;
+the subsections below it describe it.
 
 ### Workload
 
@@ -1719,32 +1820,40 @@ writes a random sync marker — but no metric depends on that. File size is
 stable, record order is the order the generator emits, and every deterministic
 metric is a function of content and read order.
 
-### Evaluation: two distinct concepts
+### Evaluation: two separations, both binding
 
-**Status: specified, not implemented.** The retrieval metrics and the
-ground-truth loader below describe a design, not shipped behaviour: `aetia
-bench` has no `eval` subcommand.
+**Status: shipped, unrun.** `aetia eval`, the label file, the scoring and the
+evaluation document all exist and are tested at fixture scale. No run against
+the real E3 snapshot has happened, so **no evaluation figure from this project
+exists**; §10 keeps that checklist item open.
 
-They need the DARPA TC E3 labels. The ground truth has since been obtained —
-`tc_ground_truth_report_e3_update.pdf`, from the `ground truth/` folder of the
-same release — and reading it changed what this work is. **The release ships no
+The ground truth is `tc_ground_truth_report_e3_update.pdf`, from the
+`ground truth/` folder of the same release. **The release ships no
 machine-readable labels at all.** That PDF is a narrative incident report: it
 describes the engagement in prose, and the one artifact this project uses as its
 worked example, `/tmp/vUgefal`, appears there in a transcript of operator
-commands rather than in any entity list.
+commands rather than in any entity list. So the labels are **transcribed by a
+human reading prose**, and the file records that provenance rather than
+pretending to be generated.
 
-So the remaining work is transcription against a prose document, not parsing a
-label file, and the format it must be designed against is "whatever a human
-reads out of that report". It still gets its own plan, for that reason rather
-than for the earlier one. The separation of retrieval from causal correctness
-below is a binding requirement on that plan.
+**Evaluation is a separate command from benchmarking**, and the deviation from
+this section's earlier implication of a `bench eval` subcommand is recorded in
+these terms:
 
-The harness will measure **retrieval** quality. It will not, and must not be
+> Evaluation is exposed as `aetia eval`, not `aetia bench eval`. Benchmarking
+> uses internally generated workloads controlled by `--scale` and `--seed`;
+> evaluation operates on externally supplied provenance snapshots and label
+> files. The commands therefore represent distinct workflows and produce
+> independently versioned result documents.
+
+#### Separation one: retrieval is not causal correctness
+
+The harness measures **retrieval** quality. It does not, and must not be
 described as, establishing **causal correctness**. These are kept separate in
 every report and every claim.
 
-**(a) Node-set retrieval metrics.** Precision, recall, and F1 of the node set
-returned by a query against a labeled set of attack entities, together with
+**(a) Node-set retrieval metrics.** Labelled-entity recall of the node set
+returned by a query against a labelled set of attack entities, together with
 **result size** — the figure any future reduction technique must beat. These
 metrics say how well Aetia retrieves the entities an analyst cares about. They
 say nothing about whether the edges connecting those nodes describe genuine
@@ -1757,36 +1866,394 @@ model's direction invariants, the fixture suite (particularly
 timestamp-monotonicity property test, and the `source_offset` evidence chain
 that lets any individual edge be traced to the originating telemetry record.
 
-`aetia-bench` must report the two under separate headings, and no summary figure
-combines them. Reporting node-set F1 as evidence of causal correctness would
-claim more than the benchmark establishes.
+The two are reported under separate headings, and no summary figure combines
+them. Reporting a retrieval figure as evidence of causal correctness would claim
+more than the evaluation establishes.
 
-### Ground-truth format
+#### Separation two: labelled-entity recall is not attack-reconstruction completeness
 
-**Status: specified, not implemented.** There is no ground-truth loader and no
-label file in the repository. This format is a placeholder for the plan
-referred to under "Evaluation: two distinct concepts", which supersedes it
-once the real TC E3 labels have been read.
+From **36 labels** nothing about completeness can be claimed. The figure
+establishes *coverage of known labelled entities* and no more: it does not
+establish that the attack was reconstructed completely, and unlabelled nodes are
+**not negatives**. The closure legitimately holds thousands of benign nodes that
+are genuinely causally connected, and the report never set out to label them.
 
-Aetia-owned, expected to require one revision once the official TC E3
-ground-truth documentation has been read:
+Every figure, heading and sentence therefore names the metric in full —
+**"labelled-entity recall"** — and never a bare "recall", and no figure is ever
+captioned as attack-reconstruction recall. A test asserts that the serialized
+document contains neither that caption nor the word "precision" outside the
+methodology block, so the naming is pinned rather than remembered.
 
-```toml
-[scenario]
-name = "cadets-e3-bovia"
-dataset = "darpa-tc-e3-cadets"
+**No precision is reported, in any form, under any name**, and the reason
+travels with the document rather than living only here:
 
-[[attack_entity]]
-uuid = "…"
-role = "entry"        # entry | payload | c2 | artifact
+> No precision is reported: the labels name only the entities the ground truth
+> records, so an entity that is returned but not labelled is unlabelled rather
+> than wrong, and there is no denominator for false positives.
 
-[[query]]
-kind = "why"
-selector = "path:/tmp/vUgefal"
-at = "…"
-expect_contains = ["…"]
-expect_absent   = ["…"]
+That sentence is the `methodology.note` field of every evaluation document, and
+a test pins it, because it is the only place a reader of the document *alone*
+learns why the figure has no counterpart. `methodology` is a fixed shape — one
+metric string, `precision_reported: false`, and that note — and a test forbids
+the word "precision" anywhere else in the serialized document and pins
+`methodology`'s keys to exactly those three, so neither a new field nor a renamed
+one can smuggle a figure in. The remaining residual is honest and recorded: the
+note is free text, so prose could still carry a number. No type prevents that;
+this paragraph and review do.
+
+### `aetia eval`
+
 ```
+aetia eval --snapshot <path> --labels <path> [--out <path>] [--format text|json]
+```
+
+Both inputs are required, with no generated fallback and no default path (§7).
+
+**What is scored.** Per scenario, the union of its anchors' closures is taken,
+and each `present` label is sought in that node set. Anchors are unlimited
+(`Budgets::unlimited()`): a budgeted anchor would truncate the closure and
+depress recall in the one way that looks like a real result.
+
+**The denominator is `present_resolved`** — `present` labels whose selector
+resolved to at least one node — and it is always shown beside the numerator.
+Four outcomes that look alike are kept apart, and the taxonomy is the point of
+the whole command:
+
+| | meaning | effect | in the document |
+|---|---|---|---|
+| found | resolved, inside the closure | numerator | `present_found`, an integer per scenario and in the aggregate |
+| miss | resolved, outside the closure | a retrieval finding, named in the output | `misses`, a list of selectors per scenario |
+| present unresolved | **well-formed**, matched no node | a **finding about the trace**, outside the denominator | `present_unresolved_selectors`, a list of selectors per scenario; `present_unresolved`, its count, in the aggregate |
+| `malformed` | the selector could not be parsed | a **label-file defect**, never blamed on retrieval | `malformed`, a list of selectors per scenario and its count in the aggregate |
+
+**A list and the count of that list never differ only by word order.** The
+per-scenario list carries the `_selectors` suffix and the aggregate's integer
+does not, because `unresolved_present` beside `present_unresolved` was two
+spellings of one concept holding two different types, and the one place a reader
+learns this vocabulary is this table. Every aggregate count that *describes a
+list* is folded from that list rather than computed by subtraction, so it cannot
+disagree with the list it summarises; the counts that describe no list —
+`present_found`, `absent_confirmed`, `result_size_total` — are sums of the
+per-scenario integers.
+
+Present unresolved and `malformed` are never merged. Folding a transcription
+error into the recall figure would conflate label quality with retrieval
+quality, which is the one conflation this evaluation exists to prevent; and a
+trace that genuinely lacks an entity the ground truth records is exactly the
+coverage gap the evaluation exists to surface, so it is reported rather than
+hidden and it is not a defect.
+
+**Nothing measured renders "not measurable", never `0 of 0`.** A fraction whose
+denominator is zero claims a measurement that did not happen, wherever it
+appears — so an evaluated scenario with no resolved `present` label prints
+`not measurable (no present label resolved)`, an aggregate with no evaluated
+scenario prints `not measurable (no scenario was evaluated)`, and a scenario
+with no `absent` label prints `no absent entities labelled`. A scenario whose
+anchor did not resolve prints `NOT EVALUATED` with the error **first** and no
+figure at all, contributes nothing to the aggregate, and in the document carries
+a `status` tag with no count fields to misread.
+
+**The exit rule** is one sentence and lives in §7's table: non-zero if any
+scenario is `AnchorFailed`, any selector was `malformed`, or any evaluated
+scenario has `present_resolved == 0`. A well-formed label matching nothing exits
+0 and is reported by name. Broken machinery must never be able to masquerade as
+a bad result.
+
+**The evaluation document** is the fourth document Aetia writes,
+`schema_version` **1** (§7). It is deterministic by construction — integers,
+strings and booleans only, no float, no timing, no iteration count — and
+identical inputs on the same machine produce a byte-identical document. It
+records snapshot identity, label-file identity, methodology, and — per scenario
+— the anchor as `kind:selector`. That anchor string is the **only** query
+parameter in it: the observation time and the budgets are not recorded, which §6
+states as a gap.
+Identity has two halves. The **semantic** half is the one that matters and is
+free: `source_name`, `adapter_version`, node and edge counts and `deduped`,
+straight from the snapshot's own report block, which tells a reader which
+*build* produced the figures. The **byte** half is a 64-bit FNV-1a
+**fingerprint, not a digest** — the workspace has no hashing and
+`std::hash::DefaultHasher` is explicitly unstable across Rust releases while
+this project pins the channel and not a version (§3's dependency policy). Its
+algorithm is written out in a doc comment, it is checked against the published
+FNV test vectors, it is named `*_fingerprint` so nothing claims to be
+cryptographic, and it exists to notice that an input changed rather than to
+resist anyone changing one deliberately. It is computed by streaming the file in
+64 KiB chunks, because a real snapshot is ~160 MB and the mmap already holds it.
+
+**Testing is fixture-scale first.** The machinery is covered by `cargo test`
+without the E3 snapshot, which lives outside the repository and is regenerable
+rather than committed: a small label file over the `wget-drop` fixture graph —
+itself modelled on §3.1's exploit source — exercises loading, resolution, the
+recall arithmetic, the absence assertions and every failure mode. **The real run
+is a documented manual gate**, like §10's, and §10's instruction to rebuild with
+`--no-dedupe` applies if the published figures are to be comparable with the
+ingest half's.
+
+### The label file
+
+Aetia-owned, **JSON**, committed as a fixture under `eval/`, keyed by
+**selector** — `path:`, `pid:`, `addr:` or `uuid:` — because that is what the
+graph can resolve: the report names paths, pids and addresses and never a CDM
+uuid. A `node:` selector is refused deliberately, because node ids renumber on
+every rebuild and a label keyed to one would silently rot. Selectors are
+**strict** here, unlike the query CLI where a bare argument means `path:`: a
+label file must distinguish "your selector is wrong" from "the trace lacks this
+entity", and lenient parsing turns a typo into a valid selector matching
+nothing.
+
+**JSON rather than TOML, and this document had already settled it.** The opening
+of this section records that an earlier draft specified `--config bench.toml`
+and that it is not implementable — the workspace has no TOML parser and adding
+one breaks the no-new-dependency rule of §1 and §3. An earlier draft of the
+evaluation design proposed TOML and was wrong for a reason already written down
+here. JSON is also the better fit: `serde_json` is a dependency already, the
+loader reuses the same derive machinery as every other document, and the
+provenance fields become **contract** rather than comments. A comment cannot be
+validated; a required field can.
+
+```json
+{
+  "schema_version": 1,
+  "dataset": {
+    "name": "darpa-tc-e3-cadets",
+    "source": "TC_Ground_Truth_Report_E3_Update.pdf",
+    "sections": ["3.1", "3.8", "3.13", "3.14"]
+  },
+  "scenarios": [
+    {
+      "id": "3.1",
+      "date": "2018-04-06",
+      "name": "nginx backdoor, drakon in memory",
+      "entities": [
+        {
+          "selector": "path:/tmp/vUgefal",
+          "as_written": "F1>putfile ./deploy/archive/drakon.freebsd.x64_139.123.0.113 /tmp/vUgefal",
+          "role": "payload",
+          "outcome": "present",
+          "note": "the report's own text, our reading of it, and why"
+        }
+      ],
+      "anchors": [
+        { "kind": "why", "selector": "path:/tmp/vUgefal" },
+        { "kind": "descendants", "selector": "path:/tmp/vUgefal" }
+      ]
+    }
+  ]
+}
+```
+
+**Every label records the report's text verbatim in `as_written`, our
+interpretation in `selector`, and the reason in `note`.** A label whose two
+fields differ is visibly a judgement rather than a fact, and the source needs
+that: §3.1 writes `/tmp/vUgefal` while §3.8 and §3.13 write `rm vUGefai` —
+different capital, different final letter — which is the operator's own log
+mistyped. **The judgement travels with the input, not with the figure.** `note`,
+`as_written`, `role` and `from_figure` are read by the loader and live in the
+label file; the evaluation document carries **none** of them. What it carries is
+the selectors by name — unresolved, missed, falsely present, malformed — so a
+reader who meets a selector in the document looks its reasoning up one file
+away, in the committed `eval/cadets-e3.json`. §11 records the consequence in the
+terms the code supports: the scorer does not read notes, so nothing a note says
+can change a score or travel into the output. `from_figure` marks a label
+resting on a human reading a figure. Every struct carries
+`deny_unknown_fields`, so a misspelt
+`note` or `from_figure` is refused instead of silently vanishing — the format
+exists to make judgements visible, and a typo that erases one defeats it. A
+`schema_version` is read from the raw JSON **before** the typed conversion, so a
+file from a future schema is refused as a version rather than misdiagnosed as
+corrupt. A label set with no scenarios, a scenario with no anchor, a set with no
+entities at all, a selector repeated in one scenario, and a selector labelled
+both present and absent are each refused by name: a file that cannot mean one
+thing must not be scored at all.
+
+**`role` is descriptive and scores nothing**: `entry`, `payload`, `c2`,
+`artifact`, `target`.
+
+**`outcome` is `present` | `absent` and describes the entity's expected
+presence, not the operation's result.** This is the correction of an earlier
+rule that read "a failed operation implies the entity is absent", which is
+**wrong for failed deletions**: `rm vUGefai (failed)` means the file is **still
+there**, because §3.1 created it and a deletion that fails leaves the file where
+it was. The marker qualifies the `rm`, not the file. The one case in which a
+failure marker does imply absence is a failed **creation** —
+`putfile … sendmail (failed)` in §3.8, the label file's only `absent` label —
+because
+there the failed operation *is* the entity's creation. An unknown `outcome`
+value, including the superseded
+`created` and `attempted`, is refused by serde, so a pre-rename file fails
+loudly instead of scoring every label at the wrong polarity.
+
+**`absent` is scoped to the scenario's closure, and total absence is the thing
+the scorer cannot assert.** An absence is defeated only by a matching node
+*inside* that scenario's closure; a selector that matches no node at all, and a
+selector whose every matching node lies outside the closure, are both recorded
+as **confirmed absent** (`score.rs`, pinned by
+`an_absent_entity_that_resolves_but_is_outside_the_closure_is_confirmed_absent`).
+So a confirmed absence is evidence that the entity **is not in this
+explanation**, and never that it does not exist — which is weaker than it looks
+and must not be quoted as the stronger claim. §11 keeps the stronger assertion
+deferred for exactly that reason. The label file's one `absent` label is the
+case where the two readings coincide: §3.8's `path:/tmp/sendmail` comes from a
+`putfile` the report marks `(failed)`, and a file the report says was never
+created would be absent from the closure and absent everywhere alike, so
+nothing is **expected** to turn on the distinction there — itself a reading of
+the report, not a measurement of the trace. Strengthening the check — a label that asserts absence from
+the whole trace, and a scorer that can tell the two apart — is **deferred and
+needs its own design pass** (§11), not a defect of what shipped.
+
+**Inferences are recorded on the label that produced them, never applied
+globally.** A second superseded rule said a bare `putfile` destination is
+`/tmp`-relative, generalising from §3.13's `font`; it is **false** —
+§3.13's `netlog` and `sendmail` resolve to `/var/log/…`, which the report writes
+out. Each bare destination was resolved from its own corroborating line instead,
+and the working directory of one operator console appears to move mid-session
+with no `cd` recorded. The weakest such inference is named in its own `note`.
+
+**Anchors are `why | ancestors | descendants | impact`**, several per scenario,
+and their closures are unioned. The kind is load-bearing twice over. It selects
+the observation time — backward kinds (`why`, `ancestors`) take
+`default_observation_time`, the target's last activity; forward kinds
+(`descendants`, `impact`) take `default_forward_observation_time`, the source's
+first — and a backward time on a forward query returns an empty closure
+*silently*, which would read as a retrieval failure rather than an error. And it
+is rendered beside the selector as `kind:selector`, because `why:path:/x` and
+`descendants:path:/x` measure two different sets and a figure cannot be
+interpreted without knowing which.
+
+**A single backward anchor per scenario cannot be enough, and the argument is
+structural rather than measured.** A backward closure admits ancestors of its
+target and nothing else. A labelled entity that is a *sibling* of the anchor —
+written by the same parent process — or a *descendant* of it is therefore
+outside every backward closure the scenario could take, however the graph turns
+out: no choice of `why` anchor reaches it, and a scenario whose labels are
+mostly siblings of its one honest anchor would report a recall describing the
+anchor's direction rather than the tool. That is why the forward kinds exist and
+why the committed label file anchors §3.13 and two other scenarios forward as
+well as backward. **No figure is stated for either arrangement**: none has been
+produced, and §10 forbids stating one until the gate runs.
+
+**Recall is per scenario, scored against that scenario's own anchors.** An
+entity from §3.14 has no business in §3.1's closure and must not be expected
+there. The aggregate is the fold over evaluated scenarios, reported with its
+composition rather than as a bare number.
+
+**The label file is an input schema, versioned independently of the four
+documents Aetia writes** (§7).
+
+**The `uuid`-keyed placeholder that stood here is deleted, not updated**, and
+the wrong prediction is worth more as a record than as a quiet correction. This
+section used to carry a TOML sketch keyed by `uuid` and predicted it would need
+"one revision once the official TC E3 ground-truth documentation has been read".
+What it needed was **replacement**: the report contains no UUIDs, so the key was
+unusable; the format was TOML, which this project cannot parse; and the sketch's
+`expect_contains` / `expect_absent` arrays put the expectations in the query
+rather than on the entity, where the provenance of each judgement has to live.
+Nothing of it survives but the `role` vocabulary.
+
+### What this ground truth can support, and what it cannot
+
+**The transcription, as committed.** 36 labels across **four** scenarios — §3.1
+seven, §3.8 six, §3.13 fifteen, §3.14 eight — of which 35 are `present` and one
+`absent`, under seven anchors (four `why`, three `descendants`). An earlier
+estimate of "forty-odd labels" was made from raw interaction lines without
+separating paths from addresses; **36 is the number**, and §4.1 of the report is
+omitted.
+
+**Some misses are not retrieval failures, and this belongs beside the figure
+rather than under it.** A labelled entity can be a sibling or a descendant of
+every honest anchor a scenario has, and therefore unreachable from any of them
+by construction. The transcription recorded that judgement **on each label's own
+`note`**, naming the direction it would have to be reached from — but the
+judgement is a reading of the ground-truth report rather than a measurement of
+the graph, so **this section states no count of it**, per §10's prohibition. What
+it states is the category. §3.13 is where it bites hardest: some of its labelled
+files appear in that section only on an edge of the nginx worker — some as drops
+of one operator console, others only as that console's cleanup `rm` targets,
+their own notes saying which. Either way they are siblings of the anchor rather
+than its ancestors, and the report gives nginx no pid and no binary path in any
+CADETS section, so no selector for it exists and no honest anchor stands above
+them. Read without this paragraph, §3.13's recall would read as Aetia having
+missed those entities. It would not have.
+
+**There is deliberately no computed ceiling and no per-entity prediction
+field.** "Reachable in principle" is a transcriber's judgement about the real
+graph, not a computed property of it, and an `expected_reachable` flag per
+entity would let a transcriber excuse a real miss **in advance**. Prose a reader
+must read beats a number a transcriber can set. The misses stay named in the
+output, and this is the paragraph that explains the category.
+
+**Some misses are permanent and expected**, and they are the price of a
+correction. `path:/tmp/vUgefal` is labelled `present` in both §3.8 and §3.13
+because `(failed)` qualifies the `rm` and not the file. Neither label is
+**expected** to be reachable from its own section's anchors — on the typo
+reading no edge there names that path at all, and on the other reading the
+unlink is an *outgoing*
+edge of the nginx worker, which makes the path a sibling of every anchor those
+sections have. So **doing the correct thing can only make the eventual figure
+worse**, and what the correction bought is worth stating precisely, because the
+scorer's absence is closure-scoped. Had those labels stayed `absent`, each would
+be **expected to come back confirmed absent**: the path is expected to lie
+outside those scenarios' closures on either reading, and the scorer confirms an
+absence whenever no matching node is inside the closure — the second half of
+that is code (`score.rs`), the first half a reading of the report. The old labels would have taken a free credit for an entity's
+not being somewhere it could never have been, and nothing in the output would
+have flagged it. So the trade is expected misses, named in the output, for silent
+spurious confirmations — a loud finding in place of a quiet unearned one, which
+is the better side of the trade and the opposite of a false presence. It is
+stated here because a later reader would otherwise file the misses as bugs. A
+miss is honest about one unreachable label; a spurious confirmation inflates the
+absence evidence and says nothing.
+
+**§4.1 is omitted, and the reason is a tautology rather than an absence.** The
+section has two candidate selectors — `addr:62.83.155.175` and
+`addr:128.55.12.167:25` — and **they resolve to the same netflow node**, the
+inbound SMTP connection, so any anchor-and-label pair built from them scores
+1 of 1 **by construction**, since a closure contains its own start node. That is
+a tautology wearing a measurement's clothes, which is worse than an omission.
+§4.1 also has no path and no pid anywhere: unlike every §3 section it carries
+Connections only, no Files and no Processes block. The entities an honest anchor
+would reach — the smtpd process, the mail spool, the delivered messages — are
+named nowhere, and inventing one was refused: a fabricated anchor makes
+`aetia eval` exit non-zero **permanently**, masking every real failure behind a
+standing one.
+
+**`addr:` is safe as a label and dangerous as an anchor.** §3.8, §3.13 and
+§3.14 share their attacker addresses **verbatim**, down to the same synthetic
+local ports, and an `addr:` selector resolves to every node carrying that
+address. A forward `addr:` **anchor** would therefore union three days of attack
+into one scenario's closure, so `result_size` would stop describing the scenario
+and a label could be credited through another day's activity. As a **label** the
+same sharing is harmless, because any one matching node inside the closure is a
+retrieval — the semantics a re-created path already needs. Sixteen `addr:`
+labels are committed; no `addr:` anchor is.
+
+**The report's figures were never consulted, and the rule about them is
+satisfied by absence rather than by judgement.** The rule is that a figure may
+corroborate a label but never be its sole source, and any label resting on one
+is marked `from_figure`. The machine that did the transcription has `pdftotext`
+and no `pdftoppm`, `pdfimages` or `pdftocairo`, and the Read tool's PDF
+rendering fails, so none of the 21 image XObjects could be rasterised and every
+`§x.y.5 Graph` heading extracts with nothing under it. **`from_figure` is false
+on every one of the 36 labels.** This costs something: the attack graphs are the
+richest per-scenario ground truth in the report, and a figure could settle the
+two typo readings that gate §3.13's unreachable siblings.
+
+**The ground truth disagrees with itself, and that bounds what any figure from
+it can claim.** The report contradicts itself in several places, and the
+contradictions are recorded on the labels they bear on rather than counted here:
+a count would rest on a working list that is not in this repository, and a figure
+no reader of the repository can check is not stated. What can be checked is in
+the PDF itself. The clearest case is §3.14.4.3's
+`sshd: connection to 198.115.236.119:80`, a callback that can only have happened
+if the injection succeeded —
+contradicting §3.14's narrative, its Comments block and its event log, all three
+of which say it failed. Several addresses the report names were declined for
+cause on grounds like these, each with the reason recorded at the time, rather
+than labelled and left to resolve or not.
+The structure is also not uniform: §3.13's graph is `§3.13.6`, not
+`§3.13.5`, because §3.13.5 is a second Interactions block. A transcription
+against this source is a judgement throughout, which is why each judgement is
+recorded on the label it produced.
 
 ### Continuous integration
 
@@ -1919,10 +2386,22 @@ motivating query returned `complete: false` with eleven severed frontiers, all
 carrying the same reason — `EVENT_CREATE_OBJECT on Pipe`, the modelling gap this
 document describes in §6 — and no damaged input anywhere in the answer.
 
-**What remains is the fourth checklist item below, ground-truth evaluation**,
-for the reason §9 now gives: the release ships no machine-readable labels. Until
-that runs, this gate is half executed, and the restriction at the end of this
-section still binds.
+**What remains is the fourth checklist item below, ground-truth evaluation. The
+machinery for it now exists; the run does not.** `aetia eval`, the label file
+and the evaluation document shipped (§9), and the 36 transcribed labels are
+committed at `eval/cadets-e3.json`. What has not happened is a single execution
+against the real E3 snapshot: every figure quoted from `aetia eval` so far comes
+from fixture graphs, which §8 builds on demand and which this section forbids
+presenting as a CADETS result. So **this gate is still half executed**, the
+checklist item below stays open, and the restriction at the end of this section
+still binds.
+
+Running it needs what the paragraph below needs — the three Avro inputs and a
+rebuild — plus one thing the ingest half did not: the anchors must resolve in
+the rebuilt snapshot. All seven are `path:` selectors under `/tmp`, four
+backward and three forward, so a scenario whose anchor path is absent from the
+snapshot reports `NOT EVALUATED` by name and exits non-zero rather than scoring
+zero. That is the intended behaviour and is not a result either.
 
 **Resuming this gate means rebuilding, not reopening.** Rebuild with
 `--no-dedupe`: that run predates the default collapse, and only a plain build
@@ -1948,12 +2427,17 @@ rather than file objects — bound what any resulting figure can claim.
 Appendix A defines the checklist: full ingest of the trace, `IngestReport`
 captured, graph statistics recorded, ground-truth evaluation executed, and the
 resulting numbers published against the exact commit hash that produced them.
+The fourth item is **open**: having the command is not having run it, and this
+document does not record the existence of machinery as the satisfaction of a
+gate.
 
 No figure derived from fixtures may be presented as a CADETS result. That
 restriction is not lifted by the run above: the figures in `README.md` are from
 the real trace and name the commit that produced them, which is the only way a
-CADETS result may be stated. No evaluation figure may be stated at all until the
-fourth item runs.
+CADETS result may be stated. **No evaluation figure may be stated at all until
+the fourth item runs** — not the recall fraction, not the result size, and not
+the reachability judgement §9 records, which is a reading of the ground truth
+rather than a measurement of the graph.
 
 **Appendix C defines a second manual gate** of the same kind, for the auditd
 adapter over a locally produced capture. Its assertion is conservation rather
@@ -1968,6 +2452,38 @@ uncommitted.
 Deliberately excluded from v0.1. Each requires its own design pass.
 
 - Query language.
+- **Precision, in any form, under any name, including precision@k** — and with
+  it any ranking of results that would make precision@k definable. This is a
+  deferral with a reason rather than an omission: §9 records why the figure
+  cannot be computed from this ground truth at all, since the labels name only
+  what the report recorded and an unlabelled entity in the closure is unlabelled
+  rather than wrong. Reviving it needs a labelled set with a defensible negative
+  class, or a ranking whose ordering means something, and either is its own
+  design pass with its own argument. **Nobody should add it as the correction of
+  an oversight.** It was refused.
+- **A total absence in the label schema, as distinct from the per-scenario
+  absence that shipped.** `outcome: absent` asserts the narrower thing: that
+  *this* scenario's closure does not contain the entity. The scorer confirms an
+  absence whenever no matching node lies inside the closure, so a node that
+  exists in the graph but outside it is confirmed absent, and §9 records what
+  that does and does not prove. What is deferred is the **stronger** assertion —
+  that nothing matching the selector exists anywhere in the trace — which the
+  scorer cannot express today and a `note` cannot supply, because the code does
+  not read notes. It needs its own design pass rather than a flag: the two
+  assertions have different evidence, different failure modes and different
+  denominators, and a label file that mixed them silently would make a
+  closure-scoped pass read as the stronger claim. Related and also open: a label
+  for the pre-existing entity a failed operation targeted, which is why
+  `role: target` is defined and unused.
+- **The observation time and the budgets in the evaluation document.** The
+  document records each anchor as `kind:selector` and nothing else of the query,
+  so the time bound each closure was taken under — derived per anchor node, and
+  different for the backward and forward kinds — cannot be read back from it,
+  and neither can the fact that the anchors ran unbudgeted (§6, §9). A figure in
+  it is therefore not reproducible from it alone. Closing this is a widening of
+  `schema_version` 1 and belongs with the schema's next revision, not with a
+  wording fix; it is recorded here so a reader of a future figure knows what the
+  document does not say.
 - ATLAS adapter; further DARPA TC datasets including E5.
 - PyO3 Python bindings over the stabilized Rust API.
 - Live and streaming telemetry adapters: tailing a running auditd, Sysmon,

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "dataset": {
+    "name": "fixture-wget-drop",
+    "source": "crates/aetia-fixtures/src/lib.rs, modelled on report section 3.1",
+    "sections": ["3.1"]
+  },
+  "scenarios": [
+    {
+      "id": "fixture",
+      "date": "2018-04-06",
+      "name": "wget drop, fixture scale",
+      "entities": [
+        { "selector": "path:/tmp/vUgefal", "as_written": "F1>putfile ./deploy/archive/drakon.freebsd.x64_139.123.0.113 /tmp/vUgefal", "role": "payload", "outcome": "present" },
+        { "selector": "pid:4721", "as_written": "exploit: connection on port 80 from 81.49.200.166", "role": "entry", "outcome": "present", "note": "nginx worker; the fixture gives it pid 4721" },
+        { "selector": "path:/tmp/absent-by-design", "as_written": "F1>putfile ./deploy/archive/drakon.freebsd.x64_139.123.0.113 /tmp/absent-by-design (failed)", "role": "artifact", "outcome": "absent", "note": "A failed PUTFILE, which is the one case in which a failure marker implies absence, because there the failed operation is the entity's creation: a file never created is absent from the closure and absent everywhere. Invented for this fixture, not transcribed. No node in the wget-drop graph matches this path, so the label asserts the absence path. A failed `rm` would be the wrong line to put here: it leaves the file where it was, so the entity is PRESENT, which is the rule the real ground truth corrects (design.md section 9)." }
+      ],
+      "anchors": [{ "kind": "why", "selector": "path:/tmp/vUgefal" }]
+    }
+  ]
+}

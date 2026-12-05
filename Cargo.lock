@@ -46,12 +46,27 @@ dependencies = [
  "aetia-auditd",
  "aetia-bench",
  "aetia-cadets",
+ "aetia-eval",
  "aetia-fixtures",
  "aetia-graph",
  "aetia-model",
  "aetia-query",
  "apache-avro",
  "clap",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "aetia-eval"
+version = "0.1.0"
+dependencies = [
+ "aetia-bench",
+ "aetia-fixtures",
+ "aetia-graph",
+ "aetia-model",
+ "aetia-query",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
