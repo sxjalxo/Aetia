@@ -108,12 +108,15 @@ pub struct Counts {
     pub created_found: u64,
     pub attempted_total: u64,
     pub attempted_correctly_absent: u64,
-    /// `created` selectors matching no node, or unreadable: label-file defects,
-    /// reported as their own figure and kept out of the denominator.
+    /// Well-formed `created` selectors that matched no node. A finding, not a
+    /// defect: the trace may genuinely not contain an entity the ground truth
+    /// records, which is the kind of coverage gap this evaluation exists to
+    /// surface. Kept out of the recall denominator.
     pub unresolved_created: Vec<String>,
-    /// `attempted` selectors that cannot be read. (One that is well-formed but
-    /// matches nothing is correctly absent, not unresolved.)
-    pub unresolved_attempted: Vec<String>,
+    /// Selectors, `created` or `attempted`, that could not be parsed. A
+    /// label-file defect. (A well-formed `attempted` selector matching nothing
+    /// is not here: it is correctly absent.)
+    pub malformed: Vec<String>,
     /// Created, resolved, absent from the closure.
     pub misses: Vec<String>,
     /// Attempted, yet present.
@@ -175,7 +178,7 @@ pub fn score(g: &Graph, labels: &Labels) -> Vec<ScenarioScore> {
                     Outcome::Created => {
                         c.created_total += 1;
                         match resolved {
-                            Err(_) => c.unresolved_created.push(e.selector.clone()),
+                            Err(_) => c.malformed.push(e.selector.clone()),
                             Ok(nodes) if nodes.is_empty() => {
                                 c.unresolved_created.push(e.selector.clone())
                             }
@@ -193,7 +196,7 @@ pub fn score(g: &Graph, labels: &Labels) -> Vec<ScenarioScore> {
                         c.attempted_total += 1;
                         match resolved {
                             // A selector that cannot be read cannot assert an absence.
-                            Err(_) => c.unresolved_attempted.push(e.selector.clone()),
+                            Err(_) => c.malformed.push(e.selector.clone()),
                             // Never created, so no node: correctly absent.
                             Ok(nodes) if nodes.is_empty() => c.attempted_correctly_absent += 1,
                             Ok(nodes) if nodes.iter().any(|n| closure.contains(n)) => {
@@ -297,7 +300,7 @@ mod tests {
         assert!(c.false_presences.is_empty(), "{:?}", c.false_presences);
         assert!(c.result_size > 0, "the closure must reach something");
         assert!(c.misses.is_empty(), "{:?}", c.misses);
-        assert!(c.unresolved_created.is_empty() && c.unresolved_attempted.is_empty());
+        assert!(c.unresolved_created.is_empty() && c.malformed.is_empty());
     }
 
     #[test]
@@ -351,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_selector_is_unresolved_never_a_miss() {
+    fn a_malformed_selector_is_a_label_defect_never_a_miss() {
         let g = aetia_fixtures::wget_drop();
         let labels = labels_of(vec![
             entity("pid:not-a-number", Outcome::Created),
@@ -360,8 +363,19 @@ mod tests {
         ]);
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
-        assert_eq!(c.unresolved_created.len(), 2);
-        assert_eq!(c.unresolved_attempted, vec!["pid:also-bad".to_string()]);
+        assert_eq!(
+            c.malformed,
+            vec![
+                "pid:not-a-number".to_string(),
+                "node:3".to_string(),
+                "pid:also-bad".to_string()
+            ],
+            "created and attempted alike"
+        );
+        assert!(
+            c.unresolved_created.is_empty(),
+            "malformed is not unmatched"
+        );
         assert!(c.misses.is_empty());
         assert_eq!(c.created_resolved, 0);
         assert_eq!(c.created_found, 0);
@@ -431,7 +445,7 @@ mod tests {
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
         assert_eq!(c.attempted_correctly_absent, 1);
-        assert!(c.false_presences.is_empty() && c.unresolved_attempted.is_empty());
+        assert!(c.false_presences.is_empty() && c.malformed.is_empty());
     }
 
     #[test]

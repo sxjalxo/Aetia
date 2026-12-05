@@ -10,12 +10,10 @@ use crate::cli::{CliError, ExitCode, InspectFormat};
 
 /// Score a snapshot against a label file.
 ///
-/// Exit status: 0 when every scenario was evaluated; 1 when any scenario's
-/// anchor did not resolve, or on any other error. An anchor that resolves to
-/// nothing means the inputs were wrong (the wrong snapshot, a mistranscribed
-/// anchor), and a broken input must not read as a result. The document is
-/// still rendered and written in that case, so the partial results stay
-/// inspectable.
+/// Exit status: see [`exit_code`] for the rule. Any broken input (an anchor
+/// that does not resolve, a malformed selector) or a measurement with no
+/// denominator must not read as a result. The document is still rendered and
+/// written in those cases, so the partial results stay inspectable.
 pub fn run_eval(
     snapshot: &Path,
     labels: &Path,
@@ -48,16 +46,49 @@ pub fn run_eval(
         std::fs::write(path, format!("{json}\n")).map_err(|e| io(path, e))?;
     }
 
-    let code = if evaluation.aggregate.scenarios_anchor_failed > 0 {
-        ExitCode::Error
-    } else {
-        ExitCode::Ok
-    };
+    let code = exit_code(&evaluation);
     let rendered = match format {
         InspectFormat::Json => format!("{json}\n"),
         InspectFormat::Text => text(&evaluation),
     };
     Ok((rendered, code))
+}
+
+/// Whether any attempted label exists to be counted: with none, `0 of 0` would
+/// be a fraction of nothing.
+fn absent_line(absent: u64, total: u64) -> String {
+    if total == 0 {
+        "no attempted entities labelled".to_string()
+    } else {
+        format!("{absent} of {total}")
+    }
+}
+
+/// One statement: non-zero if any scenario is `AnchorFailed`, or any selector
+/// was `malformed`, or any evaluated scenario has `created_resolved == 0`.
+/// Each means the inputs were wrong or nothing was measured. A well-formed
+/// `created` selector that matched no node is NOT here: that is a finding about
+/// the trace, reported and exit 0.
+fn exit_code(e: &Evaluation) -> ExitCode {
+    let nothing_measured = e.scenarios.iter().any(|s| match &s.outcome {
+        ScoreOutcome::Evaluated(c) => c.created_resolved == 0,
+        ScoreOutcome::AnchorFailed { .. } => false,
+    });
+    if e.aggregate.scenarios_anchor_failed > 0 || e.aggregate.malformed > 0 || nothing_measured {
+        ExitCode::Error
+    } else {
+        ExitCode::Ok
+    }
+}
+
+/// Both terms always; and with no denominator, no fraction at all. `0 of 0` is
+/// a figure that reads as a measurement of zero when nothing was measured.
+fn recall(found: u64, resolved: u64) -> String {
+    if resolved == 0 {
+        "not measurable (no created label resolved)".to_string()
+    } else {
+        format!("{found} of {resolved}")
+    }
 }
 
 fn names(out: &mut String, label: &str, list: &[String]) {
@@ -89,24 +120,29 @@ fn counts_text(out: &mut String, c: &Counts) {
     let _ = writeln!(out, "  result size: {} nodes", c.result_size);
     let _ = writeln!(
         out,
-        "  labelled-entity recall: {} of {}",
-        c.created_found, c.created_resolved
+        "  labelled-entity recall: {}",
+        recall(c.created_found, c.created_resolved)
     );
     let _ = writeln!(
         out,
-        "  created labels unresolved: {} (label-file defects, outside the recall denominator)",
+        "  created labels unresolved: {} (well-formed, matched no node in this trace: a finding, outside the recall denominator)",
         c.unresolved_created.len()
     );
     let _ = writeln!(
         out,
-        "  attempted entities correctly absent: {} of {} (a well-formed selector matching \
+        "  malformed selectors: {} (label-file defects)",
+        c.malformed.len()
+    );
+    let _ = writeln!(
+        out,
+        "  attempted entities correctly absent: {} (a well-formed selector matching \
          nothing is a successful absence)",
-        c.attempted_correctly_absent, c.attempted_total
+        absent_line(c.attempted_correctly_absent, c.attempted_total)
     );
     names(out, "created but not retrieved", &c.misses);
     names(
         out,
-        "created labels that resolve to no node",
+        "created labels that matched no node",
         &c.unresolved_created,
     );
     names(
@@ -116,8 +152,8 @@ fn counts_text(out: &mut String, c: &Counts) {
     );
     names(
         out,
-        "attempted selectors that could not be read (label-file defects)",
-        &c.unresolved_attempted,
+        "malformed selectors (label-file defects)",
+        &c.malformed,
     );
 }
 
@@ -134,28 +170,36 @@ fn aggregate_text(out: &mut String, a: &Aggregate) {
             "  the figures below cover the evaluated scenarios only; this run is not a result"
         );
     }
+    if a.scenarios_evaluated == 0 {
+        // Not a single scenario was scored: every figure below would be a zero
+        // standing where nothing was measured.
+        let _ = writeln!(
+            out,
+            "  labelled-entity recall: not measurable (no scenario was evaluated)"
+        );
+        return;
+    }
     let _ = writeln!(out, "  result size: {} nodes", a.result_size_total);
     let _ = writeln!(
         out,
-        "  labelled-entity recall: {} of {}",
-        a.created_found, a.created_resolved
+        "  labelled-entity recall: {}",
+        recall(a.created_found, a.created_resolved)
     );
     let _ = writeln!(
         out,
-        "  created labels unresolved: {} of {} created labels (label-file defects, outside the \
-         recall denominator)",
+        "  created labels unresolved: {} of {} created labels (well-formed, matched no node: a finding, outside the recall denominator)",
         a.created_unresolved, a.created_total
     );
     let _ = writeln!(
         out,
-        "  attempted entities correctly absent: {} of {}",
-        a.attempted_correctly_absent, a.attempted_total
+        "  attempted entities correctly absent: {}",
+        absent_line(a.attempted_correctly_absent, a.attempted_total)
     );
     let _ = writeln!(out, "  false presences: {}", a.false_presences);
     let _ = writeln!(
         out,
-        "  attempted selectors that could not be read: {}",
-        a.unresolved_attempted
+        "  malformed selectors: {} (label-file defects)",
+        a.malformed
     );
 }
 

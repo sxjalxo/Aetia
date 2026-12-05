@@ -32,6 +32,43 @@ fn labels_with_bad_anchor(dir: &std::path::Path) -> std::path::PathBuf {
     p
 }
 
+/// Labels built in-test rather than committed under eval/: a near-duplicate of
+/// the fixture file there would sit beside real ground truth and could be
+/// mistaken for it. Each scenario is (id, anchor selector, [(selector, outcome)]).
+/// (id, anchor selector, [(entity selector, outcome)]).
+type ScenarioSpec<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+fn labels_file(dir: &std::path::Path, scenarios: &[ScenarioSpec]) -> std::path::PathBuf {
+    let scenarios: Vec<serde_json::Value> = scenarios
+        .iter()
+        .map(|(id, anchor, entities)| {
+            serde_json::json!({
+                "id": id,
+                "date": "2018-04-06",
+                "name": "in-test",
+                "entities": entities.iter().map(|(sel, outcome)| serde_json::json!({
+                    "selector": sel, "as_written": sel, "role": "artifact", "outcome": outcome
+                })).collect::<Vec<_>>(),
+                "anchors": [{ "kind": "why", "selector": anchor }],
+            })
+        })
+        .collect();
+    let doc = serde_json::json!({
+        "schema_version": 1,
+        "dataset": { "name": "in-test", "source": "tests/eval.rs", "sections": [] },
+        "scenarios": scenarios,
+    });
+    let p = dir.join("labels.json");
+    std::fs::write(&p, serde_json::to_string(&doc).unwrap()).unwrap();
+    p
+}
+
+fn stdout(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+const GOOD_ANCHOR: &str = "path:/tmp/vUgefal";
+
 fn run(labels: &std::path::Path, extra: &[&str]) -> std::process::Output {
     aetia()
         .arg("eval")
@@ -94,10 +131,179 @@ fn an_attempted_selector_matching_nothing_is_a_success_not_a_defect() {
         "{s}"
     );
     assert!(
-        s.contains("attempted selectors that could not be read: 0"),
-        "a well-formed selector matching nothing is not unreadable: {s}"
+        s.contains("malformed selectors: 0"),
+        "a well-formed selector matching nothing is not malformed: {s}"
     );
-    assert!(!s.contains("false presences:\n"), "{s}");
+    assert!(
+        !s.contains("attempted yet present"),
+        "a correct absence is not a false presence: {s}"
+    );
+}
+
+#[test]
+fn an_attempted_entity_that_is_present_is_listed_by_name_and_is_not_a_failed_run() {
+    let dir = scratch("falsepres");
+    let labels = labels_file(
+        &dir,
+        &[(
+            "s",
+            GOOD_ANCHOR,
+            &[("pid:4721", "created"), (GOOD_ANCHOR, "attempted")],
+        )],
+    );
+    let out = run(&labels, &[]);
+    let s = stdout(&out);
+    assert!(
+        s.contains("attempted yet present (false presences):"),
+        "{s}"
+    );
+    assert!(s.contains("    path:/tmp/vUgefal"), "named: {s}");
+    assert!(
+        s.contains("attempted entities correctly absent: 0 of 1"),
+        "{s}"
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a retrieval finding, not a broken input: {s}"
+    );
+}
+
+#[test]
+fn the_recall_denominator_is_the_resolved_labels_and_the_unmatched_one_is_reported_not_fatal() {
+    let dir = scratch("denominator");
+    let labels = labels_file(
+        &dir,
+        &[(
+            "s",
+            GOOD_ANCHOR,
+            &[
+                (GOOD_ANCHOR, "created"),
+                ("pid:4721", "created"),
+                ("path:/tmp/ghost", "created"),
+            ],
+        )],
+    );
+    let out = run(&labels, &[]);
+    let s = stdout(&out);
+    // 3 created, 2 resolved: a denominator of created_total would print 2 of 3.
+    assert!(
+        s.contains(
+            "  labelled-entity recall: 2 of 2
+"
+        ),
+        "{s}"
+    );
+    assert!(!s.contains("2 of 3"), "{s}");
+    assert!(
+        s.contains("  created labels unresolved: 1 (well-formed, matched no node"),
+        "{s}"
+    );
+    assert!(
+        s.contains("1 of 3 created labels"),
+        "label quality beside recall: {s}"
+    );
+    assert!(s.contains("    path:/tmp/ghost"), "named: {s}");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a coverage finding, not a defect: {s}"
+    );
+}
+
+#[test]
+fn a_scenario_with_no_resolved_created_label_is_not_measurable_and_fails_the_run() {
+    let dir = scratch("zero");
+    let labels = labels_file(
+        &dir,
+        &[("s", GOOD_ANCHOR, &[("path:/tmp/ghost", "created")])],
+    );
+    let out = run(&labels, &[]);
+    let s = stdout(&out);
+    assert!(
+        s.contains("labelled-entity recall: not measurable (no created label resolved)"),
+        "{s}"
+    );
+    assert!(
+        !s.contains("0 of 0"),
+        "no fraction when nothing was measured: {s}"
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "nothing measured must not exit 0: {s}"
+    );
+}
+
+#[test]
+fn a_malformed_selector_is_a_label_defect_listed_by_name_and_fails_the_run() {
+    let dir = scratch("malformed");
+    let labels = labels_file(
+        &dir,
+        &[(
+            "s",
+            GOOD_ANCHOR,
+            &[
+                (GOOD_ANCHOR, "created"),
+                ("pid:not-a-number", "created"),
+                ("pid:also-bad", "attempted"),
+            ],
+        )],
+    );
+    let out = run(&labels, &[]);
+    let s = stdout(&out);
+    assert!(
+        s.contains(
+            "  labelled-entity recall: 1 of 1
+"
+        ),
+        "{s}"
+    );
+    assert!(
+        s.contains("malformed selectors: 2 (label-file defects)"),
+        "{s}"
+    );
+    assert!(
+        s.contains("    pid:not-a-number") && s.contains("    pid:also-bad"),
+        "{s}"
+    );
+    assert!(
+        s.contains("created labels unresolved: 0 ("),
+        "malformed is not unmatched: {s}"
+    );
+    assert_eq!(out.status.code(), Some(1), "{s}");
+}
+
+#[test]
+fn a_mixed_run_says_it_is_not_a_result_and_aggregates_only_what_was_evaluated() {
+    let dir = scratch("mixed");
+    let labels = labels_file(
+        &dir,
+        &[
+            (
+                "good",
+                GOOD_ANCHOR,
+                &[(GOOD_ANCHOR, "created"), ("pid:4721", "created")],
+            ),
+            (
+                "bad",
+                "path:/tmp/no-such-anchor",
+                &[("pid:4721", "created")],
+            ),
+        ],
+    );
+    let out = run(&labels, &[]);
+    let s = stdout(&out);
+    assert_eq!(out.status.code(), Some(1), "{s}");
+    assert!(s.contains("scenario bad: NOT EVALUATED: "), "{s}");
+    assert!(
+        s.contains("scenarios: 2 (1 evaluated, 1 NOT EVALUATED)"),
+        "{s}"
+    );
+    assert!(s.contains("this run is not a result"), "{s}");
+    // The failed scenario's label is not in the aggregate denominator.
+    let aggregate = s.split("aggregate").nth(1).expect("aggregate block");
+    assert!(aggregate.contains("labelled-entity recall: 2 of 2"), "{s}");
 }
 
 #[test]
@@ -122,11 +328,20 @@ fn an_anchor_that_resolves_to_nothing_fails_the_run_and_shows_no_figure() {
         .lines()
         .skip_while(|l| !l.starts_with("scenario fixture"))
         .take_while(|l| !l.starts_with("aggregate"))
+        .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(!block.contains(" of "), "no figure for it: {block}");
-    assert!(!block.contains('%'), "{block}");
-    assert!(!block.contains("result size"), "{block}");
+    assert_eq!(
+        block.lines().count(),
+        2,
+        "the failed scenario is its error line and its anchor, nothing more: {block}"
+    );
+    assert!(!block.contains(" of ") && !block.contains('%'), "{block}");
+    // Nothing was evaluated at all, so the aggregate measures nothing either.
+    assert!(
+        s.contains("labelled-entity recall: not measurable"),
+        "no fraction in the aggregate: {s}"
+    );
 
     // The document is still written, and says the same.
     let written = std::fs::read_to_string(&doc).expect("the document is written");

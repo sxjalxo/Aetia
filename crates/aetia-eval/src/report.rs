@@ -195,7 +195,7 @@ impl Methodology {
 /// Sums over evaluated scenarios only. A scenario whose anchor failed was never
 /// scored and contributes nothing, so unscored labels cannot depress recall.
 /// `created_resolved` is the recall denominator; `created_total` and
-/// `created_unresolved` sit beside it so label quality stays visible.
+/// `created_unresolved` (well-formed, matched nothing) sit beside it so label quality stays visible.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Aggregate {
     pub scenarios: u64,
@@ -209,9 +209,9 @@ pub struct Aggregate {
     pub attempted_correctly_absent: u64,
     /// Attempted, yet present in the closure: a retrieval finding.
     pub false_presences: u64,
-    /// Attempted selectors that could not be read: a label-file defect, kept
-    /// apart from `false_presences`.
-    pub unresolved_attempted: u64,
+    /// Selectors that could not be parsed, created or attempted: label-file
+    /// defects, kept apart from `false_presences` and from `created_unresolved`.
+    pub malformed: u64,
     pub result_size_total: u64,
 }
 
@@ -234,7 +234,7 @@ impl Aggregate {
                     // subtraction, so a figure cannot disagree with its list.
                     a.created_unresolved += c.unresolved_created.len() as u64;
                     a.false_presences += c.false_presences.len() as u64;
-                    a.unresolved_attempted += c.unresolved_attempted.len() as u64;
+                    a.malformed += c.malformed.len() as u64;
                     a.result_size_total += c.result_size;
                 }
                 ScoreOutcome::AnchorFailed { .. } => a.scenarios_anchor_failed += 1,
@@ -272,7 +272,7 @@ mod tests {
                     attempted_correctly_absent: 1,
                     unresolved_created: vec!["pid:1".into()],
                     false_presences: vec!["path:/a".into()],
-                    unresolved_attempted: vec!["pid:x".into()],
+                    malformed: vec!["pid:x".into()],
                     ..Counts::default()
                 },
             ),
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(a.attempted_total, 3);
         assert_eq!(a.attempted_correctly_absent, 1);
         assert_eq!(a.false_presences, 1, "a retrieval finding");
-        assert_eq!(a.unresolved_attempted, 1, "a label-file defect, apart");
+        assert_eq!(a.malformed, 1, "a label-file defect, apart");
         assert_eq!(a.result_size_total, 7);
     }
 
