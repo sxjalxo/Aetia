@@ -11,9 +11,9 @@
       "date": "2018-04-06",
       "name": "wget drop, fixture scale",
       "entities": [
-        { "selector": "path:/tmp/vUgefal", "as_written": "F1>putfile ./deploy/archive/drakon.freebsd.x64_139.123.0.113 /tmp/vUgefal", "role": "payload", "outcome": "created" },
-        { "selector": "pid:4721", "as_written": "exploit: connection on port 80 from 81.49.200.166", "role": "entry", "outcome": "created", "note": "nginx worker; the fixture gives it pid 4721" },
-        { "selector": "path:/tmp/absent-by-design", "as_written": "F1>rm vUGefai (failed)", "role": "artifact", "outcome": "attempted", "note": "no such node exists in the fixture; asserts the absence path" }
+        { "selector": "path:/tmp/vUgefal", "as_written": "F1>putfile ./deploy/archive/drakon.freebsd.x64_139.123.0.113 /tmp/vUgefal", "role": "payload", "outcome": "present" },
+        { "selector": "pid:4721", "as_written": "exploit: connection on port 80 from 81.49.200.166", "role": "entry", "outcome": "present", "note": "nginx worker; the fixture gives it pid 4721" },
+        { "selector": "path:/tmp/absent-by-design", "as_written": "F1>rm vUGefai (failed)", "role": "artifact", "outcome": "absent", "note": "no such node exists in the fixture; asserts the absence path" }
       ],
       "anchors": [{ "kind": "why", "selector": "path:/tmp/vUgefal" }]
     }

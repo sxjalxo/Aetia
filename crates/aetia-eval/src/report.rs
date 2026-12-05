@@ -194,23 +194,23 @@ impl Methodology {
 
 /// Sums over evaluated scenarios only. A scenario whose anchor failed was never
 /// scored and contributes nothing, so unscored labels cannot depress recall.
-/// `created_resolved` is the recall denominator; `created_total` and
-/// `created_unresolved` (well-formed, matched nothing) sit beside it so label quality stays visible.
+/// `present_resolved` is the recall denominator; `present_total` and
+/// `present_unresolved` (well-formed, matched nothing) sit beside it so label quality stays visible.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Aggregate {
     pub scenarios: u64,
     pub scenarios_evaluated: u64,
     pub scenarios_anchor_failed: u64,
-    pub created_total: u64,
-    pub created_resolved: u64,
-    pub created_unresolved: u64,
-    pub created_found: u64,
-    pub attempted_total: u64,
-    pub attempted_correctly_absent: u64,
-    /// Attempted, yet present in the closure: a retrieval finding.
+    pub present_total: u64,
+    pub present_resolved: u64,
+    pub present_unresolved: u64,
+    pub present_found: u64,
+    pub absent_total: u64,
+    pub absent_confirmed: u64,
+    /// Expected absent, yet present in the closure: a retrieval finding.
     pub false_presences: u64,
-    /// Selectors that could not be parsed, created or attempted: label-file
-    /// defects, kept apart from `false_presences` and from `created_unresolved`.
+    /// Selectors that could not be parsed, present or absent: label-file
+    /// defects, kept apart from `false_presences` and from `present_unresolved`.
     pub malformed: u64,
     pub result_size_total: u64,
 }
@@ -225,14 +225,14 @@ impl Aggregate {
             match &s.outcome {
                 ScoreOutcome::Evaluated(c) => {
                     a.scenarios_evaluated += 1;
-                    a.created_total += c.created_total;
-                    a.created_resolved += c.created_resolved;
-                    a.created_found += c.created_found;
-                    a.attempted_total += c.attempted_total;
-                    a.attempted_correctly_absent += c.attempted_correctly_absent;
+                    a.present_total += c.present_total;
+                    a.present_resolved += c.present_resolved;
+                    a.present_found += c.present_found;
+                    a.absent_total += c.absent_total;
+                    a.absent_confirmed += c.absent_confirmed;
                     // Counted from the lists they describe, never by
                     // subtraction, so a figure cannot disagree with its list.
-                    a.created_unresolved += c.unresolved_created.len() as u64;
+                    a.present_unresolved += c.unresolved_present.len() as u64;
                     a.false_presences += c.false_presences.len() as u64;
                     a.malformed += c.malformed.len() as u64;
                     a.result_size_total += c.result_size;
@@ -265,12 +265,12 @@ mod tests {
                 "a",
                 Counts {
                     result_size: 7,
-                    created_total: 5,
-                    created_resolved: 4,
-                    created_found: 3,
-                    attempted_total: 3,
-                    attempted_correctly_absent: 1,
-                    unresolved_created: vec!["pid:1".into()],
+                    present_total: 5,
+                    present_resolved: 4,
+                    present_found: 3,
+                    absent_total: 3,
+                    absent_confirmed: 1,
+                    unresolved_present: vec!["pid:1".into()],
                     false_presences: vec!["path:/a".into()],
                     malformed: vec!["pid:x".into()],
                     ..Counts::default()
@@ -362,12 +362,12 @@ mod tests {
         assert_eq!(a.scenarios, 2);
         assert_eq!(a.scenarios_evaluated, 1);
         assert_eq!(a.scenarios_anchor_failed, 1);
-        assert_eq!(a.created_total, 5);
-        assert_eq!(a.created_resolved, 4, "the recall denominator");
-        assert_eq!(a.created_unresolved, 1, "label quality sits beside recall");
-        assert_eq!(a.created_found, 3);
-        assert_eq!(a.attempted_total, 3);
-        assert_eq!(a.attempted_correctly_absent, 1);
+        assert_eq!(a.present_total, 5);
+        assert_eq!(a.present_resolved, 4, "the recall denominator");
+        assert_eq!(a.present_unresolved, 1, "label quality sits beside recall");
+        assert_eq!(a.present_found, 3);
+        assert_eq!(a.absent_total, 3);
+        assert_eq!(a.absent_confirmed, 1);
         assert_eq!(a.false_presences, 1, "a retrieval finding");
         assert_eq!(a.malformed, 1, "a label-file defect, apart");
         assert_eq!(a.result_size_total, 7);
@@ -382,7 +382,7 @@ mod tests {
             v["scenarios"][1]["outcome"]["error"],
             "anchor matches no node"
         );
-        assert!(v["scenarios"][1]["outcome"]["created_found"].is_null());
+        assert!(v["scenarios"][1]["outcome"]["present_found"].is_null());
     }
 
     #[test]
@@ -434,12 +434,12 @@ mod tests {
             vec![evaluated(
                 "x",
                 Counts {
-                    created_total: 1,
-                    created_resolved: 2,
+                    present_total: 1,
+                    present_resolved: 2,
                     ..Counts::default()
                 },
             )],
         );
-        assert_eq!(e.aggregate.created_unresolved, 0);
+        assert_eq!(e.aggregate.present_unresolved, 0);
     }
 }

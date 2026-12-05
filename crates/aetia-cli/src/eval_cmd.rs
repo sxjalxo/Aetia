@@ -54,24 +54,24 @@ pub fn run_eval(
     Ok((rendered, code))
 }
 
-/// Whether any attempted label exists to be counted: with none, `0 of 0` would
+/// Whether any absent label exists to be counted: with none, `0 of 0` would
 /// be a fraction of nothing.
 fn absent_line(absent: u64, total: u64) -> String {
     if total == 0 {
-        "no attempted entities labelled".to_string()
+        "no absent entities labelled".to_string()
     } else {
         format!("{absent} of {total}")
     }
 }
 
 /// One statement: non-zero if any scenario is `AnchorFailed`, or any selector
-/// was `malformed`, or any evaluated scenario has `created_resolved == 0`.
+/// was `malformed`, or any evaluated scenario has `present_resolved == 0`.
 /// Each means the inputs were wrong or nothing was measured. A well-formed
-/// `created` selector that matched no node is NOT here: that is a finding about
+/// `present` selector that matched no node is NOT here: that is a finding about
 /// the trace, reported and exit 0.
 fn exit_code(e: &Evaluation) -> ExitCode {
     let nothing_measured = e.scenarios.iter().any(|s| match &s.outcome {
-        ScoreOutcome::Evaluated(c) => c.created_resolved == 0,
+        ScoreOutcome::Evaluated(c) => c.present_resolved == 0,
         ScoreOutcome::AnchorFailed { .. } => false,
     });
     if e.aggregate.scenarios_anchor_failed > 0 || e.aggregate.malformed > 0 || nothing_measured {
@@ -85,7 +85,7 @@ fn exit_code(e: &Evaluation) -> ExitCode {
 /// a figure that reads as a measurement of zero when nothing was measured.
 fn recall(found: u64, resolved: u64) -> String {
     if resolved == 0 {
-        "not measurable (no created label resolved)".to_string()
+        "not measurable (no present label resolved)".to_string()
     } else {
         format!("{found} of {resolved}")
     }
@@ -121,12 +121,12 @@ fn counts_text(out: &mut String, c: &Counts) {
     let _ = writeln!(
         out,
         "  labelled-entity recall: {}",
-        recall(c.created_found, c.created_resolved)
+        recall(c.present_found, c.present_resolved)
     );
     let _ = writeln!(
         out,
-        "  created labels unresolved: {} (well-formed, matched no node in this trace: a finding, outside the recall denominator)",
-        c.unresolved_created.len()
+        "  present labels unresolved: {} (well-formed, matched no node in this trace: a finding, outside the recall denominator)",
+        c.unresolved_present.len()
     );
     let _ = writeln!(
         out,
@@ -135,19 +135,19 @@ fn counts_text(out: &mut String, c: &Counts) {
     );
     let _ = writeln!(
         out,
-        "  attempted entities correctly absent: {} (a well-formed selector matching \
+        "  absent entities confirmed absent: {} (a well-formed selector matching \
          nothing is a successful absence)",
-        absent_line(c.attempted_correctly_absent, c.attempted_total)
+        absent_line(c.absent_confirmed, c.absent_total)
     );
-    names(out, "created but not retrieved", &c.misses);
+    names(out, "present but not retrieved", &c.misses);
     names(
         out,
-        "created labels that matched no node",
-        &c.unresolved_created,
+        "present labels that matched no node",
+        &c.unresolved_present,
     );
     names(
         out,
-        "attempted yet present (false presences)",
+        "expected absent yet present (false presences)",
         &c.false_presences,
     );
     names(
@@ -183,17 +183,17 @@ fn aggregate_text(out: &mut String, a: &Aggregate) {
     let _ = writeln!(
         out,
         "  labelled-entity recall: {}",
-        recall(a.created_found, a.created_resolved)
+        recall(a.present_found, a.present_resolved)
     );
     let _ = writeln!(
         out,
-        "  created labels unresolved: {} of {} created labels (well-formed, matched no node: a finding, outside the recall denominator)",
-        a.created_unresolved, a.created_total
+        "  present labels unresolved: {} of {} present labels (well-formed, matched no node: a finding, outside the recall denominator)",
+        a.present_unresolved, a.present_total
     );
     let _ = writeln!(
         out,
-        "  attempted entities correctly absent: {}",
-        absent_line(a.attempted_correctly_absent, a.attempted_total)
+        "  absent entities confirmed absent: {}",
+        absent_line(a.absent_confirmed, a.absent_total)
     );
     let _ = writeln!(out, "  false presences: {}", a.false_presences);
     let _ = writeln!(

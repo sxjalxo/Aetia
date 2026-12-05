@@ -123,11 +123,11 @@ fn the_text_output_shows_both_terms_of_the_fraction_and_the_result_size() {
 }
 
 #[test]
-fn an_attempted_selector_matching_nothing_is_a_success_not_a_defect() {
+fn an_absent_selector_matching_nothing_is_a_success_not_a_defect() {
     let out = run(&fixture_labels(), &[]);
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(
-        s.contains("attempted entities correctly absent: 1 of 1"),
+        s.contains("absent entities confirmed absent: 1 of 1"),
         "{s}"
     );
     assert!(
@@ -135,31 +135,31 @@ fn an_attempted_selector_matching_nothing_is_a_success_not_a_defect() {
         "a well-formed selector matching nothing is not malformed: {s}"
     );
     assert!(
-        !s.contains("attempted yet present"),
+        !s.contains("expected absent yet present"),
         "a correct absence is not a false presence: {s}"
     );
 }
 
 #[test]
-fn an_attempted_entity_that_is_present_is_listed_by_name_and_is_not_a_failed_run() {
+fn an_absent_entity_that_is_present_is_listed_by_name_and_is_not_a_failed_run() {
     let dir = scratch("falsepres");
     let labels = labels_file(
         &dir,
         &[(
             "s",
             GOOD_ANCHOR,
-            &[("pid:4721", "created"), (GOOD_ANCHOR, "attempted")],
+            &[("pid:4721", "present"), (GOOD_ANCHOR, "absent")],
         )],
     );
     let out = run(&labels, &[]);
     let s = stdout(&out);
     assert!(
-        s.contains("attempted yet present (false presences):"),
+        s.contains("expected absent yet present (false presences):"),
         "{s}"
     );
     assert!(s.contains("    path:/tmp/vUgefal"), "named: {s}");
     assert!(
-        s.contains("attempted entities correctly absent: 0 of 1"),
+        s.contains("absent entities confirmed absent: 0 of 1"),
         "{s}"
     );
     assert_eq!(
@@ -178,15 +178,15 @@ fn the_recall_denominator_is_the_resolved_labels_and_the_unmatched_one_is_report
             "s",
             GOOD_ANCHOR,
             &[
-                (GOOD_ANCHOR, "created"),
-                ("pid:4721", "created"),
-                ("path:/tmp/ghost", "created"),
+                (GOOD_ANCHOR, "present"),
+                ("pid:4721", "present"),
+                ("path:/tmp/ghost", "present"),
             ],
         )],
     );
     let out = run(&labels, &[]);
     let s = stdout(&out);
-    // 3 created, 2 resolved: a denominator of created_total would print 2 of 3.
+    // 3 present, 2 resolved: a denominator of present_total would print 2 of 3.
     assert!(
         s.contains(
             "  labelled-entity recall: 2 of 2
@@ -196,11 +196,11 @@ fn the_recall_denominator_is_the_resolved_labels_and_the_unmatched_one_is_report
     );
     assert!(!s.contains("2 of 3"), "{s}");
     assert!(
-        s.contains("  created labels unresolved: 1 (well-formed, matched no node"),
+        s.contains("  present labels unresolved: 1 (well-formed, matched no node"),
         "{s}"
     );
     assert!(
-        s.contains("1 of 3 created labels"),
+        s.contains("1 of 3 present labels"),
         "label quality beside recall: {s}"
     );
     assert!(s.contains("    path:/tmp/ghost"), "named: {s}");
@@ -212,16 +212,16 @@ fn the_recall_denominator_is_the_resolved_labels_and_the_unmatched_one_is_report
 }
 
 #[test]
-fn a_scenario_with_no_resolved_created_label_is_not_measurable_and_fails_the_run() {
+fn a_scenario_with_no_resolved_present_label_is_not_measurable_and_fails_the_run() {
     let dir = scratch("zero");
     let labels = labels_file(
         &dir,
-        &[("s", GOOD_ANCHOR, &[("path:/tmp/ghost", "created")])],
+        &[("s", GOOD_ANCHOR, &[("path:/tmp/ghost", "present")])],
     );
     let out = run(&labels, &[]);
     let s = stdout(&out);
     assert!(
-        s.contains("labelled-entity recall: not measurable (no created label resolved)"),
+        s.contains("labelled-entity recall: not measurable (no present label resolved)"),
         "{s}"
     );
     assert!(
@@ -244,9 +244,9 @@ fn a_malformed_selector_is_a_label_defect_listed_by_name_and_fails_the_run() {
             "s",
             GOOD_ANCHOR,
             &[
-                (GOOD_ANCHOR, "created"),
-                ("pid:not-a-number", "created"),
-                ("pid:also-bad", "attempted"),
+                (GOOD_ANCHOR, "present"),
+                ("pid:not-a-number", "present"),
+                ("pid:also-bad", "absent"),
             ],
         )],
     );
@@ -268,7 +268,7 @@ fn a_malformed_selector_is_a_label_defect_listed_by_name_and_fails_the_run() {
         "{s}"
     );
     assert!(
-        s.contains("created labels unresolved: 0 ("),
+        s.contains("present labels unresolved: 0 ("),
         "malformed is not unmatched: {s}"
     );
     assert_eq!(out.status.code(), Some(1), "{s}");
@@ -283,12 +283,12 @@ fn a_mixed_run_says_it_is_not_a_result_and_aggregates_only_what_was_evaluated() 
             (
                 "good",
                 GOOD_ANCHOR,
-                &[(GOOD_ANCHOR, "created"), ("pid:4721", "created")],
+                &[(GOOD_ANCHOR, "present"), ("pid:4721", "present")],
             ),
             (
                 "bad",
                 "path:/tmp/no-such-anchor",
-                &[("pid:4721", "created")],
+                &[("pid:4721", "present")],
             ),
         ],
     );
@@ -364,7 +364,7 @@ fn the_json_format_and_the_out_file_are_the_same_document() {
         serde_json::from_str(&std::fs::read_to_string(&doc).unwrap()).unwrap();
     assert_eq!(printed, written);
     assert_eq!(printed["schema_version"], 1);
-    assert_eq!(printed["aggregate"]["created_found"], 2);
+    assert_eq!(printed["aggregate"]["present_found"], 2);
     assert!(
         printed["inputs"]["snapshot_fingerprint"]
             .as_str()

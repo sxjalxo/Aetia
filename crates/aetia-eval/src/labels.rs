@@ -59,11 +59,16 @@ pub enum Role {
     Target,
 }
 
+/// The entity's expected PRESENCE in the trace, not the result of the
+/// operation that touched it: a deletion that failed leaves the file where it
+/// was, so its entity is `present`. An unknown value (including the old
+/// `created` and `attempted`) is refused by serde, so an old label file fails
+/// loudly rather than being mis-scored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
-    Created,
-    Attempted,
+    Present,
+    Absent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +81,14 @@ pub struct Anchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnchorKind {
+    /// Backward only, and it classifies roots. One ancestry chain.
     Why,
+    /// Backward, without root classification.
+    Ancestors,
+    /// Forward from the anchor: everything it went on to influence.
+    Descendants,
+    /// Forward with classification.
+    Impact,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -113,7 +125,7 @@ pub enum LoadError {
         selector: String,
     },
     #[error(
-        "label file {path}: scenario {scenario:?} labels the selector {selector:?} as both          created and attempted; an entity cannot be both present and absent"
+        "label file {path}: scenario {scenario:?} labels the selector {selector:?} as both          present and absent; an entity cannot be both present and absent"
     )]
     ContradictorySelector {
         path: String,
@@ -337,8 +349,8 @@ mod tests {
     fn a_selector_listed_twice_in_a_scenario_is_refused_by_name() {
         let body = one_scenario(&format!(
             "{},{}",
-            ent("path:/x", "created"),
-            ent("path:/x", "created")
+            ent("path:/x", "present"),
+            ent("path:/x", "present")
         ));
         let p = write(&tmp("dup"), "labels.json", &body);
         let err = load(&p).expect_err("must fail");
@@ -351,11 +363,11 @@ mod tests {
     }
 
     #[test]
-    fn a_selector_both_created_and_attempted_is_a_contradiction() {
+    fn a_selector_both_present_and_absent_is_a_contradiction() {
         let body = one_scenario(&format!(
             "{},{}",
-            ent("path:/x", "created"),
-            ent("path:/x", "attempted")
+            ent("path:/x", "present"),
+            ent("path:/x", "absent")
         ));
         let p = write(&tmp("contradiction"), "labels.json", &body);
         let err = load(&p).expect_err("must fail");
@@ -374,7 +386,7 @@ mod tests {
             "labels.json",
             r#"{"schema_version":1,"dataset":{"name":"d","source":"s","sections":["3.1"]},
                 "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n",
-                  "entities":[{"selector":"pid:1","as_written":"w","role":"entry","outcome":"created","from_figur":true}],
+                  "entities":[{"selector":"pid:1","as_written":"w","role":"entry","outcome":"present","from_figur":true}],
                   "anchors":[{"kind":"why","selector":"pid:1"}]}]}"#,
         );
         let err = load(&p).expect_err("a misspelt from_figure must not become false");
@@ -390,5 +402,50 @@ mod tests {
         assert_eq!(l.schema_version, LABEL_SCHEMA_VERSION);
         assert!(!l.scenarios.is_empty());
         assert!(l.scenarios.iter().all(|s| !s.anchors.is_empty()));
+    }
+
+    #[test]
+    fn present_and_absent_load() {
+        let body = one_scenario(&format!(
+            "{},{}",
+            ent("path:/x", "present"),
+            ent("path:/y", "absent")
+        ));
+        let l = load(&write(&tmp("outcomes"), "labels.json", &body)).expect("loads");
+        let o: Vec<Outcome> = l.scenarios[0].entities.iter().map(|e| e.outcome).collect();
+        assert_eq!(o, vec![Outcome::Present, Outcome::Absent]);
+    }
+
+    #[test]
+    fn the_old_outcome_values_are_refused_not_defaulted() {
+        // `deny_unknown_fields` covers fields, not enum VALUES. An old file
+        // that says `created` must fail loudly rather than score as something.
+        for old in ["created", "attempted"] {
+            let body = one_scenario(&ent("path:/x", old));
+            let err = load(&write(&tmp(old), "labels.json", &body))
+                .expect_err("an old label file must not load");
+            assert!(matches!(err, LoadError::Json { .. }), "{err:?}");
+            assert!(err.to_string().contains(old), "{err}");
+        }
+    }
+
+    #[test]
+    fn every_anchor_kind_loads_and_an_unknown_one_is_refused() {
+        for kind in ["why", "ancestors", "descendants", "impact"] {
+            let body =
+                one_scenario(&ent("path:/x", "present")).replace("\"why\"", &format!("\"{kind}\""));
+            load(&write(&tmp(kind), "labels.json", &body))
+                .unwrap_or_else(|e| panic!("{kind}: {e}"));
+        }
+        let body = one_scenario(&ent("path:/x", "present")).replace("\"why\"", "\"forward\"");
+        let err = load(&write(&tmp("badkind"), "labels.json", &body)).expect_err("unknown kind");
+        assert!(err.to_string().contains("forward"), "{err}");
+    }
+
+    #[test]
+    fn the_committed_cadets_label_file_loads() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/cadets-e3.json");
+        let l = load(&p).expect("the committed ground truth must load under the current schema");
+        assert!(l.scenarios.iter().map(|s| s.entities.len()).sum::<usize>() > 0);
     }
 }
