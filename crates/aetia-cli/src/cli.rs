@@ -287,9 +287,12 @@ pub enum Command {
     /// supplied snapshot and label file. The two produce independently
     /// versioned result documents.
     ///
-    /// Exits 1 if any scenario's anchor does not resolve: the inputs were
-    /// wrong, and a broken input must not read as a result. The document is
-    /// still written.
+    /// Exits 1 in three cases: a scenario's anchor did not resolve, a label
+    /// selector was malformed, or an evaluated scenario resolved no `present`
+    /// label at all. Each is broken input or nothing measured, and neither must
+    /// read as a result. A well-formed selector that matched no node is a
+    /// finding about the trace and exits 0. The document is still written on a
+    /// non-zero exit.
     Eval {
         /// The snapshot to evaluate. Required: there is no generated fallback.
         #[arg(long)]

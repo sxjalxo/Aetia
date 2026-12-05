@@ -234,7 +234,11 @@ pub struct Counts {
     /// defect: the trace may genuinely not contain an entity the ground truth
     /// records, which is the kind of coverage gap this evaluation exists to
     /// surface. Kept out of the recall denominator.
-    pub unresolved_present: Vec<String>,
+    ///
+    /// Named for the aggregate's `present_unresolved`, which is the **count**
+    /// of what this list holds. The `_selectors` suffix is the whole point: a
+    /// list and a count of one concept must not differ only by word order.
+    pub present_unresolved_selectors: Vec<String>,
     /// Selectors, `present` or `absent`, that could not be parsed. A
     /// label-file defect. (A well-formed `absent` selector matching nothing
     /// is not here: it is confirmed absent.)
@@ -319,8 +323,11 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
             // several nodes (a re-created path has one per identity); reaching
             // one of them is a retrieval of an entity the analyst cares about.
             // Multiplicity of a partial match is deliberately not recorded.
-            // An `absent` selector asserts TOTAL absence, so any one
-            // present node defeats it.
+            // An `absent` selector asserts absence from THIS scenario's
+            // closure, so any one matching node inside the closure defeats
+            // it, and a matching node outside the closure confirms it. Total
+            // absence from the trace is not what this expresses and is
+            // deferred (design.md section 11).
             for e in &sc.entities {
                 let resolved = resolver.resolve(&e.selector);
                 match e.outcome {
@@ -329,7 +336,7 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
                         match resolved {
                             Err(_) => c.malformed.push(e.selector.clone()),
                             Ok(nodes) if nodes.is_empty() => {
-                                c.unresolved_present.push(e.selector.clone())
+                                c.present_unresolved_selectors.push(e.selector.clone())
                             }
                             Ok(nodes) => {
                                 c.present_resolved += 1;
@@ -449,7 +456,7 @@ mod tests {
         assert!(c.false_presences.is_empty(), "{:?}", c.false_presences);
         assert!(c.result_size > 0, "the closure must reach something");
         assert!(c.misses.is_empty(), "{:?}", c.misses);
-        assert!(c.unresolved_present.is_empty() && c.malformed.is_empty());
+        assert!(c.present_unresolved_selectors.is_empty() && c.malformed.is_empty());
     }
 
     #[test]
@@ -481,7 +488,7 @@ mod tests {
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
         assert_eq!(
-            c.unresolved_present,
+            c.present_unresolved_selectors,
             vec!["path:/tmp/not-in-this-graph".to_string()]
         );
         assert_eq!(c.present_total, 2, "all labels stay visible");
@@ -522,7 +529,7 @@ mod tests {
             "present and absent alike"
         );
         assert!(
-            c.unresolved_present.is_empty(),
+            c.present_unresolved_selectors.is_empty(),
             "malformed is not unmatched"
         );
         assert!(c.misses.is_empty());
@@ -546,7 +553,7 @@ mod tests {
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
         assert_eq!(c.misses, vec!["path:/tmp/vUgefal".to_string()]);
-        assert!(c.unresolved_present.is_empty());
+        assert!(c.present_unresolved_selectors.is_empty());
         assert_eq!(c.present_resolved, 1, "a miss is in the denominator");
         assert_eq!(c.present_found, 0);
     }

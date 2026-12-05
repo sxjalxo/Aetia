@@ -126,7 +126,7 @@ fn counts_text(out: &mut String, c: &Counts) {
     let _ = writeln!(
         out,
         "  present labels unresolved: {} (well-formed, matched no node in this trace: a finding, outside the recall denominator)",
-        c.unresolved_present.len()
+        c.present_unresolved_selectors.len()
     );
     let _ = writeln!(
         out,
@@ -143,7 +143,7 @@ fn counts_text(out: &mut String, c: &Counts) {
     names(
         out,
         "present labels that matched no node",
-        &c.unresolved_present,
+        &c.present_unresolved_selectors,
     );
     names(
         out,

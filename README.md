@@ -31,7 +31,7 @@ has since gained a per-edge offset index.
 | Same trace, `--no-dedupe` | 6,336,441 edges, 292,535,536 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
 | Build time | 1m37s at `61d1606`, a build with no collapse (one observation, not a benchmark) |
-| Tests | 722, debug and release, gated in CI |
+| Tests | 723, debug and release, gated in CI |
 
 Details, including the motivating query's answer, are under
 [The real-dataset run](#the-real-dataset-run).

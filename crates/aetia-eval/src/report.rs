@@ -232,7 +232,7 @@ impl Aggregate {
                     a.absent_confirmed += c.absent_confirmed;
                     // Counted from the lists they describe, never by
                     // subtraction, so a figure cannot disagree with its list.
-                    a.present_unresolved += c.unresolved_present.len() as u64;
+                    a.present_unresolved += c.present_unresolved_selectors.len() as u64;
                     a.false_presences += c.false_presences.len() as u64;
                     a.malformed += c.malformed.len() as u64;
                     a.result_size_total += c.result_size;
@@ -270,7 +270,7 @@ mod tests {
                     present_found: 3,
                     absent_total: 3,
                     absent_confirmed: 1,
-                    unresolved_present: vec!["pid:1".into()],
+                    present_unresolved_selectors: vec!["pid:1".into()],
                     false_presences: vec!["path:/a".into()],
                     malformed: vec!["pid:x".into()],
                     ..Counts::default()
@@ -312,11 +312,15 @@ mod tests {
             .collect();
         keys.sort();
         assert_eq!(keys, ["metric", "note", "precision_reported"]);
-        let text = serde_json::to_string(&v).expect("string");
-        assert!(
-            !text.to_lowercase().contains("attack reconstruction"),
-            "the document must not claim reconstruction completeness"
-        );
+        // Both spellings, because the caption design.md forbids is the
+        // hyphenated one and a guard on the spaced form alone can never fire.
+        let text = serde_json::to_string(&v).expect("string").to_lowercase();
+        for forbidden in ["attack reconstruction", "attack-reconstruction"] {
+            assert!(
+                !text.contains(forbidden),
+                "the document must not claim reconstruction completeness: {forbidden:?}"
+            );
+        }
     }
 
     #[test]

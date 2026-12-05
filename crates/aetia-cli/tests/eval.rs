@@ -365,6 +365,21 @@ fn the_json_format_and_the_out_file_are_the_same_document() {
     assert_eq!(printed, written);
     assert_eq!(printed["schema_version"], 1);
     assert_eq!(printed["aggregate"]["present_found"], 2);
+    // The list and its count are one concept and must not differ only by word
+    // order: the per-scenario key carries `_selectors`, the aggregate's count
+    // does not, and the old `unresolved_present` spelling is gone from both.
+    assert!(
+        printed["scenarios"][0]["outcome"]["present_unresolved_selectors"].is_array(),
+        "{printed}"
+    );
+    assert!(
+        printed["aggregate"]["present_unresolved"].is_u64(),
+        "{printed}"
+    );
+    assert!(
+        !printed.to_string().contains("unresolved_present"),
+        "the superseded key name must not appear: {printed}"
+    );
     assert!(
         printed["inputs"]["snapshot_fingerprint"]
             .as_str()

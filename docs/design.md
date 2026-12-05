@@ -1030,8 +1030,17 @@ depends on machine load is not reproducible.
 
 ### Default observation time
 
-`T` defaults to the target node's **last observed activity** and is always
-echoed in output. It is never silently `now()`.
+`T` defaults to the target node's **last observed activity**, and every query
+command echoes it in output. It is never silently `now()`.
+
+**`eval` is the one exception, and it is recorded as a gap rather than
+described away.** The evaluation document (§9) names each anchor by kind and
+selector, but records neither the observation time — which it derives per anchor
+node, backward or forward with the kind — nor that the anchors ran unbudgeted.
+A figure in that document therefore cannot be reproduced from the document
+alone: a reader needs the label file and this section too. No field was added
+for it here, because the document's shape is `schema_version` 1 and widening it
+is a schema decision rather than a wording one; §11 carries it as deferred.
 
 ## 7. Command-Line Interface (`aetia-cli`)
 
@@ -1574,6 +1583,37 @@ cannot see a stale baseline; only the baseline comparison can, and that is the
 one check a local run most easily skips. The test puts the failure in the crate
 that owns the invariant, where the message can say what to do about it.
 
+### Evaluation (`aetia-eval`)
+
+The evaluation harness (§9) is covered at fixture scale, without the E3
+snapshot, across three unit modules and one integration file. It is inventoried
+here for the same reason the deduplication table is: this work's own design
+document was folded into this one and deleted, so this table is the only place
+in the repository that says what is tested and where.
+
+| Claim | Where |
+|---|---|
+| both committed label files load under the current schema | `the_committed_fixture_label_file_loads` and `the_committed_cadets_label_file_loads`, `crates/aetia-eval/src/labels.rs` |
+| every way a label file can fail to mean one thing is refused **by name**: no scenarios, no anchor, no entities anywhere, a selector repeated in one scenario, a selector both present and absent, an unknown field, an unknown `outcome` (including the superseded `created` and `attempted`) or anchor kind, and a missing or future `schema_version`; a missing file and malformed JSON each name the path and the defect | the test module of `labels.rs` |
+| no load error message carries a lost line continuation, over all eight `LoadError` variants | `no_load_error_message_carries_a_lost_line_continuation`, same file |
+| the displayed anchor kind is spelt exactly as its JSON value, so a reader can look an anchor back up | `the_displayed_kind_is_spelt_as_the_json_value`, same file |
+| the four-way taxonomy: a found label, a miss, a well-formed selector matching no node, and a malformed one are each counted as themselves and never as another | `recall_counts_present_entities_and_ignores_absent_ones`, `a_present_node_outside_the_closure_is_a_miss`, `a_selector_matching_no_node_is_reported_as_unresolved_not_as_a_miss`, `a_malformed_selector_is_a_label_defect_never_a_miss`, `crates/aetia-eval/src/score.rs` |
+| absence is closure-scoped: a selector matching nothing and one whose matches all lie outside the closure are both confirmed absent, while one matching a node inside it is a false presence | `an_absent_entity_that_resolves_but_is_outside_the_closure_is_confirmed_absent` and `an_absent_selector_is_a_false_presence_if_any_matching_node_is_present`, same file |
+| an anchor that resolves to nothing, and one that cannot be read, are errors carrying the selector rather than a zero score | `an_unresolvable_anchor_is_an_error_not_a_zero_score` and `an_unreadable_anchor_is_an_error_carrying_the_selector_error`, same file |
+| all four anchor kinds over a graph built to distinguish the two observation times, and a `descendants` anchor reaching a sibling `why` cannot | `every_anchor_kind_uses_the_observation_time_of_its_own_direction` and `a_descendants_anchor_reaches_a_sibling_that_why_cannot`, same file |
+| `addr:` resolution: with and without a port, malformed rather than unmatched, the address map built once for a run that needs it and never for one that does not | `addr_without_a_port_matches_a_node_by_local_and_by_remote_address`, `addr_with_a_port_does_not_match_the_same_ip_at_another_port`, `a_malformed_addr_selector_is_malformed_not_unmatched`, `the_address_map_is_built_once_for_a_run_with_several_addr_selectors` and `a_run_with_no_addr_selector_never_scans_for_addresses`, same file |
+| the document carries no float, no "precision" outside the methodology block, and neither spelling of the forbidden caption; `methodology` is pinned to exactly three keys; identical inputs serialize identically; an unevaluated scenario contributes nothing to the aggregate and carries no count fields | the test module of `crates/aetia-eval/src/report.rs` |
+| the fingerprint is FNV-1a as documented — the published vectors, and a chunked read equal to a whole one | `fnv1a64_matches_the_published_test_vectors` and `a_chunked_read_gives_the_same_fingerprint_as_a_whole_read`, same file |
+| the exit contract end to end: 0 for a success and for a well-formed selector matching no node, 1 for a missing label file, a failed anchor, a malformed selector and an evaluated scenario with no resolved `present` label — with no figure printed where nothing was measured | `crates/aetia-cli/tests/eval.rs` |
+| `--format json` and `--out` are the same document, and the anchor's kind appears in both the text output and the document | `the_json_format_and_the_out_file_are_the_same_document` and `the_anchor_line_and_the_document_both_name_the_kind`, same file |
+
+The integration file builds its label sets **in test** rather than committing a
+second file under `eval/`: a near-duplicate of the fixture file there would sit
+beside real ground truth and could be mistaken for it. The committed
+`eval/fixture-wget-drop.json` is used for the success path, the absence path and
+the two anchor-rewriting tests; every failure mode comes from a label set built
+in the test that needs it.
+
 ### Layers
 
 1. **Unit tests** per crate.
@@ -1879,14 +1919,22 @@ resolved to at least one node — and it is always shown beside the numerator.
 Four outcomes that look alike are kept apart, and the taxonomy is the point of
 the whole command:
 
-| | meaning | effect |
-|---|---|---|
-| found | resolved, inside the closure | numerator |
-| miss | resolved, outside the closure | a retrieval finding, named in the output |
-| `present_unresolved` | **well-formed**, matched no node | a **finding about the trace**, outside the denominator |
-| `malformed` | the selector could not be parsed | a **label-file defect**, never blamed on retrieval |
+| | meaning | effect | in the document |
+|---|---|---|---|
+| found | resolved, inside the closure | numerator | `present_found`, an integer per scenario and in the aggregate |
+| miss | resolved, outside the closure | a retrieval finding, named in the output | `misses`, a list of selectors per scenario |
+| present unresolved | **well-formed**, matched no node | a **finding about the trace**, outside the denominator | `present_unresolved_selectors`, a list of selectors per scenario; `present_unresolved`, its count, in the aggregate |
+| `malformed` | the selector could not be parsed | a **label-file defect**, never blamed on retrieval | `malformed`, a list of selectors per scenario and its count in the aggregate |
 
-`present_unresolved` and `malformed` are never merged. Folding a transcription
+**A list and the count of that list never differ only by word order.** The
+per-scenario list carries the `_selectors` suffix and the aggregate's integer
+does not, because `unresolved_present` beside `present_unresolved` was two
+spellings of one concept holding two different types, and the one place a reader
+learns this vocabulary is this table. Every aggregate count is folded from the
+list it describes rather than computed by subtraction, so a count cannot
+disagree with its own list.
+
+Present unresolved and `malformed` are never merged. Folding a transcription
 error into the recall figure would conflate label quality with retrieval
 quality, which is the one conflation this evaluation exists to prevent; and a
 trace that genuinely lacks an entity the ground truth records is exactly the
@@ -1913,7 +1961,10 @@ a bad result.
 `schema_version` **1** (§7). It is deterministic by construction — integers,
 strings and booleans only, no float, no timing, no iteration count — and
 identical inputs on the same machine produce a byte-identical document. It
-records snapshot identity, label-file identity, query parameters and methodology.
+records snapshot identity, label-file identity, methodology, and — per scenario
+— the anchor as `kind:selector`. That anchor string is the **only** query
+parameter in it: the observation time and the budgets are not recorded, which §6
+states as a gap.
 Identity has two halves. The **semantic** half is the one that matters and is
 free: `source_name`, `adapter_version`, node and edge counts and `deduped`,
 straight from the snapshot's own report block, which tells a reader which
@@ -1994,9 +2045,16 @@ interpretation in `selector`, and the reason in `note`.** A label whose two
 fields differ is visibly a judgement rather than a fact, and the source needs
 that: §3.1 writes `/tmp/vUgefal` while §3.8 and §3.13 write `rm vUGefai` —
 different capital, different final letter — which is the operator's own log
-mistyped. `note` is read by the loader and reproduced in the document, so it
-cannot drift out of sight. `from_figure` marks a label resting on a human
-reading a figure. Every struct carries `deny_unknown_fields`, so a misspelt
+mistyped. **The judgement travels with the input, not with the figure.** `note`,
+`as_written`, `role` and `from_figure` are read by the loader and live in the
+label file; the evaluation document carries **none** of them. What it carries is
+the selectors by name — unresolved, missed, falsely present, malformed — so a
+reader who meets a selector in the document looks its reasoning up one file
+away, in the committed `eval/cadets-e3.json`. §11 records the consequence in the
+terms the code supports: the scorer does not read notes, so nothing a note says
+can change a score or travel into the output. `from_figure` marks a label
+resting on a human reading a figure. Every struct carries
+`deny_unknown_fields`, so a misspelt
 `note` or `from_figure` is refused instead of silently vanishing — the format
 exists to make judgements visible, and a typo that erases one defeats it. A
 `schema_version` is read from the raw JSON **before** the typed conversion, so a
@@ -2018,10 +2076,27 @@ it was. The marker qualifies the `rm`, not the file. The one case in which a
 failure marker does imply absence is a failed **creation** —
 `putfile … sendmail (failed)` in §3.8, the label file's only `absent` label —
 because
-there the failed operation *is* the entity's creation. `Absent` asserts **total**
-absence to the scorer, and an unknown `outcome` value, including the superseded
+there the failed operation *is* the entity's creation. An unknown `outcome`
+value, including the superseded
 `created` and `attempted`, is refused by serde, so a pre-rename file fails
 loudly instead of scoring every label at the wrong polarity.
+
+**`absent` is scoped to the scenario's closure, and total absence is the thing
+the scorer cannot assert.** An absence is defeated only by a matching node
+*inside* that scenario's closure; a selector that matches no node at all, and a
+selector whose every matching node lies outside the closure, are both recorded
+as **confirmed absent** (`score.rs`, pinned by
+`an_absent_entity_that_resolves_but_is_outside_the_closure_is_confirmed_absent`).
+So a confirmed absence is evidence that the entity **is not in this
+explanation**, and never that it does not exist — which is weaker than it looks
+and must not be quoted as the stronger claim. §11 keeps the stronger assertion
+deferred for exactly that reason. The label file's one `absent` label is the
+case where the two readings coincide: §3.8's `path:/tmp/sendmail` comes from a
+`putfile` the report marks `(failed)`, and a file that was never created is
+absent from the closure and absent everywhere, so nothing turns on the
+distinction there. Strengthening the check — a label that asserts absence from
+the whole trace, and a scorer that can tell the two apart — is **deferred and
+needs its own design pass** (§11), not a defect of what shipped.
 
 **Inferences are recorded on the label that produced them, never applied
 globally.** A second superseded rule said a bare `putfile` destination is
@@ -2042,11 +2117,17 @@ is rendered beside the selector as `kind:selector`, because `why:path:/x` and
 `descendants:path:/x` measure two different sets and a figure cannot be
 interpreted without knowing which.
 
-**A single backward anchor per scenario is not enough, and that was measured
-rather than assumed.** With `why` as the only kind, §3.13 reached 1 of the 9
-labels that then counted toward its recall: the rest were siblings or
-descendants of the anchor, not ancestors. Adding the forward kinds took it to
-11 of 15.
+**A single backward anchor per scenario cannot be enough, and the argument is
+structural rather than measured.** A backward closure admits ancestors of its
+target and nothing else. A labelled entity that is a *sibling* of the anchor —
+written by the same parent process — or a *descendant* of it is therefore
+outside every backward closure the scenario could take, however the graph turns
+out: no choice of `why` anchor reaches it, and a scenario whose labels are
+mostly siblings of its one honest anchor would report a recall describing the
+anchor's direction rather than the tool. That is why the forward kinds exist and
+why the committed label file anchors §3.13 and two other scenarios forward as
+well as backward. **No figure is stated for either arrangement**: none has been
+produced, and §10 forbids stating one until the gate runs.
 
 **Recall is per scenario, scored against that scenario's own anchors.** An
 entity from §3.14 has no business in §3.1's closure and must not be expected
@@ -2078,13 +2159,18 @@ omitted.
 **Some misses are not retrieval failures, and this belongs beside the figure
 rather than under it.** A labelled entity can be a sibling or a descendant of
 every honest anchor a scenario has, and therefore unreachable from any of them
-by construction. The transcription's own judgement is that **31 of the 36 labels
-are reachable in principle** (30 certainly, one conditional on a typo reading),
-and per scenario: §3.1 7 of 7, §3.8 5 of 6, §3.13 **11 of 15**, §3.14 8 of 8.
-§3.13's four unreachable labels are all drops of one operator console whose
-common parent is the nginx worker — and the report gives nginx no pid and no
-binary path in any CADETS section, so no selector for it exists. Read without
-this paragraph, §3.13's figure says Aetia missed four entities. It did not.
+by construction. The transcription recorded that judgement **on each label's own
+`note`**, naming the direction it would have to be reached from — but the
+judgement is a reading of the ground-truth report rather than a measurement of
+the graph, so **this section states no count of it**, per §10's prohibition. What
+it states is the category. §3.13 is where it bites hardest: some of its labelled
+files appear in that section only on an edge of the nginx worker — some as drops
+of one operator console, others only as that console's cleanup `rm` targets,
+their own notes saying which. Either way they are siblings of the anchor rather
+than its ancestors, and the report gives nginx no pid and no binary path in any
+CADETS section, so no selector for it exists and no honest anchor stands above
+them. Read without this paragraph, §3.13's recall would read as Aetia having
+missed those entities. It would not have.
 
 **There is deliberately no computed ceiling and no per-entity prediction
 field.** "Reachable in principle" is a transcriber's judgement about the real
@@ -2093,16 +2179,25 @@ entity would let a transcriber excuse a real miss **in advance**. Prose a reader
 must read beats a number a transcriber can set. The misses stay named in the
 output, and this is the paragraph that explains the category.
 
-**Two of the misses are permanent and expected**, and they are the price of a
+**Some misses are permanent and expected**, and they are the price of a
 correction. `path:/tmp/vUgefal` is labelled `present` in both §3.8 and §3.13
-because `(failed)` qualifies the `rm` and not the file. Those two labels are
-unreachable from either section's anchors — on the typo reading no edge there
+because `(failed)` qualifies the `rm` and not the file. Neither label is
+reachable from its own section's anchors — on the typo reading no edge there
 names that path at all, and on the other reading the unlink is an *outgoing*
 edge of the nginx worker, which makes the path a sibling of every anchor those
-sections have. So **doing the correct thing made the published figure worse**:
-the trade was two false presences for two permanent misses. It is stated here
-because a later reader would otherwise file them as bugs. A miss is honest about
-one unreachable label; a false presence impeaches the label file.
+sections have. So **doing the correct thing can only make the eventual figure
+worse**, and what the correction bought is worth stating precisely, because the
+scorer's absence is closure-scoped. Had those labels stayed `absent`, each would
+have been **confirmed absent**: the path lies outside those scenarios' closures
+either way, and the scorer confirms an absence whenever no matching node is
+inside the closure. The old labels would have taken a free credit for an entity's
+not being somewhere it could never have been, and nothing in the output would
+have flagged it. So the trade is expected misses, named in the output, for silent
+spurious confirmations — a loud finding in place of a quiet unearned one, which
+is the better side of the trade and the opposite of a false presence. It is
+stated here because a later reader would otherwise file the misses as bugs. A
+miss is honest about one unreachable label; a spurious confirmation inflates the
+absence evidence and says nothing.
 
 **§4.1 is omitted, and the reason is a tautology rather than an absence.** The
 section has two candidate selectors — `addr:62.83.155.175` and
@@ -2139,12 +2234,13 @@ richest per-scenario ground truth in the report, and a figure could settle the
 two typo readings that gate §3.13's unreachable siblings.
 
 **The ground truth disagrees with itself, and that bounds what any figure from
-it can claim.** The transcription recorded eleven numbered findings under this
-heading, of which **eight are the report contradicting itself**; the other three
-are an extraction artifact of the PDF's two-column tables, a heading-numbering
-deviation, and a pid that changes per section because the host was rebooted,
-which the report itself explains. The sharpest is §3.14.4.3's `sshd: connection to 198.115.236.119:80`,
-a callback that can only have happened if the injection succeeded —
+it can claim.** The report contradicts itself in several places, and the
+contradictions are recorded on the labels they bear on rather than counted here:
+a count would rest on a working list that is not in this repository, and a figure
+no reader of the repository can check is not stated. What can be checked is in
+the PDF itself. The clearest case is §3.14.4.3's
+`sshd: connection to 198.115.236.119:80`, a callback that can only have happened
+if the injection succeeded —
 contradicting §3.14's narrative, its Comments block and its event log, all three
 of which say it failed. Several addresses the report names were declined for
 cause on grounds like these, each with the reason recorded at the time, rather
@@ -2360,14 +2456,29 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   class, or a ranking whose ordering means something, and either is its own
   design pass with its own argument. **Nobody should add it as the correction of
   an oversight.** It was refused.
-- **A per-scenario absence in the label schema, as distinct from total
-  absence.** `outcome: absent` asserts that nothing matching the selector exists
-  anywhere, and the two failed-deletion labels §9 describes wanted to assert
-  something narrower — that *this* scenario's closure should not contain the
-  entity — which the scorer cannot express and a `note` cannot supply, because
-  the code does not read notes. Related and also open: a label for the
-  pre-existing entity a failed operation targeted, which is why `role: target`
-  is defined and unused.
+- **A total absence in the label schema, as distinct from the per-scenario
+  absence that shipped.** `outcome: absent` asserts the narrower thing: that
+  *this* scenario's closure does not contain the entity. The scorer confirms an
+  absence whenever no matching node lies inside the closure, so a node that
+  exists in the graph but outside it is confirmed absent, and §9 records what
+  that does and does not prove. What is deferred is the **stronger** assertion —
+  that nothing matching the selector exists anywhere in the trace — which the
+  scorer cannot express today and a `note` cannot supply, because the code does
+  not read notes. It needs its own design pass rather than a flag: the two
+  assertions have different evidence, different failure modes and different
+  denominators, and a label file that mixed them silently would make a
+  closure-scoped pass read as the stronger claim. Related and also open: a label
+  for the pre-existing entity a failed operation targeted, which is why
+  `role: target` is defined and unused.
+- **The observation time and the budgets in the evaluation document.** The
+  document records each anchor as `kind:selector` and nothing else of the query,
+  so the time bound each closure was taken under — derived per anchor node, and
+  different for the backward and forward kinds — cannot be read back from it,
+  and neither can the fact that the anchors ran unbudgeted (§6, §9). A figure in
+  it is therefore not reproducible from it alone. Closing this is a widening of
+  `schema_version` 1 and belongs with the schema's next revision, not with a
+  wording fix; it is recorded here so a reader of a future figure knows what the
+  document does not say.
 - ATLAS adapter; further DARPA TC datasets including E5.
 - PyO3 Python bindings over the stabilized Rust API.
 - Live and streaming telemetry adapters: tailing a running auditd, Sysmon,
