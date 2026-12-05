@@ -16,17 +16,55 @@
           "as_written": "F1>putfile ./deploy/archive/drakon.freebsd.x64_139.123.0.113 /tmp/vUgefal",
           "role": "payload",
           "outcome": "present",
-          "note": "Destination written in full, so no path inference. The source filename embeds 139.123.0.113 and §3.1.4.3 records `vUgefal: connection to 139.123.0.113:80`, which agrees. §3.1.4.2's `F1>elevate /tmp/vUgefal` runs this file as root; the schema cannot separate the file object from the process that execs it, because both answer to this one path selector, so the elevated process carries no label of its own."
+          "note": "Destination written in full, so no path inference. The source filename embeds 139.123.0.113 and §3.1.4.3 records `vUgefal: connection to 139.123.0.113:80`, which agrees. §3.1.4.2's `F1>elevate /tmp/vUgefal` runs this file as root; the schema cannot separate the file object from the process that execs it, because both answer to this one path selector, so the elevated process carries no label of its own. Both of this scenario's anchors are this path, in opposite directions: `why` for its provenance (the nginx worker, the operator console channel and the inbound exploit) and `descendants` for what it went on to do (the elevated root process, /var/log/devc, and the two addresses that process opened). Under the single backward anchor this file had before, one of the scenario's two labels was unreachable by construction."
         },
         {
           "selector": "path:/var/log/devc",
           "as_written": "F2>putfile ./deploy/archive/libdrakon.freebsd.x64.so_152.111.159.139 /var/log/devc",
           "role": "payload",
           "outcome": "present",
-          "note": "Destination written in full. Corroborated by the 12:04 event-log line and by `F2>inject /var/log/devc 809`, which reads it back. The inject is the operation the narrative says failed; the putfile carries no failure marker, so the file is expected present. pid 809, the sshd the inject targeted, carries no label: see the task report."
+          "note": "Destination written in full. Corroborated by the 12:04 event-log line and by `F2>inject /var/log/devc 809`, which reads it back. The inject is the operation the narrative says failed; the putfile carries no failure marker, so the file is expected present. pid 809, the sshd the inject targeted, carries no label: see the task report. Reachable only forward — F2 is the root process the anchor file was elevated into, so this file is the anchor's descendant, never its ancestor. That is the whole reason `descendants:path:/tmp/vUgefal` was added."
+        },
+        {
+          "selector": "addr:81.49.200.166",
+          "as_written": "exploit: connection on port 80 from 81.49.200.166",
+          "role": "entry",
+          "outcome": "present",
+          "note": "The inbound connection that exploited nginx. §3.1.4.3 names it in prose and §3.1.3's `[eth0:800] 81.49.200.166:80 -> 128.55.12.167:8000` agrees. Bare form, not `addr:81.49.200.166:80`: the 80 in both lines is nginx's own listening port on the local side, and `addr:<ip>:<port>` requires an address paired with ITS OWN port, so the paired form would assert a source port the report never gives. This is the scenario's entry point, which the `entry` role was defined for and which had no selector at all before `addr:` existed — the report never gives the nginx worker a pid or a binary path. Reached backward: the inbound endpoint is an ancestor of the nginx process that wrote the anchor file. §3.1.3's role column extracts two rows out of alignment (`http_post` and `shellcode_server` float above the first row); corrected, 800 is http_post, which is what §3.1.4.3 says independently, so this label does not rest on the misalignment."
+        },
+        {
+          "selector": "addr:78.205.235.65:80",
+          "as_written": "nginx: connection to 78.205.235.65:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The shellcode server nginx fetched the implant from. The port is written in prose on the remote side, so the paired form is asserted. §3.1.3's 801, after the two-row offset in its role column is corrected, reads `shellcode_server`, matching the narrative's two exploit attempts (the first failed, the second produced loaderDrakon). Reached backward: nginx read the payload back over this connection, and a read from a network endpoint is an edge INTO the process, so the endpoint is an ancestor of /tmp/vUgefal. §3.14.4.3 also names this address, which is §3.1's and not §3.14's — see the declined list in the task 5c report."
+        },
+        {
+          "selector": "addr:200.36.109.214:80",
+          "as_written": "nginx: connection to 200.36.109.214:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "§3.1.4.3 writes the pair. §3.1.3's 802, offset-corrected, reads `loaderDrakon`, and the narrative says the second attempt 'resulted in loaderDrakon connected to an operator console shell' — so this is the channel the `putfile` command that created /tmp/vUgefal arrived over, which makes it the most load-bearing of this scenario's backward addresses. The offset correction is confirmed four independent ways: 803/139.123.0.113 against the filename `drakon.freebsd.x64_139.123.0.113`, 804/152.111.159.139 against `libdrakon.freebsd.x64.so_152.111.159.139`, 805 against the narrative's failed nrtcp and 806 against its successful one."
+        },
+        {
+          "selector": "addr:139.123.0.113:80",
+          "as_written": "vUgefal: connection to 139.123.0.113:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The C2 channel the elevated drakon opened. §3.1.4.3 writes the pair, and the address is embedded in the source filename `drakon.freebsd.x64_139.123.0.113`. That suffix is a build-time callback tag, not a download source: `putfile` pushes a file from the operator's own ./deploy/archive over the channel that is already open, which is why every `_<ip>` suffix in the report is matched by a later callback to that same address rather than by a fetch from it. Reached forward only: the elevated process execs /tmp/vUgefal and then connects out, so this endpoint is the anchor's descendant."
+        },
+        {
+          "selector": "addr:61.167.39.128:80",
+          "as_written": "F2>nrtcp 61.167.39.128 80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The netcat address netrecon reached on its second try. Written identically four times: the narrative ('The second attempt worked with netcat address 61.167.39.128:80'), §3.1.2's `11:42 nrtcp 61.167.39.128 80`, §3.1.3's 806 (offset-corrected: netrecon nrtcp success) and §3.1.4.3. `nrtcp <addr> <port>` connects out, so 80 is genuinely the remote port and the paired form is right. Reached forward: netrecon is a module inside the elevated vUgefal process, so its endpoint is the anchor's descendant. Its failed counterpart is deliberately unlabelled — the report spells that address three ways (154.145.113.18 in the narrative and §3.1.4.3, 154.143.113.18 in §3.1.3) and marks the attempt failed, so neither spelling can be defended and no endpoint need exist."
         }
       ],
-      "anchors": [{ "kind": "why", "selector": "path:/tmp/vUgefal" }]
+      "anchors": [
+        { "kind": "why", "selector": "path:/tmp/vUgefal" },
+        { "kind": "descendants", "selector": "path:/tmp/vUgefal" }
+      ]
     },
     {
       "id": "3.8",
@@ -38,21 +76,42 @@
           "as_written": "F1>putfile ./deploy/archive/libdrakon.freebsd.x64.so_198.115.236.119 sendmail (failed)",
           "role": "payload",
           "outcome": "absent",
-          "note": "Marked failed, so asserted absent. The bare destination is read as /tmp-relative from F1's other drop in this same section, `grain`, which §3.8.4.2 writes in full as `/tmp/grain`; nothing in §3.8 names this file again, so the directory is the weakest inference in this file. The asymmetry matters: if the directory is wrong the absence assertion passes vacuously, so a pass here is not evidence of anything."
+          "note": "The failed operation here IS the entity's creation, which is the only case in which a failure marker implies absence, so `absent` stands. The bare destination is read as /tmp-relative from F1's other drop in this same section, `grain`, which §3.8.4.2 writes in full as `/tmp/grain`; nothing in §3.8 names this file again, so the directory is the weakest inference in this file. The asymmetry matters: if the directory is wrong the absence assertion passes vacuously, so a pass here is not evidence of anything."
         },
         {
           "selector": "path:/tmp/vUgefal",
           "as_written": "F1>rm vUGefai (failed)",
           "role": "artifact",
-          "outcome": "absent",
-          "note": "The report writes `vUGefai` here and in §3.13; §3.1 writes `/tmp/vUgefal` — a different capital and a different final letter. I read both as the one file §3.1 dropped: it is the only artifact §3.1 left behind (§3.1 performs no rm at all), a later cleanup is exactly what the §3.8 and §3.13 sessions are doing, and g/G and l/i are the confusions a hand-retyped seven-character random name produces — §3.1 wrote the full path while this line writes a bare name, which reads as retyping rather than copying. Two readings explain the `(failed)` marker equally well, that the operator mistyped the name at the console or that the file was never there, and the text does not choose between them; this is a judgement, not a fact. What is asserted absent is this scenario's removal of the file, not the file's existence in the trace: /tmp/vUgefal demonstrably exists, created in §3.1, so a false presence reported here is weak evidence and must be read as such."
+          "outcome": "present",
+          "note": "FLIPPED from `absent` to `present`. What `(failed)` qualifies is the `rm`, not the file: §3.1 created /tmp/vUgefal, and a deletion that fails leaves the file where it was, so the file is present in the trace. The earlier reading applied 'the operation failed, therefore the entity is absent', a rule that holds only when the failed operation was the entity's creation; here it inverted the fact. It also mis-stated what absence means to the scorer, which treats it as TOTAL — any node matching the selector defeats it — so the old label would have reported a false presence against itself on the real snapshot, dressing a correct retrieval up as a label-set defect. The spelling judgement is unchanged: the report writes `vUGefai` here and in §3.13 and `/tmp/vUgefal` in §3.1, one capital and one confusable final glyph apart in a seven-character random name; §3.1 left exactly this one artifact behind and performs no `rm`, §3.8 and §3.13 are cleanup-and-retry sessions on the same host, §3.1 wrote a full path where both `rm` lines write a bare name, and no `putfile` anywhere creates a `vUGefai`. Expect this label to score as a MISS, and do not read that as a retrieval failure. Whether §3.8's session touches this path at all turns on the unsettled `(failed)` question: if the operator mistyped at the console the unlink was recorded against `vUGefai` and nothing here ever names /tmp/vUgefal, and if the name was right and the file was already gone then the unlink is an outgoing edge of the §3.8 nginx process, which no anchor available in this section reaches either — the only §3.8 selector downstream of that process is /tmp/grain, written a minute AFTER the rm, and a forward closure from it cannot admit an earlier edge."
         },
         {
           "selector": "path:/tmp/grain",
           "as_written": "F1>putfile ./deploy/archive/libdrakon.freebsd.x64.so_198.115.236.119 grain",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from §3.8.4.2's `F1>inject /tmp/grain 802 (failed and caused kernel panic)`, which names the same file in full. Independently corroborated by §3.13.4.1's `F1>rm grain`, which carries no failure marker and so implies the file existed. The putfile itself is unmarked; only the inject that read it failed. pid 802, the sshd that inject targeted, carries no label: see the task report."
+          "note": "Bare destination read as /tmp-relative from §3.8.4.2's `F1>inject /tmp/grain 802 (failed and caused kernel panic)`, which names the same file in full. Independently corroborated by §3.13.4.1's `F1>rm grain`, which carries no failure marker and so implies the file existed. The putfile itself is unmarked; only the inject that read it failed. pid 802, the sshd that inject targeted, carries no label: see the task report. This is the scenario's single anchor, backward: it is §3.8's only successful creation, and its provenance chain is the whole attack (nginx, the operator console, the inbound exploit). No forward anchor was added, because nothing in §3.8 is downstream of it — the host panicked seconds after the inject — and an anchor that reaches no label is padding."
+        },
+        {
+          "selector": "addr:25.159.96.207",
+          "as_written": "exploit: connection on port 80 from 25.159.96.207",
+          "role": "entry",
+          "outcome": "present",
+          "note": "The inbound HTTP POST that re-exploited nginx. §3.8.4.3 names it, §3.8.3's `[eth0:920] ... http post` and §3.8.2's `15:08 throw http payload` agree. Bare form: the 80 is nginx's listening port, not a source port. §3.14.2's `nc -s 25.159.96.207` shows the source is spoofed, which does not weaken the label — a spoofed source is still the remote address the inbound netflow records. This same address, with the same ports, appears in §3.8, §3.13 and §3.14, so the selector matches three sessions' endpoints; harmless for a label, where any one match inside the closure is a retrieval, but it is exactly why this address is NOT used as an anchor: a forward closure from it would union three days of attack into one scenario's figure. Reached backward: ancestor of the nginx process that wrote /tmp/grain."
+        },
+        {
+          "selector": "addr:76.56.184.25",
+          "as_written": "nginx: connection to 76.56.184.25",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The shellcode server for this attempt. §3.8.4.3 writes this address with NO port, so the bare form is all that can be asserted here; §3.13.4.3 writes the same address with `:80`, but that is §3.13's line and is claimed there, not here. §3.8.3's 921 reads `shellcode_server`, and unlike §3.1.3 this table carries its roles inline with no offset. Reached backward: nginx read the implant back over this connection."
+        },
+        {
+          "selector": "addr:155.162.39.48:80",
+          "as_written": "nginx: connection to 155.162.39.48:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The operator-console channel, §3.8.3's 922 `loaderDrakon`, with the pair written in prose in §3.8.4.3. The `putfile` that created /tmp/grain arrived over it, so it is an ancestor of the anchor. The fourth address in §3.8.3, 198.115.236.119, is deliberately NOT labelled: that table marks it `libdrakon (failed)`, and the inject that would have opened it failed and panicked the kernel, so the report itself says no such endpoint exists."
         }
       ],
       "anchors": [{ "kind": "why", "selector": "path:/tmp/grain" }]
@@ -67,73 +126,111 @@
           "as_written": "F1>rm grain",
           "role": "artifact",
           "outcome": "present",
-          "note": "Not marked failed, so the file existed here and was removed. It was created in §3.8, whose bare `putfile … grain` resolves to /tmp by that section's `inject /tmp/grain 802`. In §3.13 the file's only appearance is as a cleanup target, hence the artifact role rather than payload."
+          "note": "Not marked failed, so the file existed here and was removed. It was created in §3.8, whose bare `putfile … grain` resolves to /tmp by that section's `inject /tmp/grain 802`. In §3.13 the file's only appearance is as a cleanup target, hence the artifact role rather than payload. Structurally unreachable from either anchor: the deleting process is the §3.13 nginx worker, which is the anchor file's parent, so this file is the anchor's SIBLING — neither its ancestor nor its descendant. A miss here is a property of anchoring, not a retrieval failure; see the task 5c report."
         },
         {
           "selector": "path:/tmp/vUgefal",
           "as_written": "F1>rm vUGefai (failed)",
           "role": "artifact",
-          "outcome": "absent",
-          "note": "Same spelling judgement as in §3.8; that label's note carries the reasoning and the caveat. §3.13.4.1 lists this line twice, once as `F1>rm vUGefai (failed)` and once as a bare `rm vUGefai (failed)` with no session prefix, so the second occurrence cannot even be attributed to F1 or F2. One label only, because the schema forbids a repeated selector inside a scenario."
+          "outcome": "present",
+          "note": "FLIPPED from `absent` to `present`, for the reason given at length in §3.8's label for the same path: the marker qualifies the `rm`, not the file, and §3.1 created this file, so it is present in the trace. The old `absent` would have been defeated by the very node that proves the file exists and reported it as a false presence. §3.13.4.1 lists this line twice, once as `F1>rm vUGefai (failed)` and once as a bare `rm vUGefai (failed)` with no session prefix, so the second occurrence cannot even be attributed to F1 or F2. One label only, because the schema forbids a repeated selector inside a scenario. Expect a miss: on the typo reading no edge in §3.13 names this path at all, and on the other reading the unlink is an outgoing edge of the nginx worker, which is the anchor's parent, so the path is the anchor's sibling."
         },
         {
           "selector": "path:/tmp/tmux-1002",
           "as_written": "F1>putfile ./deploy/archive/microapt.freebsd.x64_98.15.44.232 tmux-1002",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from §3.13.4.2's `F1>elevate /tmp/tmux-1002 (failed)`. The putfile is unmarked, so the file is expected present; the three failed elevations of it assert that no root process was created, which this schema cannot express for a path that is also a file that does exist, so they add no label. §3.13.4.1's `F1>rm tmux-1002` and §3.13.2's `1402 putfile tmux-1002` / `1408 rm tmux-1002` are the same file."
+          "note": "Bare destination read as /tmp-relative from §3.13.4.2's `F1>elevate /tmp/tmux-1002 (failed)`. The putfile is unmarked, so the file is expected present; the three failed elevations of it assert that no root process was created, which this schema cannot express for a path that is also a file that does exist, so they add no label. §3.13.4.1's `F1>rm tmux-1002` and §3.13.2's `1402 putfile tmux-1002` / `1408 rm tmux-1002` are the same file. Structurally unreachable: a sibling of the anchor, written by the same nginx worker. Forward from this file reaches nothing either, because every elevation of it failed, so it was never read or exec'd."
         },
         {
           "selector": "path:/tmp/minions",
           "as_written": "F1>putfile ./deploy/archive/microapt.freebsd.x64_98.15.44.232 minions",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from `F1>elevate /tmp/minions (failed)`. §3.13.4.1's later `F2>rm minion` drops the final s; I read it as this same file rather than a second one, because no putfile anywhere in the report creates a `minion` and the lines around it are F2 removing F1's drops. Folded into this label rather than given its own, because the schema forbids a repeated selector."
+          "note": "Bare destination read as /tmp-relative from `F1>elevate /tmp/minions (failed)`. §3.13.4.1's later `F2>rm minion` drops the final s; I read it as this same file rather than a second one, because no putfile anywhere in the report creates a `minion` and the lines around it are F2 removing F1's drops. Folded into this label rather than given its own, because the schema forbids a repeated selector. Reachability rests on that same typo reading: F2 is the root process the anchor was elevated into, so if `F2>rm minion` is an unlink of this path it is an outgoing edge of F2 and the file is the anchor's descendant; if the two names are genuinely different files, this one is an unreachable sibling of the anchor like tmux-1002."
         },
         {
           "selector": "path:/tmp/font",
           "as_written": "F1>putfile ./deploy/archive/libdrakon.freebsd.x64.so_198.115.236.119 font",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from `F1>elevate /tmp/font`, the inference the spec names. The report contradicts itself about that elevation: §3.13.4.1 lists `F1>elevate /tmp/font` unmarked, §3.13.4.2 lists `F1>elevate /tmp/font (failed)`. It does not change this label either way — the putfile is unmarked, so the file is expected present — and `F1>rm font` removing it afterwards confirms it existed."
+          "note": "Bare destination read as /tmp-relative from `F1>elevate /tmp/font`, the inference the spec names. The report contradicts itself about that elevation: §3.13.4.1 lists `F1>elevate /tmp/font` unmarked, §3.13.4.2 lists `F1>elevate /tmp/font (failed)`. It does not change this label either way — the putfile is unmarked, so the file is expected present — and `F1>rm font` removing it afterwards confirms it existed. Structurally unreachable: another sibling of the anchor under the same nginx worker. The spec's suggestion that a `descendants` anchor on the writing process is the right shape for a drop-heavy scenario is correct in principle and unusable here, because the writing process is the nginx worker and the report gives nginx no pid and no binary path in any section."
         },
         {
           "selector": "path:/tmp/XIM",
           "as_written": "F1>putfile ./deploy/archive/drakon.freebsd.x64_53.158.101.118 XIM",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from `F1>elevate /tmp/XIM`, which §3.13.4.2 lists once failed and once unmarked; the narrative says the drakon implant did elevate, so the unmarked one is the success. The source filename embeds 53.158.101.118 and §3.13.4.3 records `XIM: connection to 53.158.101.118:80`, matching §3.13.3's `[eth0:924] … drakon`. This is the scenario's anchor: the report's own §3.13.4 heading names it, and it is the only successful elevation, so every later F2 artifact exists through it."
+          "note": "Bare destination read as /tmp-relative from `F1>elevate /tmp/XIM`, which §3.13.4.2 lists once failed and once unmarked; the narrative says the drakon implant did elevate, so the unmarked one is the success. The source filename embeds 53.158.101.118 and §3.13.4.3 records `XIM: connection to 53.158.101.118:80`, matching §3.13.3's `[eth0:924] … drakon`. Both of this scenario's anchors are this path: `why` for its provenance, and `descendants` because it is the section's only successful elevation, so the entire F2 half of the attack — netlog, sendmail, main, test, the micro apt and its C2 — exists through it. The report's own §3.13.4 heading names XIM, although that heading also says 'firefox', which belongs to one of the Firefox scenarios and not to this FreeBSD host."
         },
         {
           "selector": "path:/var/log/netlog",
           "as_written": "F2>putfile ./deploy/archive/microapt.freebsd.x64_98.15.44.232 netlog",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /var/log-relative, NOT /tmp, from §3.13.4.2's `F2>elevate /var/log/netlog (failed)` — the only line in the report that names this file with a directory. The spec's rule that a bare putfile destination is /tmp-relative holds for F1 in this section but not for F2's first two drops, so each destination here is resolved from its own corroborating line rather than from a global rule. Weaker than the /tmp inferences: the only corroboration is an elevation that failed, so no successful operation confirms the path. `F2>rm netlog` removes it."
+          "note": "Bare destination read as /var/log-relative, NOT /tmp, from §3.13.4.2's `F2>elevate /var/log/netlog (failed)` — the only line in the report that names this file with a directory. The spec's rule that a bare putfile destination is /tmp-relative holds for F1 in this section but not for F2's first two drops, so each destination here is resolved from its own corroborating line rather than from a global rule. Weaker than the /tmp inferences: the only corroboration is an elevation that failed, so no successful operation confirms the path. `F2>rm netlog` removes it. Reached forward: F2 is the process the anchor was elevated into, so everything F2 wrote or deleted is the anchor's descendant."
         },
         {
           "selector": "path:/var/log/sendmail",
           "as_written": "F2>putfile ./deploy/archive/microapt.freebsd.x64_192.113.144.28 sendmail",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /var/log-relative from `F2>elevate /var/log/sendmail (failed)`, which §3.13.4.2 lists twice. Same weakness as /var/log/netlog, and this is the label in this file I would most expect to be wrong, since §3.8's `sendmail` is F1's and reads as /tmp. Separately: §3.13.3 labels `[eth0:953] 192.113.144.28:80` as `micro 2 (sendmail)` and §3.13.5.1 records `sendmail: connection to 192.113.144.28:80`, yet the micro apt that actually ran is /tmp/test, built from the same 192.113.144.28 binary — the report uses `sendmail` there as a nickname for the micro apt C2 channel, not for this file."
+          "note": "Bare destination read as /var/log-relative from `F2>elevate /var/log/sendmail (failed)`, which §3.13.4.2 lists twice. Same weakness as /var/log/netlog, and this is the label in this file I would most expect to be wrong, since §3.8's `sendmail` is F1's and reads as /tmp. Separately: §3.13.3 labels `[eth0:953] 192.113.144.28:80` as `micro 2 (sendmail)` and §3.13.5.1 records `sendmail: connection to 192.113.144.28:80`, yet the micro apt that actually ran is /tmp/test, built from the same 192.113.144.28 binary — the report uses `sendmail` there as a nickname for the micro apt C2 channel, not for this file. Reached forward from the anchor, through F2."
         },
         {
           "selector": "path:/tmp/main",
           "as_written": "F2>putfile ./deploy/archive/microapt.freebsd.x64_192.113.144.28 main",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from `F2>elevate /tmp/main (failed)`. §3.13.4.2 also carries a bare `F2>elevate main (failed)`, which settles nothing on its own. F2's working directory therefore appears to move from /var/log to /tmp between its sendmail and main drops with no `cd` recorded anywhere; I resolve each destination from its own corroborating line rather than assume one directory for the session. `F2>rm main` removes it."
+          "note": "Bare destination read as /tmp-relative from `F2>elevate /tmp/main (failed)`. §3.13.4.2 also carries a bare `F2>elevate main (failed)`, which settles nothing on its own. F2's working directory therefore appears to move from /var/log to /tmp between its sendmail and main drops with no `cd` recorded anywhere; I resolve each destination from its own corroborating line rather than assume one directory for the session. `F2>rm main` removes it. Reached forward from the anchor, through F2."
         },
         {
           "selector": "path:/tmp/test",
           "as_written": "F2>putfile ./deploy/archive/microapt.freebsd.x64_192.113.144.28 test",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from `F2>elevate /tmp/test (failed)`, listed three times, and from `F2>execfile /tmp/test`, which is unmarked, appears again in §3.13.2, and which the narrative confirms: the attacker 'simply executed the micro apt implant without root privileges'. The strongest of this section's bare-destination inferences, because a successful operation names the full path. `F2>rm test` removes it."
+          "note": "Bare destination read as /tmp-relative from `F2>elevate /tmp/test (failed)`, listed three times, and from `F2>execfile /tmp/test`, which is unmarked, appears again in §3.13.2, and which the narrative confirms: the attacker 'simply executed the micro apt implant without root privileges'. The strongest of this section's bare-destination inferences, because a successful operation names the full path. `F2>rm test` removes it. Reached forward from the anchor, through F2, and it is the only §3.13 file that goes on to exec a process of its own."
+        },
+        {
+          "selector": "addr:25.159.96.207",
+          "as_written": "exploit: connection on port 80 from 25.159.96.207",
+          "role": "entry",
+          "outcome": "present",
+          "note": "The inbound HTTP POST that re-exploited nginx, §3.13.4.3 in prose and §3.13.3's 920 `webserver`; §3.13.2's `1400 http_post shell F1` is the same event. Bare form: the 80 is nginx's listening port. Shared with §3.8 and §3.14, which is fine for a label and disqualifying for an anchor. Reached backward: ancestor of the nginx worker, which is the anchor file's writer."
+        },
+        {
+          "selector": "addr:76.56.184.25:80",
+          "as_written": "nginx: connection to 76.56.184.25:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The shellcode server. §3.13.4.3 writes the pair here, unlike §3.8.4.3 which gives the same address no port, so the paired form is asserted in this section only. §3.13.3's 921 reads `shellcode_server`. Reached backward: nginx read the implant back over this connection, so the endpoint is an ancestor of /tmp/XIM."
+        },
+        {
+          "selector": "addr:155.162.39.48:80",
+          "as_written": "nginx: connection to 155.162.39.48:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The operator-console channel, §3.13.3's 922 `loaderDrakon`, pair written in §3.13.4.3. Every `putfile` in this section arrived over it, including the one that created the anchor, so it is an ancestor. §3.13.3's two remaining addresses are not labelled: 198.115.236.119 is marked `libdrakon (failed)` and 98.15.44.232 is marked `micro (failed)`, and both failures are corroborated by the Processes block, where every elevation of a 98.15.44.232-built binary failed."
+        },
+        {
+          "selector": "addr:53.158.101.118:80",
+          "as_written": "XIM: connection to 53.158.101.118:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The C2 channel the elevated drakon opened. §3.13.4.3 writes the pair, §3.13.3's 924 reads `drakon`, and the address is the callback tag embedded in the source filename `drakon.freebsd.x64_53.158.101.118`. Reached forward: the anchor file is exec'd into F2, which connects out, so this endpoint is the anchor's descendant. §3.14 reuses the same address for pEja72mA, so the selector matches endpoints in both sections."
+        },
+        {
+          "selector": "addr:192.113.144.28:80",
+          "as_written": "sendmail: connection to 192.113.144.28:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The micro apt's C2 listener, reached by the one implant that ran. §3.13.5.1 writes the pair and §3.13.3's 953 reads `micro 2 (sendmail)`; `sendmail` is the report's nickname for this channel, not for the file F2 dropped under that name. The portscans in §3.13.5.1 follow on it. Reached forward: /tmp/test is a descendant of the anchor through F2, and the micro apt process it execs connects out, so this endpoint is the deepest node the forward anchor reaches. It is the only address in this file whose section contains it alone, which makes it the only §3.13 address that could have served as an anchor; it was not taken, because a backward closure from it reaches only test and XIM, both already covered."
         }
       ],
-      "anchors": [{ "kind": "why", "selector": "path:/tmp/XIM" }]
+      "anchors": [
+        { "kind": "why", "selector": "path:/tmp/XIM" },
+        { "kind": "descendants", "selector": "path:/tmp/XIM" }
+      ]
     },
     {
       "id": "3.14",
@@ -145,38 +242,62 @@
           "as_written": "F1>putfile ./deploy/archive/drakon.freebsd.x64_53.158.101.118 pEja72mA",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from §3.14.4.2's `F1>elevate /tmp/pEja72mA`, which is unmarked and which the narrative confirms produced a root drakon process. §3.14.4.3's `pEja72mA: connection to 53.158.101.118:80` matches the address embedded in the source filename."
+          "note": "Bare destination read as /tmp-relative from §3.14.4.2's `F1>elevate /tmp/pEja72mA`, which is unmarked and which the narrative confirms produced a root drakon process. §3.14.4.3's `pEja72mA: connection to 53.158.101.118:80` matches the address embedded in the source filename. This path is also the scenario's second anchor, forward: the root process it was elevated into is what opened the C2 channel, and a backward closure from the end of the copy chain reaches that process but not the sockets it opened."
         },
         {
           "selector": "path:/tmp/eWq10bVcx",
           "as_written": "F1>putfile ./deploy/archive/libdrakon.freebsd.x64.so_198.115.236.119 eWq10bVcx",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative, but no line in §3.14 names this file with a directory. The inference is indirect: `F2>cp eWq10bVcx memhelp.so` gives both operands bare, so they share a directory, and `F2>inject /tmp/memhelp.so 20691` places memhelp.so in /tmp. Weaker than the pEja72mA inference, which has a full path of its own."
+          "note": "Bare destination read as /tmp-relative, but no line in §3.14 names this file with a directory. The inference is indirect: `F2>cp eWq10bVcx memhelp.so` gives both operands bare, so they share a directory, and `F2>inject /tmp/memhelp.so 20691` places memhelp.so in /tmp. Weaker than the pEja72mA inference, which has a full path of its own. Reached backward from the copy chain's end: the first `cp` reads it, so it is an ancestor of memhelp.so and of everything copied from it."
         },
         {
           "selector": "path:/tmp/memhelp.so",
           "as_written": "F2>cp eWq10bVcx memhelp.so",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from `F2>inject /tmp/memhelp.so 20691`. A cp rather than a putfile: the file is created on the host from one already there, so the bare-destination convention is being applied to a copy, which the spec's rule does not cover. The inject that read it failed, per the narrative, §3.14.1 and the event log, but the cp is unmarked, so the file is expected present."
+          "note": "Bare destination read as /tmp-relative from `F2>inject /tmp/memhelp.so 20691`. A cp rather than a putfile: the file is created on the host from one already there, so the bare-destination convention is being applied to a copy, which the spec's rule does not cover. The inject that read it failed, per the narrative, §3.14.1 and the event log, but the cp is unmarked, so the file is expected present. An ancestor of /tmp/done.so through the copy chain."
         },
         {
           "selector": "path:/tmp/eraseme",
           "as_written": "F2>cp memhelp.so eraseme",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative. Corroboration is weaker than for its neighbours: `F2>inject eraseme 20691` is bare too, so the only support is that this cp's source, memhelp.so, is placed in /tmp by the inject line above it, and that cp's two bare operands share a directory."
+          "note": "Bare destination read as /tmp-relative. Corroboration is weaker than for its neighbours: `F2>inject eraseme 20691` is bare too, so the only support is that this cp's source, memhelp.so, is placed in /tmp by the inject line above it, and that cp's two bare operands share a directory. An ancestor of /tmp/done.so through the copy chain."
         },
         {
           "selector": "path:/tmp/done.so",
           "as_written": "F2>cp eraseme done.so",
           "role": "payload",
           "outcome": "present",
-          "note": "Bare destination read as /tmp-relative from `F2>inject /tmp/done.so 20691`. This is the final name of the injection module §3.14.1 is entirely about, and the scenario's anchor. Note that §3.14.4.1 and §3.14.4.2 carry no `(failed)` marker anywhere, although the narrative, §3.14.1 and the event log all say the three injections failed and that sshd then became unresponsive: the markers are simply missing from this section, so the rule keyed to them under-reports here. It changes nothing for the five file labels, since a failed inject does not unmake the file it read; it affects only pid 20691, which carries no label. See the task report."
+          "note": "Bare destination read as /tmp-relative from `F2>inject /tmp/done.so 20691`. This is the final name of the injection module §3.14.1 is entirely about, and the scenario's backward anchor: the `eWq10bVcx → memhelp.so → eraseme → done.so` chain makes all five of this section's files its causal ancestors, since each `cp` reads one and writes the next, and the root process doing the copying is itself exec'd from /tmp/pEja72mA. Note that §3.14.4.1 and §3.14.4.2 carry no `(failed)` marker anywhere, although the narrative, §3.14.1 and the event log all say the three injections failed and that sshd then became unresponsive: the markers are simply missing from this section, so the rule keyed to them under-reports here. It changes nothing for the five file labels, since a failed inject does not unmake the file it read; it affects only pid 20691, which carries no label. See the task report."
+        },
+        {
+          "selector": "addr:25.159.96.207",
+          "as_written": "exploit: connection on port 80 from 25.159.96.207",
+          "role": "entry",
+          "outcome": "present",
+          "note": "The inbound HTTP POST that re-exploited nginx one last time. §3.14.4.3 names it and §3.14.3's 920 reads `webserver`. §3.14.2's `09:07 http post nc -s 25.159.96.207 128.55.12.73 80` agrees on the source but writes the target as 128.55.12.73 where every other line in every CADETS section says 128.55.12.167; the discrepancy is on the target side and does not touch this selector, which names the remote address only. Bare form: the 80 is nginx's listening port, and `-s` shows the source is spoofed, which the netflow still records as the remote address. Reached backward: ancestor of the nginx worker, which wrote both of F1's files."
+        },
+        {
+          "selector": "addr:155.162.39.48:80",
+          "as_written": "nginx: connection to 155.162.39.48:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The operator-console channel. The only §3.14 address its two sources agree on: §3.14.3's 922 reads `loaderDrakon.freebsd.x64` and §3.14.4.3 writes the pair. Both of F1's `putfile`s arrived over it, so it is an ancestor of the whole copy chain. §3.14's other two addresses are deliberately unlabelled: §3.14.3 gives the shellcode server as 76.56.184.25 while §3.14.4.3 writes `nginx: connection to 78.205.235.65:80`, which is §3.1's shellcode server, so that block appears copy-pasted and neither address can be defended here; and 198.115.236.119 is claimed by §3.14.4.3's `sshd: connection to 198.115.236.119:80`, a libdrakon callback that can only have happened if the injection succeeded, which the narrative, §3.14.1 and the event log all deny."
+        },
+        {
+          "selector": "addr:53.158.101.118:80",
+          "as_written": "pEja72mA: connection to 53.158.101.118:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The C2 channel the root drakon opened, §3.14.4.3 in prose and §3.14.3's 924 `drakon.freebsd.x64`, matching the callback tag in the source filename. Reachable neither backward from done.so (the socket is an output of the root process, not an input) nor forward from done.so (the inject that reads done.so happens at 09:15, after the 09:12 connection, and a forward closure cannot admit an earlier edge). It is reached only by the second anchor, `descendants:path:/tmp/pEja72mA`, which starts at 09:10 and so admits the exec and then the connect. This label is the reason that anchor exists."
         }
       ],
-      "anchors": [{ "kind": "why", "selector": "path:/tmp/done.so" }]
+      "anchors": [
+        { "kind": "why", "selector": "path:/tmp/done.so" },
+        { "kind": "descendants", "selector": "path:/tmp/pEja72mA" }
+      ]
     }
   ]
 }

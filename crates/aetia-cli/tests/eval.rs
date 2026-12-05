@@ -375,6 +375,33 @@ fn the_json_format_and_the_out_file_are_the_same_document() {
 }
 
 #[test]
+fn the_anchor_line_and_the_document_both_name_the_kind() {
+    // A scenario may be anchored backward or forward, and the two measure
+    // different closures of the same selector. The kind is the one thing a
+    // reader needs to interpret the figure, so it must appear in the text
+    // output and in the document. Fails if either renders the selector alone.
+    let dir = scratch("anchor-kind");
+    let text = std::fs::read_to_string(fixture_labels()).unwrap();
+    let fwd = text.replace(r#""kind": "why""#, r#""kind": "descendants""#);
+    assert_ne!(
+        text, fwd,
+        "the fixture's anchor kind changed; update this test"
+    );
+    let labels = dir.join("descendants.json");
+    std::fs::write(&labels, fwd).unwrap();
+    let doc = dir.join("doc.json");
+    let s = stdout(&run(&labels, &["--out", doc.to_str().unwrap()]));
+    assert!(s.contains("anchor: descendants:path:/tmp/vUgefal"), "{s}");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&doc).unwrap()).unwrap();
+    assert_eq!(v["scenarios"][0]["anchor"], "descendants:path:/tmp/vUgefal");
+
+    // The committed `why` anchor renders its own kind, so the two are told apart.
+    let s = stdout(&run(&fixture_labels(), &[]));
+    assert!(s.contains("anchor: why:path:/tmp/vUgefal"), "{s}");
+}
+
+#[test]
 fn dot_is_refused_at_parse_time() {
     let out = run(&fixture_labels(), &["--format", "dot"]);
     assert_eq!(out.status.code(), Some(1));

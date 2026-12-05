@@ -272,10 +272,16 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
         .scenarios
         .iter()
         .map(|sc| {
+            // Kind first, then selector. A scenario may now be anchored
+            // backward or forward, and the recall figure means nothing
+            // without the direction the closure was taken in: `why:path:/x`
+            // and `descendants:path:/x` measure two different sets. Showing
+            // the selector alone would leave a reader unable to tell them
+            // apart.
             let anchor = sc
                 .anchors
                 .iter()
-                .map(|a| a.selector.as_str())
+                .map(|a| format!("{}:{}", a.kind, a.selector))
                 .collect::<Vec<_>>()
                 .join("; ");
             let failed = |error: String| ScenarioScore {
@@ -662,7 +668,31 @@ mod tests {
         let c = counts(&scores[0]);
         assert_eq!(c.present_found, 2, "{:?}", c.misses);
         assert_eq!(c.result_size, 3, "both files and the shared writer");
-        assert_eq!(scores[0].anchor, format!("{first}; {second}"));
+        assert_eq!(scores[0].anchor, format!("why:{first}; why:{second}"));
+    }
+
+    #[test]
+    fn the_anchor_string_names_the_kind_not_just_the_selector() {
+        // The one thing needed to interpret a recall figure is the direction
+        // the closure was taken in. Fails if the kind is dropped from the
+        // display string, or if two anchors of different kinds render alike.
+        let g = aetia_fixtures::wget_drop();
+        let mut l = labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Present)]);
+        l.scenarios[0].anchors = vec![
+            Anchor {
+                kind: AnchorKind::Descendants,
+                selector: "path:/tmp/vUgefal".into(),
+            },
+            Anchor {
+                kind: AnchorKind::Why,
+                selector: "path:/tmp/vUgefal".into(),
+            },
+        ];
+        let scores = score(&g, &l);
+        assert_eq!(
+            scores[0].anchor,
+            "descendants:path:/tmp/vUgefal; why:path:/tmp/vUgefal"
+        );
     }
 
     // ---- anchors in every direction ----------------------------------

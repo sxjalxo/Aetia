@@ -91,6 +91,26 @@ pub enum AnchorKind {
     Impact,
 }
 
+impl AnchorKind {
+    /// The name a reader sees, spelt exactly as the JSON value. A recall
+    /// figure cannot be interpreted without it: the same selector anchored
+    /// backward and forward measures two different closures.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AnchorKind::Why => "why",
+            AnchorKind::Ancestors => "ancestors",
+            AnchorKind::Descendants => "descendants",
+            AnchorKind::Impact => "impact",
+        }
+    }
+}
+
+impl std::fmt::Display for AnchorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
     #[error("cannot read label file {path}: {source}")]
@@ -440,6 +460,23 @@ mod tests {
         let body = one_scenario(&ent("path:/x", "present")).replace("\"why\"", "\"forward\"");
         let err = load(&write(&tmp("badkind"), "labels.json", &body)).expect_err("unknown kind");
         assert!(err.to_string().contains("forward"), "{err}");
+    }
+
+    #[test]
+    fn the_displayed_kind_is_spelt_as_the_json_value() {
+        // The display string is what a reader of a recall figure sees. If it
+        // drifted from the JSON spelling, a reader could not look the anchor
+        // back up in the label file. Fails on either half changing alone.
+        for kind in [
+            AnchorKind::Why,
+            AnchorKind::Ancestors,
+            AnchorKind::Descendants,
+            AnchorKind::Impact,
+        ] {
+            let json = serde_json::to_string(&kind).expect("serialize");
+            assert_eq!(json, format!("\"{}\"", kind.as_str()));
+            assert_eq!(kind.to_string(), kind.as_str());
+        }
     }
 
     #[test]
