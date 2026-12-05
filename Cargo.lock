@@ -46,6 +46,7 @@ dependencies = [
  "aetia-auditd",
  "aetia-bench",
  "aetia-cadets",
+ "aetia-eval",
  "aetia-fixtures",
  "aetia-graph",
  "aetia-model",

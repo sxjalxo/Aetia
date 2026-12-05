@@ -8,5 +8,5 @@ pub use labels::{
     load, Anchor, AnchorKind, Dataset, Entity, Labels, LoadError, Outcome, Role, Scenario,
     LABEL_SCHEMA_VERSION,
 };
-pub use report::{Aggregate, Evaluation, Inputs, Methodology, SCHEMA_VERSION};
-pub use score::{resolve_selector, score, ScenarioScore, SelectorError};
+pub use report::{fingerprint_file, Aggregate, Evaluation, Inputs, Methodology, SCHEMA_VERSION};
+pub use score::{resolve_selector, score, Counts, ScenarioScore, ScoreOutcome, SelectorError};

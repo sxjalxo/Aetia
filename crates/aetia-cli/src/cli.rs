@@ -68,6 +68,8 @@ pub enum CliError {
     Source(#[from] aetia_model::SourceError),
     #[error("ingestion failed: {0}")]
     Ingest(String),
+    #[error("{0}")]
+    Labels(#[from] aetia_eval::LoadError),
 }
 
 impl CliError {
@@ -277,6 +279,30 @@ pub enum Command {
         /// duplicate volume against.
         #[arg(long, conflicts_with = "dedupe")]
         no_dedupe: bool,
+    },
+    /// Measure labelled-entity recall against a ground-truth label file.
+    ///
+    /// Distinct from `bench`: benchmarking uses internally generated workloads
+    /// controlled by --scale and --seed, while evaluation reads an externally
+    /// supplied snapshot and label file. The two produce independently
+    /// versioned result documents.
+    ///
+    /// Exits 1 if any scenario's anchor does not resolve: the inputs were
+    /// wrong, and a broken input must not read as a result. The document is
+    /// still written.
+    Eval {
+        /// The snapshot to evaluate. Required: there is no generated fallback.
+        #[arg(long)]
+        snapshot: PathBuf,
+        /// The ground-truth label file. Required.
+        #[arg(long)]
+        labels: PathBuf,
+        /// Where to write the JSON document. Omitted, only the chosen format
+        /// is printed.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = InspectFormat::Text)]
+        format: InspectFormat,
     },
     /// Measure ingest, construction and query cost on a synthetic workload.
     Bench {

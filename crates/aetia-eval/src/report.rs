@@ -60,13 +60,31 @@ impl Inputs {
         labels_bytes: &[u8],
         g: &Graph,
     ) -> Self {
+        Self::new(
+            snapshot_path,
+            fingerprint(snapshot_bytes),
+            labels_path,
+            fingerprint(labels_bytes),
+            g,
+        )
+    }
+
+    /// The same record from fingerprints computed elsewhere, so a caller can
+    /// stream a large file through [`fingerprint_file`] instead of holding it.
+    pub fn new(
+        snapshot_path: &str,
+        snapshot_fingerprint: String,
+        labels_path: &str,
+        labels_fingerprint: String,
+        g: &Graph,
+    ) -> Self {
         let r = g.report();
         let c = g.counts();
         Inputs {
             snapshot_path: snapshot_path.to_string(),
-            snapshot_fingerprint: fingerprint(snapshot_bytes),
+            snapshot_fingerprint,
             labels_path: labels_path.to_string(),
-            labels_fingerprint: fingerprint(labels_bytes),
+            labels_fingerprint,
             snapshot_source_name: r.source_name.clone(),
             snapshot_adapter_version: r.adapter_version.clone(),
             snapshot_nodes: c.nodes,
@@ -76,23 +94,77 @@ impl Inputs {
     }
 }
 
-/// 64-bit FNV-1a over the file's raw bytes, exactly as read from disk: no
-/// decoding, no newline normalisation. Start from the offset basis `0xcbf29ce484222325`; for each
-/// byte, XOR it into the state, then multiply (wrapping) by the prime
+/// 64-bit FNV-1a over raw bytes, exactly as read from disk: no decoding, no
+/// newline normalisation. Start from the offset basis `0xcbf29ce484222325`; for
+/// each byte, XOR it into the state, then multiply (wrapping) by the prime
 /// `0x100000001b3`. Written out here because `std`'s `DefaultHasher` is not
 /// stable across Rust releases, and this project adds no hashing dependency.
-pub fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bytes {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+/// The state is incremental, so feeding a file in chunks gives the same value
+/// as feeding it whole.
+#[derive(Debug, Clone, Copy)]
+pub struct Fnv1a(u64);
+
+impl Fnv1a {
+    pub fn new() -> Self {
+        Fnv1a(0xcbf2_9ce4_8422_2325)
     }
-    h
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 ^= u64::from(*b);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    pub fn finish(self) -> u64 {
+        self.0
+    }
+}
+
+impl Default for Fnv1a {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h = Fnv1a::new();
+    h.update(bytes);
+    h.finish()
+}
+
+fn format_fingerprint(h: u64) -> String {
+    format!("fnv1a64:{h:016x}")
 }
 
 /// `fnv1a64:` followed by the 16 lowercase hex digits.
 pub fn fingerprint(bytes: &[u8]) -> String {
-    format!("fnv1a64:{:016x}", fnv1a64(bytes))
+    format_fingerprint(fnv1a64(bytes))
+}
+
+/// The read buffer for streaming fingerprints: 64 KiB, so a snapshot of any
+/// size costs this much and no more.
+pub const FINGERPRINT_CHUNK: usize = 64 * 1024;
+
+/// The fingerprint of everything a reader yields, read in
+/// [`FINGERPRINT_CHUNK`]-sized pieces. Equal to [`fingerprint`] of the whole.
+pub fn fingerprint_reader<R: std::io::Read>(mut r: R) -> std::io::Result<String> {
+    let mut h = Fnv1a::new();
+    let mut buf = vec![0u8; FINGERPRINT_CHUNK];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => h.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(format_fingerprint(h.finish()))
+}
+
+/// Stream a file through [`fingerprint_reader`] without holding it in memory.
+pub fn fingerprint_file(path: &std::path::Path) -> std::io::Result<String> {
+    fingerprint_reader(std::fs::File::open(path)?)
 }
 
 /// The document states what it measures and what it refuses to. A fixed shape
@@ -319,6 +391,23 @@ mod tests {
         assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
         assert_eq!(fnv1a64(b"foobar"), 0x8594_4171_f739_67e8);
         assert_eq!(fingerprint(b"a"), "fnv1a64:af63dc4c8601ec8c");
+    }
+
+    #[test]
+    fn a_chunked_read_gives_the_same_fingerprint_as_a_whole_read() {
+        // Longer than one chunk and not a multiple of it, so the boundary and
+        // the short final read are both exercised.
+        let data: Vec<u8> = (0..(FINGERPRINT_CHUNK * 2 + 123))
+            .map(|i| (i * 31 % 251) as u8)
+            .collect();
+        assert_eq!(
+            fingerprint_reader(&data[..]).expect("read"),
+            fingerprint(&data)
+        );
+        assert_eq!(
+            fingerprint_reader(&b""[..]).expect("read"),
+            fingerprint(b"")
+        );
     }
 
     #[test]
