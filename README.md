@@ -119,8 +119,21 @@ It reports **no precision**, deliberately and for a stated reason, and it says
 "not measurable" rather than `0 of 0` when nothing was measured. The committed
 label file is `eval/cadets-e3.json`, 36 entities transcribed by hand from the
 DARPA TC E3 ground-truth report; `docs/design.md` §9 is the binding description,
-including what the figure cannot be read as. **No figure from it has been
-produced against the real E3 snapshot** — see [Limitations](#limitations).
+including what the figure cannot be read as.
+
+**It has now been run once against the real E3 snapshot, and the figure covers
+1 of 4 scenarios.** §3.1 — the one evaluated of the four — reported a
+labelled-entity recall of **7 of 7** over a result of 7,301 nodes, with zero
+unresolved and zero malformed selectors; §3.8, §3.13 and §3.14 reported
+`NOT EVALUATED` and the run exited 1, because the attack paths they anchor on
+are absent from the published trace. That is a
+property of the dataset, not of Aetia: exact-string counts over the three raw
+Avro inputs find `/tmp/grain`, `/tmp/XIM`, `/tmp/done.so` and `/tmp/pEja72mA`
+**zero** times each, while §3.1's `/tmp/vUgefal` and `/var/log/devc` are present
+and both resolved. **`7 of 7` is never to be quoted without `1 of 4 scenarios`
+beside it** — it is 7 of the file's 36 entities in one of its four scenarios,
+not a verdict on Aetia's retrieval on E3. See [Limitations](#limitations) and
+`docs/design.md` §9 and §10.
 
 Having a measurement mechanism is not the same as having measured, so the two
 are tabulated apart:
@@ -131,14 +144,17 @@ are tabulated apart:
 | 36 transcribed labels | committed, with each judgement recorded in the file |
 | Recall and result-size reporting | implemented |
 | Precision reporting | excluded on purpose, reason in the document |
-| **Ground-truth evaluation gate** | **not run** |
+| **Ground-truth evaluation gate** | **executed**, 2026-12-05 at `0bba8b7`: **1 of 4 scenarios** evaluated, **7 of 7** in §3.1, three `NOT EVALUATED`, exit 1 |
+| Dataset coverage of the four transcribed scenarios | one; the other three days' attack paths are absent from the published trace |
 | Figure-derived labels | none; the report's 21 figures were never read |
 | Total-absence semantics | deferred, needs its own design pass |
+| Scenario self-declared outside a dataset's coverage | in progress; without it the three uncovered scenarios keep `aetia eval` at exit 1 permanently |
 
-Everything above the gate row describes committed artifacts and is
-reproducible from this repository. Nothing below the implementation rows is a
-claim about Aetia's retrieval behaviour on real telemetry, because that claim
-needs the gate.
+Everything above the gate row describes committed artifacts and is reproducible
+from this repository. The gate row is *executed*, which is not *passed*: it ran
+and reported truthfully, and what it reported includes that this dataset
+supports one of the four scenarios. So the figure is a claim about Aetia's
+retrieval behaviour on §3.1 of real telemetry, and about nothing wider.
 
 ## Try it in three commands
 
@@ -217,10 +233,14 @@ specification disagree, the specification is right and the README is a bug.
 ## The real-dataset run
 
 `docs/design.md` §10 makes a run against DARPA Transparent Computing E3 CADETS a
-documented manual gate. **Its ingest half has now been executed**, at commit
-`61d1606`, over the whole `ta1-cadets-e3-official` topic — all three Avro files,
-3.17 GB, read as one logical trace. The evaluation half has not; see
-[Limitations](#limitations).
+documented manual gate. **Both halves have now been executed.** The ingest half
+ran at commit `61d1606`, over the whole `ta1-cadets-e3-official` topic — all
+three Avro files, 3.17 GB, read as one logical trace. The evaluation half ran on
+2026-12-05 at `0bba8b7`, on a format 6 rebuild from the same three inputs
+(503,726 nodes, 1,761,817 edges, 159,871,472 bytes, `read: complete`): **1 of 4
+scenarios** evaluated, **7 of 7** in §3.1 over 7,301 nodes, three
+`NOT EVALUATED`, exit 1. See [Using it](#using-it) for what that figure means
+and [Limitations](#limitations) for what bounds it.
 
 ```
 inputs: 3
@@ -368,33 +388,54 @@ Stated here rather than discovered later.
   predictions of real-trace behaviour.** They gate regressions, which is the
   job they are given. `docs/design.md` Appendix B.8 carries the full comparison
   and its methodology; B.7 carries the synthetic query cases.
-- **The real-dataset gate is half executed.** Its ingest, drop accounting, graph
-  statistics and motivating query have been run against DARPA TC E3 CADETS and
-  are reported under [The real-dataset run](#the-real-dataset-run). Its fourth
-  checklist item — ground-truth evaluation — has not been run; the next entry
-  says what exists and what does not. No figure derived from fixtures may be
-  presented as a CADETS result;
-  the figures above are from the real trace and say which commit produced them.
-- **Retrieval evaluation is implemented and has never been run on real data.**
-  `aetia eval`, the label schema, the scoring and the evaluation document all
-  exist and are tested at fixture scale, and `eval/cadets-e3.json` holds 36
-  entities across four scenarios transcribed by hand from
-  `tc_ground_truth_report_e3_update.pdf` — a **prose incident report, not a
-  labelled entity set**, since the release ships no machine-readable labels at
-  all. What does not exist is a single run against the real E3 snapshot, so
-  **this project publishes no evaluation figure**, and the fourth item of §10's
-  checklist stays open. Having the command is not having run it.
+- **The real-dataset gate has been executed, and *executed* is not *passed*.**
+  Its ingest, drop accounting, graph statistics and motivating query have been
+  run against DARPA TC E3 CADETS and are reported under
+  [The real-dataset run](#the-real-dataset-run), and its fourth checklist item —
+  ground-truth evaluation — ran on 2026-12-05 at `0bba8b7`. It ran and reported
+  truthfully, and what it reported is in the next entry. No figure derived from
+  fixtures may be presented as a CADETS result; the figures above are from the
+  real trace and say which commit produced them.
+- **Retrieval evaluation has been run once on real data, and the published trace
+  covers 1 of the 4 transcribed scenarios.** `aetia eval`, the label schema, the
+  scoring and the evaluation document all exist and are tested at fixture scale,
+  and `eval/cadets-e3.json` holds 36 entities across four scenarios transcribed
+  by hand from `tc_ground_truth_report_e3_update.pdf` — a **prose incident
+  report, not a labelled entity set**, since the release ships no
+  machine-readable labels at all. The run evaluated §3.1 — **labelled-entity
+  recall 7 of 7, in 1 of 4 scenarios**, over a result of 7,301 nodes, with zero
+  unresolved and zero malformed selectors — and reported §3.8, §3.13 and §3.14
+  `NOT EVALUATED`, each because its anchor path matches no node.
 
-  Three things bound what such a figure could ever say, all recorded in §9.
-  Retrieval quality and causal correctness are kept strictly separate: a
-  retrieval figure says nothing about whether the edges joining those nodes
-  describe real causality. Labelled-entity recall is **not**
-  attack-reconstruction completeness — 36 labels cannot establish that an attack
-  was reconstructed, and an unlabelled node is not a negative. And some labelled
-  entities are siblings or descendants of every honest anchor a scenario has, so
-  a miss is not automatically a retrieval failure; §9 states that beside the
-  figure rather than under it, and declines to compute a ceiling that a
-  transcriber could set.
+  **Those three anchors fail because of the dataset, not because of Aetia or of
+  the transcription.** Exact-string counts over the three raw Avro inputs find
+  `/tmp/grain`, `/tmp/XIM`, `/tmp/done.so` and `/tmp/pEja72mA` **zero** times
+  each, corroborated on the later days' distinctive names (`tmux-1002`,
+  `netlog`, `eWq10bVcx`, `memhelp.so`, `microapt`, `minions`, all zero), while
+  §3.1's `/tmp/vUgefal` and `/var/log/devc` are present and both resolved.
+  The precise claim is that **the published trace contains none of the later
+  days' attack artifacts** — *not* that it holds no records after 2018-04-06,
+  which nothing here measured. Aetia retained everything the trace contained,
+  and the transcription held: **zero malformed selectors** across all 36 labels.
+  Because those three anchors are honest and will fail forever here, `aetia eval`
+  exits 1 against this dataset permanently; letting a scenario declare itself
+  outside a dataset's coverage is in progress.
+
+  **So `7 of 7` is never stated without `1 of 4 scenarios` beside it.** It is 7
+  of the file's 36 entities in one of its four scenarios, and alone it would
+  read as a verdict on Aetia's retrieval on E3, which it is not.
+
+  Three things bound what this figure says, all recorded in §9. Retrieval
+  quality and causal correctness are kept strictly separate: a retrieval figure
+  says nothing about whether the edges joining those nodes describe real
+  causality. Labelled-entity recall is **not** attack-reconstruction
+  completeness — 36 labels cannot establish that an attack was reconstructed,
+  and an unlabelled node is not a negative. And some labelled entities are
+  siblings or descendants of every honest anchor a scenario has, so a miss is
+  not automatically a retrieval failure; §9 states that beside the figure rather
+  than under it, and declines to compute a ceiling that a transcriber could set.
+  That third bound is still a **reading** of the ground-truth report rather than
+  a measurement: the run evaluated none of the three scenarios it bears on.
 
   There is **no precision**, in any form, under any name: the labels name only
   what the report recorded, so an entity returned but not labelled is unlabelled

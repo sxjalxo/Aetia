@@ -4,11 +4,14 @@ Date: 2026-08-30
 Status: Design frozen. Every crate in section 3 is implemented and tested,
 including two adapters — `aetia-cadets` and `aetia-auditd` — the benchmark
 harness and the evaluation harness. The real-dataset gates in section 10 and
-Appendix C are manual: Appendix C's has been executed and C.7 records it,
-section 10's has been executed in its ingest half only, and its ground-truth
-evaluation has not been run — the machinery for it exists, the run does not.
-Section 11 lists what is deliberately deferred past v0.1; section 12 records
-what a second adapter established about the model.
+Appendix C are manual, and **both have now been executed**: Appendix C's is
+recorded in C.7, and section 10's ground-truth evaluation ran on 2026-12-05
+against a binary from commit `0bba8b7`. It produced a figure for **1 of its 4
+scenarios** — section 3.1, labelled-entity recall **7 of 7** — and reported the
+other three `NOT EVALUATED`, because the attack paths they anchor on are absent
+from the published trace. Section 10 records the run; section 9 states what it
+does and does not establish. Section 11 lists what is deliberately deferred past
+v0.1; section 12 records what a second adapter established about the model.
 
 ## 1. Purpose and Scope
 
@@ -1822,10 +1825,27 @@ metric is a function of content and read order.
 
 ### Evaluation: two separations, both binding
 
-**Status: shipped, unrun.** `aetia eval`, the label file, the scoring and the
-evaluation document all exist and are tested at fixture scale. No run against
-the real E3 snapshot has happened, so **no evaluation figure from this project
-exists**; §10 keeps that checklist item open.
+**Status: shipped and executed once.** `aetia eval`, the label file, the scoring
+and the evaluation document all exist, are tested at fixture scale, and have now
+been run against the real E3 snapshot; §10 records that run and closes its
+fourth checklist item as *executed*.
+
+**The figure it produced covers 1 of 4 scenarios.** §3.1 — the one evaluated of
+the four — reported a labelled-entity recall of **7 of 7** over a result of
+7,301 nodes, and §3.8, §3.13 and §3.14 reported `NOT EVALUATED` because the
+paths they anchor on are absent from the published trace. So a figure may
+now be stated — and only ever with its **scenario count and its denominators
+beside it**. `7 of 7` on its own reads as a verdict on Aetia's retrieval on E3,
+and it is not one: it is 7 of the label file's 36 entities, in 1 of its 4
+scenarios. That is the same discipline the denominator already carries, applied
+to the scope, and it binds in prose, in tables and in any quotation of the
+figure anywhere.
+
+**What those seven labels are matters to reading the figure.** §3.1's entity
+list is two `path:` labels — `/tmp/vUgefal` and `/var/log/devc` — and five
+`addr:` labels, all seven `present`. So the one figure this dataset yielded is
+mostly an address-resolution result, and it exercised **no** `absent` label at
+all: the file's single one is §3.8's, in a scenario that was never evaluated.
 
 The ground truth is `tc_ground_truth_report_e3_update.pdf`, from the
 `ground truth/` folder of the same release. **The release ships no
@@ -1985,9 +2005,18 @@ without the E3 snapshot, which lives outside the repository and is regenerable
 rather than committed: a small label file over the `wget-drop` fixture graph —
 itself modelled on §3.1's exploit source — exercises loading, resolution, the
 recall arithmetic, the absence assertions and every failure mode. **The real run
-is a documented manual gate**, like §10's, and §10's instruction to rebuild with
-`--no-dedupe` applies if the published figures are to be comparable with the
-ingest half's.
+is a documented manual gate**, like §10's, and it has now been run once.
+
+**It was run against the default deduplicated build, not the `--no-dedupe` one
+§10's ingest half used, and the choice is settled by evidence rather than by
+preference.** Every figure `aetia eval` reports is build-independent:
+`result_size` is the length of a closure over a set of **nodes**, and recall
+resolves labels to nodes, while the collapse removes only **edges**. §5 measures
+precisely that, on this dataset and on this very path — `why path:/tmp/vUgefal`
+returns the same 7,296 nodes, 1,105 roots and 11 severed frontiers in either
+build. So §10's `--no-dedupe` instruction governs the ingest half's **edge**
+counts and does not govern this half; the deduplicated build is additionally
+what a user gets by default, and 160 MB rather than 292 MB.
 
 ### The label file
 
@@ -2129,8 +2158,13 @@ out: no choice of `why` anchor reaches it, and a scenario whose labels are
 mostly siblings of its one honest anchor would report a recall describing the
 anchor's direction rather than the tool. That is why the forward kinds exist and
 why the committed label file anchors §3.13 and two other scenarios forward as
-well as backward. **No figure is stated for either arrangement**: none has been
-produced, and §10 forbids stating one until the gate runs.
+well as backward. **The argument remains an argument and not a measurement**,
+because the gate's run could evaluate only §3.1 — 1 of 4 scenarios — and §3.1
+is anchored both ways on the same path, so its 7 of 7 is a figure for the
+**union** of the two closures and not for either direction alone. The three
+scenarios whose labels most needed the forward kinds, §3.13 above all, were
+never evaluated (§10), so no figure compares the two arrangements and none is
+stated.
 
 **Recall is per scenario, scored against that scenario's own anchors.** An
 entity from §3.14 has no business in §3.1's closure and must not be expected
@@ -2158,6 +2192,68 @@ seven, §3.8 six, §3.13 fifteen, §3.14 eight — of which 35 are `present` and
 estimate of "forty-odd labels" was made from raw interaction lines without
 separating paths from addresses; **36 is the number**, and §4.1 of the report is
 omitted.
+
+**What the published trace actually covers: 1 of the 4 transcribed scenarios.**
+The gate's run (§10) evaluated §3.1 and reported §3.8, §3.13 and §3.14
+`NOT EVALUATED`, each because its anchor path matches no node in the graph. That
+was diagnosed against the **raw Avro inputs** rather than inferred from the
+snapshot. Exact-string counts over the three files give §3.1's two `path:`
+labels — `/tmp/vUgefal` **7** and `/var/log/devc` **4**, both of which resolved
+— against `/tmp/grain`, `/tmp/XIM`, `/tmp/done.so` and `/tmp/pEja72mA` at
+**zero** each. Corroborated on the distinctive names of the later engagement
+days: `vUgefal` 849 occurrences and `devc` 1,784 against `tmux-1002`,
+`minions`, `netlog`, `eWq10bVcx`, `memhelp.so` and `microapt` at **zero** each.
+
+**The precise claim, and not one inch past it: the published CADETS E3 trace
+contains none of the later days' attack artifacts.** What is **not** established
+is that the trace holds no records after 2018-04-06. Benign activity may well
+extend further and nothing measured here says otherwise, so this finding may
+never be shortened into a statement about where the trace stops.
+
+**A generic string is where a false corroboration comes from, so four were
+checked at full path.** `eraseme` matches 6,237 times, but §3.14's file is not
+among them: the hits are `/usr/home/user/eraseme` (5,975) and
+`/home/user/eraseme` (66) from a benign `mkdir`, while `/tmp/eraseme` has
+**zero**. Three of the anchor names are the same shape — bare `grain` matches
+411 times, `minion` 1,905 and `XIM` 54, and every one of those is a SaltStack or
+X11 artifact (`salt/grains/core.py`, `/var/log/salt/minion`, `/tmp/.XIM-unix`)
+rather than the attack file. `/tmp/.XIM-unix` is the sharpest of them: a trace
+that contains an `XIM` path under `/tmp` and still contains no `/tmp/XIM`. The
+counts above are therefore full paths, because a full path is what an anchor
+carries.
+
+**This is a property of the dataset, not of Aetia and not of the
+transcription.** Aetia retained everything the trace contained: 7 raw
+occurrences of `/tmp/vUgefal` becoming one node, and 4 of `/var/log/devc`
+becoming one, is **string interning** — one entry per distinct path — and not
+loss. The transcription was correct too: **zero malformed selectors** across all
+36 labels, which was the pre-registered failure condition for the label file and
+did not occur. The three failing anchors are honest readings of the report; what
+is missing is the days they describe.
+
+**Both halves of that were confirmed against the snapshot without going through
+`aetia eval`.** On the rebuilt snapshot, `aetia why path:/tmp/vUgefal` and
+`aetia why path:/var/log/devc` each report **1 match** — the interning, measured
+rather than inferred — while `path:/tmp/grain`, `path:/tmp/XIM`,
+`path:/tmp/done.so` and `path:/tmp/pEja72mA` each exit **2**, §7's "selector
+matched nothing". So the anchor failures are a fact about the graph by two
+independent routes, and the zero counts above are a fact about the input the
+graph was built from.
+
+**So `aetia eval` exits 1 against this dataset permanently, and the remedy is in
+progress.** Three scenarios will fail their anchors forever here, and the exit
+rule makes any `AnchorFailed` scenario non-zero — which is the standing red that
+refusing to fabricate an anchor for §4.1 was meant to prevent, arriving from the
+other direction. The difference is that these anchors are honest and it is the
+dataset that does not cover them. The label schema therefore needs a way for a
+scenario to **declare itself outside the dataset's coverage**: scored by
+nothing, counted as neither evaluated nor anchor-failed, and not poisoning the
+exit code. **That work is in progress.** It carries the hazard this section
+already refused once in another form: a scenario that can excuse itself is a
+scenario a transcriber could use to hide a real anchor failure, exactly as an
+`expected_reachable` flag could excuse a real miss. The discipline has to be the
+same — such a declaration is a statement about the **dataset**, evidenced the
+way the counts above are evidenced, and never a prediction about the graph.
 
 **Some misses are not retrieval failures, and this belongs beside the figure
 rather than under it.** A labelled entity can be a sibling or a descendant of
@@ -2202,7 +2298,11 @@ spurious confirmations — a loud finding in place of a quiet unearned one, whic
 is the better side of the trade and the opposite of a false presence. It is
 stated here because a later reader would otherwise file the misses as bugs. A
 miss is honest about one unreachable label; a spurious confirmation inflates the
-absence evidence and says nothing.
+absence evidence and says nothing. **Neither of the two labels was in fact
+scored**: §3.8 and §3.13 both came back `NOT EVALUATED` (§10), so the expected
+misses this paragraph describes have never appeared in any output and remain a
+prediction. The same holds for the file's one `absent` label, §3.8's
+`path:/tmp/sendmail`: no absence has yet been exercised against real data.
 
 **§4.1 is omitted, and the reason is a tautology rather than an absence.** The
 section has two candidate selectors — `addr:62.83.155.175` and
@@ -2215,7 +2315,9 @@ Connections only, no Files and no Processes block. The entities an honest anchor
 would reach — the smtpd process, the mail spool, the delivered messages — are
 named nowhere, and inventing one was refused: a fabricated anchor makes
 `aetia eval` exit non-zero **permanently**, masking every real failure behind a
-standing one.
+standing one. Three honest anchors have since produced that standing non-zero
+regardless, for a reason no transcription choice could have avoided — see the
+coverage finding above.
 
 **`addr:` is safe as a label and dangerous as an anchor.** §3.8, §3.13 and
 §3.14 share their attacker addresses **verbatim**, down to the same synthetic
@@ -2236,7 +2338,10 @@ rendering fails, so none of the 21 image XObjects could be rasterised and every
 `§x.y.5 Graph` heading extracts with nothing under it. **`from_figure` is false
 on every one of the 36 labels.** This costs something: the attack graphs are the
 richest per-scenario ground truth in the report, and a figure could settle the
-two typo readings that gate §3.13's unreachable siblings.
+two typo readings that gate §3.13's unreachable siblings. Against **this** trace
+the cost is lower than it looks, for a reason that is no comfort: §3.13 cannot
+be evaluated here at all, so no reading of its graph would move any figure. The
+cost becomes live again on a trace that covers those days.
 
 **The ground truth disagrees with itself, and that bounds what any figure from
 it can claim.** The report contradicts itself in several places, and the
@@ -2375,7 +2480,7 @@ restated here.
 Development proceeds fixture-first; the real run is a documented manual gate,
 never part of CI.
 
-**Status: the ingest half of this gate has been executed.** It ran on
+**Status: both halves of this gate have been executed.** The ingest half ran on
 2026-11-30 at commit `61d1606`, over the whole `ta1-cadets-e3-official` topic —
 all three Avro files, 3.17 GB, read as one logical trace. The numbers are
 published in `README.md`, which is where §5 of Appendix A requires them, against
@@ -2386,36 +2491,63 @@ motivating query returned `complete: false` with eleven severed frontiers, all
 carrying the same reason — `EVENT_CREATE_OBJECT on Pipe`, the modelling gap this
 document describes in §6 — and no damaged input anywhere in the answer.
 
-**What remains is the fourth checklist item below, ground-truth evaluation. The
-machinery for it now exists; the run does not.** `aetia eval`, the label file
-and the evaluation document shipped (§9), and the 36 transcribed labels are
-committed at `eval/cadets-e3.json`. What has not happened is a single execution
-against the real E3 snapshot: every figure quoted from `aetia eval` so far comes
-from fixture graphs, which §8 builds on demand and which this section forbids
-presenting as a CADETS result. So **this gate is still half executed**, the
-checklist item below stays open, and the restriction at the end of this section
-still binds.
+**The fourth checklist item, ground-truth evaluation, has now been executed.**
+It ran on 2026-12-05 against a binary from commit `0bba8b7`, the three Avro
+inputs rebuilt as one logical trace at **format 6** with the default collapse:
+**503,726 nodes, 1,761,817 edges, 159,871,472 bytes**, `read: complete`, zero
+malformed records on either pass. The node count is the ingest half's exactly,
+two format bumps later, and all three figures match §5's deduplicated column —
+which is what §5's byte-identical-build guarantee predicts from the same three
+inputs, though only those three figures were compared, not the bytes.
 
-Running it needs what the paragraph below needs — the three Avro inputs and a
-rebuild — plus one thing the ingest half did not: the anchors must resolve in
-the rebuilt snapshot. All seven are `path:` selectors under `/tmp`, four
-backward and three forward, so a scenario whose anchor path is absent from the
-snapshot reports `NOT EVALUATED` by name and exits non-zero rather than scoring
-zero. That is the intended behaviour and is not a result either.
+The result, from `aetia eval --snapshot <rebuilt> --labels eval/cadets-e3.json`:
 
-**Resuming this gate means rebuilding, not reopening.** Rebuild with
-`--no-dedupe`: that run predates the default collapse, and only a plain build
-reproduces its 6,336,441 edges. The snapshot that run
-produced is a format 4 file, two bumps behind the current `FORMAT_VERSION`;
-the break is forward-only (§5), so no current binary can open
-it, and neither can any snapshot written before format 6. There is no converter
-and none is planned — snapshots are regenerable build artifacts. What resuming
-requires is therefore the **three Avro inputs**, not the snapshot: re-run
-Appendix A §2 against `ta1-cadets-e3-official.bin`, `.bin.1` and `.bin.2` in
-that order, then carry on from Appendix A §3. Budget for it accordingly, and
-re-measure rather than carrying a figure forward: a size stated against an older
-commit describes a file this binary cannot produce, whether or not the bump
-happened to change it (§5 records one that did not).
+| scenario | outcome |
+|---|---|
+| 3.1 — **the 1 of 4 scenarios** evaluated | labelled-entity recall **7 of 7**, result size 7,301 nodes; 0 present labels unresolved, 0 malformed |
+| 3.8 | `NOT EVALUATED`: anchor `"path:/tmp/grain"` matches no node in this graph |
+| 3.13 | `NOT EVALUATED`: anchor `"path:/tmp/XIM"` matches no node in this graph |
+| 3.14 | `NOT EVALUATED`: anchor `"path:/tmp/done.so"` matches no node in this graph |
+| aggregate | 4 scenarios — **1 evaluated, 3 `NOT EVALUATED`** — and **exit 1**, per the exit rule: any `AnchorFailed` scenario is non-zero |
+
+**§3.1's result size cross-checks against a figure already in this document.**
+§5 measures `why path:/tmp/vUgefal` at 7,296 nodes on a deduplicated format 6
+build of these same three inputs, and §3.1's anchors are that `why` unioned with
+`descendants` on the same path — so the union's 7,301 is that closure plus the
+five nodes the forward anchor adds. The two numbers come from two separately
+executed runs rather than from one controlled comparison, which is what makes
+them a cross-check and not a measurement of the union's composition.
+
+**The item closes as *executed*, not as *passed*.** It ran, and it reported
+truthfully; what it reported is that this dataset supports 1 of the 4 scenarios
+the label file transcribes. `7 of 7` is a true figure for §3.1 and covers 7 of
+the 36 committed entities; it is never to be stated without **1 of 4 scenarios**
+beside it, here or anywhere. Exit 1 is the specified behaviour rather than a
+failure of the machinery, and §9 carries the diagnosis — the three anchor paths
+are absent from the published trace itself, which is a property of the dataset
+and not of Aetia or of the transcription — together with the permanent
+consequence and the schema work now in progress to let a scenario declare itself
+outside a dataset's coverage.
+
+The prediction this section made before the run held exactly: all seven anchors
+are `path:` selectors under `/tmp`, four backward and three forward, and a
+scenario whose anchor path is absent reports `NOT EVALUATED` by name and exits
+non-zero rather than scoring zero. Three did.
+
+**Re-running this gate means rebuilding, not reopening.** The snapshot the
+ingest half produced is a format 4 file and no current binary can open it; the
+break is forward-only (§5), there is no converter and none is planned, since
+snapshots are regenerable build artifacts. What a re-run requires is therefore
+the **three Avro inputs**, not a snapshot: re-run Appendix A §2 against
+`ta1-cadets-e3-official.bin`, `.bin.1` and `.bin.2` in that order, then carry on
+from Appendix A §3. Budget for it accordingly, and re-measure rather than
+carrying a figure forward: a size stated against an older commit describes a
+file this binary cannot produce, whether or not the bump happened to change it
+(§5 records one that did not). **The two halves want different builds**, and
+only one of them is a preference: `--no-dedupe` is required to reproduce the
+ingest half's 6,336,441 edges, because that run predates the default collapse,
+while the evaluation half is build-independent and was run on the default build
+for the reason §9 gives.
 
 The CADETS CDM18 adapter and `aetia build` exist, so this gate is executable
 rather than aspirational. **Appendix A** at the end of this document is the
@@ -2427,25 +2559,36 @@ rather than file objects — bound what any resulting figure can claim.
 Appendix A defines the checklist: full ingest of the trace, `IngestReport`
 captured, graph statistics recorded, ground-truth evaluation executed, and the
 resulting numbers published against the exact commit hash that produced them.
-The fourth item is **open**: having the command is not having run it, and this
-document does not record the existence of machinery as the satisfaction of a
-gate.
+All five items are now **executed**: the fourth on 2026-12-05 at `0bba8b7`, and
+the fifth by this section and the README's status table.
+*Executed* is the strongest word any of them earns: this document does not
+record the existence of machinery as the satisfaction of a gate, and it does not
+record a gate's having run as a verdict on what it measured.
 
 No figure derived from fixtures may be presented as a CADETS result. That
-restriction is not lifted by the run above: the figures in `README.md` are from
+restriction is not lifted by the runs above: the figures in `README.md` are from
 the real trace and name the commit that produced them, which is the only way a
-CADETS result may be stated. **No evaluation figure may be stated at all until
-the fourth item runs** — not the recall fraction, not the result size, and not
-the reachability judgement §9 records, which is a reading of the ground truth
-rather than a measurement of the graph.
+CADETS result may be stated.
+
+**The ban on stating an evaluation figure is lifted, because its condition is
+satisfied, and what replaces it is a scope requirement.** An evaluation figure
+may now be stated — the recall fraction and the result size — **only** with its
+**scenario count** and its **denominators** beside it, in prose, in a table and
+in any quotation of it: `7 of 7` is accompanied by `1 of 4 scenarios` every
+time, or it is not stated. Alone it reads as a verdict on Aetia's retrieval on
+E3, and that overclaim arrives by omission rather than by assertion, which is
+why the requirement is on the figure and not on the author's intent. **The
+reachability reading remains a reading**: it is a judgement about the
+ground-truth report rather than a measurement of the graph, §9 states the
+category and no count of it, and the run did not change that — it evaluated
+none of the three scenarios the reading bears on.
 
 **Appendix C defines a second manual gate** of the same kind, for the auditd
 adapter over a locally produced capture. Its assertion is conservation rather
 than evaluation — every input line accounted for, with no residue — which is a
 property synthetic fixtures cannot provide. **That gate has been executed**, and
-C.7 records its result; of this project's two manual gates it is the one that is
-complete. It is likewise never part of CI, because the capture is private and
-uncommitted.
+C.7 records its result; both of this project's two manual gates have now run. It
+is likewise never part of CI, because the capture is private and uncommitted.
 
 ## 11. Post-v0.1 Checkpoints
 
