@@ -1930,9 +1930,11 @@ the whole command:
 per-scenario list carries the `_selectors` suffix and the aggregate's integer
 does not, because `unresolved_present` beside `present_unresolved` was two
 spellings of one concept holding two different types, and the one place a reader
-learns this vocabulary is this table. Every aggregate count is folded from the
-list it describes rather than computed by subtraction, so a count cannot
-disagree with its own list.
+learns this vocabulary is this table. Every aggregate count that *describes a
+list* is folded from that list rather than computed by subtraction, so it cannot
+disagree with the list it summarises; the counts that describe no list —
+`present_found`, `absent_confirmed`, `result_size_total` — are sums of the
+per-scenario integers.
 
 Present unresolved and `malformed` are never merged. Folding a transcription
 error into the recall figure would conflate label quality with retrieval
@@ -2092,9 +2094,10 @@ explanation**, and never that it does not exist — which is weaker than it look
 and must not be quoted as the stronger claim. §11 keeps the stronger assertion
 deferred for exactly that reason. The label file's one `absent` label is the
 case where the two readings coincide: §3.8's `path:/tmp/sendmail` comes from a
-`putfile` the report marks `(failed)`, and a file that was never created is
-absent from the closure and absent everywhere, so nothing turns on the
-distinction there. Strengthening the check — a label that asserts absence from
+`putfile` the report marks `(failed)`, and a file the report says was never
+created would be absent from the closure and absent everywhere alike, so
+nothing is **expected** to turn on the distinction there — itself a reading of
+the report, not a measurement of the trace. Strengthening the check — a label that asserts absence from
 the whole trace, and a scorer that can tell the two apart — is **deferred and
 needs its own design pass** (§11), not a defect of what shipped.
 
@@ -2182,15 +2185,17 @@ output, and this is the paragraph that explains the category.
 **Some misses are permanent and expected**, and they are the price of a
 correction. `path:/tmp/vUgefal` is labelled `present` in both §3.8 and §3.13
 because `(failed)` qualifies the `rm` and not the file. Neither label is
-reachable from its own section's anchors — on the typo reading no edge there
-names that path at all, and on the other reading the unlink is an *outgoing*
+**expected** to be reachable from its own section's anchors — on the typo
+reading no edge there names that path at all, and on the other reading the
+unlink is an *outgoing*
 edge of the nginx worker, which makes the path a sibling of every anchor those
 sections have. So **doing the correct thing can only make the eventual figure
 worse**, and what the correction bought is worth stating precisely, because the
 scorer's absence is closure-scoped. Had those labels stayed `absent`, each would
-have been **confirmed absent**: the path lies outside those scenarios' closures
-either way, and the scorer confirms an absence whenever no matching node is
-inside the closure. The old labels would have taken a free credit for an entity's
+be **expected to come back confirmed absent**: the path is expected to lie
+outside those scenarios' closures on either reading, and the scorer confirms an
+absence whenever no matching node is inside the closure — the second half of
+that is code (`score.rs`), the first half a reading of the report. The old labels would have taken a free credit for an entity's
 not being somewhere it could never have been, and nothing in the output would
 have flagged it. So the trade is expected misses, named in the output, for silent
 spurious confirmations — a loud finding in place of a quiet unearned one, which
