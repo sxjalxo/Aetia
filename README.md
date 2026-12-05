@@ -122,6 +122,24 @@ DARPA TC E3 ground-truth report; `docs/design.md` §9 is the binding description
 including what the figure cannot be read as. **No figure from it has been
 produced against the real E3 snapshot** — see [Limitations](#limitations).
 
+Having a measurement mechanism is not the same as having measured, so the two
+are tabulated apart:
+
+| | |
+|---|---|
+| `aetia eval` implementation | shipped |
+| 36 transcribed labels | committed, with each judgement recorded in the file |
+| Recall and result-size reporting | implemented |
+| Precision reporting | excluded on purpose, reason in the document |
+| **Ground-truth evaluation gate** | **not run** |
+| Figure-derived labels | none; the report's 21 figures were never read |
+| Total-absence semantics | deferred, needs its own design pass |
+
+Everything above the gate row describes committed artifacts and is
+reproducible from this repository. Nothing below the implementation rows is a
+claim about Aetia's retrieval behaviour on real telemetry, because that claim
+needs the gate.
+
 ## Try it in three commands
 
 No sample trace is committed — the DARPA TC E3 data is gigabytes behind a
