@@ -1386,9 +1386,15 @@ moved for a key of its own: `config.deduped`, which records whether the build
 the benchmark measured collapsed duplicate edges (§9). It did not move when the
 snapshot gained `deduped` and the other two documents did, and they did not move
 when it gained this key. That is the independence rule above being exercised
-rather than merely stated. The eval document arriving at 1 while none of the
-other three moved is the same rule exercised again, from the other end: a whole
-new contract is not a revision of the existing ones.
+rather than merely stated. Its 2 → 3 is the same again: `config.workload`
+became a tagged union so a real input's identity could not be read as a
+generated trace's parameters (§9), and nothing else in the project moved for
+it — not the snapshot, not the query or inspect documents, not the eval
+document or the label-file input schema.
+
+The eval document arriving at 1 while none of the other three moved is the same
+rule exercised again, from the other end: a whole new contract is not a
+revision of the existing ones.
 
 **`dot`** — Graphviz, for visual inspection. No stability guarantee.
 
@@ -1621,6 +1627,11 @@ divergence from it:
 | the benchmark's ingest loop still agrees with the pre-collapse build on counts, the whole `IngestReport` and per-section bytes | `the_bench_loop_and_build_agree_on_the_graph_and_the_report`, `crates/aetia-cli/tests/bench_parity.rs` |
 | the **default** build differs from that loop only by the collapse: same nodes, fewer edges (5,049 → 4,520 at seed 99), the same sorted multiset of every source offset, and an `IngestReport` identical in every field once `deduped` is normalised — compared as a whole struct, not a list of fields | `the_default_build_differs_from_the_bench_loop_only_by_the_collapse`, same file |
 | the results document states the configuration it measured | `the_document_names_the_configuration_it_measured`, the test module of `crates/aetia-bench/src/results.rs`; and `bench_all_writes_a_two_tier_results_document`, `crates/aetia-cli/tests/bench_cmd.rs`, which asserts it against the document the binary really wrote |
+| the bench loop and `build` agree across **several** inputs, each manifest row carrying its own name and its own record count | `the_bench_loop_and_build_agree_across_several_inputs`, `crates/aetia-cli/tests/bench_parity.rs`; two traces of different sizes, so a wrong name cannot pass as an equal one |
+| a `--input` run names the inputs it read, carries no `scale` or `seed` at all, stays pre-collapse and keeps the gated tier float-free | `a_file_workload_names_the_inputs_it_read_and_no_scale`, `crates/aetia-cli/tests/bench_cmd.rs` |
+| `--target` yields one `why` case per selector, named after it, and none of the generated case names | `a_file_workload_measures_one_query_per_named_target`, same file |
+| `all` with no `--target` measures no query rather than reporting zeros, and a target matching nothing is an error | `a_file_workload_with_no_target_measures_no_query_rather_than_zero` and `a_target_that_matches_nothing_is_an_error_not_an_empty_case_set`, same file |
+| `--baseline` with `--input`, and `--target` without it, are refused at parse time | `bench_refuses_a_baseline_against_a_real_input` and `bench_refuses_a_target_without_a_real_input`, `crates/aetia-cli/tests/binary.rs` — the only file that runs the real executable, because these rules live in clap and the library tests call `run_bench` directly |
 
 **There is deliberately no test that a format 4 snapshot is refused, and adding
 one would add nothing.** The check in `snapshot/read.rs` is a single `!=` on a
@@ -1695,7 +1706,42 @@ in the test that needs it.
 ```
 aetia bench <build|all> --out results.json
                                      [--scale N] [--seed N] [--iterations N] [--quick]
+                                     [--input <path>...] [--target <selector>...]
 ```
+
+**`--input` measures telemetry already on disk instead of a generated trace**,
+several files read as one logical trace exactly as `aetia build` reads them,
+because a real dataset arrives that way: E3 CADETS ships as three Avro files of
+one topic. It exists because the generated workload has been **measured** not
+to resemble a real trace (B.8: median degree 1 against 24), so a figure from it
+is a regression yardstick and never a prediction. `--scale` and `--seed` do not
+apply to it and are absent from the document rather than left at zero.
+
+**`--target` names a query case by selector, repeatable, and only with
+`--input`.** A generated trace reports its own targets — the generator owns the
+timeline, so it hands back five structurally chosen entities — which is why its
+case set is fixed and `--target` against it is refused at parse time. A real
+trace has no such reported structure, so the caller chooses, and each target
+becomes one `why` case named after its selector. The selectors are resolved by
+the CLI's own grammar (§7) and handed to the benchmark already resolved:
+`aetia-bench` has no business owning a user-facing grammar, and could not reach
+it anyway. `all` with no target measures **no** query rather than reporting
+zeros, because an absent measurement is not a measurement of zero. A selector
+matching nothing is an error, as everywhere else.
+
+**`--baseline` with `--input` is refused at parse time.** A real trace's node
+counts and degree percentiles are a different population from the generated
+workload's, so comparing them against the committed baseline would fail for a
+reason that is not a regression — and CI cannot hold a 3.17 GB trace to bless
+one from. This is the rule two paragraphs down about a baseline belonging to
+the command that blessed it, applied across workloads instead of across modes.
+
+**A real-input run is still a pre-collapse run.** The bench loop drives its own
+`GraphBuilder` and never calls `dedupe_edges`, for the four reasons below, and
+`--input` changes nothing about that. So a real-trace figure from it is **not
+what a default `aetia build` of the same trace costs**; `config.deduped` says
+so per run, and [the real-dataset run](e3-run.md) carries the default path's
+figure beside it, measured separately.
 
 There is no config file. An earlier draft specified `--config bench.toml`,
 which is not implementable: the workspace has no TOML parser and adding one
@@ -2680,7 +2726,24 @@ without a re-bless. `bench/baselines/quick.json` holds the `deterministic`
 subtree and nothing else — `config` and `schema_version` are not in the file —
 and the comparator diffs that subtree wholesale. So a new `Config` field moves
 nothing the gate compares, and neither does the document's `schema_version`
-going 1 → 2 for it. `config.deduped` is **measured, not declared**: it is
+going 1 → 2 for it, nor 2 → 3 for `config.workload`. That last one was
+**verified rather than assumed**: `--quick` against the committed baseline
+reported `baseline: matches` unchanged across the restructure, which is this
+paragraph's claim holding under a change that replaced two `Config` fields
+rather than adding one.
+
+`config.workload` is **tagged**, `synthetic` carrying `scale` and `seed` or
+`file` carrying the input manifest. Those were two plain fields until a real
+input could be measured, at which point leaving them there would have put
+`scale: 0` on every real run — a figure that reads as a measurement of an empty
+workload. The manifest is the same one `aetia build` records in the snapshot,
+read back from what the benchmark wrote, and it is **not** fingerprinted:
+`fingerprint_file` lives in `aetia-eval`, which already depends on
+`aetia-bench`, so depending back would invert it (§1). The input names and
+record counts are the identity that matters for a figure, and the snapshot's
+own report carries the rest.
+
+`config.deduped` is **measured, not declared**: it is
 `mapped.report().deduped`, read back from the snapshot the benchmark actually
 wrote. A constant `false` would have gone on saying `false` if the bench loop
 ever started collapsing; this field says what happened, which is the whole

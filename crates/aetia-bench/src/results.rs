@@ -13,20 +13,59 @@ pub struct Results {
     pub measured: Measured,
 }
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
-    pub scale: u64,
-    pub seed: u64,
+    /// What was measured. Tagged, because the parameters of a generated trace
+    /// and the identity of a file on disk are different facts and only one of
+    /// them applies to any run.
+    pub workload: Workload,
     pub iterations: u32,
     pub quick: bool,
     /// Whether the measured build collapsed exact-duplicate edges. Always
     /// false: the benchmark measures the pre-collapse path, while `aetia
     /// build` collapses by default. Stated so a reader of this document never
     /// has to infer which workload produced the figures -- after the default
-    /// changed, those are different workloads.
+    /// changed, those are different workloads. It is false for a real input
+    /// too, so a real-trace figure is a pre-collapse figure and not what a
+    /// default build of the same trace costs.
     pub deduped: bool,
+}
+
+/// What the run measured.
+///
+/// `scale` and `seed` describe a generated trace and nothing else. Left as
+/// plain fields on a run that read a file, they would sit at zero and read as
+/// a measurement of an empty workload, so the two cases are separate variants
+/// and a reader cannot mistake one for the other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Workload {
+    /// The generated trace. `scale` is the event count; entity counts derive
+    /// from it at fixed ratios, so the graph's shape is constant as scale
+    /// grows and figures at different scales stay comparable.
+    Synthetic { scale: u64, seed: u64 },
+    /// Telemetry already on disk, measured as it is.
+    ///
+    /// The inputs are the identity of what was read. They are not
+    /// fingerprinted: `fingerprint_file` lives in `aetia-eval`, which already
+    /// depends on this crate, so depending back would invert it — and the
+    /// manifest is the same identity `aetia build` records in the snapshot.
+    File { inputs: Vec<InputMeasured> },
+}
+
+/// One input a run read, named as it was passed and with the records it
+/// yielded.
+///
+/// `aetia_model::InputRecord` is the same pair and is deliberately not reused:
+/// `aetia-model` carries no serde derives, holding data contracts only, and
+/// adding them there to serialize a benchmark document would be the wrong
+/// direction for that crate.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputMeasured {
+    pub name: String,
+    pub records: u64,
 }
 
 /// Is there a float anywhere in this tree? Recurses through arrays and object
@@ -87,8 +126,7 @@ mod tests {
         let r = Results {
             schema_version: SCHEMA_VERSION,
             config: Config {
-                scale: 10,
-                seed: 1,
+                workload: Workload::Synthetic { scale: 10, seed: 1 },
                 iterations: 2,
                 quick: true,
                 deduped: false,
@@ -124,8 +162,7 @@ mod tests {
         let r = Results {
             schema_version: SCHEMA_VERSION,
             config: Config {
-                scale: 10,
-                seed: 1,
+                workload: Workload::Synthetic { scale: 10, seed: 1 },
                 iterations: 2,
                 quick: true,
                 deduped: false,
@@ -134,7 +171,7 @@ mod tests {
             measured: Measured::default(),
         };
         let v = serde_json::to_value(&r).expect("serialize");
-        assert_eq!(v["schema_version"], 2);
+        assert_eq!(v["schema_version"], 3);
         assert!(
             v["config"]["deduped"].is_boolean(),
             "the configuration must be stated, not implied: {v}"

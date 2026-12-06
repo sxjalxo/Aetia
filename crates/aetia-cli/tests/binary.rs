@@ -155,3 +155,33 @@ fn stats_writes_timings_to_stderr_only_and_still_exits_zero() {
         "and never into the output itself: {stdout}"
     );
 }
+
+/// `--baseline` with `--input` and `--target` without it are refused by clap,
+/// so neither reaches `run_bench`. The library tests call that function
+/// directly and therefore cannot see either rule; this is the only place the
+/// wiring is exercised.
+#[test]
+fn bench_refuses_a_baseline_against_a_real_input() {
+    let out = aetia()
+        .args(["bench", "build", "--out", "x.json"])
+        .args(["--input", "some.bin", "--baseline", "b.json"])
+        .output()
+        .expect("the binary runs");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--baseline"), "{err}");
+    assert!(err.contains("--input"), "{err}");
+}
+
+#[test]
+fn bench_refuses_a_target_without_a_real_input() {
+    let out = aetia()
+        .args(["bench", "all", "--out", "x.json"])
+        .args(["--target", "path:/tmp/x"])
+        .output()
+        .expect("the binary runs");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--target"), "{err}");
+    assert!(err.contains("--input"), "{err}");
+}

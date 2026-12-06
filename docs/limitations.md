@@ -4,12 +4,30 @@ Back to the [README](../README.md).
 
 Stated here rather than discovered later.
 
-- **No published performance figures.** The harness measures, and CI gates its
-  deterministic metrics, but no throughput, latency or memory number has been
-  measured on a real trace, so none is claimed. The harness also measures the
-  **pre-collapse** path deliberately, while `aetia build` collapses by default,
-  so even its synthetic figures are not default-path figures. Each results
-  document says which configuration it measured, in `config.deduped`.
+- **Performance has now been measured on the real trace, on one machine, once.**
+  Throughput, per-stage time, peak RSS and query latency over DARPA E3 CADETS
+  are reported under [What it costs on the real trace](e3-run.md), with the
+  machine stated, because a timing figure without its machine is not a
+  measurement. Ingest ran at 57,949 mapped events/sec and 27.6 MB/s with a
+  1,328.5 MiB peak, and a `why` over 7,296 nodes takes 770 ms end to end on a
+  default build.
+
+  **What that is not:** a benchmark claim about Aetia in general, a comparison
+  against any other system, or a figure anyone should plan capacity from. It is
+  one dataset on one laptop. Nothing gates on it: `design.md` §9 keeps latency
+  and throughput in the `Measured` tier, which CI never compares, and the
+  deterministic counters it does gate are gated against the synthetic workload
+  alone.
+
+  Two of the numbers mean less than they look like. The ingest figure is
+  **mostly an adapter measurement**: 98% of it is Avro decode and entity
+  indexing, and `freeze` plus `serialize` — the graph and the snapshot — are
+  2% between them. And the harness measures the **pre-collapse** path
+  deliberately, while `aetia build` collapses by default, so a harness figure
+  is never a default-path figure; `config.deduped` says which configuration
+  each results document measured, and `e3-run.md` carries both paths side by
+  side. The collapsed build turned out 2.3× faster to query for an answer §5
+  had already pinned as identical.
 - **The synthetic workload is a deterministic regression workload, not a model
   of real telemetry — and that is now measured rather than assumed.** Both
   graphs were measured by the same function, the real one being the E3 gate

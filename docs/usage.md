@@ -11,6 +11,7 @@ aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]
 aetia ancestors | descendants | path
 aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
+               [--input <path>...] [--target <selector>...]
 aetia eval     --snapshot S --labels L [--out P] [--format text|json]
 ```
 
@@ -113,6 +114,22 @@ cargo build --release
 ./target/release/aetia build bench/bench-work/synthetic-5000-42.bin -o /tmp/sample.aetia
 ```
 
+To measure telemetry you already have rather than a generated trace, point the
+same loop at it. Several files are read as one logical trace, and `--target`
+names a query case by selector:
+
+```bash
+./target/release/aetia bench all -o /tmp/real.json \
+  --input trace.bin --input trace.bin.1 \
+  --target path:/tmp/vUgefal
+```
+
+`--scale` and `--seed` do not apply there, and `--baseline` is refused: a
+baseline is blessed from the generated workload, and a real trace's counts are
+a different population. The figures are still **pre-collapse**, because that is
+what the benchmark measures, so they are not what a default `aetia build` of
+the same trace costs — [the real-dataset run](e3-run.md) carries both.
+
 That last command prints the drop-accounting report, which is the thing worth
 reading:
 
@@ -167,7 +184,7 @@ including the scalable synthetic one used above.
 | `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs, grouped by audit serial, with every entity id synthesised |
 | `aetia-fixtures` | Scenario, CDM and auditd trace fixtures, including a seeded synthetic generator |
 | `aetia-cli` | The `aetia` binary |
-| `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate |
+| `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate. `--input` points the same loop at telemetry already on disk, which is how the real-trace figures in [the real-dataset run](e3-run.md) were taken |
 | `aetia-eval` | Retrieval evaluation: the ground-truth label schema and loader, labelled-entity recall, and the evaluation document |
 
 `design.md` is the specification. It is binding: where these documents and the

@@ -11,4 +11,7 @@ pub mod stats;
 
 pub use aetia_fixtures::synthetic_trace;
 
-pub use results::{contains_float, Config, Deterministic, Measured, Results, SCHEMA_VERSION};
+pub use results::{
+    contains_float, Config, Deterministic, InputMeasured, Measured, Results, Workload,
+    SCHEMA_VERSION,
+};
