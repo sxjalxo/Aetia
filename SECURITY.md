@@ -4,11 +4,9 @@
 
 Please don't open a public issue for a security problem.
 
-Use GitHub's private reporting: open a draft advisory from this repository's
-[Security advisories](https://github.com/sxjalxo/Aetia/security/advisories)
-page. That channel is visible only to the maintainer until an advisory is
-published. If that page offers no report button, contact the maintainer through
-[@sxjalxo](https://github.com/sxjalxo) instead and I will open one.
+Use GitHub's private reporting:
+[open a draft advisory](https://github.com/sxjalxo/Aetia/security/advisories/new).
+That channel is visible only to the maintainer until an advisory is published.
 
 Include what you need to reproduce it: the input, the command line, the commit,
 and what you observed. A proof-of-concept input file helps more than anything

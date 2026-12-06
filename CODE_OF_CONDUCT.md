@@ -60,9 +60,9 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported privately to the maintainer, [@sxjalxo](https://github.com/sxjalxo),
-through this repository's
-[Security advisories](https://github.com/sxjalxo/Aetia/security/advisories)
-page or by direct contact through that GitHub profile. All complaints will be
+through a
+[private report on this repository](https://github.com/sxjalxo/Aetia/security/advisories/new)
+or by direct contact through that GitHub profile. All complaints will be
 reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
