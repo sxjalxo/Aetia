@@ -540,8 +540,9 @@ reproduces byte for byte at commit `55ed477`, including both sizes. Section
 bodies are padded to `SECTION_ALIGN`, 64 bytes, and 280 and 288 round up to the
 same 320, so this bump costs nothing on disk. The figure it does move is
 `section_bytes.60`, which is what the benchmark baseline compares and why §9's
-baseline needed re-blessing. `README.md` carries the format 6 measurement
-against the commit that produced it, as §10 requires.
+baseline needed re-blessing. `docs/e3-run.md` carries the format 6 measurement
+against the commit that produced it, as §10 requires, and `README.md`
+summarises it.
 
 ### Stage 4 — Snapshot
 
@@ -2614,10 +2615,11 @@ never part of CI.
 **Status: both halves of this gate have been executed.** The ingest half ran on
 2026-11-30 at commit `61d1606`, over the whole `ta1-cadets-e3-official` topic —
 all three Avro files, 3.17 GB, read as one logical trace. The numbers are
-published in `README.md`, which is where §5 of Appendix A requires them, against
-that commit and naming every input. In summary: 13,911,713 records, 503,726
-nodes, 6,336,441 edges, zero malformed records on either pass, zero kind
-conflicts, and a complete read, so `--strict` would have passed. Appendix A §4's
+published in `docs/e3-run.md`, which is where §5 of Appendix A requires them,
+against that commit and naming every input, and summarised in `README.md`. In
+summary: 13,911,713 records, 503,726 nodes, 6,336,441 edges, zero malformed
+records on either pass, zero kind conflicts, and a complete read, so `--strict`
+would have passed. Appendix A §4's
 motivating query returned `complete: false` with eleven severed frontiers, all
 carrying the same reason — `EVENT_CREATE_OBJECT on Pipe`, the modelling gap this
 document describes in §6 — and no damaged input anywhere in the answer.
@@ -2704,15 +2706,16 @@ Appendix A defines the checklist: full ingest of the trace, `IngestReport`
 captured, graph statistics recorded, ground-truth evaluation executed, and the
 resulting numbers published against the exact commit hash that produced them.
 All five items are now **executed**: the fourth on 2026-12-05 at `0bba8b7`, and
-the fifth by this section and the README's status table.
+the fifth by this section, `docs/e3-run.md` and the status table in
+`docs/usage.md`.
 *Executed* is the strongest word any of them earns: this document does not
 record the existence of machinery as the satisfaction of a gate, and it does not
 record a gate's having run as a verdict on what it measured.
 
 No figure derived from fixtures may be presented as a CADETS result. That
-restriction is not lifted by the runs above: the figures in `README.md` are from
-the real trace and name the commit that produced them, which is the only way a
-CADETS result may be stated.
+restriction is not lifted by the runs above: the figures in `docs/e3-run.md`,
+and those `README.md` summarises from it, are from the real trace and name the
+commit that produced them, which is the only way a CADETS result may be stated.
 
 **The ban on stating an evaluation figure is lifted, because its condition is
 satisfied, and what replaces it is a scope requirement.** An evaluation figure
@@ -3090,9 +3093,9 @@ in this document rather than a file of its own so the project ships one
 specification, not a shelf of documents.
 
 This is a manual gate, executed once when the data is available. It is
-deliberately not part of CI: the input is large — the README states no size,
-and the CADETS topic measures 3.17 GB across its three files — and lives behind
-a third-party download.
+deliberately not part of CI: the input is large — the release's `README-E3.md`
+states no size, and the CADETS topic measures 3.17 GB across its three files —
+and lives behind a third-party download.
 
 Build the binary once with `cargo build --release -p aetia-cli`. Commands below
 are written as `aetia`; run `./target/release/aetia` or put it on your `PATH`.
@@ -3161,8 +3164,8 @@ pass the schema, which applies to every input:
 because that is now `aetia build`'s default (§5, §7), so they reproduce the
 **right-hand** column of §5's table: 1,761,817 edges, and a summary carrying the
 `EDGES DEDUPLICATED` line. Add `--no-dedupe` to reproduce the left-hand column
-— 6,336,441 edges — which is the figure §10 and `README.md` publish for the
-executed ingest half of that gate, because it ran before the default existed.
+— 6,336,441 edges — which is the figure §10 and `docs/e3-run.md` publish for
+the executed ingest half of that gate, because it ran before the default existed.
 Everything else in the summary is the same either way: both forms read the same
 records, drop the same records for the same reasons, and report the same
 `duplicate edges`, which is counted before any collapse. Record which form was
@@ -3358,7 +3361,7 @@ budget cap.
 
 ### 5. Record the result
 
-Write the numbers from steps 2 and 4 into the README alongside the exact
+Write the numbers from steps 2 and 4 into `docs/e3-run.md` alongside the exact
 commit hash that produced them, and **every input**: the three file names in the
 order they were passed, which `aetia inspect` prints from the snapshot itself.
 A figure that names one file when three were read describes a build nobody can
