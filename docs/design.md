@@ -1895,6 +1895,40 @@ list is two `path:` labels — `/tmp/vUgefal` and `/var/log/devc` — and five
 mostly an address-resolution result, and it exercised **no** `absent` label at
 all: the file's single one is §3.8's, in a scenario that was never evaluated.
 
+**That cannot be closed on this dataset, and the reason is a finding rather
+than an outstanding task.** It is recorded here because "exercised no `absent`
+label" otherwise reads as work someone forgot, and it has now been
+re-proposed and withdrawn more than once. Absence is closure-scoped, so there
+are two arms to exercise and E3 supplies neither.
+
+The **matched-nothing** arm needs an entity the report names and the trace
+lacks. §3.1's only candidate is the netcat address netrecon failed to reach,
+and that label was considered and refused during transcription; the reason
+is recorded in the note on its successful counterpart,
+`addr:61.167.39.128:80`. The report spells the failed address three ways, so
+no spelling can be defended as *the* address — and, decisively, a connect
+that never completed need leave no `NetFlowObject` at all, so confirming that
+endpoint absent asserts nothing. Both spellings were checked against the
+snapshot (`fnv1a64:6bf4fd0db95dbba6`) and neither resolves, while all five
+addresses §3.1 ties to operations that succeeded do resolve. The absence is
+therefore real **and** vacuous, which is the asymmetry §3.8's own note names:
+a pass there is not evidence of anything.
+
+The **resolves-but-outside-the-closure** arm needs an entity the report names,
+the trace holds, and the scenario's closure excludes. §3.1's closure is the
+**union** of its two anchors, `why` and `descendants` on the same payload, and
+that union is deliberately broad: every entity the report names for §3.1 falls
+inside it, which is why recall is 7 of 7. Two of the five addresses,
+`139.123.0.113` and `61.167.39.128`, lie outside the backward half and inside
+the forward half — so a check of the backward closure alone suggests a gap that
+the scored closure does not have.
+
+The other three scenarios cannot supply a candidate either, because they are
+declared outside this dataset's coverage. So closing this needs **different
+data**, not another transcription pass: it is gated on a further DARPA TC
+dataset, which §11 already lists. No label should be added to
+`eval/cadets-e3.json` to close it.
+
 The ground truth is `tc_ground_truth_report_e3_update.pdf`, from the
 `ground truth/` folder of the same release. **The release ships no
 machine-readable labels at all.** That PDF is a narrative incident report: it
@@ -2794,6 +2828,11 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   closure-scoped pass read as the stronger claim. Related and also open: a label
   for the pre-existing entity a failed operation targeted, which is why
   `role: target` is defined and unused.
+
+  Separately from that deferral, the per-scenario absence that **did** ship has
+  never run on real data, and §9 records why E3 cannot make it: neither of its
+  two arms has a defensible candidate in the one scenario this dataset covers.
+  That is gated on a further dataset, below, and not on anything in this entry.
 - **The observation time and the budgets in the evaluation document.** The
   document records each anchor as `kind:selector` and nothing else of the query,
   so the time bound each closure was taken under — derived per anchor node, and
