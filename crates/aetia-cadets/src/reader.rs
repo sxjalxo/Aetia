@@ -8,11 +8,69 @@ use apache_avro::{Reader, Schema, Writer};
 
 pub const CDM18_NAMESPACE: &str = "com.bbn.tc.schema.avro.cdm18";
 
+/// The only value this adapter accepts in a `TCCDMDatum` envelope's
+/// `CDMVersion`. Spelt as the schema spells it: a string, not a number.
+pub const CDM18_VERSION: &str = "18";
+
 /// Avro Object Container Files begin with this magic.
 const OCF_MAGIC: [u8; 4] = [b'O', b'b', b'j', 1];
 
 fn io<E: std::fmt::Display>(e: E) -> SourceError {
     SourceError::Io(e.to_string())
+}
+
+/// Why a version from another CDM release must be refused and cannot be read
+/// as a best effort.
+///
+/// `value::DATUM_BRANCHES` names a decoded union branch by its index, because
+/// a decoded `Value::Union` carries nothing else. That table is CDM18's.
+/// CDM20 also has exactly sixteen branches, so no length check can tell them
+/// apart, but it inserts `UnknownProvenanceNode` at index 3 and every later
+/// index names a different record: index 11 is `Event` under CDM18 and
+/// `SrcSinkObject` under CDM20. An index lookup therefore cannot fail -- it
+/// succeeds and lies, and the result is a wrong graph built without a single
+/// error. Refusing is the only honest outcome, and it belongs here rather than
+/// in a counter, because no part of such a read is salvageable.
+const WRONG_VERSION: &str = "the TCCDMDatum union's branch order is version-specific and this build reads CDM18's: another version's records would be misnamed rather than refused, so the read stops here";
+
+/// The namespace the root record of a schema declares, when it declares one.
+fn root_namespace(schema: &Schema) -> Option<&str> {
+    match schema {
+        Schema::Record(r) => r.name.namespace.as_deref(),
+        _ => None,
+    }
+}
+
+/// Refuse another CDM version's schema before a single record is read.
+///
+/// A schema that declares no namespace is allowed through: the reduced
+/// schemas written by hand for `--schema`, and this module's own test schema,
+/// omit it. Those fall to the per-stream `CDMVersion` check, which reads what
+/// the data itself claims.
+fn check_schema_namespace(schema: &Schema) -> Result<(), SourceError> {
+    match root_namespace(schema) {
+        None => Ok(()),
+        Some(CDM18_NAMESPACE) => Ok(()),
+        Some(other) => Err(SourceError::Malformed {
+            offset: 0,
+            reason: format!(
+                "schema namespace is {other:?}, but this adapter reads {CDM18_NAMESPACE:?}: {WRONG_VERSION}"
+            ),
+        }),
+    }
+}
+
+/// The `CDMVersion` an envelope declares, when the record is an envelope that
+/// carries one. A bare datum, or a reduced fixture record, has none.
+fn envelope_version(v: &Value) -> Option<&str> {
+    let Value::Record(fields) = v else {
+        return None;
+    };
+    let (_, value) = fields.iter().find(|(k, _)| k == "CDMVersion")?;
+    match value {
+        Value::String(s) => Some(s.as_str()),
+        _ => None,
+    }
 }
 
 /// A stream of CDM records paired with their ordinal in the file.
@@ -33,6 +91,12 @@ pub struct RecordStream {
     inner: Inner,
     next_ordinal: u64,
     done: bool,
+    /// Whether the envelope's own `CDMVersion` has been read yet. The schema
+    /// is checked at open, but a schema that declares no namespace says
+    /// nothing about its version, so the first record to carry an envelope is
+    /// checked too. Latched, so the comparison happens once per stream rather
+    /// than once per record.
+    version_checked: bool,
 }
 
 enum Inner {
@@ -68,10 +132,14 @@ impl RecordStream {
         let reader = BufReader::new(file);
 
         let inner = if is_container {
-            Inner::Container(Reader::new(reader).map_err(|e| SourceError::Malformed {
+            let r = Reader::new(reader).map_err(|e| SourceError::Malformed {
                 offset: 0,
                 reason: format!("not a readable Avro container: {e}"),
-            })?)
+            })?;
+            // A container carries its own schema, so the version is knowable
+            // before any record is decoded.
+            check_schema_namespace(r.writer_schema())?;
+            Inner::Container(r)
         } else {
             let Some(schema_path) = schema else {
                 return Err(SourceError::Malformed {
@@ -86,6 +154,7 @@ impl RecordStream {
                 offset: 0,
                 reason: format!("schema will not parse: {e}"),
             })?;
+            check_schema_namespace(&schema)?;
             Inner::Raw { reader, schema }
         };
 
@@ -93,6 +162,7 @@ impl RecordStream {
             inner,
             next_ordinal: 0,
             done: false,
+            version_checked: false,
         })
     }
 }
@@ -133,7 +203,26 @@ impl RecordStream {
         };
         self.next_ordinal += 1;
         Some(match value {
-            Ok(v) => Ok((ordinal, v)),
+            Ok(v) => {
+                // Only a record that actually carries an envelope settles the
+                // question, so the latch is set when one is found rather than
+                // on the first record: a stream that opens with bare datums
+                // keeps looking.
+                if !self.version_checked {
+                    if let Some(found) = envelope_version(&v) {
+                        self.version_checked = true;
+                        if found != CDM18_VERSION {
+                            return Some(Err(SourceError::Malformed {
+                                offset: ordinal,
+                                reason: format!(
+                                    "record declares CDMVersion {found:?}, but this adapter reads {CDM18_VERSION:?}: {WRONG_VERSION}"
+                                ),
+                            }));
+                        }
+                    }
+                }
+                Ok((ordinal, v))
+            }
             Err(e) => Err(SourceError::Malformed {
                 offset: ordinal,
                 reason: format!(
@@ -338,5 +427,122 @@ mod tests {
             "got {:?}",
             items[1]
         );
+    }
+
+    /// An envelope schema in some namespace, with a `CDMVersion` string field,
+    /// so a container can be written that declares a version.
+    fn envelope_schema(namespace: Option<&str>) -> Schema {
+        let ns = match namespace {
+            Some(n) => format!(r#""namespace":"{n}","#),
+            None => String::new(),
+        };
+        Schema::parse_str(&format!(
+            r#"{{"type":"record","name":"TCCDMDatum",{ns}
+                "fields":[{{"name":"CDMVersion","type":"string"}}]}}"#
+        ))
+        .expect("envelope schema")
+    }
+
+    fn envelope(version: &str) -> Value {
+        Value::Record(vec![(
+            "CDMVersion".to_string(),
+            Value::String(version.to_string()),
+        )])
+    }
+
+    #[test]
+    fn a_schema_from_another_cdm_version_is_refused_before_a_record_is_read() {
+        // CDM20 has sixteen branches too, so nothing downstream can notice the
+        // difference: index 11 is `Event` here and `SrcSinkObject` there. This
+        // must fail at open, not decode into the wrong records.
+        let p = tmp("ns-cdm20.avro");
+        let schema = envelope_schema(Some("com.bbn.tc.schema.avro.cdm20"));
+        write_ocf(&p, &[envelope("20")], &schema).expect("write");
+        let err = RecordStream::open(&p, None).expect_err("another version must be refused");
+        let msg = err.to_string();
+        assert!(msg.contains("cdm20"), "it must name what it found: {msg}");
+        assert!(
+            msg.contains(CDM18_NAMESPACE),
+            "and what it reads instead: {msg}"
+        );
+    }
+
+    #[test]
+    fn the_cdm18_namespace_opens_and_reads() {
+        let p = tmp("ns-cdm18.avro");
+        let schema = envelope_schema(Some(CDM18_NAMESPACE));
+        write_ocf(&p, &[envelope(CDM18_VERSION)], &schema).expect("write");
+        let items: Vec<_> = RecordStream::open(&p, None).expect("open").collect();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].is_ok(), "got {:?}", items[0]);
+    }
+
+    #[test]
+    fn a_schema_with_no_namespace_still_opens() {
+        // The reduced schemas written by hand for --schema, and this module's
+        // own toy schema, declare none. Refusing those would break a
+        // documented path, so the version falls to the record check instead.
+        let p = tmp("ns-absent.avro");
+        write_ocf(&p, &[toy(1)], &toy_schema()).expect("write");
+        assert!(RecordStream::open(&p, None).is_ok());
+    }
+
+    #[test]
+    fn a_record_declaring_another_cdm_version_ends_the_stream() {
+        // The second net: the schema declared no namespace, so only the data
+        // says which version it is.
+        let p = tmp("version-20.avro");
+        write_ocf(
+            &p,
+            &[envelope("20"), envelope("20")],
+            &envelope_schema(None),
+        )
+        .expect("write");
+        let items: Vec<_> = RecordStream::open(&p, None).expect("open").collect();
+        assert_eq!(items.len(), 1, "the stream must stop, not read on");
+        let msg = items[0].as_ref().expect_err("must fail").to_string();
+        assert!(msg.contains("\"20\""), "it must name what it found: {msg}");
+        assert!(msg.contains("\"18\""), "and what it reads: {msg}");
+    }
+
+    #[test]
+    fn a_record_declaring_cdm18_reads_normally() {
+        let p = tmp("version-18.avro");
+        let records = [envelope(CDM18_VERSION), envelope(CDM18_VERSION)];
+        write_ocf(&p, &records, &envelope_schema(None)).expect("write");
+        let items: Vec<_> = RecordStream::open(&p, None).expect("open").collect();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(Result::is_ok), "got {items:?}");
+    }
+
+    /// Both refusals are read by a person holding the wrong input, and a lost
+    /// `\` continuation leaves a run of spaces mid-sentence. That has happened
+    /// six times on this project, every time invisibly, because nothing
+    /// asserted the text. This asserts the text.
+    #[test]
+    fn neither_version_refusal_carries_a_lost_line_continuation() {
+        let from_schema = check_schema_namespace(&envelope_schema(Some("x.y.cdm20")))
+            .expect_err("must refuse")
+            .to_string();
+
+        let p = tmp("continuation.avro");
+        write_ocf(&p, &[envelope("20")], &envelope_schema(None)).expect("write");
+        let from_record = RecordStream::open(&p, None)
+            .expect("open")
+            .next()
+            .expect("one item")
+            .expect_err("must refuse")
+            .to_string();
+
+        for msg in [from_schema, from_record] {
+            assert!(
+                !msg.contains("  "),
+                "a doubled space means a lost continuation: {msg:?}"
+            );
+            assert!(
+                !msg.contains('\n') && !msg.contains('\t'),
+                "a control character in a one-line message: {msg:?}"
+            );
+        }
     }
 }

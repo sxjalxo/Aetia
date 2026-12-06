@@ -3367,6 +3367,49 @@ fixtures may be presented as a CADETS result.
 
 ### Known limits of this adapter
 
+#### It reads CDM18 and refuses every other version, by name
+
+The adapter reads `com.bbn.tc.schema.avro.cdm18` and nothing else, and it now
+**refuses** another version rather than attempting it.
+
+The reason is specific, and it is not a matter of missing fields. A decoded
+Avro union carries only its branch *index*, so naming the branch means looking
+the index up in a table, and that table is CDM18's sixteen-branch order.
+CDM20 — the version E5 ships — also has exactly sixteen branches, so no length
+check can tell the two apart, but it inserts `UnknownProvenanceNode` at index 3
+and shifts every later index by one: index 11 is `Event` under CDM18 and
+`SrcSinkObject` under CDM20, and index 12 turns `UnitDependency` into `Event`.
+The lookup therefore cannot fail. It succeeds and returns the wrong record
+name, and the result is a wrong graph built without a single reported error.
+That is the one failure mode this project treats as unacceptable, so the read
+stops instead.
+
+Two checks enforce it, because the two things that identify a version are not
+always both present:
+
+1. **The schema's namespace, at open, before a record is decoded.** A container
+   carries its own schema and a `--schema` file is read up front, so a wrong
+   version is usually knowable with no records read at all.
+2. **The envelope's own `CDMVersion`, on the first record that carries one.**
+   A reduced schema written by hand for `--schema` may declare no namespace,
+   and this one is what the data itself claims. It is latched, so the
+   comparison happens once per stream rather than once per record.
+
+A schema declaring **no** namespace is allowed through check 1 deliberately:
+refusing it would break the documented `--schema` path for reduced schemas,
+and check 2 still catches another version's data. Neither check is a counted
+anomaly and neither is governed by `--strict`: an unsupported version is not a
+damaged record among good ones, it is the wrong input, and nothing in such a
+read is salvageable.
+
+What this does **not** claim is that CDM20 support is a namespace change. The
+union order, `UnnamedPipeObject` becoming `IpcObject`, the loss of
+`StartMarker`, and CDM20's additional envelope fields are all real work, and
+§11 keeps further TC datasets as a post-v0.1 item. CDM20 is in one respect
+easier than CDM18, though: its envelope carries a `RecordType type` field that
+names the branch outright, so a CDM20 reader would not need an index table at
+all.
+
 #### Reading the drop breakdown
 
 Every `unsupported entity records` and `unsupported events` line carries a
