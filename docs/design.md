@@ -1037,14 +1037,25 @@ depends on machine load is not reproducible.
 `T` defaults to the target node's **last observed activity**, and every query
 command echoes it in output. It is never silently `now()`.
 
-**`eval` is the one exception, and it is recorded as a gap rather than
-described away.** The evaluation document (§9) names each anchor by kind and
-selector, but records neither the observation time — which it derives per anchor
-node, backward or forward with the kind — nor that the anchors ran unbudgeted.
-A figure in that document therefore cannot be reproduced from the document
-alone: a reader needs the label file and this section too. No field was added
-for it here, because the document's shape is a versioned contract and widening
-it is a schema decision rather than a wording one; §11 carries it as deferred.
+**`eval` echoes it too, per anchor target, as of the evaluation document's
+`schema_version` 3.** The document names each anchor by kind and selector and
+then, for every node that selector resolved to, the entity it walked from and
+the observation time the walk ran under — derived per node, and backward or
+forward with the kind. That the anchors ran unbudgeted is stated once in
+`methodology.budgets`, since it is constant by construction. A figure is
+therefore reproducible from the document plus the snapshot it fingerprints,
+without the label file and without this section.
+
+This was a recorded gap until then, not a wording fix: the document's shape is
+a versioned contract, so closing it was a schema decision. §9 carries what the
+fields are and why the observation time is spelt as an integer there.
+
+The two bounds are genuinely different and E3 shows it. §3.1 is anchored both
+backward and forward on the same entity, and the document records
+15:33:43.506157091 for the `why` walk against 15:31:49.886158284 for the
+`descendants` walk — the node's last and first activity, nearly two minutes
+apart. A reader reissuing the forward query under the backward bound would get
+a different set, which is exactly what the gap used to hide.
 
 ## 7. Command-Line Interface (`aetia-cli`)
 
@@ -2091,14 +2102,41 @@ nothing and the run would print `not measurable` and exit 0: a
 successful-looking document over no measurement at all.
 
 **The evaluation document** is the fourth document Aetia writes,
-`schema_version` **2** (§7) — 1 → 2 for the two coverage statuses a scenario
-can now carry and the two counts the aggregate gained with them. It is deterministic by construction — integers,
-strings and booleans only, no float, no timing, no iteration count — and
-identical inputs on the same machine produce a byte-identical document. It
-records snapshot identity, label-file identity, methodology, and — per scenario
-— the anchor as `kind:selector`. That anchor string is the **only** query
-parameter in it: the observation time and the budgets are not recorded, which §6
-states as a gap.
+`schema_version` **3** (§7) — 1 → 2 for the two coverage statuses a
+scenario can now carry and the two counts the aggregate gained with them, and
+2 → 3 for the anchor provenance that closed §6's reproducibility gap. It is
+deterministic by construction — integers, strings and booleans only, no float,
+no wall-clock reading, no run duration, no iteration count — and identical
+inputs on the same machine produce a byte-identical document. It records
+snapshot identity, label-file identity, methodology, and — per scenario —
+every anchor as a structured record.
+
+**An anchor record carries the query, not a label for it.** `kind` and
+`selector` say what was asked; `targets` says what the selector resolved to,
+one entry per node, each with the `entity` it walked from and `observed_at_ns`,
+the bound that walk ran under. `methodology.budgets` states the budget once —
+`unlimited`, constant by construction, since `reach` admits no other and a
+budgeted anchor would truncate the closure and silently depress recall.
+
+Three details of that shape are deliberate. The **entity**, not the node id,
+because node ids renumber on every rebuild and a document keyed to one would
+stop identifying the same node after a rebuild of the same input. The time as
+**integer nanoseconds**, where the query document spells the same value as RFC
+3339: `format_rfc3339` lives in `aetia-cli`, which `aetia-eval` must not depend
+on (§1), and `aetia-model` holds data contracts only — and the integer is a
+literal `--at` argument, since `--at` accepts both spellings. The text
+renderer, which has the formatter, shows both. And **targets only on an
+evaluated scenario**: a target is the provenance of a figure, so a scenario
+whose anchors failed, or that declared itself outside the dataset's coverage,
+carries none — any closure taken before a failure is discarded, and reporting
+it would imply a measurement that was never published.
+
+An observation time is a timestamp, and recording one does not weaken the
+determinism above. It is read out of the graph's own records, so the same
+snapshot and label file yield the same value on every machine and every run.
+The ban was always on wall-clock and run-duration figures, and it is now spelt
+that way in `report.rs`, whose earlier wording read as a ban on the type and
+would have blocked what §6 required.
 Identity has two halves. The **semantic** half is the one that matters and is
 free: `source_name`, `adapter_version`, node and edge counts and `deduped`,
 straight from the snapshot's own report block, which tells a reader which
@@ -2833,15 +2871,6 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   never run on real data, and §9 records why E3 cannot make it: neither of its
   two arms has a defensible candidate in the one scenario this dataset covers.
   That is gated on a further dataset, below, and not on anything in this entry.
-- **The observation time and the budgets in the evaluation document.** The
-  document records each anchor as `kind:selector` and nothing else of the query,
-  so the time bound each closure was taken under — derived per anchor node, and
-  different for the backward and forward kinds — cannot be read back from it,
-  and neither can the fact that the anchors ran unbudgeted (§6, §9). A figure in
-  it is therefore not reproducible from it alone. Closing this is a widening of
-  the eval document's schema and belongs with that document's next revision,
-  not with a wording fix; it is recorded here so a reader of a future figure knows what the
-  document does not say.
 - ATLAS adapter; further DARPA TC datasets including E5.
 - PyO3 Python bindings over the stabilized Rust API.
 - Live and streaming telemetry adapters: tailing a running auditd, Sysmon,
