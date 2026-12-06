@@ -102,6 +102,20 @@ Stated here rather than discovered later.
   That third bound is still a **reading** of the ground-truth report rather than
   a measurement: the run evaluated none of the three scenarios it bears on.
 
+  **The run exercised no absence assertion, and this dataset cannot supply
+  one.** All seven of §3.1's labels are `present`; the file's only `absent`
+  label belongs to §3.8, which is declared outside the dataset's coverage. That
+  is not a pending transcription task. Absence here is scoped to a scenario's
+  closure, so exercising it needs either an entity the report names and the
+  trace lacks, or one the trace holds and the closure excludes. §3.1's only
+  candidate for the first was refused during transcription, because a connect
+  that failed need leave no endpoint behind, so confirming that endpoint absent
+  asserts nothing — and the report spells its address three ways. There is no
+  candidate for the second, because §3.1's closure is the union of a backward
+  and a forward walk from the same payload and every entity the report names
+  falls inside it. §9 carries the evidence. Closing this needs a different
+  dataset, not another pass over this one.
+
   There is **no precision**, in any form, under any name: the labels name only
   what the report recorded, so an entity returned but not labelled is unlabelled
   rather than wrong, and there is no denominator for false positives. §11 keeps
