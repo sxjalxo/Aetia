@@ -89,8 +89,148 @@ gap already described under [Limitations](limitations.md), where the fork edge
 carries the causal link so pipe creation is deliberately not an edge. Nothing
 here is damaged input.
 
-The 1m37s wall clock for 13.9M records is one observation on one machine, not a
-benchmark, and no throughput figure is claimed from it.
+The 1m37s wall clock for 13.9M records is one observation on one machine, taken
+at `61d1606` with no collapse and before the format gained its per-edge offset
+index. Nothing is claimed from it, and it is **not** comparable with the
+figures in the next section: those were measured on one commit, on one machine,
+with both build paths timed against each other, and comparing a wall clock
+across two formats would be comparing two different amounts of work.
+
+## What it costs on the real trace
+
+[Limitations](limitations.md) opened, until this run, by saying that no
+throughput, latency or memory figure had ever been measured on a real trace, so
+none was claimed. These are those figures. Read the caveats first, because they
+bound what the numbers mean more than the numbers do.
+
+**One machine, and the machine is part of the figure.** AMD Ryzen 7 250, 8
+cores / 16 threads, 23.3 GB RAM, Windows 11, inputs and snapshot both on an
+NVMe Gen3 SSD. A timing figure without its machine is not a measurement, and
+nothing here is a claim about Aetia's cost in general — it is what this trace
+cost on this hardware, once.
+
+**Latency and throughput are reported and never gated.** `design.md` §9 puts
+them in the `Measured` tier, which CI does not compare, precisely because they
+move with the machine. Only the deterministic counters beside them are gated,
+and those are gated against the synthetic workload, never against this.
+
+### Ingest, pre-collapse
+
+`aetia bench all --input` over all three Avro files as one logical trace,
+13,911,713 records, 3.17 GB:
+
+| | |
+|---|---|
+| total measured | 109.35 s |
+| mapped events / sec | 57,949 |
+| records read / sec | 127,227 |
+| throughput | 27.6 MB/s |
+| peak RSS | 1,328.5 MiB |
+
+The two rates measure different things and both are true: 13.9 million records
+were read, 12.9 million of them were events, and 6.3 million mapped to edges
+(§10's report has the full accounting). `events_per_sec` counts the **mapped**
+ones, so it is the lower number.
+
+Where the time goes, which is the part worth reading:
+
+| stage | | |
+|---|---|---|
+| `open_and_index` | 51.84 s | 47.4% |
+| `decode_and_push` | 55.33 s | 50.6% |
+| `freeze` | 1.59 s | 1.5% |
+| `serialize` | 0.59 s | 0.5% |
+
+**Nearly half the cost is the first pass**, which indexes entities before any
+event is decoded. The CDM18 reader streams the input twice through a
+`BufReader` by design, and this is what the second pass costs to make possible.
+Building the graph and writing 292 MB of snapshot together account for 2% — so
+the figure above is an **adapter** measurement far more than a graph one, and
+should not be read as the cost of Aetia's data structures.
+
+**The read is not I/O-bound on this machine.** 27.6 MB/s is an order of
+magnitude below what the SSD delivers; the work is Avro decode and entity
+indexing. A faster disk would move this figure very little.
+
+The graph it produced is the same one §10 recorded — 503,726 nodes, 6,336,441
+edges, degree p50 1 and p99 355, 80.6% of edges exact duplicates. Those four
+match the ingest gate and Appendix B.8 exactly, which is the main reason to
+believe the timing beside them was taken over the right work.
+
+### Query, pre-collapse
+
+Fifty iterations of each case, `--target` naming the selector, each bounded by
+its own node's default observation time — so these are the queries
+`aetia why <snapshot> <selector>` actually issues:
+
+| case | result | frontier pops | p50 | p95 | p99 |
+|---|---|---|---|---|---|
+| `why path:/tmp/vUgefal` | 7,296 nodes | 54,301 | 1.531 s | 1.745 s | 1.783 s |
+| `why addr:81.49.200.166` | 7,288 nodes | 54,241 | 1.511 s | 1.658 s | 1.668 s |
+| `why path:/var/log/devc` | 7,299 nodes | 63,124 | 1.424 s | 1.438 s | 1.451 s |
+
+`why path:/tmp/vUgefal` returning **7,296** nodes is the same figure §5
+recorded for that query in either build, measured there for a different
+purpose. It agreeing here is a cross-check, not a coincidence.
+
+Two things in this table are worth more than the latencies.
+
+**Around 54,000 expansions produce a 7,296-node answer.** That ratio is the
+time-respecting traversal re-expanding nodes: reaching a node later on a
+backward walk widens its admissible window, so it must be expanded again (§6).
+Roughly seven expansions per node in the answer is what that costs on real
+provenance structure, and no synthetic figure predicted it.
+
+**More work is not slower here.** `/var/log/devc` performs the most expansions
+of the three and is the fastest of the three. So `frontier_pops` does not
+predict latency, and neither quantity substitutes for the other — which is
+exactly why §9 records them in separate tiers rather than deriving one from the
+other.
+
+### The default path, which is what a user actually pays
+
+Everything above is **pre-collapse**, because that is what the bench harness
+measures and §9 gives four reasons for keeping it that way. `aetia build`
+collapses duplicate edges by default, so none of it is the cost of the command
+a user runs. That command was timed separately, end to end:
+
+| | pre-collapse | default (collapsed) |
+|---|---|---|
+| build | 109.35 s (summed stages) | **101.56 s** (total wall) |
+| snapshot | 292,535,536 B | **159,871,472 B** |
+| `why path:/tmp/vUgefal`, median of 10 | 1,776 ms | **770 ms** |
+
+**The collapse makes the build faster, not slower.** It does strictly more
+work: every edge is still pushed through the CSR and the collapse happens
+after. Yet it finishes sooner, because it writes 132 MB less.
+
+The comparison is also conservative in the default's favour by construction:
+109.35 s is the sum of the harness's instrumented stages, excluding process
+start and report rendering, while 101.56 s is total wall time including both.
+They are not two wall clocks, and the gap is at least what it shows.
+
+**And it answers the same query 2.3× faster.** That is the figure worth having,
+because §5 already pinned that the two builds return the *same answer* — same
+nodes, same roots, same severed frontiers, element-wise identical source-offset
+multisets. So this is 2.3× for nothing given up. The cause is the edge count:
+6,336,441 against 1,761,817, which is both less structure to walk and less
+snapshot to page in.
+
+§11 recorded making the collapse the default as a deferred decision, and took
+it on size alone — 72% fewer edges, a snapshot 45% smaller, answers unchanged.
+The latency half of that argument did not exist when the decision was made.
+It does now, and it points the same way.
+
+Both query figures are **end to end**: process start, snapshot open, traversal
+and text render. That is deliberate, since it is what a user waits for. The
+in-process figure for the pre-collapse case is the 1.531 s in the table above,
+and the ~245 ms between the two is the fixed overhead end-to-end adds — the two
+measurements agreeing to a constant is a check on both.
+
+**Determinism, incidentally confirmed.** The default build here is
+**byte-identical** to `e3-v6.aetia`, the snapshot the evaluation figures were
+taken against, built from the same three inputs on a different day. §8 asserts
+that property at fixture scale; this is it holding over 3.17 GB.
 
 ## Which commit produced which figure
 

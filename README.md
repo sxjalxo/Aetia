@@ -13,11 +13,14 @@ tools built on top can argue about detection instead of about plumbing.
 **Status: v0.1, in development.** The model, the graph, the query engine, two
 adapters — a DARPA Transparent Computing CDM18 reader and a Linux auditd reader —
 and the CLI all exist and are tested. [Limitations](docs/limitations.md) lists
-what does not exist yet, and the headline absence is a published throughput
-figure: the benchmark harness exists and CI gates its deterministic metrics, but
-its synthetic workload has been *measured* against the real E3 trace and does not
-resemble it, so its figures gate regressions rather than predict real-trace
-behaviour. This project does not publish numbers whose meaning it cannot defend.
+what does not exist yet. The synthetic benchmark workload has been *measured*
+against the real E3 trace and does not resemble it, so its figures gate
+regressions rather than predict real-trace behaviour — which is why the
+harness can now be pointed at a real trace instead, and
+[what it costs](docs/e3-run.md#what-it-costs-on-the-real-trace) is reported
+from E3 itself, on one stated machine, once. This project does not publish
+numbers whose meaning it cannot defend, and that figure is a measurement of one
+laptop rather than a benchmark claim.
 
 ## At a glance
 
@@ -31,8 +34,10 @@ files, 3.17 GB, read as one logical trace.
 | Snapshot | 159,871,472 bytes, mmap-backed, every section checksum verified |
 | Same trace, `--no-dedupe` | 6,336,441 edges, 292,535,536 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
-| Build time | 1m37s at `61d1606`, a build with no collapse (one observation, not a benchmark) |
-| Tests | 750, debug and release, gated in CI |
+| Build time | 1m42s default (wall), 1m49s with no collapse (summed stages) — one machine, one run each |
+| Ingest rate | 57,949 mapped events/sec, 27.6 MB/s, 1,328.5 MiB peak RSS (pre-collapse) |
+| `why` over 7,296 nodes | 770 ms end to end on a default build, 2.3x faster than with no collapse |
+| Tests | 770, debug and release, gated in CI |
 
 Ground-truth evaluation has been executed once, on 2026-12-05 at `0bba8b7`:
 labelled-entity recall of **7 of 7 in 1 of 4 scenarios**, over a result of 7,301
