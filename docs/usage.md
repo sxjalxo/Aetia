@@ -1,0 +1,150 @@
+# Using Aetia
+
+Back to the [README](../README.md).
+
+## The commands
+
+```
+aetia build    <input>... -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S] [--no-dedupe]
+aetia inspect  snapshot.aetia [--verify] [--format text|json]
+aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
+aetia impact   snapshot.aetia <selector> [--at T]
+aetia ancestors | descendants | path
+aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
+aetia eval     --snapshot S --labels L [--out P] [--format text|json]
+```
+
+`aetia build` ingests a CDM18 Avro trace, or a Linux audit log with
+`--source auditd`, into a snapshot — an mmap-backed file whose adjacency is read
+without parsing anything at query time. A CDM18 trace may be split across
+several files: name them in stream order and they are read as one logical trace
+(auditd takes a single log). Record ordinals then run continuously across the
+whole trace, and the snapshot stores the inputs it was built from — each file
+name with the number of records read from it — so an ordinal can be resolved
+back to a file without knowing what was on the command line. `aetia inspect`
+prints that list. The build summary is the drop-accounting report, and it is
+meant to be read rather than skimmed.
+
+A build collapses duplicate edges by default — see
+[Edge deduplication](e3-run.md#edge-deduplication-measured-on-the-same-trace) — and
+`--no-dedupe` turns that off. `--dedupe` is still accepted, so an existing
+command line keeps working; it now asks for what already happens. Passing both
+is a usage error rather than a silent precedence rule.
+
+`aetia eval` scores a snapshot against a ground-truth label file and reports
+**labelled-entity recall** — of the entities a label file names, how many a
+scenario's anchor query returned — beside the result size that makes it
+interpretable. Both inputs are required: it never falls back to generated data.
+It reports **no precision**, deliberately and for a stated reason, and it says
+"not measurable" rather than `0 of 0` when nothing was measured. The committed
+label file is `../eval/cadets-e3.json`, 36 entities transcribed by hand from the
+DARPA TC E3 ground-truth report; `design.md` §9 is the binding description,
+including what the figure cannot be read as.
+
+**It has now been run once against the real E3 snapshot, and the figure covers
+1 of 4 scenarios.** §3.1 — the one evaluated of the four — reported a
+labelled-entity recall of **7 of 7** over a result of 7,301 nodes, with zero
+unresolved and zero malformed selectors; §3.8, §3.13 and §3.14 reported
+`NOT EVALUATED` and the run exited 1, because the attack paths they anchor on
+are absent from the published trace. That is a
+property of the dataset, not of Aetia: exact-string counts over the three raw
+Avro inputs find `/tmp/grain`, `/tmp/XIM`, `/tmp/done.so` and `/tmp/pEja72mA`
+**zero** times each, while §3.1's `/tmp/vUgefal` and `/var/log/devc` are present
+and both resolved. **`7 of 7` is never to be quoted without `1 of 4 scenarios`
+beside it** — it is 7 of the file's 36 entities in one of its four scenarios,
+not a verdict on Aetia's retrieval on E3. See [Limitations](limitations.md) and
+`design.md` §9 and §10.
+
+Having a measurement mechanism is not the same as having measured, so the two
+are tabulated apart:
+
+| | |
+|---|---|
+| `aetia eval` implementation | shipped |
+| 36 transcribed labels | committed, with each judgement recorded in the file |
+| Recall and result-size reporting | implemented |
+| Precision reporting | excluded on purpose, reason in the document |
+| **Ground-truth evaluation gate** | **executed**, 2026-12-05 at `0bba8b7`: **1 of 4 scenarios** evaluated, **7 of 7** in §3.1, three `NOT EVALUATED`, exit 1 |
+| Dataset coverage of the four transcribed scenarios | one; the other three days' attack paths are absent from the published trace |
+| Figure-derived labels | none; the report's 21 figures were never read |
+| Total-absence semantics | deferred, needs its own design pass |
+| Scenario self-declared outside a dataset's coverage | in the label schema (version 2), checked rather than trusted; `../eval/cadets-e3.json` declares §3.8, §3.13 and §3.14, each with its evidence, so a re-run reports **1 of 4 scenarios** evaluated, three `NOT COVERED`, the same **7 of 7**, and exit 0 |
+
+Everything above the gate row describes committed artifacts and is reproducible
+from this repository. The gate row is *executed*, which is not *passed*: it ran
+and reported truthfully, and what it reported includes that this dataset
+supports one of the four scenarios. So the figure is a claim about Aetia's
+retrieval behaviour on §3.1 of real telemetry, and about nothing wider.
+
+## Try it in three commands
+
+No sample trace is committed — the DARPA TC E3 data is gigabytes behind a
+third-party download, and vendoring it is neither legal nor useful. But the
+benchmark generates a synthetic CDM trace and leaves it on disk, so there is
+something to build without obtaining anything:
+
+```bash
+cargo build --release
+./target/release/aetia bench all --quick -o /tmp/results.json
+./target/release/aetia build bench/bench-work/synthetic-5000-42.bin -o /tmp/sample.aetia
+```
+
+That last command prints the drop-accounting report, which is the thing worth
+reading:
+
+```
+nodes: 200   edges: 4533
+node kinds: Process 50   File 150
+edge kinds: Spawn 49   Write 2500   Read 2500
+pass one: records: 5449   entities: 300   unsupported: 0   malformed: 0   duplicates: 0   kind conflicts: 0
+events seen: 5149   mapped: 5049   dropped: 0   malformed: 0   unsupported: 100
+attribute conflicts: 0   kind collisions: 0   duplicate edges: 4527
+severed nodes: 67 (inbound 40, outbound 27; ...)
+unattributable drops: 110 (...)
+EDGES DEDUPLICATED: edges identical in src, dst, kind and ts were collapsed into one keeping every source offset, so `duplicate edges` above was counted before the collapse and may exceed the edge count. No record was discarded.
+  unsupported events: 50 x EVENT_WRITE whose object was never defined
+  unsupported events: 50 x EVENT_WRITE whose subject was never defined
+read: complete
+```
+
+The generator deliberately emits unmappable records, so drop accounting is under
+test rather than merely present: 100 events could not be used, every one is
+counted with its reason, and 67 nodes are marked as having lost an edge.
+
+`edges: 4533` against `mapped: 5049` is the default collapse, not a loss: 516
+of those events repeated an earlier one in all four of source, destination, kind
+and timestamp, and each such group is now one edge carrying every one of their
+source offsets. The same command with `--no-dedupe` prints `edges: 5049` and no
+`EDGES DEDUPLICATED` line; nothing else in the report moves. Then ask a
+question:
+
+```bash
+./target/release/aetia why /tmp/sample.aetia pid:1001
+```
+
+`why` returns the backward closure over a time-respecting walk, with every
+terminal classified: a genuine `[root]`, a `[truncated frontier]` where a budget
+stopped the walk, or a `[severed frontier]` where records the adapter could not
+use would have continued it. `complete: false` means this answer stops somewhere
+it should not — never merely that the input had drops.
+
+For real data, `design.md` Appendix A is the runbook for DARPA TC E3 and
+Appendix C is the same for a Linux audit log you capture yourself. For
+development, `aetia-fixtures` generates CDM and auditd traces programmatically,
+including the scalable synthetic one used above.
+## The crates
+
+| Crate | Responsibility |
+|---|---|
+| `aetia-model` | The canonical event model: entities, edge kinds, the direction table, the ingest report |
+| `aetia-graph` | Construction and storage: the builder, the frozen CSR graph, the mmap snapshot format |
+| `aetia-query` | Traversal: `why`, `impact`, `ancestors`, `descendants`, `path`, with budgets |
+| `aetia-cadets` | The DARPA TC CDM18 adapter, in two passes over the input |
+| `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs, grouped by audit serial, with every entity id synthesised |
+| `aetia-fixtures` | Scenario, CDM and auditd trace fixtures, including a seeded synthetic generator |
+| `aetia-cli` | The `aetia` binary |
+| `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate |
+| `aetia-eval` | Retrieval evaluation: the ground-truth label schema and loader, labelled-entity recall, and the evaluation document |
+
+`design.md` is the specification. It is binding: where these documents and the
+specification disagree, the specification is right and the document is a bug.

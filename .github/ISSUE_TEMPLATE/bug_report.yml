@@ -1,0 +1,78 @@
+name: Bug report
+description: Something behaves differently from what docs/design.md says it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this is a security issue, please don't file it here. See
+        [SECURITY.md](https://github.com/sxjalxo/Aetia/blob/main/SECURITY.md).
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you observed, and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce it
+      description: >
+        The exact command lines, in order. If the input matters, say where it
+        came from. Fixture-generated or synthetic input is ideal, because then I
+        can reproduce it without obtaining anything.
+      placeholder: |
+        aetia build input.bin -o snapshot.aetia
+        aetia why snapshot.aetia path:/tmp/example
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: >
+        Paste the relevant output as text, including the build summary if the
+        problem is in ingest. The drop-accounting report is usually the most
+        informative part. `aetia inspect --verify` output helps for snapshot
+        problems.
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or version
+      description: Output of `git rev-parse --short HEAD`, or the release tag.
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and toolchain
+      description: OS, and the output of `rustc --version`.
+    validations:
+      required: true
+
+  - type: input
+    id: source
+    attributes:
+      label: Which adapter
+      description: cadets, auditd, or not applicable.
+    validations:
+      required: false
+
+  - type: textarea
+    id: spec
+    attributes:
+      label: Relevant specification section
+      description: >
+        Optional. If you know which part of `docs/design.md` this contradicts,
+        naming the section saves me finding it.
+    validations:
+      required: false
