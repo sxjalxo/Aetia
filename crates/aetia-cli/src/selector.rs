@@ -12,13 +12,22 @@ pub enum Selector {
     Pid(u32),
     Uuid(u128),
     Node(u32),
+    /// A network endpoint, by address and optionally the port paired with it.
+    Addr {
+        ip: String,
+        port: Option<u16>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SelectorError {
     #[error("empty selector")]
     Empty,
-    #[error("unknown selector scheme in {0:?}; expected path:, pid:, uuid: or node:")]
+    /// Unreachable today: `parse`'s fallthrough makes an unrecognised scheme
+    /// a path, so that `C:\Windows` is a path rather than an error. Kept
+    /// because that fallthrough is a deliberate choice that could be revisited,
+    /// and its message is kept correct so it cannot ship stale.
+    #[error("unknown selector scheme in {0:?}; expected path:, pid:, addr:, uuid: or node:")]
     UnknownScheme(String),
     #[error("{0:?} is not a process id")]
     BadPid(String),
@@ -26,6 +35,8 @@ pub enum SelectorError {
     BadUuid(String),
     #[error("{0:?} is not a node id")]
     BadNodeId(String),
+    #[error("{0:?} is not an address; expected <ip>, <ip>:<port>, [<ip6>] or [<ip6>]:<port>")]
+    BadAddr(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -47,6 +58,38 @@ pub fn parse_uuid(s: &str) -> Option<u128> {
     u128::from_str_radix(&hex, 16).ok()
 }
 
+/// Splits the text after `addr:` into an IP and an optional port.
+///
+/// `<ip>` and `<ip>:<port>` for IPv4, `[<ip6>]` and `[<ip6>]:<port>` for
+/// IPv6. A bare IPv6 address (several colons, no brackets) is an IP with no
+/// port, because its last group cannot be told from a port.
+///
+/// Mirrors `aetia_eval`'s function of the same name. It is copied, not shared:
+/// `aetia-cli` depends on `aetia-eval`, so sharing would invert the dependency
+/// direction design.md section 1 forbids, exactly as for `parse_uuid`. The two
+/// are pinned together by a test that resolves the same cases through both.
+pub fn parse_addr(rest: &str) -> Option<(String, Option<u16>)> {
+    let (ip, port) = if let Some(inner) = rest.strip_prefix('[') {
+        let (ip, after) = inner.split_once(']')?;
+        match after {
+            "" => (ip, None),
+            _ => (ip, Some(after.strip_prefix(':')?)),
+        }
+    } else if rest.matches(':').count() == 1 {
+        let (ip, port) = rest.split_once(':')?;
+        (ip, Some(port))
+    } else {
+        (rest, None)
+    };
+    // Validating the IP is what keeps `addr:` from quietly accepting a word.
+    ip.parse::<std::net::IpAddr>().ok()?;
+    let port = match port {
+        None => None,
+        Some(p) => Some(p.parse::<u16>().ok()?),
+    };
+    Some((ip.to_string(), port))
+}
+
 impl Selector {
     pub fn parse(raw: &str) -> Result<Selector, SelectorError> {
         if raw.is_empty() {
@@ -65,6 +108,9 @@ impl Selector {
                 .parse()
                 .map(Selector::Node)
                 .map_err(|_| SelectorError::BadNodeId(rest.to_string())),
+            "addr" => parse_addr(rest)
+                .map(|(ip, port)| Selector::Addr { ip, port })
+                .ok_or_else(|| SelectorError::BadAddr(rest.to_string())),
             "uuid" => parse_uuid(rest)
                 .map(Selector::Uuid)
                 .ok_or_else(|| SelectorError::BadUuid(rest.to_string())),
@@ -81,6 +127,19 @@ impl Selector {
             Selector::Pid(p) => format!("pid:{p}"),
             Selector::Uuid(u) => format!("uuid:{u:032x}"),
             Selector::Node(n) => format!("node:{n}"),
+            Selector::Addr { ip, port } => {
+                // An IPv6 address is bracketed whenever it is rendered, with a
+                // port or without, so the text is never ambiguous. A bare
+                // IPv6 input is therefore normalised rather than echoed.
+                let shown = match ip.contains(':') {
+                    true => format!("[{ip}]"),
+                    false => ip.clone(),
+                };
+                match port {
+                    Some(p) => format!("addr:{shown}:{p}"),
+                    None => format!("addr:{shown}"),
+                }
+            }
         }
     }
 }
@@ -99,6 +158,38 @@ pub fn resolve(
         Selector::Path(p) => g.nodes_by_path(p).to_vec(),
         Selector::Pid(p) => g.nodes_by_pid(*p).to_vec(),
         Selector::Uuid(u) => g.node_by_entity(EntityId(*u)).into_iter().collect(),
+        Selector::Addr { ip, port } => {
+            // Scanned rather than indexed: a selector is resolved once per
+            // query, so one pass over the node columns costs less than a
+            // snapshot section would. `aetia-eval` indexes instead because a
+            // single run resolves tens of them against the same graph.
+            let mut out = Vec::new();
+            for i in 0..g.counts().nodes {
+                let id = NodeId(i as u32);
+                let n = g.node(id);
+                // An address pairs with its OWN port, exactly as the eval
+                // resolver's index does: a local address with the local port,
+                // a remote address with the remote port. Testing the port
+                // against the node instead would let `addr:<local>:<remote
+                // port>` match a combination that names nothing.
+                let matched = [
+                    (n.local_addr(), n.local_port()),
+                    (n.remote_addr(), n.remote_port()),
+                ]
+                .into_iter()
+                .any(|(addr, p)| {
+                    addr == Some(ip.as_str())
+                        && match port {
+                            None => true,
+                            Some(want) => p == Some(*want),
+                        }
+                });
+                if matched {
+                    out.push(id);
+                }
+            }
+            out
+        }
         Selector::Node(n) => {
             // `Graph::node` panics on an out-of-range id and this is user
             // input, so the bound is checked here rather than trusted.

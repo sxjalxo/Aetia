@@ -426,6 +426,45 @@ pub fn path_severed_off_route() -> Graph {
 /// Every scenario as an unfrozen builder, so a caller can change how it is
 /// frozen. `all()` is this list frozen plainly; the deduplication tests freeze
 /// it a second way and compare.
+/// An endpoint carrying BOTH a local and a remote address, each with its own
+/// port. Every other fixture's endpoint sets only the remote pair, so this is
+/// the only graph in which an address selector can be caught pairing one
+/// address with the other's port.
+///
+/// Deliberately not in `builders()`: the sweep tests assert over the seven
+/// scenario fixtures, and section 8 names that count.
+pub fn dual_addressed_endpoint() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "dual-addressed-endpoint");
+    let dual = || {
+        let mut r = EntityRef::new(EntityId(NET), NodeKind::NetworkEndpoint);
+        r.attrs = NodeAttrs {
+            local_addr: Some("10.0.0.1".to_string()),
+            local_port: Some(1234),
+            remote_addr: Some("9.9.9.9".to_string()),
+            remote_port: Some(80),
+            ..NodeAttrs::default()
+        };
+        r
+    };
+    // A second endpoint sharing the first's LOCAL address on a different port,
+    // so a lookup by address alone has two hits to return and cannot pass by
+    // returning the first node it sees.
+    let sibling = || {
+        let mut r = EntityRef::new(EntityId(SECOND_NET), NodeKind::NetworkEndpoint);
+        r.attrs = NodeAttrs {
+            local_addr: Some("10.0.0.1".to_string()),
+            local_port: Some(5678),
+            ..NodeAttrs::default()
+        };
+        r
+    };
+    let proc = || process(NGINX, 4721, "nginx", "/usr/local/sbin/nginx");
+
+    push(&mut b, 1_000, EdgeKind::Recv, dual(), proc(), 1);
+    push(&mut b, 2_000, EdgeKind::Recv, sibling(), proc(), 2);
+    b.freeze()
+}
+
 pub fn builders() -> Vec<(&'static str, GraphBuilder)> {
     vec![
         ("wget-drop", wget_drop_builder()),

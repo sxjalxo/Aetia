@@ -1140,6 +1140,8 @@ only; it is the form CI executes.
 Selector:
     path:<filesystem-path>
     pid:<pid>
+    addr:<ip>            addr:<ip>:<port>
+    addr:[<ip6>]         addr:[<ip6>]:<port>
     uuid:<entity-id>
     node:<node-id>
 ```
@@ -1148,6 +1150,33 @@ A bare argument is interpreted as `path:`. Documentation refers to this as the
 **selector grammar**, and reserves the bare word "path" for the `path` graph
 query. `path:` the selector scheme and `path(a, b)` the temporal query are
 unrelated concepts and must not be described with shared vocabulary.
+
+**`addr:` names a network endpoint**, which no other scheme can reach: a
+`NetFlowObject` carries `localAddress`/`localPort` and
+`remoteAddress`/`remotePort` and no path, so the text output above renders an
+endpoint while nothing could select one. `addr:<ip>` matches a node whose
+local **or** remote address is that IP, at any port. `addr:<ip>:<port>` matches
+only when **an address and the port paired with it** both match: a local
+address is tested against the local port and a remote address against the
+remote port, never crosswise, because a local address combined with a remote
+port names a pairing that does not exist. The IP is parsed before any lookup,
+so `addr:` cannot quietly accept a word and report no match. An IPv6 address
+needs brackets to carry a port, since the last group of a bare one cannot be
+told from a port; `describe` therefore brackets every IPv6 address it renders,
+with a port or without, and normalises a bare one.
+
+This scheme reached `aetia-eval` first, when retrieval evaluation shipped, so a
+label file could anchor on an address while the command line could not query
+one — and the command line did not fail, it read `addr:` as a filesystem path
+and reported no match, which is the silent-wrong-answer class this project
+exists to refuse. The grammar now exists in both crates. It is **copied, not
+shared**: `aetia-cli` depends on `aetia-eval`, so sharing would invert the
+dependency direction §1 forbids, exactly as for `parse_uuid`. Copied code
+drifts, so the two implementations are pinned by a test that resolves the same
+cases — matches, cross-pairings and a miss — through both and asserts the same
+node ids. `aetia-eval` builds an address index once per run because one run
+resolves tens of selectors against one graph; the CLI scans, because a command
+resolves one.
 
 Per section 4, a `path:` selector may resolve to several nodes. The default is
 to **explain all of them**, segmented per node with its UUID and first/last
