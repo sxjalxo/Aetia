@@ -24,7 +24,7 @@ fn median_closure(name: &str, scale: u64, seed: u64) -> Medians {
     let d = dir(name);
     let (input, _) = aetia_bench::synthetic_trace(&d, scale, seed).expect("trace");
     let snap = d.join("g.aetia");
-    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    aetia_bench::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
     let g = aetia_graph::Graph::open(&snap).expect("open");
     let nodes = g.counts().nodes;
     let files: Vec<NodeId> = (0..nodes as u32)
@@ -130,7 +130,7 @@ fn the_workload_exercises_drop_accounting_and_severance() {
     let d = dir("drops");
     let (input, _) = aetia_bench::synthetic_trace(&d, 4_000, 5).expect("trace");
     let snap = d.join("g.aetia");
-    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    aetia_bench::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
     let g = aetia_graph::Graph::open(&snap).expect("open");
     let r = g.report();
     eprintln!(
@@ -174,7 +174,7 @@ fn a_query_reports_a_severed_frontier() {
     let d = dir("severed");
     let (input, targets) = aetia_bench::synthetic_trace(&d, 20_000, 7).expect("trace");
     let snap = d.join("g.aetia");
-    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    aetia_bench::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
     let g = aetia_graph::Graph::open(&snap).expect("open");
     let n = g.node_by_entity(targets.busiest_file).expect("target");
     let sg = why(&g, n, Timestamp(i64::MAX), Budgets::default());
@@ -193,7 +193,7 @@ fn the_time_bound_prunes_the_closure() {
     let d = dir("bounded");
     let (input, targets) = aetia_bench::synthetic_trace(&d, 8_000, 42).expect("trace");
     let snap = d.join("g.aetia");
-    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    aetia_bench::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
     let g = aetia_graph::Graph::open(&snap).expect("open");
     let n = g.node_by_entity(targets.busiest_file).expect("target");
 
@@ -218,7 +218,7 @@ fn the_budget_truncates_the_walk() {
         let d = dir(name);
         let (input, targets) = aetia_bench::synthetic_trace(&d, scale, 42).expect("trace");
         let snap = d.join("g.aetia");
-        aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+        aetia_bench::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
         let g = aetia_graph::Graph::open(&snap).expect("open");
         let n = g.node_by_entity(targets.busiest_file).expect("target");
 
@@ -252,7 +252,7 @@ fn the_median_touched_file_is_a_distinct_target() {
     let d = dir("median");
     let (input, targets) = aetia_bench::synthetic_trace(&d, 8_000, 42).expect("trace");
     let snap = d.join("g.aetia");
-    aetia_bench::ingest::ingest(&input, &snap).expect("ingest");
+    aetia_bench::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
     let g = aetia_graph::Graph::open(&snap).expect("open");
     assert_ne!(targets.median_touched_file, targets.busiest_file);
     let hub = g.node_by_entity(targets.busiest_file).expect("hub");

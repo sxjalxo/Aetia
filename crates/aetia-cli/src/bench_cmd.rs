@@ -1,9 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use aetia_bench::baseline::{compare_or_bless, BaselineOutcome};
-use aetia_bench::{graph_stats::graph_stats, query_bench::query_bench};
-use aetia_bench::{Config, Deterministic, Measured, Results, SCHEMA_VERSION};
+use aetia_bench::graph_stats::graph_stats;
+use aetia_bench::query_bench::{query_bench, query_bench_named};
+use aetia_bench::SCHEMA_VERSION;
+use aetia_bench::{Config, Deterministic, InputMeasured, Measured, Results, Workload};
 
+use crate::selector::{resolve, Selector};
 use crate::CliError;
 
 /// Two modes, because the pipeline has two separable pieces of work: ingest
@@ -18,15 +21,23 @@ pub enum BenchWhat {
 const QUICK_SCALE: u64 = 5_000;
 const QUICK_ITERATIONS: u32 = 5;
 
+#[allow(clippy::too_many_arguments)] // signature fixed by the CLI contract: one parameter per flag
 pub fn run_bench(
     which: BenchWhat,
     out: &Path,
+    inputs: &[PathBuf],
+    selectors: &[String],
     scale: u64,
     seed: u64,
     iterations: u32,
     quick: bool,
     baseline: Option<&Path>,
 ) -> Result<String, CliError> {
+    // `--baseline` with `--input`, and `--target` without it, are refused by
+    // clap at parse time (`conflicts_with` / `requires` in `cli.rs`), so
+    // neither combination reaches here.
+    let real = !inputs.is_empty();
+
     let (scale, iterations) = if quick {
         (QUICK_SCALE, QUICK_ITERATIONS)
     } else {
@@ -39,11 +50,18 @@ pub fn run_bench(
         .unwrap_or_else(|| PathBuf::from("bench-work"));
     std::fs::create_dir_all(&work).map_err(|e| CliError::Io(e.to_string()))?;
 
-    let (input, targets) = aetia_bench::synthetic_trace(&work, scale, seed)
-        .map_err(|e| CliError::Io(e.to_string()))?;
+    // A real input is measured where it lies; a generated one is written into
+    // the work directory first, because generating it is not what is timed.
+    let (ingest_inputs, targets) = if real {
+        (inputs.to_vec(), None)
+    } else {
+        let (input, targets) = aetia_bench::synthetic_trace(&work, scale, seed)
+            .map_err(|e| CliError::Io(e.to_string()))?;
+        (vec![input], Some(targets))
+    };
     let snapshot = work.join("bench.aetia");
 
-    let ingested = aetia_bench::ingest::ingest(&input, &snapshot)?;
+    let ingested = aetia_bench::ingest::ingest(&ingest_inputs, &snapshot)?;
     let mapped = aetia_graph::Graph::open(&snapshot)?;
 
     let mut det = Deterministic::default();
@@ -60,14 +78,50 @@ pub fn run_bench(
     // would stand where a real measurement exists.
     graph_stats(&mapped, &mut det);
     if which == BenchWhat::All {
-        query_bench(&mapped, &targets, iterations, &mut det, &mut meas);
+        match &targets {
+            Some(t) => query_bench(&mapped, t, iterations, &mut det, &mut meas),
+            // Resolved here, not in `aetia-bench`: the selector grammar is a
+            // user-facing contract owned by this crate, and the benchmark has
+            // no business holding one. A selector that matches nothing is an
+            // error, as it is for every other command -- a query benchmark
+            // over no target would otherwise report an empty case set as a
+            // measurement.
+            None => {
+                let mut resolved = Vec::with_capacity(selectors.len());
+                for s in selectors {
+                    let sel = Selector::parse(s)?;
+                    let nodes = resolve(&mapped, &sel, None)?;
+                    // One case per selector, anchored on its first match. A
+                    // selector matching several nodes would otherwise silently
+                    // become several cases sharing one name.
+                    resolved.push((s.clone(), nodes[0]));
+                }
+                query_bench_named(&mapped, &resolved, iterations, &mut det, &mut meas);
+            }
+        }
     }
 
     let results = Results {
         schema_version: SCHEMA_VERSION,
         config: Config {
-            scale,
-            seed,
+            workload: if real {
+                // The manifest read back from the snapshot that was just
+                // written, not from the command line: it carries the record
+                // count each input actually yielded.
+                Workload::File {
+                    inputs: mapped
+                        .report()
+                        .inputs
+                        .iter()
+                        .map(|i| InputMeasured {
+                            name: i.name.clone(),
+                            records: i.records,
+                        })
+                        .collect(),
+                }
+            } else {
+                Workload::Synthetic { scale, seed }
+            },
             iterations,
             quick,
             // Measured, not assumed: read back from the snapshot the benchmark
@@ -122,13 +176,32 @@ pub fn run_bench(
         .map(|b| format!("{:.1} MB", b as f64 / 1_048_576.0))
         .unwrap_or_else(|| "not measured on this platform".to_string());
 
+    // The workload names itself here too. `scale` and `seed` describe a
+    // generated trace, and printing them over a real run would read as a
+    // measurement of a 5,000-event workload.
+    let workload = match &results.config.workload {
+        Workload::Synthetic { scale, seed } => format!("scale: {scale}   seed: {seed}"),
+        Workload::File { inputs } => {
+            let records: u64 = inputs.iter().map(|i| i.records).sum();
+            format!(
+                "inputs: {} ({records} records, pre-collapse: not what a default build costs)",
+                inputs.len()
+            )
+        }
+    };
+    let work_note = if real {
+        "work directory (snapshot only, kept; the inputs were read where they lie)"
+    } else {
+        "work directory (generated trace and snapshot, kept)"
+    };
+
     Ok(format!(
-        "scale: {scale}   seed: {seed}   iterations: {iterations}\n\
+        "{workload}   iterations: {iterations}\n\
          nodes: {}   edges: {}\n\
          {events}   {mb}   peak rss: {rss}\n\
          wrote {}\n\
          {gate}\
-         work directory (generated trace and snapshot, kept): {}\n",
+         {work_note}: {}\n",
         results.deterministic.nodes,
         results.deterministic.edges,
         out.display(),

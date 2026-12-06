@@ -314,6 +314,18 @@ pub enum Command {
         /// Where to write the results document.
         #[arg(short, long)]
         out: PathBuf,
+        /// Measure these CADETS inputs instead of a generated trace. Several
+        /// are read as one logical trace, as `aetia build` reads them.
+        /// --scale and --seed do not apply, and --baseline is refused: a real
+        /// trace's deterministic metrics are not the synthetic baseline.
+        #[arg(long)]
+        input: Vec<PathBuf>,
+        /// A query target for the query benchmark, by selector, repeatable.
+        /// Only with --input: a generated trace reports its own targets, which
+        /// is why its case set is fixed. Without any, --input runs no query
+        /// benchmark rather than reporting zeros.
+        #[arg(long, requires = "input")]
+        target: Vec<String>,
         /// Event count. Entity counts derive from it at fixed ratios.
         #[arg(long, default_value_t = 100_000)]
         scale: u64,
@@ -328,8 +340,10 @@ pub enum Command {
         /// Compare the deterministic tier against this committed baseline,
         /// failing on any difference. A missing baseline is an error;
         /// set UPDATE_BASELINE=1 to write or overwrite it. A baseline belongs to the command that
-        /// blessed it: a `build` run does not match an `all` baseline.
-        #[arg(long)]
+        /// blessed it: a `build` run does not match an `all` baseline, and
+        /// --input is refused outright because a real trace's deterministic
+        /// metrics are a different population from the generated workload's.
+        #[arg(long, conflicts_with = "input")]
         baseline: Option<PathBuf>,
     },
 }

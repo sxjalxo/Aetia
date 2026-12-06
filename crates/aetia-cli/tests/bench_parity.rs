@@ -36,7 +36,8 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
     let built = Graph::open(&via_build).expect("open build output");
 
     let via_bench = d.join("bench.aetia");
-    let ingested = aetia_bench::ingest::ingest(&input, &via_bench).expect("bench ingest");
+    let ingested = aetia_bench::ingest::ingest(std::slice::from_ref(&input), &via_bench)
+        .expect("bench ingest");
     let benched = Graph::open(&via_bench).expect("open bench output");
 
     assert_eq!(built.counts(), benched.counts(), "same nodes and edges");
@@ -95,7 +96,7 @@ fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
     let dedup = Graph::open(&dedup_path).expect("open dedup");
 
     let bench_path = d.join("bench.aetia");
-    aetia_bench::ingest::ingest(&input, &bench_path).expect("bench ingest");
+    aetia_bench::ingest::ingest(std::slice::from_ref(&input), &bench_path).expect("bench ingest");
     let benched = Graph::open(&bench_path).expect("open bench");
 
     // The benchmark measures the pre-collapse path: it equals the plain build.
@@ -183,11 +184,66 @@ fn the_bench_loop_and_build_agree_on_inputs_with_drops() {
         let built = Graph::open(&via_build).expect("open");
 
         let via_bench = d.join(format!("bench{i}.aetia"));
-        aetia_bench::ingest::ingest(input, &via_bench).expect("bench ingest");
+        aetia_bench::ingest::ingest(std::slice::from_ref(input), &via_bench).expect("bench ingest");
         let benched = Graph::open(&via_bench).expect("open");
 
         assert_eq!(built.counts(), benched.counts(), "input {i}");
         assert_eq!(built.report(), benched.report(), "input {i}");
         assert_eq!(built.section_bytes(), benched.section_bytes(), "input {i}");
     }
+}
+
+/// Parity across SEVERAL inputs, which the bench loop could not hold before.
+///
+/// It named every manifest row after its one input path, so for two inputs it
+/// produced two rows with the same name while `build` produced each file's own
+/// — a divergence its own comment acknowledged and this test was shaped to
+/// avoid. A real dataset is the reason it matters: DARPA E3 CADETS ships as
+/// three Avro files of one topic, read as one logical trace.
+#[test]
+fn the_bench_loop_and_build_agree_across_several_inputs() {
+    let d = dir("the_bench_loop_and_build_agree_across_several_inputs");
+    // Two different traces, so the manifest rows differ in BOTH name and
+    // record count. Two copies of one file would let a wrong name pass.
+    let (first, _) = aetia_fixtures::synthetic_trace(&d, 5_000, 99).expect("trace");
+    let (second, _) = aetia_fixtures::synthetic_trace(&d, 3_000, 7).expect("trace");
+    assert_ne!(first, second, "two distinct inputs");
+    let inputs = vec![first, second];
+
+    let via_build = d.join("build.aetia");
+    aetia_cli::build(
+        &inputs,
+        &via_build,
+        aetia_cli::SourceKind::Cadets,
+        false,
+        None,
+        None,
+        false,
+    )
+    .expect("build");
+    let built = Graph::open(&via_build).expect("open build output");
+
+    let via_bench = d.join("bench.aetia");
+    aetia_bench::ingest::ingest(&inputs, &via_bench).expect("bench ingest");
+    let benched = Graph::open(&via_bench).expect("open bench output");
+
+    assert_eq!(built.counts(), benched.counts(), "same nodes and edges");
+    assert_eq!(
+        built.report(),
+        benched.report(),
+        "same ingest report, input manifest included: each input must carry \
+         its own name and its own record count"
+    );
+    assert_eq!(
+        built.section_bytes(),
+        benched.section_bytes(),
+        "same snapshot layout, byte for byte per section"
+    );
+
+    // Stated explicitly, because an equal-but-wrong manifest is the failure
+    // this test exists for: two rows, two distinct names, both non-zero.
+    let manifest = &built.report().inputs;
+    assert_eq!(manifest.len(), 2, "{manifest:?}");
+    assert_ne!(manifest[0].name, manifest[1].name, "{manifest:?}");
+    assert!(manifest.iter().all(|i| i.records > 0), "{manifest:?}");
 }

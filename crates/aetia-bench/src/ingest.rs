@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use aetia_cadets::{CadetsSource, ADAPTER_VERSION};
@@ -7,6 +7,18 @@ use aetia_graph::{Graph, GraphBuilder, PushOutcome};
 use aetia_model::{InputRecord, Source, SourceError};
 
 use crate::rss::peak_rss_bytes;
+
+/// The file name, or the full path only when there is none.
+///
+/// A copy of `aetia_cli::build`'s function of the same name, not a call to it:
+/// this crate cannot depend on the CLI. The parity test is what keeps the two
+/// in step, and it compares the manifests they produce rather than trusting
+/// that the copy was made faithfully.
+fn display_name(p: &Path) -> String {
+    p.file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
 
 pub struct Ingested {
     pub graph: Graph,
@@ -22,13 +34,23 @@ pub struct Ingested {
     pub peak_rss_bytes: Option<u64>,
 }
 
-/// Ingest `input` into a snapshot at `snapshot_out`, timing each stage.
+/// Ingest `inputs` into a snapshot at `snapshot_out`, timing each stage.
+///
+/// Several inputs are read as one logical trace, which is what `aetia build`
+/// does and what a real dataset needs: DARPA E3 CADETS ships as three Avro
+/// files of one topic. The byte total is the sum across them, so `mb_per_sec`
+/// describes the whole read.
 ///
 /// This mirrors the lenient path of `aetia_cli::build`'s loop and must stay in
 /// step with it. The parity test in `aetia-cli` asserts that both produce an
-/// identical graph, report and section layout for the same input.
-pub fn ingest(input: &Path, snapshot_out: &Path) -> Result<Ingested, SourceError> {
-    let bytes = std::fs::metadata(input).ok().map(|m| m.len());
+/// identical graph, report and section layout for the same inputs.
+pub fn ingest(inputs: &[PathBuf], snapshot_out: &Path) -> Result<Ingested, SourceError> {
+    let bytes = inputs
+        .iter()
+        .try_fold(0u64, |acc, p| {
+            std::fs::metadata(p).ok().map(|m| acc + m.len())
+        })
+        .filter(|_| !inputs.is_empty());
     let mut stage_us = BTreeMap::new();
     let mut total = Duration::ZERO;
     let mut stage = |name: &str, t: Instant| {
@@ -38,24 +60,21 @@ pub fn ingest(input: &Path, snapshot_out: &Path) -> Result<Ingested, SourceError
     };
 
     let t = Instant::now();
-    let mut source =
-        CadetsSource::open_limited(std::slice::from_ref(&input.to_path_buf()), None, None)?;
+    let mut source = CadetsSource::open_limited(inputs, None, None)?;
     stage("open_and_index", t);
 
     let mut builder = GraphBuilder::new(source.name(), ADAPTER_VERSION);
-    // The manifest `aetia build` records. `tests/bench_parity.rs` asserts the
-    // two agree byte for byte for a single input, which is what the benchmark
-    // measures; the bench gives every manifest row its one `input`, so for
-    // several inputs the two would differ.
+    // The manifest `aetia build` records, built the same way: each input
+    // zipped with its OWN record count, named by file name rather than full
+    // path, because a manifest is evidence about the trace and not about one
+    // machine's directory layout. `tests/bench_parity.rs` asserts the two
+    // agree byte for byte, for one input and for several.
     builder.set_inputs(
-        source
-            .input_record_counts()
+        inputs
             .iter()
-            .map(|&records| InputRecord {
-                name: input
-                    .file_name()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| input.display().to_string()),
+            .zip(source.input_record_counts())
+            .map(|(p, &records)| InputRecord {
+                name: display_name(p),
                 records,
             })
             .collect(),

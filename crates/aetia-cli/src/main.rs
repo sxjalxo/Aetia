@@ -129,6 +129,8 @@ fn main() -> std::process::ExitCode {
         Command::Bench {
             which,
             out,
+            input,
+            target,
             scale,
             seed,
             iterations,
@@ -137,6 +139,8 @@ fn main() -> std::process::ExitCode {
         } => run_bench(
             which,
             &out,
+            &input,
+            &target,
             scale,
             seed,
             iterations,

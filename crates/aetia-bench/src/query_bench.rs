@@ -2,8 +2,8 @@ use std::time::Instant;
 
 use aetia_fixtures::SyntheticTargets;
 use aetia_graph::Graph;
-use aetia_model::Timestamp;
-use aetia_query::{impact, why, Budgets, Subgraph};
+use aetia_model::{NodeId, Timestamp};
+use aetia_query::{default_observation_time, impact, why, Budgets, Subgraph};
 
 use crate::stats::percentile;
 use crate::{Deterministic, Measured};
@@ -35,10 +35,9 @@ pub fn query_bench(
     meas: &mut Measured,
 ) {
     let at = Timestamp(i64::MAX);
-    type Case<'a> = (&'a str, Box<dyn Fn() -> Subgraph + 'a>);
     let cases: Vec<Case<'_>> = vec![
         (
-            "why_busiest_file",
+            "why_busiest_file".into(),
             Box::new(move || {
                 let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
                     panic!(
@@ -50,7 +49,7 @@ pub fn query_bench(
             }),
         ),
         (
-            "why_median_touched_file",
+            "why_median_touched_file".into(),
             Box::new(move || {
                 let n = g
                     .node_by_entity(targets.median_touched_file)
@@ -64,7 +63,7 @@ pub fn query_bench(
             }),
         ),
         (
-            "why_busiest_file_at_mid",
+            "why_busiest_file_at_mid".into(),
             Box::new(move || {
                 let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
                     panic!(
@@ -76,7 +75,7 @@ pub fn query_bench(
             }),
         ),
         (
-            "why_busiest_file_budgeted",
+            "why_busiest_file_budgeted".into(),
             Box::new(move || {
                 let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
                     panic!(
@@ -92,7 +91,7 @@ pub fn query_bench(
             }),
         ),
         (
-            "why_deepest_tail",
+            "why_deepest_tail".into(),
             Box::new(move || {
                 let n = g.node_by_entity(targets.deepest_tail).unwrap_or_else(|| {
                     panic!(
@@ -104,7 +103,7 @@ pub fn query_bench(
             }),
         ),
         (
-            "impact_mid_depth_process",
+            "impact_mid_depth_process".into(),
             Box::new(move || {
                 let n = g
                     .node_by_entity(targets.mid_depth_process)
@@ -118,7 +117,63 @@ pub fn query_bench(
             }),
         ),
     ];
+    measure(cases, iterations, det, meas);
+}
 
+/// Run one `why` per named target, for a trace this crate did not generate.
+///
+/// The targets arrive already resolved. The selector grammar lives in
+/// `aetia-cli`, which this crate cannot depend on, so the CLI resolves and
+/// this measures — which is the right split anyway: a benchmark should not own
+/// a user-facing grammar.
+///
+/// Two differences from the synthetic set, both deliberate:
+///
+/// * The time bound is each node's **own default observation time**, not
+///   `i64::MAX`. That is what `aetia why <snapshot> <selector>` does, so the
+///   latency here describes the command a user actually runs. The synthetic
+///   set asks for an unbounded walk because its generator owns the timeline
+///   and reports a mid-point to scope against; a real trace has no such
+///   reported mid-point.
+/// * One case per target, `why` only. The synthetic set's budgeted and
+///   `impact` cases exist to vary the shape against a known graph; against a
+///   real trace the target itself is the variable, and the caller chooses it.
+///
+/// So these case names and the synthetic ones are **not** comparable rows, and
+/// §9 says figures from the two workloads must not be read against each other
+/// in any case.
+pub fn query_bench_named(
+    g: &Graph,
+    targets: &[(String, NodeId)],
+    iterations: u32,
+    det: &mut Deterministic,
+    meas: &mut Measured,
+) {
+    let cases: Vec<Case<'_>> = targets
+        .iter()
+        .map(|(selector, n)| {
+            let n = *n;
+            let case: Case<'_> = (
+                format!("why_{selector}"),
+                Box::new(move || why(g, n, default_observation_time(g, n), Budgets::default())),
+            );
+            case
+        })
+        .collect();
+    measure(cases, iterations, det, meas);
+}
+
+/// One case's name and the closure that runs it. The name is owned because a
+/// selector-derived case names itself from the selector, which is not a
+/// `'static` string.
+type Case<'a> = (String, Box<dyn Fn() -> Subgraph + 'a>);
+
+/// Time every case and split its numbers across the two tiers.
+///
+/// Shared by both case builders rather than written twice: the rule that a
+/// work counter is taken once and a latency is sampled over `iterations` is
+/// the measurement methodology, and two copies of it could drift.
+fn measure(cases: Vec<Case<'_>>, iterations: u32, det: &mut Deterministic, meas: &mut Measured) {
     for (name, run) in cases {
         // One run supplies the deterministic counters; the timed runs supply
         // latency. The counters cannot vary between runs, so taking them once
@@ -164,7 +219,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 2_000, 3).expect("trace");
         let snap = dir.join("q.aetia");
-        crate::ingest::ingest(&input, &snap).expect("ingest");
+        crate::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
         let g = aetia_graph::Graph::open(&snap).expect("open");
 
         let mut det = crate::Deterministic::default();
@@ -231,7 +286,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 5_000, 42).expect("trace");
         let snap = dir.join("q.aetia");
-        crate::ingest::ingest(&input, &snap).expect("ingest");
+        crate::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
         let g = aetia_graph::Graph::open(&snap).expect("open");
 
         let mut det = crate::Deterministic::default();
@@ -265,7 +320,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 2_000, 3).expect("trace");
         let snap = dir.join("q.aetia");
-        crate::ingest::ingest(&input, &snap).expect("ingest");
+        crate::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
         let g = aetia_graph::Graph::open(&snap).expect("open");
 
         let mut a = (crate::Deterministic::default(), crate::Measured::default());
