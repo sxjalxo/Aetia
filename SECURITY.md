@@ -1,0 +1,62 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please don't open a public issue for a security problem.
+
+Use GitHub's private reporting: open a draft advisory from this repository's
+[Security advisories](https://github.com/sxjalxo/Aetia/security/advisories)
+page. That channel is visible only to the maintainer until an advisory is
+published. If that page offers no report button, contact the maintainer through
+[@sxjalxo](https://github.com/sxjalxo) instead and I will open one.
+
+Include what you need to reproduce it: the input, the command line, the commit,
+and what you observed. A proof-of-concept input file helps more than anything
+else. If the input is large, a generator for it is fine.
+
+This is a one-maintainer project, so there is no response-time guarantee. I will
+acknowledge a report as soon as I see it and tell you what I think the severity
+is and when I expect to have a fix.
+
+## Supported versions
+
+Only the latest release and `main` are supported. Aetia is at v0.1 and in
+development, so there are no backports to older tags.
+
+| Version | Supported |
+|---|---|
+| 0.1.x | yes |
+| < 0.1 | no |
+
+## What counts as a vulnerability here
+
+Aetia parses telemetry that it has no reason to trust. A CDM18 Avro container or
+a Linux audit log can come from a compromised host, which means the input is
+attacker-controlled by assumption. So the following are in scope:
+
+- A panic, hang, unbounded allocation or out-of-bounds access reachable from a
+  malformed or hostile input file, in either adapter.
+- The same reachable from a crafted `.aetia` snapshot. Section checksums catch
+  accidental corruption; they are not an authentication boundary, and the
+  snapshot is read through a memory map, so a deliberately malformed one is
+  worth reporting.
+- Any path by which a query answer silently loses records instead of reporting
+  a severed frontier or an incomplete result. Aetia's whole claim is that it
+  does not do this, so a case where it does is a serious bug in its own right,
+  whether or not an attacker can reach it.
+- Anything that writes outside the output path given on the command line.
+
+Out of scope:
+
+- Running out of memory or disk on an input genuinely larger than the machine.
+  Aetia reads whole files, and the auditd adapter holds its entire input in
+  memory; that limit is documented, not a vulnerability.
+- Incorrect modelling of an event type. That's a correctness issue, so please do
+  file it as a normal issue.
+- Anything in `bench/`, `eval/` or the fixtures, which take trusted local input.
+
+## Disclosure
+
+Report privately, and give me a chance to ship a fix before publishing. Once a
+fix is released I'll publish the advisory and credit you unless you'd rather
+not be named.

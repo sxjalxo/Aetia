@@ -1,0 +1,48 @@
+name: Change or feature proposal
+description: Propose something Aetia should do that it doesn't
+labels: ["proposal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `docs/design.md` §11 records work that is already deferred, with the
+        reasons. Worth a look first: if your proposal is there, say so and argue
+        for moving it up rather than starting fresh.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: >
+        What you were trying to do, and where Aetia stopped being able to help.
+        Describe the situation rather than the solution.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: What should change, and roughly how it would work.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Including doing it outside Aetia.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Constraints
+      description: >
+        These are hard rules for this project. Please confirm your proposal
+        fits, or explain in the box above why it needs an exception.
+      options:
+        - label: It needs no new dependencies (`docs/design.md` §1 fixes the set).
+        - label: It doesn't require a traversal to ignore event timestamps.
+        - label: It doesn't discard an unusable record without counting it.
