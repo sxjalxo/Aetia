@@ -76,6 +76,30 @@ and reported truthfully, and what it reported includes that this dataset
 supports one of the four scenarios. So the figure is a claim about Aetia's
 retrieval behaviour on §3.1 of real telemetry, and about nothing wider.
 
+### Naming an entity
+
+Every query takes a `<selector>`:
+
+```
+path:<filesystem-path>     a file, by path
+pid:<pid>                  a process, by process id
+addr:<ip>                  a network endpoint, at any port
+addr:<ip>:<port>           a network endpoint, at that port
+addr:[<ip6>]               IPv6 needs brackets to carry a port
+uuid:<entity-id>           the telemetry source's own object id
+node:<node-id>             a node in this snapshot, by its id
+```
+
+A bare argument is a path, so `C:\Windows` works without a prefix. A selector
+may match several nodes — a deleted-and-recreated path is two entities, not one
+— and all of them are explained; `--node` narrows that set but cannot point
+outside it.
+
+`addr:` matches a node whose local **or** remote address is the IP. With a port,
+an address is paired with *its own* port, so `addr:<local>:<remote-port>` names
+a combination no node has and matches nothing. A selector that matches nothing
+exits 2, which is a different answer from an entity with no history.
+
 ## Try it in three commands
 
 No sample trace is committed — the DARPA TC E3 data is gigabytes behind a
