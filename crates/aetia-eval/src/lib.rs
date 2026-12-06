@@ -9,4 +9,7 @@ pub use labels::{
     Scenario, LABEL_SCHEMA_VERSION,
 };
 pub use report::{fingerprint_file, Aggregate, Evaluation, Inputs, Methodology, SCHEMA_VERSION};
-pub use score::{resolve_selector, score, Counts, ScenarioScore, ScoreOutcome, SelectorError};
+pub use score::{
+    resolve_selector, score, AnchorRecord, AnchorTarget, Counts, ScenarioScore, ScoreOutcome,
+    SelectorError,
+};

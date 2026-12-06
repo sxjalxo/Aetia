@@ -1,14 +1,24 @@
 //! The evaluation document: what `aetia eval` emits.
 //!
 //! Deterministic by construction: integers, strings and booleans only. Nothing
-//! here is a float, a timestamp or a machine-dependent figure.
+//! here is a float, a wall-clock reading or any other figure that depends on
+//! the machine or the moment the run happened.
+//!
+//! An anchor's observation time is a timestamp and is recorded anyway, because
+//! it is none of those things: it is read out of the graph's own records
+//! (`default_observation_time`, `default_forward_observation_time`), so the
+//! same snapshot and the same label file yield the same value on every machine
+//! and every run. The ban was always on wall-clock and run-duration figures;
+//! it is spelt that way here because the earlier wording read as a ban on the
+//! type and would have blocked what section 11 required. The query document
+//! records the same value, derived the same way, for the same reason.
 
 use aetia_graph::Graph;
 use serde::Serialize;
 
 use crate::score::{ScenarioScore, ScoreOutcome};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Evaluation {
@@ -167,13 +177,22 @@ pub fn fingerprint_file(path: &std::path::Path) -> std::io::Result<String> {
     fingerprint_reader(std::fs::File::open(path)?)
 }
 
-/// The document states what it measures and what it refuses to. A fixed shape
-/// of one string, one flag and one sentence: the flag is `false`, and the sole
-/// free-text field explains why.
+/// The document states what it measures, how it measured it, and what it
+/// refuses to. A fixed shape of two strings, one flag and one sentence: the
+/// flag is `false`, and the sole free-text field explains why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Methodology {
     pub metric: String,
     pub precision_reported: bool,
+    /// The budget every anchor closure ran under.
+    ///
+    /// Constant by construction — `score`'s `reach` always takes
+    /// `Budgets::unlimited()`, and nothing can ask it for anything else —
+    /// so it is stated once here rather than repeated on every anchor. A
+    /// budgeted anchor would truncate the closure and silently depress
+    /// recall. That it cannot happen was previously true but unreadable from
+    /// the document; now the document says it.
+    pub budgets: String,
     pub note: String,
 }
 
@@ -187,6 +206,7 @@ impl Methodology {
         Methodology {
             metric: "labelled-entity recall".into(),
             precision_reported: false,
+            budgets: "unlimited".into(),
             note: NOTE.into(),
         }
     }
@@ -263,12 +283,23 @@ impl Aggregate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::score::{Counts, ScenarioScore, ScoreOutcome};
+    use crate::labels::AnchorKind;
+    use crate::score::{AnchorRecord, Counts, ScenarioScore, ScoreOutcome};
+
+    /// One anchor, no targets. These cases exercise the aggregate, which
+    /// reads the outcome and never the anchors.
+    fn anchors(selector: &str) -> Vec<AnchorRecord> {
+        vec![AnchorRecord {
+            kind: AnchorKind::Why,
+            selector: selector.into(),
+            targets: vec![],
+        }]
+    }
 
     fn evaluated(id: &str, c: Counts) -> ScenarioScore {
         ScenarioScore {
             id: id.into(),
-            anchor: "path:/tmp/x".into(),
+            anchors: anchors("path:/tmp/x"),
             outcome: ScoreOutcome::Evaluated(c),
         }
     }
@@ -294,7 +325,7 @@ mod tests {
             ),
             ScenarioScore {
                 id: "b".into(),
-                anchor: "path:/nope".into(),
+                anchors: anchors("path:/nope"),
                 outcome: ScoreOutcome::AnchorFailed {
                     error: "anchor matches no node".into(),
                 },
@@ -327,7 +358,7 @@ mod tests {
             .map(String::as_str)
             .collect();
         keys.sort();
-        assert_eq!(keys, ["metric", "note", "precision_reported"]);
+        assert_eq!(keys, ["budgets", "metric", "note", "precision_reported"]);
         // Both spellings, because the caption design.md forbids is the
         // hyphenated one and a guard on the spaced form alone can never fire.
         let text = serde_json::to_string(&v).expect("string").to_lowercase();
@@ -412,21 +443,21 @@ mod tests {
             ),
             ScenarioScore {
                 id: "3.8".into(),
-                anchor: "why:path:/tmp/grain".into(),
+                anchors: anchors("path:/tmp/grain"),
                 outcome: ScoreOutcome::AnchorFailed {
                     error: "anchor matches no node".into(),
                 },
             },
             ScenarioScore {
                 id: "3.13".into(),
-                anchor: "why:path:/tmp/XIM".into(),
+                anchors: anchors("path:/tmp/XIM"),
                 outcome: ScoreOutcome::NotCovered {
                     note: "zero occurrences in the published trace".into(),
                 },
             },
             ScenarioScore {
                 id: "3.14".into(),
-                anchor: "why:path:/tmp/done.so".into(),
+                anchors: anchors("path:/tmp/done.so"),
                 outcome: ScoreOutcome::CoverageContradicted {
                     note: "declared absent from this dataset".into(),
                     resolved_anchor: "why:path:/tmp/done.so".into(),

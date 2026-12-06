@@ -556,7 +556,7 @@ fn the_json_format_and_the_out_file_are_the_same_document() {
     let written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&doc).unwrap()).unwrap();
     assert_eq!(printed, written);
-    assert_eq!(printed["schema_version"], 2);
+    assert_eq!(printed["schema_version"], 3);
     assert_eq!(printed["aggregate"]["present_found"], 2);
     // The list and its count are one concept and must not differ only by word
     // order: the per-scenario key carries `_selectors`, the aggregate's count
@@ -602,7 +602,9 @@ fn the_anchor_line_and_the_document_both_name_the_kind() {
     assert!(s.contains("anchor: descendants:path:/tmp/vUgefal"), "{s}");
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&doc).unwrap()).unwrap();
-    assert_eq!(v["scenarios"][0]["anchor"], "descendants:path:/tmp/vUgefal");
+    let a = &v["scenarios"][0]["anchors"][0];
+    assert_eq!(a["kind"], "descendants", "{v}");
+    assert_eq!(a["selector"], "path:/tmp/vUgefal", "{v}");
 
     // The committed `why` anchor renders its own kind, so the two are told apart.
     let s = stdout(&run(&fixture_labels(), &[]));
@@ -613,4 +615,41 @@ fn the_anchor_line_and_the_document_both_name_the_kind() {
 fn dot_is_refused_at_parse_time() {
     let out = run(&fixture_labels(), &["--format", "dot"]);
     assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn the_text_output_names_each_anchor_target_and_the_bound_it_walked_under() {
+    // Section 11: a figure must be reproducible from the document. The text
+    // surface carries the same provenance, with the time spelt twice — RFC
+    // 3339 for the person reading it, and the nanosecond integer shown as the
+    // flag that reissues the walk.
+    let s = stdout(&run(&fixture_labels(), &[]));
+    let line = s
+        .lines()
+        .find(|l| l.trim_start().starts_with("why:path:/tmp/vUgefal:"))
+        .unwrap_or_else(|| panic!("no anchor target line: {s}"));
+    assert!(line.contains("(--at "), "{line}");
+    assert!(
+        line.contains("Z (--at "),
+        "an RFC 3339 instant precedes the integer: {line}"
+    );
+}
+
+#[test]
+fn the_document_states_the_budget_every_closure_ran_under() {
+    // Unbudgeted is a methodology fact, constant by construction, and was
+    // previously true but unreadable from the document (section 11).
+    let dir = scratch("budgets");
+    let doc = dir.join("doc.json");
+    let out = run(&fixture_labels(), &["--out", doc.to_str().unwrap()]);
+    assert!(out.status.success(), "{out:?}");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&doc).unwrap()).unwrap();
+    assert_eq!(v["methodology"]["budgets"], "unlimited", "{v}");
+    // The per-target bound is an integer, so it is a literal `--at` value and
+    // the document keeps carrying no format-dependent figures.
+    assert!(
+        v["scenarios"][0]["anchors"][0]["targets"][0]["observed_at_ns"].is_i64(),
+        "{v}"
+    );
 }

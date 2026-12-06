@@ -5,8 +5,10 @@ use aetia_eval::{
     fingerprint_file, score, Aggregate, Counts, Evaluation, Inputs, ScenarioScore, ScoreOutcome,
 };
 use aetia_graph::Graph;
+use aetia_model::Timestamp;
 
 use crate::cli::{CliError, ExitCode, InspectFormat};
+use crate::time::format_rfc3339;
 
 /// Score a snapshot against a label file.
 ///
@@ -111,20 +113,52 @@ fn names(out: &mut String, label: &str, list: &[String]) {
     }
 }
 
+/// The anchors in one joined line, then one line per resolved target naming
+/// the entity it walked from and the bound it walked under.
+///
+/// Each target line repeats its own anchor rather than relying on position: a
+/// scenario anchored both backward and forward has two targets that may be the
+/// same entity at two different bounds, and a bare list would not say which
+/// time belongs to which direction.
+///
+/// The time appears twice on purpose. RFC 3339 is for the person reading this,
+/// and the nanosecond integer beside it is the literal argument that
+/// reproduces the walk, shown as the flag that takes it. The document itself
+/// carries only the integer, because `aetia-eval` cannot reach this formatter.
+///
+/// Only an evaluated scenario has targets. The other three outcomes published
+/// no figure, so there is nothing to reproduce and this emits the anchor line
+/// alone.
+fn anchor_text(out: &mut String, s: &ScenarioScore) {
+    let _ = writeln!(out, "  anchor: {}", s.anchor_line());
+    for a in &s.anchors {
+        for t in &a.targets {
+            let _ = writeln!(
+                out,
+                "    {}: {} at {} (--at {})",
+                a.one_line(),
+                t.entity,
+                format_rfc3339(Timestamp(t.observed_at_ns)),
+                t.observed_at_ns
+            );
+        }
+    }
+}
+
 fn scenario_text(out: &mut String, s: &ScenarioScore) {
     match &s.outcome {
         // The error comes first and no figure appears at all: a scenario that
         // was never evaluated must be visibly unevaluated.
         ScoreOutcome::AnchorFailed { error } => {
             let _ = writeln!(out, "scenario {}: NOT EVALUATED: {error}", s.id);
-            let _ = writeln!(out, "  anchor: {}", s.anchor);
+            anchor_text(out, s);
         }
         // Scored by nothing, so shaped like the arm above: the declaration
         // first and no figure at all. The scenario stays visible by id,
         // because the count it belongs to does not shrink.
         ScoreOutcome::NotCovered { note } => {
             let _ = writeln!(out, "scenario {}: NOT COVERED: {note}", s.id);
-            let _ = writeln!(out, "  anchor: {}", s.anchor);
+            anchor_text(out, s);
         }
         ScoreOutcome::CoverageContradicted {
             note,
@@ -135,12 +169,12 @@ fn scenario_text(out: &mut String, s: &ScenarioScore) {
                 "scenario {}: COVERAGE DECLARATION CONTRADICTED: declared absent from this dataset, but the anchor {resolved_anchor} resolves",
                 s.id
             );
-            let _ = writeln!(out, "  anchor: {}", s.anchor);
+            anchor_text(out, s);
             let _ = writeln!(out, "  declared: {note}");
         }
         ScoreOutcome::Evaluated(c) => {
             let _ = writeln!(out, "scenario {}", s.id);
-            let _ = writeln!(out, "  anchor: {}", s.anchor);
+            anchor_text(out, s);
             counts_text(out, c);
         }
     }

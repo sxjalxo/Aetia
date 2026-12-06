@@ -13,6 +13,26 @@ scenarios** evaluated, **7 of 7** in §3.1 over 7,301 nodes, three
 `NOT EVALUATED`, exit 1. See [Using it](usage.md) for what that figure means
 and [Limitations](limitations.md) for what bounds it.
 
+**A re-run today reports the same figure and exits 0.** Since that run, a
+scenario can declare itself outside a dataset's coverage with its evidence
+attached, so §3.8, §3.13 and §3.14 report `NOT COVERED` rather than
+`NOT EVALUATED` and the permanent failure that would have masked a real one is
+gone. **1 of 4 scenarios**, **7 of 7**, 7,301 nodes and the three named ids are
+all unchanged: nothing was measured that was not measured before.
+
+**The re-run also records what each closure was taken under**, which the
+document at `0bba8b7` could not say (`design.md` §6). §3.1 is anchored both
+backward and forward on entity `f77e454dca076b5d87ca9efdcd6ba3ed`, and the two
+walks ran under different bounds:
+
+| anchor | observation time | `--at` |
+|---|---|---|
+| `why:path:/tmp/vUgefal` | 2018-04-06T15:33:43.506157091Z | `1523028823506157091` |
+| `descendants:path:/tmp/vUgefal` | 2018-04-06T15:31:49.886158284Z | `1523028709886158284` |
+
+The node's last and first activity, nearly two minutes apart. Either query can
+be reissued from those values alone.
+
 ```
 inputs: 3
   1: ta1-cadets-e3-official.bin   (5,000,000 records)

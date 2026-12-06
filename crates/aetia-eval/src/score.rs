@@ -16,14 +16,14 @@ use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeSet, HashMap};
 
 use aetia_graph::Graph;
-use aetia_model::{EntityId, NodeId};
+use aetia_model::{EntityId, NodeId, Timestamp};
 use aetia_query::{
     ancestors, default_forward_observation_time, default_observation_time, descendants, impact,
     why, Budgets,
 };
 use serde::Serialize;
 
-use crate::labels::{AnchorKind, Coverage, Labels, Outcome};
+use crate::labels::{Anchor, AnchorKind, Coverage, Labels, Outcome};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SelectorError {
@@ -186,13 +186,69 @@ pub fn resolve_selector(g: &Graph, selector: &str) -> Result<Vec<NodeId>, Select
     Resolver::new(g).resolve(selector)
 }
 
+/// One anchor of a scenario, with the query it actually ran.
+///
+/// `kind` and `selector` say which closure was asked for. `targets` says what
+/// the selector resolved to and the time bound each resolved node's walk ran
+/// under, which is what makes a figure reproducible from the document: a
+/// reader can reissue the query without the label file, and `--at` takes
+/// `observed_at_ns` verbatim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AnchorRecord {
+    pub kind: AnchorKind,
+    pub selector: String,
+    /// One entry per node the selector resolved to, in resolution order.
+    ///
+    /// Empty unless the scenario was evaluated. The document records the
+    /// provenance of a *figure*, and a scenario that failed its anchors, or
+    /// that declared itself outside the dataset's coverage, produced none —
+    /// any closure taken before the failure was discarded, so reporting a
+    /// target for it would imply a measurement that was never published.
+    pub targets: Vec<AnchorTarget>,
+}
+
+impl AnchorRecord {
+    /// The anchor as asked for, with no targets yet.
+    pub fn bare(a: &Anchor) -> Self {
+        AnchorRecord {
+            kind: a.kind,
+            selector: a.selector.clone(),
+            targets: Vec::new(),
+        }
+    }
+
+    /// Kind first, then selector. A scenario may be anchored backward or
+    /// forward, and the recall figure means nothing without the direction the
+    /// closure was taken in: `why:path:/x` and `descendants:path:/x` measure
+    /// two different sets.
+    pub fn one_line(&self) -> String {
+        format!("{}:{}", self.kind, self.selector)
+    }
+}
+
+/// One node an anchor selector resolved to, and the bound its walk ran under.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AnchorTarget {
+    /// The entity id, 32 hex digits. Deliberately not the node id: node ids
+    /// renumber on every rebuild, so a document keyed to one would not
+    /// identify the same node after a rebuild of the same input.
+    pub entity: String,
+    /// Nanoseconds since the Unix epoch, as `--at` accepts them.
+    ///
+    /// An integer rather than RFC 3339, which is how the query document spells
+    /// the same value: `format_rfc3339` lives in `aetia-cli`, which this crate
+    /// must not depend on (section 1), and `aetia-model` holds data contracts
+    /// only. The text renderer, which has the formatter, shows both.
+    pub observed_at_ns: i64,
+}
+
 /// One scenario's result. The counts live inside `ScoreOutcome::Evaluated`, so
 /// they cannot be read without first deciding what to do about a scenario that
 /// was never scored: an anchor failure carries no counts to misread as `0 of 0`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScenarioScore {
     pub id: String,
-    pub anchor: String,
+    pub anchors: Vec<AnchorRecord>,
     pub outcome: ScoreOutcome,
 }
 
@@ -223,6 +279,17 @@ pub enum ScoreOutcome {
 }
 
 impl ScenarioScore {
+    /// Every anchor in one line, joined. Built from the records rather than
+    /// stored beside them, so the text output and `resolved_anchor` cannot
+    /// drift from the structure a reader reproduces the figure from.
+    pub fn anchor_line(&self) -> String {
+        self.anchors
+            .iter()
+            .map(AnchorRecord::one_line)
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     /// True when the scenario's anchor failed, and that alone. A scenario
     /// declared outside the dataset's coverage was also not evaluated and is
     /// deliberately not here: the exit rule lives in `eval_cmd.rs` and treats
@@ -266,20 +333,37 @@ pub struct Counts {
     pub false_presences: Vec<String>,
 }
 
-/// The nodes one anchor reaches. Every direction takes the observation time
-/// that admits the whole walk in that direction: a backward walk is bounded by
-/// when the target was last active, a forward walk by when the source was
-/// first active. The wrong one does not error; it returns an empty closure
-/// that reads as a retrieval failure.
-fn reach(g: &Graph, kind: AnchorKind, t: NodeId) -> Vec<NodeId> {
+/// The nodes one anchor reaches, and the observation time the walk ran under.
+///
+/// Every direction takes the observation time that admits the whole walk in
+/// that direction: a backward walk is bounded by when the target was last
+/// active, a forward walk by when the source was first active. The wrong one
+/// does not error; it returns an empty closure that reads as a retrieval
+/// failure.
+///
+/// The time is returned rather than re-derived by the caller. A second
+/// function switching on `AnchorKind` could disagree with this one about the
+/// backward/forward split, and the document would then record a bound the
+/// figure was not taken under — the one defect it exists to rule out.
+fn reach(g: &Graph, kind: AnchorKind, t: NodeId) -> (Vec<NodeId>, Timestamp) {
     let b = Budgets::unlimited();
     match kind {
-        AnchorKind::Why => why(g, t, default_observation_time(g, t), b).nodes,
-        AnchorKind::Ancestors => ancestors(g, t, default_observation_time(g, t), b).nodes,
-        AnchorKind::Descendants => {
-            descendants(g, t, default_forward_observation_time(g, t), b).nodes
+        AnchorKind::Why => {
+            let at = default_observation_time(g, t);
+            (why(g, t, at, b).nodes, at)
         }
-        AnchorKind::Impact => impact(g, t, default_forward_observation_time(g, t), b).nodes,
+        AnchorKind::Ancestors => {
+            let at = default_observation_time(g, t);
+            (ancestors(g, t, at, b).nodes, at)
+        }
+        AnchorKind::Descendants => {
+            let at = default_forward_observation_time(g, t);
+            (descendants(g, t, at, b).nodes, at)
+        }
+        AnchorKind::Impact => {
+            let at = default_forward_observation_time(g, t);
+            (impact(g, t, at, b).nodes, at)
+        }
     }
 }
 
@@ -293,21 +377,14 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
         .scenarios
         .iter()
         .map(|sc| {
-            // Kind first, then selector. A scenario may now be anchored
-            // backward or forward, and the recall figure means nothing
-            // without the direction the closure was taken in: `why:path:/x`
-            // and `descendants:path:/x` measure two different sets. Showing
-            // the selector alone would leave a reader unable to tell them
-            // apart.
-            let anchor = sc
-                .anchors
-                .iter()
-                .map(|a| format!("{}:{}", a.kind, a.selector))
-                .collect::<Vec<_>>()
-                .join("; ");
+            // The anchors with no targets: the shape every outcome that
+            // published no figure carries. The evaluated arm below rebuilds
+            // them, adding the targets it actually walked.
+            let bare =
+                || -> Vec<AnchorRecord> { sc.anchors.iter().map(AnchorRecord::bare).collect() };
             let failed = |error: String| ScenarioScore {
                 id: sc.id.clone(),
-                anchor: anchor.clone(),
+                anchors: bare(),
                 outcome: ScoreOutcome::AnchorFailed { error },
             };
 
@@ -331,14 +408,14 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
                         Err(e) => return failed(e.to_string()),
                         Ok(targets) if targets.is_empty() => {}
                         Ok(_) => {
-                            resolved_anchor = Some(format!("{}:{}", a.kind, a.selector));
+                            resolved_anchor = Some(AnchorRecord::bare(a).one_line());
                             break;
                         }
                     }
                 }
                 return ScenarioScore {
                     id: sc.id.clone(),
-                    anchor,
+                    anchors: bare(),
                     outcome: match resolved_anchor {
                         Some(resolved_anchor) => ScoreOutcome::CoverageContradicted {
                             note,
@@ -353,7 +430,9 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
             // a budgeted anchor would truncate the closure and silently
             // depress recall.
             let mut closure: BTreeSet<NodeId> = BTreeSet::new();
+            let mut anchors: Vec<AnchorRecord> = Vec::new();
             for a in &sc.anchors {
+                let mut record = AnchorRecord::bare(a);
                 match resolver.resolve(&a.selector) {
                     Err(e) => return failed(e.to_string()),
                     Ok(targets) if targets.is_empty() => {
@@ -364,10 +443,16 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
                     }
                     Ok(targets) => {
                         for t in targets {
-                            closure.extend(reach(g, a.kind, t));
+                            let (nodes, at) = reach(g, a.kind, t);
+                            closure.extend(nodes);
+                            record.targets.push(AnchorTarget {
+                                entity: format!("{:032x}", g.node(t).entity().0),
+                                observed_at_ns: at.0,
+                            });
                         }
                     }
                 }
+                anchors.push(record);
             }
             let mut c = Counts {
                 result_size: closure.len() as u64,
@@ -420,7 +505,7 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
             }
             ScenarioScore {
                 id: sc.id.clone(),
-                anchor,
+                anchors,
                 outcome: ScoreOutcome::Evaluated(c),
             }
         })
@@ -744,7 +829,10 @@ mod tests {
         let c = counts(&scores[0]);
         assert_eq!(c.present_found, 2, "{:?}", c.misses);
         assert_eq!(c.result_size, 3, "both files and the shared writer");
-        assert_eq!(scores[0].anchor, format!("why:{first}; why:{second}"));
+        assert_eq!(
+            scores[0].anchor_line(),
+            format!("why:{first}; why:{second}")
+        );
     }
 
     #[test]
@@ -766,9 +854,139 @@ mod tests {
         ];
         let scores = score(&g, &l);
         assert_eq!(
-            scores[0].anchor,
+            scores[0].anchor_line(),
             "descendants:path:/tmp/vUgefal; why:path:/tmp/vUgefal"
         );
+    }
+
+    #[test]
+    fn the_recorded_observation_time_is_the_bound_the_walk_actually_ran_under() {
+        // The document's whole purpose: a reader reissues the query with this
+        // value and gets the set the figure was computed over. The two
+        // directions take different bounds from the same node, so both are
+        // checked here, and the test refuses to pass vacuously if the fixture
+        // ever makes the two bounds equal.
+        // Anchored on wget rather than the file it dropped: wget is active
+        // twice (spawned, then writing), so its two bounds differ and the
+        // assertions below can tell them apart. The dropped file has a single
+        // timestamp and would make this test vacuous.
+        let g = aetia_fixtures::wget_drop();
+        let t = resolve_selector(&g, "pid:4991").unwrap()[0];
+        let backward = default_observation_time(&g, t);
+        let forward = default_forward_observation_time(&g, t);
+        assert_ne!(
+            backward, forward,
+            "the anchor node now has a single timestamp, so this test can no \
+             longer tell the backward bound from the forward one; anchor it \
+             on a node that was active more than once"
+        );
+
+        for (kind, want) in [
+            (AnchorKind::Why, backward),
+            (AnchorKind::Ancestors, backward),
+            (AnchorKind::Descendants, forward),
+            (AnchorKind::Impact, forward),
+        ] {
+            let mut l = labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Present)]);
+            l.scenarios[0].anchors = vec![Anchor {
+                kind,
+                selector: "pid:4991".into(),
+            }];
+            let scores = score(&g, &l);
+            let targets = &scores[0].anchors[0].targets;
+            assert_eq!(targets.len(), 1, "{kind}: {targets:?}");
+            assert_eq!(targets[0].observed_at_ns, want.0, "{kind}");
+            assert_eq!(
+                targets[0].entity,
+                format!("{:032x}", g.node(t).entity().0),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_resolved_target_gets_its_own_record() {
+        // One selector, two nodes. The bound is derived per node, so a single
+        // record for the anchor would attribute one node's time to the
+        // other's walk.
+        let g = aetia_fixtures::dual_addressed_endpoint();
+        let matched = resolve_selector(&g, "addr:10.0.0.1").unwrap();
+        assert_eq!(
+            matched.len(),
+            2,
+            "the fixture no longer shares one address across two nodes"
+        );
+
+        let l = with_anchors(
+            labels_of(vec![entity("addr:10.0.0.1", Outcome::Present)]),
+            &["addr:10.0.0.1"],
+        );
+        let scores = score(&g, &l);
+        let targets = &scores[0].anchors[0].targets;
+        assert_eq!(targets.len(), 2, "{targets:?}");
+        let got: Vec<&str> = targets.iter().map(|t| t.entity.as_str()).collect();
+        for n in matched {
+            let want = format!("{:032x}", g.node(n).entity().0);
+            assert!(got.contains(&want.as_str()), "{want} missing from {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_scenario_that_published_no_figure_records_no_target() {
+        // A target is the provenance of a figure. A scenario that produced no
+        // figure must carry none, or a reader would take it for a measurement
+        // that had been published. The anchors stay named in every case, so
+        // what was asked for is still readable.
+        let g = aetia_fixtures::wget_drop();
+
+        // An anchor failure behind an anchor that did resolve: the closure
+        // taken for the first one is discarded, so it must leave no trace.
+        let failed = score(
+            &g,
+            &with_anchors(
+                labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Present)]),
+                &["path:/tmp/vUgefal", "path:/tmp/absent"],
+            ),
+        );
+        assert!(failed[0].failed(), "{:?}", failed[0].outcome);
+        for a in &failed[0].anchors {
+            assert!(a.targets.is_empty(), "{a:?}");
+        }
+        assert_eq!(
+            failed[0].anchor_line(),
+            "why:path:/tmp/vUgefal; why:path:/tmp/absent"
+        );
+
+        // Declared outside the dataset's coverage: nothing resolved at all.
+        let uncovered = score(
+            &g,
+            &declared_uncovered(
+                with_anchors(
+                    labels_of(vec![entity("pid:4721", Outcome::Present)]),
+                    &["path:/tmp/absent-day"],
+                ),
+                GAP,
+            ),
+        );
+        assert!(matches!(
+            uncovered[0].outcome,
+            ScoreOutcome::NotCovered { .. }
+        ));
+        assert!(uncovered[0].anchors.iter().all(|a| a.targets.is_empty()));
+
+        // Declaration contradicted: an anchor did resolve, and still no target.
+        let contradicted = score(
+            &g,
+            &declared_uncovered(
+                labels_of(vec![entity("path:/tmp/vUgefal", Outcome::Present)]),
+                GAP,
+            ),
+        );
+        assert!(matches!(
+            contradicted[0].outcome,
+            ScoreOutcome::CoverageContradicted { .. }
+        ));
+        assert!(contradicted[0].anchors.iter().all(|a| a.targets.is_empty()));
     }
 
     // ---- coverage declarations ---------------------------------------
