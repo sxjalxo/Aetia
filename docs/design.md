@@ -739,9 +739,9 @@ while frontier not empty:
 A plain visited set would be incorrect: a node reached later has a wider
 admissible time window, so it is not final when first reached. The sketch
 above discharges that by re-expanding; "Frontier order" below discharges it
-by taking the widest bound first, which expands each node once and returns
-the same answer. Termination follows from
-`best[]` increasing monotonically per node over a finite set of timestamps.
+by taking the widest bound first, which expands each node once and, when no
+budget fires, returns the same answer. Termination follows from `best[]`
+increasing monotonically per node over a finite set of timestamps.
 `descendants` is the exact mirror over `outgoing` with the inequality reversed.
 
 ### `why(n, T)`
