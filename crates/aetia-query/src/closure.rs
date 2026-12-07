@@ -30,12 +30,64 @@ pub fn default_forward_observation_time(g: &Graph, source: NodeId) -> Timestamp 
     g.node(source).first_ts()
 }
 
+/// One frontier entry: the node, the time bound it was reached with, and the
+/// hop count along the path that reached it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub node: NodeId,
+    pub bound: Timestamp,
+    pub depth: u32,
+}
+
+/// The container the walk takes its next expansion from.
+///
+/// Two implementations, selected in `closure` by whether a depth budget is
+/// set. Everything else about the walk is shared. The per-pop body holds the
+/// gate-before-commit ordering that stops a rejected endpoint leaving a
+/// dangling edge, the rule that keeps an edge between two included nodes
+/// even when it improves neither bound, and the peek that distinguishes a
+/// genuine terminal from a depth-capped frontier. Each has its own test, and
+/// a second copy of that body is how the three would drift apart.
+pub(crate) trait Frontier {
+    /// True when the order guarantees a node's bound is final at its first
+    /// pop, so a later entry for the same node is stale. False for insertion
+    /// order, where popping a node again at an older bound IS the
+    /// re-expansion that makes the walk correct.
+    const SKIPS_STALE: bool;
+
+    fn push(&mut self, e: Entry);
+    fn pop(&mut self) -> Option<Entry>;
+}
+
+/// Insertion order. `depth` is then the hop distance along the shallowest
+/// path that reached the node at its current bound, which is what a depth
+/// budget is a claim about.
+pub(crate) struct Fifo(std::collections::VecDeque<Entry>);
+
+impl Fifo {
+    fn new(start: Entry) -> Self {
+        Self(std::collections::VecDeque::from([start]))
+    }
+}
+
+impl Frontier for Fifo {
+    const SKIPS_STALE: bool = false;
+
+    fn push(&mut self, e: Entry) {
+        self.0.push_back(e);
+    }
+
+    fn pop(&mut self) -> Option<Entry> {
+        self.0.pop_front()
+    }
+}
+
 /// Time-respecting closure.
 ///
 /// The traversal state is `(node, bound)`, not `node`. A plain visited set
 /// would be wrong: reaching a node later, on the backward walk, widens its
-/// admissible window, so the node must be re-expanded. Termination follows
-/// from `best` moving monotonically per node over a finite set of timestamps.
+/// admissible window. Termination follows from `best` moving monotonically
+/// per node over a finite set of timestamps.
 pub(crate) fn closure(
     g: &Graph,
     start: NodeId,
@@ -43,6 +95,23 @@ pub(crate) fn closure(
     dir: Direction,
     budgets: Budgets,
     classify: bool,
+) -> Subgraph {
+    let first = Entry {
+        node: start,
+        bound: at,
+        depth: 0,
+    };
+    walk(g, start, at, dir, budgets, classify, Fifo::new(first))
+}
+
+fn walk<F: Frontier>(
+    g: &Graph,
+    start: NodeId,
+    at: Timestamp,
+    dir: Direction,
+    budgets: Budgets,
+    classify: bool,
+    mut frontier: F,
 ) -> Subgraph {
     let began = std::time::Instant::now();
 
@@ -53,12 +122,22 @@ pub(crate) fn closure(
     let mut reason: Option<TruncationReason> = None;
     let mut stats = QueryStats::default();
 
-    // (node, bound, depth). A queue rather than a stack so `depth` is the hop
-    // distance from the start, which is what a depth budget should mean.
-    let mut frontier = std::collections::VecDeque::from([(start, at, 0u32)]);
     best.insert(start, at);
 
-    while let Some((n, bound, depth)) = frontier.pop_front() {
+    while let Some(Entry {
+        node: n,
+        bound,
+        depth,
+    }) = frontier.pop()
+    {
+        // A node relaxed after this entry was pushed has already been
+        // expanded at its final, wider bound. Not counted in
+        // `frontier_pops`, whose documented meaning is expansions performed.
+        // Never taken under insertion order, where a second pop at an older
+        // bound is the re-expansion itself.
+        if F::SKIPS_STALE && best.get(&n) != Some(&bound) {
+            continue;
+        }
         stats.frontier_pops += 1;
         stats.depth_reached = stats.depth_reached.max(depth);
 
@@ -118,7 +197,11 @@ pub(crate) fn closure(
                     };
                     if improves {
                         best.insert(other, ts);
-                        frontier.push_back((other, ts, depth + 1));
+                        frontier.push(Entry {
+                            node: other,
+                            bound: ts,
+                            depth: depth + 1,
+                        });
                     }
                 }
                 None => {
@@ -135,7 +218,11 @@ pub(crate) fn closure(
                     nodes.push(other);
                     edges.push(edge);
                     best.insert(other, ts);
-                    frontier.push_back((other, ts, depth + 1));
+                    frontier.push(Entry {
+                        node: other,
+                        bound: ts,
+                        depth: depth + 1,
+                    });
                 }
             }
         }
