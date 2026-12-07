@@ -306,7 +306,7 @@ pub fn widening_bound_forward_builder() -> GraphBuilder {
 /// The forward mirror of `widening_bound`, where the widest window is the
 /// EARLIEST rather than the latest.
 ///
-/// A forward walk's bound only ever moves earlier, and `outgoing` admits
+/// A forward walk's bound widens only by moving earlier, and `outgoing` admits
 /// `ts >= bound`, so `relaxed` reached directly from the source at ts 40
 /// cannot yet see its own write at ts 20. Reached instead through the worker
 /// the source contacted at ts 10, which spawned it at 15, its bound widens to

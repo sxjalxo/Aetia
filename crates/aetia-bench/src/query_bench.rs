@@ -13,9 +13,11 @@ use crate::{Deterministic, Measured};
 ///
 /// `QueryStats` distinguishes `nodes_in_result` (the size of the answer) from
 /// `frontier_pops` (the expansions actually performed). Both are recorded
-/// under their own names: a time-respecting traversal re-expands a node once
-/// per improving bound, so they are different numbers measuring different
-/// things.
+/// under their own names. Under a depth budget a time-respecting traversal
+/// re-expands a node once per improving bound, so the two measure different
+/// things. No case below sets a depth budget, so each expands every node
+/// once and the two come out equal; they stay separate fields because a
+/// depth-budgeted query separates them.
 ///
 /// Of the cases at `--quick`, every unbounded `why` reaches 30-42% of the
 /// graph (`why_busiest_file` 41.0%, `why_median_touched_file` 41.5%,

@@ -737,7 +737,10 @@ while frontier not empty:
 ```
 
 A plain visited set would be incorrect: a node reached later has a wider
-admissible time window and must be re-expanded. Termination follows from
+admissible time window, so it is not final when first reached. The sketch
+above discharges that by re-expanding; "Frontier order" below discharges it
+by taking the widest bound first, which expands each node once and returns
+the same answer. Termination follows from
 `best[]` increasing monotonically per node over a finite set of timestamps.
 `descendants` is the exact mirror over `outgoing` with the inequality reversed.
 
@@ -939,13 +942,10 @@ the closure renderer's footer prints `complete: {bool}` either way.
 
 The traversal state is `(node, arrival_time)`, not `node`. Given
 `A -10:00-> X`, `A -10:10-> X`, `X -10:05-> B`, marking `X` visited on the
-10:10 arrival would incorrectly declare `B` unreachable. The search retains
-for each node the earliest arrival time achieved so far, and a strictly
-earlier arrival relaxes that bound. Earliest arrival dominates: it admits a
-superset of subsequent edges. With a depth budget the search is
-level-synchronous by hop count and a relaxation re-expands the node; with
-none it takes the widest bound first, so a node's bound is final when it is
-expanded and one expansion suffices (see "Frontier order").
+10:10 arrival would incorrectly declare `B` unreachable. The search is
+level-synchronous by hop count, retaining for each node the earliest arrival
+time achieved so far and re-expanding a node when a strictly earlier arrival is
+found. Earliest arrival dominates: it admits a superset of subsequent edges.
 
 **No path count in v0.1.** With duplicate telemetry edges preserved, "distinct
 path" has at least three defensible definitions (per `EdgeId`, per
@@ -1075,10 +1075,13 @@ Three claims follow, and they are scoped separately on purpose.
 3. A query with a depth budget is unchanged: same order, same answer, same
    work, and none of the improvement.
 
-Measured on the six published benchmark cases, expansions fell from 1026 to 82,
-648 to 83, 350 to 8, 664 to 8, 515 to 60 and 166 to 140. In each the new count
-equals that case's `nodes_in_result`, and `nodes_in_result` moved for none of
-them, which is the evidence that those answers did not change.
+Measured on the six published benchmark cases, expansions fell from 1026 to
+82, 648 to 83, 350 to 8, 664 to 8, 515 to 60 and 166 to 140. In each the new
+count equals that case's `nodes_in_result`. Five of the six set no budget and
+none of their `nodes_in_result` moved, which is the evidence that those five
+answers did not change. The sixth, `why_busiest_file_budgeted`, reports eight
+nodes before and after and its members changed, which is claim 2 and is why a
+count is not evidence of identity.
 
 `depth_reached` is a `--stats` diagnostic and its value can differ between the
 two orders. Insertion order takes the deepest level any expansion reached,

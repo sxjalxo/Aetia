@@ -169,11 +169,12 @@ its own node's default observation time — so these are the queries
 | `why addr:81.49.200.166` | 7,288 nodes | 54,241 | 1.511 s | 1.658 s | 1.668 s |
 | `why path:/var/log/devc` | 7,299 nodes | 63,124 | 1.424 s | 1.438 s | 1.451 s |
 
-This table is a dated record and is kept as measured. Its `frontier_pops`
-column is an insertion-order figure. The closure now expands its frontier by
-time bound when no depth budget is set, and `--max-depth` still selects the
-order this table was measured under. The figures for the bound order, on the
-same query, are in [Bound order, measured](#bound-order-measured) below.
+This table is a dated record and is kept as measured. Every column in it is
+an insertion-order figure, the latency percentiles included. The closure now
+expands its frontier by time bound when no depth budget is set, and
+`--max-depth` still selects the order this table was measured under. The
+figures for the bound order, on the same query, are in
+[Bound order, measured](#bound-order-measured) below.
 
 `why path:/tmp/vUgefal` returning **7,296** nodes is the same figure §5
 recorded for that query in either build, measured there for a different

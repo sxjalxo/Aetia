@@ -50,9 +50,13 @@ pub(crate) struct Entry {
 /// a second copy of that body is how the three would drift apart.
 pub(crate) trait Frontier {
     /// True when the order guarantees a node's bound is final at its first
-    /// pop, so a later entry for the same node is stale. False for insertion
-    /// order, where popping a node again at an older bound IS the
-    /// re-expansion that makes the walk correct.
+    /// pop, so a later entry for the same node is stale.
+    ///
+    /// False for insertion order, and not because a narrower bound admits
+    /// anything a wider one does not. It is the `depth` each entry carries:
+    /// skipping every pop but the widest-bound one would expand a node only
+    /// at the depth of the path that widened it, and a hop cap is a claim
+    /// about the shallowest path instead. See `Fifo`.
     const SKIPS_STALE: bool;
 
     fn push(&mut self, e: Entry);
@@ -227,11 +231,11 @@ fn walk<F: Frontier>(
         depth,
     }) = frontier.pop()
     {
-        // A node relaxed after this entry was pushed has already been
-        // expanded at its final, wider bound. Not counted in
-        // `frontier_pops`, whose documented meaning is expansions performed.
-        // Never taken under insertion order, where a second pop at an older
-        // bound is the re-expansion itself.
+        // A node relaxed after this entry was pushed will be popped again
+        // at that wider bound, which admits everything this entry would.
+        // Not counted in `frontier_pops`, whose documented meaning is
+        // expansions performed. Never taken under insertion order, where
+        // the skipped entry is the one carrying the shallower `depth`.
         if F::SKIPS_STALE && best.get(&n) != Some(&bound) {
             continue;
         }
