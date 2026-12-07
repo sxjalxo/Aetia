@@ -1051,21 +1051,24 @@ gated work counters and every budget-truncated answer depend on it.
 Bound order is sound because a bound is monotonic along a walk: an edge is only
 followed to a bound no wider than the one it was reached at. When a node is
 popped, no entry still in the frontier can widen its bound, so that bound is
-final and the node is expanded once. The earlier text says a plain visited set
-would be incorrect because a node reached later has a wider admissible window.
-Bound order meets that requirement by ordering the walk so the widest window
-comes first, instead of by re-expanding.
+final and the node is expanded once. The `ancestors` sketch earlier in this
+section says a plain visited set would be incorrect because a node reached
+later has a wider admissible window. Bound order meets that requirement by
+ordering the walk so the widest window comes first, instead of by
+re-expanding.
 
 Three claims follow, and they are scoped separately on purpose.
 
 1. One expansion per node holds whenever `max_depth` is `None`, whether or not
    a node or edge budget is set.
-2. The answer is provably identical to the insertion-order answer only when no
-   budget fires. A node or edge budget truncates a differently ordered
-   discovery, so a budgeted answer may contain different members. On the
-   benchmark workload `why` under `max_nodes: Some(8)` returned nodes
-   `[0, 4, 21, 29, 50, 52, 65, 150]` before and `[0, 21, 27, 29, 44, 50, 52,
-   65]` after, and `aetia-bench` pins the latter by name.
+2. The answer is identical to the insertion-order answer only when no budget
+   fires, because an edge admissible at a narrower bound is also admissible at
+   the widest one and the answer is a set. A node or edge budget truncates a
+   differently ordered discovery, so a budgeted answer may contain different
+   members. On the benchmark workload `why` under `max_nodes: Some(8)`
+   returned nodes `[0, 4, 21, 29, 50, 52, 65, 150]` before and
+   `[0, 21, 27, 29, 44, 50, 52, 65]` after, and `aetia-bench` pins the latter
+   by id.
 3. A query with a depth budget is unchanged: same order, same answer, same
    work, and none of the improvement.
 
@@ -1075,8 +1078,10 @@ equals that case's `nodes_in_result`, and `nodes_in_result` moved for none of
 them, which is the evidence that those answers did not change.
 
 `depth_reached` is a `--stats` diagnostic and its value can differ between the
-two orders, because under bound order a node's recorded depth follows its
-widest-bound path and not its shallowest. Nothing published depends on it.
+two orders. Insertion order takes the deepest level any expansion reached,
+superseded re-expansions included. Bound order performs one expansion per node
+and so takes the depth of the path that reached it at its widest bound.
+Nothing published depends on it.
 
 ### Default observation time
 
@@ -1852,9 +1857,10 @@ the three deterministic counters `QueryStats` reports — `frontier_pops`
 (expansions performed, the work metric), `edges_examined`, and
 `nodes_in_result` (the size of the answer). All three are deterministic and
 gated; latency is machine-dependent and is reported only. An earlier draft of
-this section said "nodes-visited", which maps to neither field: a
-time-respecting traversal re-expands a node once per improving bound, so
-expansions and answer size are different numbers.
+this section said "nodes-visited", which maps to neither field: under a depth
+budget a time-respecting traversal re-expands a node once per improving bound,
+so expansions and answer size are different numbers. See "Frontier order" in
+§6 for the two orders and which claims are scoped to which.
 
 **Evaluation** — not measured here at all. It is `aetia-eval`'s, it takes
 supplied inputs rather than a generated workload, and it has its own document;
