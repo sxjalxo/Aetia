@@ -1004,11 +1004,11 @@ The implication on `severed_at` is one-directional: non-empty implies
 report `complete: false` with `severed_at` as measured, which may be empty.
 
 `nodes_in_result` and `frontier_pops` are separate because they measure
-different things: a traversal that re-expands a node once per improving bound
-can turn a two-node answer into forty thousand expansions, and one that sets
-`max_depth` still does (see "Frontier order" below). `frontier_pops` is the
-work metric; `nodes_in_result` is the size of the
-answer, and is never zero for an answer that has nodes in it.
+different things: a query that sets `max_depth` re-expands a node once per
+improving bound, so a two-node answer can cost forty thousand expansions (see
+"Frontier order" below). `frontier_pops` is the work metric; `nodes_in_result`
+is the size of the answer, and is never zero for an answer that has nodes in
+it.
 
 `stats.elapsed` exists for the benchmark harness and never enters comparison,
 output hashing, or machine-readable results.
@@ -1051,8 +1051,10 @@ gated work counters and every budget-truncated answer depend on it.
 Bound order is sound because a bound is monotonic along a walk: an edge is only
 followed to a bound no wider than the one it was reached at. When a node is
 popped, no entry still in the frontier can widen its bound, so that bound is
-final and the node is expanded once. This is the "wider window" requirement
-above honoured by ordering the walk, where the earlier text repeats it.
+final and the node is expanded once. The earlier text says a plain visited set
+would be incorrect because a node reached later has a wider admissible window.
+Bound order meets that requirement by ordering the walk so the widest window
+comes first, instead of by re-expanding.
 
 Three claims follow, and they are scoped separately on purpose.
 
