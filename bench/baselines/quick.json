@@ -28,20 +28,20 @@
     "User": 0
   },
   "query_edges_examined": {
-    "impact_mid_depth_process": 2215,
-    "why_busiest_file": 132905,
-    "why_busiest_file_at_mid": 34592,
-    "why_busiest_file_budgeted": 124133,
-    "why_deepest_tail": 11427,
-    "why_median_touched_file": 53109
+    "impact_mid_depth_process": 1852,
+    "why_busiest_file": 2129,
+    "why_busiest_file_at_mid": 727,
+    "why_busiest_file_budgeted": 1373,
+    "why_deepest_tail": 1042,
+    "why_median_touched_file": 2037
   },
   "query_frontier_pops": {
-    "impact_mid_depth_process": 166,
-    "why_busiest_file": 1026,
-    "why_busiest_file_at_mid": 350,
-    "why_busiest_file_budgeted": 664,
-    "why_deepest_tail": 515,
-    "why_median_touched_file": 648
+    "impact_mid_depth_process": 140,
+    "why_busiest_file": 82,
+    "why_busiest_file_at_mid": 8,
+    "why_busiest_file_budgeted": 8,
+    "why_deepest_tail": 60,
+    "why_median_touched_file": 83
   },
   "query_nodes_in_result": {
     "impact_mid_depth_process": 140,
