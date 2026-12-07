@@ -9,8 +9,8 @@ Stated here rather than discovered later.
   are reported under [What it costs on the real trace](e3-run.md), with the
   machine stated, because a timing figure without its machine is not a
   measurement. Ingest ran at 57,949 mapped events/sec and 27.6 MB/s with a
-  1,328.5 MiB peak, and a `why` over 7,296 nodes takes 770 ms end to end on a
-  default build.
+  1,328.5 MiB peak, and a `why` over 7,296 nodes takes 223.5 ms end to end on
+  a default build with no depth budget.
 
   **What that is not:** a benchmark claim about Aetia in general, a comparison
   against any other system, or a figure anyone should plan capacity from. It is

@@ -245,11 +245,13 @@ It does now, and it points the same way, though the figure is smaller than
 the 2.3x first measured. The size argument is untouched by the order: 72%
 fewer edges, a snapshot 45% smaller, answers unchanged.
 
-Both query figures are **end to end**: process start, snapshot open, traversal
-and text render. That is deliberate, since it is what a user waits for. The
-in-process figure for the pre-collapse case is the 1.531 s in the table above,
-and the ~245 ms between the two is the fixed overhead end-to-end adds — the two
-measurements agreeing to a constant is a check on both.
+Every query figure in that table is **end to end**: process start, snapshot
+open, traversal and text render. That is deliberate, since it is what a user
+waits for. The in-process figure for the dated pre-collapse row is the 1.531 s
+in the query table above, and the 245 ms between the two is the fixed overhead
+end-to-end adds. The same gap holds across the table: every end-to-end figure
+sits 209 to 253 ms above its in-process figure, on both builds and under both
+orders. Measurements agreeing to a constant is a check on all of them.
 
 **Determinism, incidentally confirmed.** The default build here is
 **byte-identical** to `e3-v6.aetia`, the snapshot the evaluation figures were

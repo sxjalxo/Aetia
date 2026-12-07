@@ -37,7 +37,7 @@ files, 3.17 GB, read as one logical trace.
 | Build time | 1m42s default (wall), 1m49s with no collapse (summed stages) — one machine, one run each |
 | Ingest rate | 57,949 mapped events/sec, 27.6 MB/s, 1,328.5 MiB peak RSS (pre-collapse) |
 | `why` over 7,296 nodes | 223.5 ms end to end on a default build with no depth budget, 1.26x faster than with no collapse |
-| Tests | 770, debug and release, gated in CI |
+| Tests | 776, debug and release, gated in CI |
 
 Ground-truth evaluation has been executed once, on 2026-12-05 at `0bba8b7`:
 labelled-entity recall of **7 of 7 in 1 of 4 scenarios**, over a result of 7,301
