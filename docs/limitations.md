@@ -26,8 +26,9 @@ Stated here rather than discovered later.
   deliberately, while `aetia build` collapses by default, so a harness figure
   is never a default-path figure; `config.deduped` says which configuration
   each results document measured, and `e3-run.md` carries both paths side by
-  side. The collapsed build turned out 2.3× faster to query for an answer §5
-  had already pinned as identical.
+  side. The collapsed build turned out 1.26× faster to query for an answer
+  §5 had already pinned as identical, and 2.3× faster under the insertion
+  order that a depth budget still selects.
 - **The synthetic workload is a deterministic regression workload, not a model
   of real telemetry — and that is now measured rather than assumed.** Both
   graphs were measured by the same function, the real one being the E3 gate

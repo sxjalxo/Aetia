@@ -939,10 +939,13 @@ the closure renderer's footer prints `complete: {bool}` either way.
 
 The traversal state is `(node, arrival_time)`, not `node`. Given
 `A -10:00-> X`, `A -10:10-> X`, `X -10:05-> B`, marking `X` visited on the
-10:10 arrival would incorrectly declare `B` unreachable. The search is
-level-synchronous by hop count, retaining for each node the earliest arrival
-time achieved so far and re-expanding a node when a strictly earlier arrival is
-found. Earliest arrival dominates: it admits a superset of subsequent edges.
+10:10 arrival would incorrectly declare `B` unreachable. The search retains
+for each node the earliest arrival time achieved so far, and a strictly
+earlier arrival relaxes that bound. Earliest arrival dominates: it admits a
+superset of subsequent edges. With a depth budget the search is
+level-synchronous by hop count and a relaxation re-expands the node; with
+none it takes the widest bound first, so a node's bound is final when it is
+expanded and one expansion suffices (see "Frontier order").
 
 **No path count in v0.1.** With duplicate telemetry edges preserved, "distinct
 path" has at least three defensible definitions (per `EdgeId`, per

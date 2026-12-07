@@ -212,11 +212,12 @@ a user runs. That command was timed separately, end to end:
 | same query, insertion order, remeasured | 1,836 ms | 802 ms |
 | same query, bound order | 282.5 ms | **223.5 ms** |
 
-The first row is the dated record and was taken under insertion order. The
-second remeasures it on the branch that changed the order, and the third is
-the same query under bound order. Both remeasured rows are one session, one
-machine and one binary, medians of ten, interleaved. The insertion-order row
-came from that binary run with a non-binding `--max-depth 1000000`.
+The `median of 10` row is the dated record and was taken under insertion
+order. The `remeasured` row is those same two numbers taken again on the
+branch that changed the order, and the `bound order` row is the new figure.
+Both remeasured rows are one session, one machine and one binary, medians of
+ten, interleaved. The insertion-order row came from that binary run with a
+non-binding `--max-depth 1000000`.
 
 **The collapse makes the build faster, not slower.** It does strictly more
 work: every edge is still pushed through the CSR and the collapse happens
@@ -249,9 +250,11 @@ Every query figure in that table is **end to end**: process start, snapshot
 open, traversal and text render. That is deliberate, since it is what a user
 waits for. The in-process figure for the dated pre-collapse row is the 1.531 s
 in the query table above, and the 245 ms between the two is the fixed overhead
-end-to-end adds. The same gap holds across the table: every end-to-end figure
-sits 209 to 253 ms above its in-process figure, on both builds and under both
-orders. Measurements agreeing to a constant is a check on all of them.
+end-to-end adds. The same gap holds for the remeasured rows, whose in-process
+figures are in [Bound order, measured](#bound-order-measured): every
+end-to-end figure there sits 209 to 253 ms above its in-process figure, on
+both builds and under both orders. Measurements agreeing to a constant is a
+check on all of them.
 
 **Determinism, incidentally confirmed.** The default build here is
 **byte-identical** to `e3-v6.aetia`, the snapshot the evaluation figures were
@@ -287,13 +290,14 @@ is the evidence that this is the old traversal and not something near it.
 | end to end, insertion order | 1,836 ms | 802 ms |
 | end to end, bound order | 282.5 ms | 223.5 ms |
 
-**The answer is the same under both orders.** The rendered output, 110,348
-lines holding every node, edge, root, severed frontier and source offset, is
-byte-identical between the two orders on both builds, checked with `cmp`.
-That is a stronger check than the counters. It holds here because no budget
-fires. A node or edge budget truncates a differently ordered discovery and
-may return different members. The renderings of the two builds differ from
-each other, as they did before, because the collapse merges source offsets.
+**The answer is the same under both orders on this query.** The rendered
+output, 110,348 lines holding every node, edge, root, severed frontier and
+source offset, is byte-identical between the two orders on both builds,
+checked with `cmp`. That is a stronger check than the counters. It holds
+here because no budget fires. A node or edge budget truncates a differently
+ordered discovery and may return different members. The renderings of the
+two builds differ from each other, as they did before, because the collapse
+merges source offsets.
 
 Three observations.
 
@@ -313,7 +317,7 @@ diagnostic and this is not a regression. Insertion order takes the maximum
 over every expansion, superseded ones included, and on this trace those reach
 no deeper than 19. Bound order expands each node once at its widest bound,
 and the path that reached a node there runs to 37. `design.md` says the two
-values differ and neither is reliably the larger, and this is that case on
+values can differ and does not say which is the larger; this is that case on
 real data. Neither value is the correct one.
 
 ## Which commit produced which figure
