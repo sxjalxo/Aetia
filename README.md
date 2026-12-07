@@ -36,7 +36,7 @@ files, 3.17 GB, read as one logical trace.
 | Malformed records | 0, on both passes — `--strict` would have passed |
 | Build time | 1m42s default (wall), 1m49s with no collapse (summed stages) — one machine, one run each |
 | Ingest rate | 57,949 mapped events/sec, 27.6 MB/s, 1,328.5 MiB peak RSS (pre-collapse) |
-| `why` over 7,296 nodes | 770 ms end to end on a default build, 2.3x faster than with no collapse |
+| `why` over 7,296 nodes | 223.5 ms end to end on a default build with no depth budget, 1.26x faster than with no collapse |
 | Tests | 770, debug and release, gated in CI |
 
 Ground-truth evaluation has been executed once, on 2026-12-05 at `0bba8b7`:
