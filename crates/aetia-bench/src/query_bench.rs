@@ -13,9 +13,11 @@ use crate::{Deterministic, Measured};
 ///
 /// `QueryStats` distinguishes `nodes_in_result` (the size of the answer) from
 /// `frontier_pops` (the expansions actually performed). Both are recorded
-/// under their own names: a time-respecting traversal re-expands a node once
-/// per improving bound, so they are different numbers measuring different
-/// things.
+/// under their own names. Under a depth budget a time-respecting traversal
+/// re-expands a node once per improving bound, so the two measure different
+/// things. No case below sets a depth budget, so each expands every node
+/// once and the two come out equal; they stay separate fields because a
+/// depth-budgeted query separates them.
 ///
 /// Of the cases at `--quick`, every unbounded `why` reaches 30-42% of the
 /// graph (`why_busiest_file` 41.0%, `why_median_touched_file` 41.5%,
@@ -309,6 +311,40 @@ mod tests {
                 "{name} nodes_in_result"
             );
         }
+    }
+
+    /// The count alone cannot see a change of discovery order: eight nodes
+    /// under `max_nodes: Some(8)` is eight under any order. The IDENTITY of
+    /// the eight can, so it is pinned too.
+    ///
+    /// These are the eight bound order discovers. Insertion order gave
+    /// `[0, 4, 21, 29, 50, 52, 65, 150]`; the difference is a consequence of
+    /// the order, not a defect — only an UNBUDGETED answer is guaranteed
+    /// identical, because a budget stops the walk partway and what it has
+    /// reached by then depends on where it went first.
+    #[test]
+    fn the_budgeted_case_pins_which_eight_nodes_it_reaches() {
+        let dir = std::env::temp_dir().join("aetia-bench-query-budgeted-ids");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 5_000, 42).expect("trace");
+        let snap = dir.join("q.aetia");
+        crate::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
+        let g = aetia_graph::Graph::open(&snap).expect("open");
+
+        let n = g
+            .node_by_entity(targets.busiest_file)
+            .expect("the busiest file is in the graph");
+        let budgets = Budgets {
+            max_nodes: Some(8),
+            ..Default::default()
+        };
+        let sg = why(&g, n, Timestamp(i64::MAX), budgets);
+
+        assert_eq!(
+            sg.nodes.iter().map(|n| n.0).collect::<Vec<u32>>(),
+            vec![0, 21, 27, 29, 44, 50, 52, 65],
+        );
     }
 
     /// The same graph and the same query must give the same work counters

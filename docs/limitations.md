@@ -9,8 +9,8 @@ Stated here rather than discovered later.
   are reported under [What it costs on the real trace](e3-run.md), with the
   machine stated, because a timing figure without its machine is not a
   measurement. Ingest ran at 57,949 mapped events/sec and 27.6 MB/s with a
-  1,328.5 MiB peak, and a `why` over 7,296 nodes takes 770 ms end to end on a
-  default build.
+  1,328.5 MiB peak, and a `why` over 7,296 nodes takes 223.5 ms end to end on
+  a default build with no depth budget.
 
   **What that is not:** a benchmark claim about Aetia in general, a comparison
   against any other system, or a figure anyone should plan capacity from. It is
@@ -26,8 +26,9 @@ Stated here rather than discovered later.
   deliberately, while `aetia build` collapses by default, so a harness figure
   is never a default-path figure; `config.deduped` says which configuration
   each results document measured, and `e3-run.md` carries both paths side by
-  side. The collapsed build turned out 2.3× faster to query for an answer §5
-  had already pinned as identical.
+  side. The collapsed build turned out 1.26× faster to query for an answer
+  §5 had already pinned as identical, and 2.3× faster under the insertion
+  order that a depth budget still selects.
 - **The synthetic workload is a deterministic regression workload, not a model
   of real telemetry — and that is now measured rather than assumed.** Both
   graphs were measured by the same function, the real one being the E3 gate
@@ -156,3 +157,7 @@ Stated here rather than discovered later.
   and the auditd reader additionally holds its entire input in memory, where the
   CDM18 reader streams through a `BufReader` in two passes. Live, streaming and
   incremental adapters are recorded in §11.
+- **A query that sets `--max-depth` keeps insertion order.** The frontier is
+  ordered by time bound only when no depth budget is set, so a depth-budgeted
+  query still re-expands a node once per improving bound and gains none of the
+  saving. Its answer is unchanged. See `design.md` §6, "Frontier order".

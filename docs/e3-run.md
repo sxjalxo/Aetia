@@ -169,17 +169,28 @@ its own node's default observation time — so these are the queries
 | `why addr:81.49.200.166` | 7,288 nodes | 54,241 | 1.511 s | 1.658 s | 1.668 s |
 | `why path:/var/log/devc` | 7,299 nodes | 63,124 | 1.424 s | 1.438 s | 1.451 s |
 
+This table is a dated record and is kept as measured. Every column in it is
+an insertion-order figure, the latency percentiles included. The closure now
+expands its frontier by time bound when no depth budget is set, and
+`--max-depth` still selects the order this table was measured under. The
+figures for the bound order, on the same query, are in
+[Bound order, measured](#bound-order-measured) below.
+
 `why path:/tmp/vUgefal` returning **7,296** nodes is the same figure §5
 recorded for that query in either build, measured there for a different
 purpose. It agreeing here is a cross-check, not a coincidence.
 
 Two things in this table are worth more than the latencies.
 
-**Around 54,000 expansions produce a 7,296-node answer.** That ratio is the
-time-respecting traversal re-expanding nodes: reaching a node later on a
-backward walk widens its admissible window, so it must be expanded again (§6).
-Roughly seven expansions per node in the answer is what that costs on real
-provenance structure, and no synthetic figure predicted it.
+**Around 54,000 expansions produce a 7,296-node answer.** That ratio is what
+insertion order costs, not what a time-respecting traversal costs in general.
+Under insertion order a node reached later on a backward walk has a wider
+admissible window and is expanded again (§6), so roughly seven expansions per
+node in the answer is the price of that order on real provenance structure.
+No synthetic figure predicted the ratio. It is also the ratio a query pays
+under a depth budget today. A query with no depth budget now expands each
+node once, and [Bound order, measured](#bound-order-measured) carries the
+figures for that.
 
 **More work is not slower here.** `/var/log/devc` performs the most expansions
 of the three and is the fastest of the three. So `frontier_pops` does not
@@ -199,6 +210,15 @@ a user runs. That command was timed separately, end to end:
 | build | 109.35 s (summed stages) | **101.56 s** (total wall) |
 | snapshot | 292,535,536 B | **159,871,472 B** |
 | `why path:/tmp/vUgefal`, median of 10 | 1,776 ms | **770 ms** |
+| same query, insertion order, remeasured | 1,836 ms | 802 ms |
+| same query, bound order | 282.5 ms | **223.5 ms** |
+
+The `median of 10` row is the dated record and was taken under insertion
+order. The `remeasured` row is those same two numbers taken again on the
+branch that changed the order, and the `bound order` row is the new figure.
+Both remeasured rows are one session, one machine and one binary, medians of
+ten, interleaved. The insertion-order row came from that binary run with a
+non-binding `--max-depth 1000000`.
 
 **The collapse makes the build faster, not slower.** It does strictly more
 work: every edge is still pushed through the CSR and the collapse happens
@@ -209,28 +229,97 @@ The comparison is also conservative in the default's favour by construction:
 start and report rendering, while 101.56 s is total wall time including both.
 They are not two wall clocks, and the gap is at least what it shows.
 
-**And it answers the same query 2.3× faster.** That is the figure worth having,
-because §5 already pinned that the two builds return the *same answer* — same
-nodes, same roots, same severed frontiers, element-wise identical source-offset
-multisets. So this is 2.3× for nothing given up. The cause is the edge count:
-6,336,441 against 1,761,817, which is both less structure to walk and less
-snapshot to page in.
+**And it answers the same query faster, by less than it used to.** §5
+pinned that the two builds return the *same answer*: same nodes, same roots,
+same severed frontiers, element-wise identical source-offset multisets. Under
+insertion order the default build was 2.3x faster on this query, 1,836 ms
+against 802 ms. Under bound order it is 1.26x faster, 282.5 ms against
+223.5 ms. The cause is the edge count, 6,336,441 against 1,761,817, which is
+both less structure to walk and less snapshot to page in. That was also the
+cause of what went away. Most of the old 2.3x was the re-walking of duplicate
+edges, and bound order no longer re-walks anything, so there is less for the
+collapse to save. What remains is the cause above, on one query.
 
 §11 recorded making the collapse the default as a deferred decision, and took
 it on size alone — 72% fewer edges, a snapshot 45% smaller, answers unchanged.
 The latency half of that argument did not exist when the decision was made.
-It does now, and it points the same way.
+It does now, and it points the same way, though the figure is smaller than
+the 2.3x first measured. The size argument is untouched by the order: 72%
+fewer edges, a snapshot 45% smaller, answers unchanged.
 
-Both query figures are **end to end**: process start, snapshot open, traversal
-and text render. That is deliberate, since it is what a user waits for. The
-in-process figure for the pre-collapse case is the 1.531 s in the table above,
-and the ~245 ms between the two is the fixed overhead end-to-end adds — the two
-measurements agreeing to a constant is a check on both.
+Every query figure in that table is **end to end**: process start, snapshot
+open, traversal and text render. That is deliberate, since it is what a user
+waits for. The in-process figure for the dated pre-collapse row is the 1.531 s
+in the query table above, and the 245 ms between the two is the fixed overhead
+end-to-end adds. The same gap holds for the remeasured rows, whose in-process
+figures are in [Bound order, measured](#bound-order-measured): every
+end-to-end figure there sits 209 to 253 ms above its in-process figure, on
+both builds and under both orders. Measurements agreeing to a constant is a
+check on all of them.
 
 **Determinism, incidentally confirmed.** The default build here is
 **byte-identical** to `e3-v6.aetia`, the snapshot the evaluation figures were
 taken against, built from the same three inputs on a different day. §8 asserts
 that property at fixture scale; this is it holding over 3.17 GB.
+
+### Bound order, measured
+
+The closure orders its frontier by time bound, widest first, when no depth
+budget is set, so each node is expanded once instead of once per improving
+bound (`design.md` §6, "Frontier order"). This is what that cost and saved
+on this query, `aetia why <snapshot> path:/tmp/vUgefal --stats`. It is one
+query on one trace on one machine, median of ten, end to end with stdout
+redirected to a file. Nothing here says a query with `--max-depth` gets any
+of it: that query keeps insertion order and is entirely unchanged.
+
+Insertion order was taken from the same binary with `--max-depth 1000000`,
+a cap far above any depth either order reaches, so it is non-binding and
+the answer stays complete. The two deterministic counters reproduced the
+published figures exactly, 54,301 pops and 34,960,030 edges examined, which
+is the evidence that this is the old traversal and not something near it.
+
+| | pre-collapse | collapsed (default) |
+|---|---|---|
+| edges in graph | 6,336,441 | 1,761,817 |
+| `nodes_in_result`, both orders | 7,296 | 7,296 |
+| `frontier_pops`, insertion order | 54,301 | 54,301 |
+| `frontier_pops`, bound order | **7,296** | **7,296** |
+| `edges_examined`, insertion order | 34,960,030 | 13,803,907 |
+| `edges_examined`, bound order | 280,584 | 104,110 |
+| in-process `elapsed`, insertion order | 1.6064 s | 570.6 ms |
+| in-process `elapsed`, bound order | 29.85 ms | 14.57 ms |
+| end to end, insertion order | 1,836 ms | 802 ms |
+| end to end, bound order | 282.5 ms | 223.5 ms |
+
+**The answer is the same under both orders on this query.** The rendered
+output, 110,348 lines holding every node, edge, root, severed frontier and
+source offset, is byte-identical between the two orders on both builds,
+checked with `cmp`. That is a stronger check than the counters. It holds
+here because no budget fires. A node or edge budget truncates a differently
+ordered discovery and may return different members. The renderings of the
+two builds differ from each other, as they did before, because the collapse
+merges source offsets.
+
+Three observations.
+
+**`frontier_pops` is the same on both builds.** It is 54,301 under insertion
+order and 7,296 under bound order whichever snapshot is read. Collapsing
+duplicate edges removes edges to walk, not relaxations to perform, so it
+never moved this metric. Only `edges_examined` moves with the build.
+
+**The collapse buys less latency under bound order.** Its end-to-end
+advantage on this query fell from 1,836/802, 2.3x, to 282.5/223.5, 1.26x.
+The README stated 2.3x and now states 1.26x. This retires a figure published
+earlier, and the reason is above: most of it was duplicate-edge re-walking.
+The collapse's size argument is untouched.
+
+**`depth_reached` moved from 19 to 37 on both builds.** It is a `--stats`
+diagnostic and this is not a regression. Insertion order takes the maximum
+over every expansion, superseded ones included, and on this trace those reach
+no deeper than 19. Bound order expands each node once at its widest bound,
+and the path that reached a node there runs to 37. `design.md` says the two
+values can differ and does not say which is the larger; this is that case on
+real data. Neither value is the correct one.
 
 ## Which commit produced which figure
 
@@ -242,6 +331,11 @@ collapses duplicate edges by default, so the deduplicated column is what a build
 produces today; `--no-dedupe` keeps every edge, which is what the first run
 recorded. That plain row is larger than the first run's 267,189,680 bytes
 because the format has since gained a per-edge offset index.
+
+The bound-order figures, and the matched insertion-order remeasurement beside
+them, were measured at commit `d5925c8` on the `traversal-frontier-order`
+branch, one session, on the machine named above. The pre-collapse snapshot
+there is the format 6 build of the same trace described in this document.
 
 ## Edge deduplication, measured on the same trace
 

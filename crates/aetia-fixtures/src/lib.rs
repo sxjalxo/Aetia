@@ -31,6 +31,18 @@ pub const SECOND_NET: u128 = 0x0b;
 pub const SECOND_PROC: u128 = 0x0c;
 pub const SHARED_FILE: u128 = 0x0d;
 pub const PIPE: u128 = 0x0e;
+pub const WIDENING_TARGET: u128 = 0x0f;
+pub const WIDENING_RELAXED: u128 = 0x10;
+pub const WIDENING_W1: u128 = 0x11;
+pub const WIDENING_W2: u128 = 0x12;
+pub const WIDENING_W3: u128 = 0x13;
+pub const WIDENING_SOURCE: u128 = 0x14;
+pub const WIDENING_FWD_SOURCE: u128 = 0x15;
+pub const WIDENING_FWD_RELAXED: u128 = 0x16;
+pub const WIDENING_FWD_W1: u128 = 0x17;
+pub const WIDENING_FWD_W2: u128 = 0x18;
+pub const WIDENING_FWD_W3: u128 = 0x19;
+pub const WIDENING_FWD_SINK: u128 = 0x1a;
 
 fn process(id: u128, pid: u32, cmdline: &str, exe: &str) -> EntityRef {
     let mut r = EntityRef::new(EntityId(id), NodeKind::Process);
@@ -227,6 +239,85 @@ pub fn multi_root_builder() -> GraphBuilder {
 /// classified as roots and neither dropped.
 pub fn multi_root() -> Graph {
     multi_root_builder().freeze()
+}
+
+pub fn widening_bound_builder() -> GraphBuilder {
+    let mut b = GraphBuilder::new("fixture", "widening-bound");
+    let target = || file(WIDENING_TARGET, "/tmp/widening");
+    let relaxed = || process(WIDENING_RELAXED, 6100, "stager", "/usr/bin/stager");
+    let w1 = || process(WIDENING_W1, 6101, "worker-1", "/usr/bin/worker");
+    let w2 = || process(WIDENING_W2, 6102, "worker-2", "/usr/bin/worker");
+    let w3 = || process(WIDENING_W3, 6103, "worker-3", "/usr/bin/worker");
+    let source = || endpoint(WIDENING_SOURCE, "10.0.0.7", 8080);
+
+    // Pushed in timestamp order, which also fixes the node ids the heap's
+    // tie-break reads. No assertion depends on which side of the tie wins,
+    // only on the tie being broken by a total order; `closure.rs`'s own unit
+    // test pins the order itself.
+    push(&mut b, 10, EdgeKind::Write, relaxed(), target(), 1);
+    push(&mut b, 15, EdgeKind::Spawn, relaxed(), w1(), 2);
+    push(&mut b, 20, EdgeKind::Write, w1(), target(), 3);
+    push(&mut b, 25, EdgeKind::Spawn, relaxed(), w2(), 4);
+    push(&mut b, 30, EdgeKind::Write, w2(), target(), 5);
+    push(&mut b, 30, EdgeKind::Recv, source(), relaxed(), 6);
+    push(&mut b, 35, EdgeKind::Spawn, relaxed(), w3(), 7);
+    push(&mut b, 40, EdgeKind::Write, w3(), target(), 8);
+    b
+}
+
+/// A bound that widens, which is what separates the two frontier orders.
+///
+/// `relaxed` wrote the target at ts 10, so the direct one-hop path back from
+/// the target admits nothing later than 10 and the `Recv` at 30 lies in that
+/// bound's future. Reaching `relaxed` the long way, through the worker it
+/// spawned at 35 that wrote the target at 40, widens its bound to 35 and the
+/// `Recv` becomes admissible. So `source` is three hops back and reachable
+/// only through the widened bound, and `relaxed` is reachable both at one
+/// hop with a narrow bound and at two with a wide one.
+///
+/// Insertion order expands `relaxed` four times, once per improving bound.
+/// Bound order expands it once, at 35. The answer is the same either way.
+pub fn widening_bound() -> Graph {
+    widening_bound_builder().freeze()
+}
+
+pub fn widening_bound_forward_builder() -> GraphBuilder {
+    let mut b = GraphBuilder::new("fixture", "widening-bound-forward");
+    let source = || endpoint(WIDENING_FWD_SOURCE, "10.0.0.8", 9090);
+    let relaxed = || process(WIDENING_FWD_RELAXED, 6200, "stager", "/usr/bin/stager");
+    let w1 = || process(WIDENING_FWD_W1, 6201, "worker-1", "/usr/bin/worker");
+    let w2 = || process(WIDENING_FWD_W2, 6202, "worker-2", "/usr/bin/worker");
+    let w3 = || process(WIDENING_FWD_W3, 6203, "worker-3", "/usr/bin/worker");
+    let sink = || file(WIDENING_FWD_SINK, "/tmp/widening-fwd");
+
+    // Timestamp order again, which fixes the node ids: source 0, w3 1,
+    // relaxed 2, w2 3, sink 4, w1 5. The two events at ts 20 create the tie.
+    push(&mut b, 10, EdgeKind::Recv, source(), w3(), 1);
+    push(&mut b, 15, EdgeKind::Spawn, w3(), relaxed(), 2);
+    push(&mut b, 20, EdgeKind::Recv, source(), w2(), 3);
+    push(&mut b, 20, EdgeKind::Write, relaxed(), sink(), 4);
+    push(&mut b, 25, EdgeKind::Spawn, w2(), relaxed(), 5);
+    push(&mut b, 30, EdgeKind::Recv, source(), w1(), 6);
+    push(&mut b, 35, EdgeKind::Spawn, w1(), relaxed(), 7);
+    push(&mut b, 40, EdgeKind::Recv, source(), relaxed(), 8);
+    b
+}
+
+/// The forward mirror of `widening_bound`, where the widest window is the
+/// EARLIEST rather than the latest.
+///
+/// A forward walk's bound widens only by moving earlier, and `outgoing` admits
+/// `ts >= bound`, so `relaxed` reached directly from the source at ts 40
+/// cannot yet see its own write at ts 20. Reached instead through the worker
+/// the source contacted at ts 10, which spawned it at 15, its bound widens to
+/// 15 and the write becomes admissible, bringing in `sink`.
+///
+/// This fixture is what witnesses the forward frontier order. Both orders
+/// return the same six nodes and eight edges, so only the expansion count
+/// tells them apart, and without it a forward key ordered the wrong way round
+/// would pass every other test in the suite.
+pub fn widening_bound_forward() -> Graph {
+    widening_bound_forward_builder().freeze()
 }
 
 pub fn severed_frontier_builder() -> GraphBuilder {
