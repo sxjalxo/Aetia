@@ -82,6 +82,72 @@ impl Frontier for Fifo {
     }
 }
 
+/// A frontier entry keyed for the bound-ordered heap. `FWD` picks the
+/// direction: a backward walk's bounds decrease along a path, so the widest
+/// is the largest; a forward walk's increase, so the widest is the smallest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Keyed<const FWD: bool>(Entry);
+
+impl<const FWD: bool> Ord for Keyed<FWD> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // `BinaryHeap` pops the GREATEST element, so the widest bound must
+        // compare greatest. The forward case reverses the comparison rather
+        // than negating the bound: `impact` passes `Timestamp(i64::MIN)` as
+        // its permissive bound, and negating that overflows.
+        let by_bound = if FWD {
+            other.0.bound.cmp(&self.0.bound)
+        } else {
+            self.0.bound.cmp(&other.0.bound)
+        };
+        by_bound
+            // The documented tie-break. `BinaryHeap` does not specify the
+            // order among equal keys, and both the gated work counters and
+            // every budget-truncated answer depend on it, so equal bounds
+            // pop in ascending `NodeId`.
+            .then_with(|| other.0.node.cmp(&self.0.node))
+            // Never decides an order in practice: two live entries for one
+            // node always carry distinct bounds, because a push happens only
+            // on first discovery or on a strict improvement. Present so
+            // `Ord` agrees with the derived `Eq`.
+            .then_with(|| other.0.depth.cmp(&self.0.depth))
+    }
+}
+
+impl<const FWD: bool> PartialOrd for Keyed<FWD> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Widest bound first, so each node is expanded exactly once, at its final
+/// bound.
+///
+/// Sound because `incoming` admits `ts <= bound` and `outgoing` admits
+/// `ts >= bound`, so a bound is monotonic along a walk: once a node is
+/// popped, no entry still in the heap can widen it. The answer is unchanged
+/// because every edge admissible at a narrower bound is also admissible at
+/// the widest one, so the single scan loses nothing, and `closure` already
+/// returns `nodes` and `edges` sorted and deduped.
+pub(crate) struct ByBound<const FWD: bool>(std::collections::BinaryHeap<Keyed<FWD>>);
+
+impl<const FWD: bool> ByBound<FWD> {
+    fn new(start: Entry) -> Self {
+        Self(std::collections::BinaryHeap::from([Keyed(start)]))
+    }
+}
+
+impl<const FWD: bool> Frontier for ByBound<FWD> {
+    const SKIPS_STALE: bool = true;
+
+    fn push(&mut self, e: Entry) {
+        self.0.push(Keyed(e));
+    }
+
+    fn pop(&mut self) -> Option<Entry> {
+        self.0.pop().map(|k| k.0)
+    }
+}
+
 /// Time-respecting closure.
 ///
 /// The traversal state is `(node, bound)`, not `node`. A plain visited set
@@ -101,7 +167,33 @@ pub(crate) fn closure(
         bound: at,
         depth: 0,
     };
-    walk(g, start, at, dir, budgets, classify, Fifo::new(first))
+    // A depth budget is a claim about hop distance from the target, so a
+    // query that sets one gets hop order and today's re-expansion. With no
+    // depth budget the frontier is ordered by bound, which expands each node
+    // exactly once. That is the whole of the rule: see `ByBound` for why the
+    // answer does not change, and `docs/design.md` §6 for what it does and
+    // does not promise.
+    match (budgets.max_depth, dir) {
+        (Some(_), _) => walk(g, start, at, dir, budgets, classify, Fifo::new(first)),
+        (None, Direction::Backward) => walk(
+            g,
+            start,
+            at,
+            dir,
+            budgets,
+            classify,
+            ByBound::<false>::new(first),
+        ),
+        (None, Direction::Forward) => walk(
+            g,
+            start,
+            at,
+            dir,
+            budgets,
+            classify,
+            ByBound::<true>::new(first),
+        ),
+    }
 }
 
 fn walk<F: Frontier>(
@@ -356,6 +448,45 @@ mod tests {
         assert!(
             sg.roots.contains(&net),
             "the true structural root must still be classified as a root"
+        );
+    }
+
+    /// The tie-break is a contract, not an implementation detail:
+    /// `BinaryHeap` does not specify the order among equal keys, and the
+    /// gated work counters would stop being reproducible without it.
+    #[test]
+    fn the_heap_key_orders_by_bound_then_ascending_node() {
+        let e = |node: u32, bound: i64| Entry {
+            node: NodeId(node),
+            bound: Timestamp(bound),
+            depth: 0,
+        };
+        // A generic `fn`, not a closure: a closure's parameter type is
+        // fixed at its first use, so one could not drain both
+        // `Keyed<false>` and `Keyed<true>`.
+        fn drain<const FWD: bool>(
+            mut h: std::collections::BinaryHeap<Keyed<FWD>>,
+        ) -> Vec<(u32, i64)> {
+            std::iter::from_fn(move || h.pop())
+                .map(|k| (k.0.node.0, k.0.bound.0))
+                .collect()
+        }
+        let entries = [(5u32, 30i64), (3, 30), (9, 40), (1, 20)];
+
+        let back: std::collections::BinaryHeap<Keyed<false>> =
+            entries.into_iter().map(|(n, b)| Keyed(e(n, b))).collect();
+        assert_eq!(
+            drain(back),
+            vec![(9, 40), (3, 30), (5, 30), (1, 20)],
+            "backward: widest is largest, ties ascend by node"
+        );
+
+        let fwd: std::collections::BinaryHeap<Keyed<true>> =
+            entries.into_iter().map(|(n, b)| Keyed(e(n, b))).collect();
+        assert_eq!(
+            drain(fwd),
+            vec![(1, 20), (3, 30), (5, 30), (9, 40)],
+            "forward: widest is smallest, ties still ascend by node"
         );
     }
 

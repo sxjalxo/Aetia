@@ -311,6 +311,40 @@ mod tests {
         }
     }
 
+    /// The count alone cannot see a change of discovery order: eight nodes
+    /// under `max_nodes: Some(8)` is eight under any order. The IDENTITY of
+    /// the eight can, so it is pinned too.
+    ///
+    /// These are the eight bound order discovers. Insertion order gave
+    /// `[0, 4, 21, 29, 50, 52, 65, 150]`; the difference is a consequence of
+    /// the order, not a defect — only an UNBUDGETED answer is guaranteed
+    /// identical, because a budget stops the walk partway and what it has
+    /// reached by then depends on where it went first.
+    #[test]
+    fn the_budgeted_case_pins_which_eight_nodes_it_reaches() {
+        let dir = std::env::temp_dir().join("aetia-bench-query-budgeted-ids");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 5_000, 42).expect("trace");
+        let snap = dir.join("q.aetia");
+        crate::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
+        let g = aetia_graph::Graph::open(&snap).expect("open");
+
+        let n = g
+            .node_by_entity(targets.busiest_file)
+            .expect("the busiest file is in the graph");
+        let budgets = Budgets {
+            max_nodes: Some(8),
+            ..Default::default()
+        };
+        let sg = why(&g, n, Timestamp(i64::MAX), budgets);
+
+        assert_eq!(
+            sg.nodes.iter().map(|n| n.0).collect::<Vec<u32>>(),
+            vec![0, 21, 27, 29, 44, 50, 52, 65],
+        );
+    }
+
     /// The same graph and the same query must give the same work counters
     /// every run, or they could not be gated.
     #[test]

@@ -24,11 +24,9 @@ fn depth(d: u32) -> Budgets {
 }
 
 /// A depth cap above the graph's depth never binds, so the two frontier
-/// orders must agree on the answer. The pop counts are what tell them apart.
-///
-/// At this task both configurations still run insertion order, so the counts
-/// are EQUAL. Task 3 drops the unbudgeted side and tightens this test; the
-/// strict inequality must not be written yet, because it cannot hold yet.
+/// orders must agree on the answer. The pop counts are what tell them apart:
+/// the unbudgeted side runs bound order and expands each node exactly once,
+/// while the capped side keeps insertion order and pays the re-expansions.
 #[test]
 fn a_non_binding_depth_cap_gives_the_same_answer() {
     let g = aetia_fixtures::widening_bound();
@@ -48,9 +46,20 @@ fn a_non_binding_depth_cap_gives_the_same_answer() {
         "the endpoint is the only node with nothing before it"
     );
 
-    assert_eq!(open.stats.frontier_pops, 9, "insertion order, for now");
+    // The whole point, as an assertion rather than as prose: with no depth
+    // budget every node is expanded exactly once. The capped side keeps
+    // insertion order and so keeps the re-expansions.
+    assert_eq!(open.stats.frontier_pops as usize, open.nodes.len());
+    assert_eq!(open.stats.frontier_pops, 6);
     assert_eq!(capped.stats.frontier_pops, 9);
-    assert_eq!(open.stats.edges_examined, 8);
+    assert!(
+        capped.stats.frontier_pops > open.stats.frontier_pops,
+        "the depth budget costs the re-expansions it keeps"
+    );
+    assert_eq!(
+        open.stats.edges_examined, 8,
+        "unchanged on this fixture: see spec section 5.2"
+    );
     assert_eq!(open.stats.depth_reached, 3);
 }
 

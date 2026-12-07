@@ -234,14 +234,46 @@ fn stats_report_the_work_actually_done() {
 
 /// The work metric must measure work. `read-storm` returns two nodes, and a
 /// statistic that reported 2 here would tell the benchmark harness that
-/// forty thousand re-expansions were free.
+/// forty thousand edge examinations were free.
+///
+/// Under bound order the forty thousand parallel edges are scanned in ONE
+/// expansion, so the work shows in `edges_examined`. The re-expansion count
+/// this test used to assert lives in the depth-budgeted twin below, which
+/// keeps insertion order and still performs them.
 #[test]
-fn the_work_metric_counts_re_expansions_not_the_size_of_the_answer() {
+fn the_work_metric_counts_work_not_the_size_of_the_answer() {
     let g = aetia_fixtures::read_storm();
     let target = node(&g, READER);
     let sg = ancestors(&g, target, Timestamp(i64::MAX), Budgets::unlimited());
 
     assert_eq!(sg.stats.nodes_in_result, 2, "one file, one process");
+    assert!(
+        sg.stats.edges_examined >= 40_000,
+        "forty thousand edges, scanned once: {}",
+        sg.stats.edges_examined
+    );
+    assert_eq!(
+        sg.stats.frontier_pops, 2,
+        "one expansion per node: {}",
+        sg.stats.frontier_pops
+    );
+}
+
+/// The other half, and the reason the claim is scoped: a depth budget keeps
+/// insertion order, so it keeps every re-expansion. `read-storm` is one hop
+/// deep, so a cap of 2 never binds and the answer is unchanged.
+#[test]
+fn a_depth_budget_keeps_the_re_expansions() {
+    let g = aetia_fixtures::read_storm();
+    let target = node(&g, READER);
+    let budgets = Budgets {
+        max_depth: Some(2),
+        ..Budgets::default()
+    };
+    let sg = ancestors(&g, target, Timestamp(i64::MAX), budgets);
+
+    assert_eq!(sg.stats.nodes_in_result, 2);
+    assert!(sg.complete, "a cap of 2 never binds on a one-hop graph");
     assert!(
         sg.stats.frontier_pops >= 40_000,
         "every improving bound re-expands the file node: {}",
