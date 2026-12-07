@@ -1,0 +1,89 @@
+//! The frontier order, and the depth budget that selects it.
+//!
+//! Every other budget fixture is a chain, where hop order and bound order
+//! agree and neither can be distinguished from the other. `widening_bound`
+//! separates them.
+
+use aetia_fixtures::{
+    WIDENING_RELAXED, WIDENING_SOURCE, WIDENING_TARGET, WIDENING_W1, WIDENING_W2, WIDENING_W3,
+};
+use aetia_graph::Graph;
+use aetia_model::{EntityId, NodeId, Timestamp};
+use aetia_query::{why, Budgets, TruncationReason};
+
+fn node(g: &Graph, e: u128) -> NodeId {
+    g.node_by_entity(EntityId(e))
+        .expect("entity is in the fixture")
+}
+
+fn depth(d: u32) -> Budgets {
+    Budgets {
+        max_depth: Some(d),
+        ..Budgets::default()
+    }
+}
+
+/// A depth cap above the graph's depth never binds, so the two frontier
+/// orders must agree on the answer. The pop counts are what tell them apart.
+///
+/// At this task both configurations still run insertion order, so the counts
+/// are EQUAL. Task 3 drops the unbudgeted side and tightens this test; the
+/// strict inequality must not be written yet, because it cannot hold yet.
+#[test]
+fn a_non_binding_depth_cap_gives_the_same_answer() {
+    let g = aetia_fixtures::widening_bound();
+    let t = node(&g, WIDENING_TARGET);
+
+    let open = why(&g, t, Timestamp(i64::MAX), Budgets::unlimited());
+    let capped = why(&g, t, Timestamp(i64::MAX), depth(10));
+
+    assert_eq!(open.nodes, capped.nodes, "the cap never binds");
+    assert_eq!(open.edges, capped.edges, "the cap never binds");
+    assert_eq!(open.nodes.len(), 6);
+    assert_eq!(open.edges.len(), 8);
+    assert!(open.complete);
+    assert_eq!(
+        open.roots,
+        vec![node(&g, WIDENING_SOURCE)],
+        "the endpoint is the only node with nothing before it"
+    );
+
+    assert_eq!(open.stats.frontier_pops, 9, "insertion order, for now");
+    assert_eq!(capped.stats.frontier_pops, 9);
+    assert_eq!(open.stats.edges_examined, 8);
+    assert_eq!(open.stats.depth_reached, 3);
+}
+
+/// The depth budget's own semantics, pinned so the branch that keeps
+/// insertion order cannot drift. `source` is three hops back, so a one-hop
+/// cap must not reach it, and the three workers are all real frontiers.
+#[test]
+fn a_depth_cap_of_one_stops_at_one_hop() {
+    let g = aetia_fixtures::widening_bound();
+    let t = node(&g, WIDENING_TARGET);
+    let sg = why(&g, t, Timestamp(i64::MAX), depth(1));
+
+    assert_eq!(sg.truncation_reason, Some(TruncationReason::MaxDepth));
+    assert!(!sg.complete);
+    assert_eq!(sg.nodes.len(), 5);
+    assert!(
+        !sg.contains_node(node(&g, WIDENING_SOURCE)),
+        "three hops back, under a one-hop cap"
+    );
+    assert_eq!(
+        sg.roots,
+        vec![node(&g, WIDENING_RELAXED)],
+        "at its narrow bound of 10 it has nothing before it, so it is a \
+         genuine root and not a capped frontier"
+    );
+
+    let mut want = vec![
+        node(&g, WIDENING_W1),
+        node(&g, WIDENING_W2),
+        node(&g, WIDENING_W3),
+    ];
+    want.sort_unstable();
+    assert_eq!(sg.truncated_at, want);
+    assert_eq!(sg.stats.frontier_pops, 5);
+    assert_eq!(sg.stats.edges_examined, 4);
+}
