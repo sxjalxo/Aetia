@@ -1004,9 +1004,10 @@ The implication on `severed_at` is one-directional: non-empty implies
 report `complete: false` with `severed_at` as measured, which may be empty.
 
 `nodes_in_result` and `frontier_pops` are separate because they measure
-different things: a time-respecting traversal re-expands a node once per
-improving bound, so a two-node answer can cost forty thousand expansions.
-`frontier_pops` is the work metric; `nodes_in_result` is the size of the
+different things: a traversal that re-expands a node once per improving bound
+can turn a two-node answer into forty thousand expansions, and one that sets
+`max_depth` still does (see "Frontier order" below). `frontier_pops` is the
+work metric; `nodes_in_result` is the size of the
 answer, and is never zero for an answer that has nodes in it.
 
 `stats.elapsed` exists for the benchmark harness and never enters comparison,
@@ -1031,6 +1032,49 @@ traversal implementation, mirrored — not five algorithms.
 does not protect against a two-node subgraph carrying forty thousand edges,
 hence the separate edge budget. **No wall-clock budget**: a query whose result
 depends on machine load is not reproducible.
+
+### Frontier order
+
+The closure holds its frontier in one of two orders, chosen by `max_depth`.
+
+| `max_depth` | Frontier order |
+|---|---|
+| `None` | by time bound, widest first; ties by ascending `NodeId` |
+| `Some(_)` | insertion order |
+
+The widest bound is the largest for a backward walk, because `incoming(n, b)`
+admits `ts <= b`, and the smallest for a forward walk, because `outgoing(n, b)`
+admits `ts >= b`. The tie-break is a contract and not an implementation
+detail: `BinaryHeap` does not specify the order among equal keys, and both the
+gated work counters and every budget-truncated answer depend on it.
+
+Bound order is sound because a bound is monotonic along a walk: an edge is only
+followed to a bound no wider than the one it was reached at. When a node is
+popped, no entry still in the frontier can widen its bound, so that bound is
+final and the node is expanded once. This is the "wider window" requirement
+above honoured by ordering the walk, where the earlier text repeats it.
+
+Three claims follow, and they are scoped separately on purpose.
+
+1. One expansion per node holds whenever `max_depth` is `None`, whether or not
+   a node or edge budget is set.
+2. The answer is provably identical to the insertion-order answer only when no
+   budget fires. A node or edge budget truncates a differently ordered
+   discovery, so a budgeted answer may contain different members. On the
+   benchmark workload `why` under `max_nodes: Some(8)` returned nodes
+   `[0, 4, 21, 29, 50, 52, 65, 150]` before and `[0, 21, 27, 29, 44, 50, 52,
+   65]` after, and `aetia-bench` pins the latter by name.
+3. A query with a depth budget is unchanged: same order, same answer, same
+   work, and none of the improvement.
+
+Measured on the six published benchmark cases, expansions fell from 1026 to 82,
+648 to 83, 350 to 8, 664 to 8, 515 to 60 and 166 to 140. In each the new count
+equals that case's `nodes_in_result`, and `nodes_in_result` moved for none of
+them, which is the evidence that those answers did not change.
+
+`depth_reached` is a `--stats` diagnostic and its value can differ between the
+two orders, because under bound order a node's recorded depth follows its
+widest-bound path and not its shallowest. Nothing published depends on it.
 
 ### Default observation time
 

@@ -156,3 +156,7 @@ Stated here rather than discovered later.
   and the auditd reader additionally holds its entire input in memory, where the
   CDM18 reader streams through a `BufReader` in two passes. Live, streaming and
   incremental adapters are recorded in §11.
+- **A query that sets `--max-depth` keeps insertion order.** The frontier is
+  ordered by time bound only when no depth budget is set, so a depth-budgeted
+  query still re-expands a node once per improving bound and gains none of the
+  saving. Its answer is unchanged. See `design.md` §6, "Frontier order".
