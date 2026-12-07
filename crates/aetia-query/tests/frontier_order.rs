@@ -5,11 +5,12 @@
 //! separates them.
 
 use aetia_fixtures::{
-    WIDENING_RELAXED, WIDENING_SOURCE, WIDENING_TARGET, WIDENING_W1, WIDENING_W2, WIDENING_W3,
+    WIDENING_FWD_SINK, WIDENING_FWD_SOURCE, WIDENING_RELAXED, WIDENING_SOURCE, WIDENING_TARGET,
+    WIDENING_W1, WIDENING_W2, WIDENING_W3,
 };
 use aetia_graph::Graph;
 use aetia_model::{EntityId, NodeId, Timestamp};
-use aetia_query::{why, Budgets, TruncationReason};
+use aetia_query::{impact, why, Budgets, TruncationReason};
 
 fn node(g: &Graph, e: u128) -> NodeId {
     g.node_by_entity(EntityId(e))
@@ -60,6 +61,40 @@ fn a_non_binding_depth_cap_gives_the_same_answer() {
         open.stats.edges_examined, 8,
         "unchanged on this fixture: see spec section 5.2"
     );
+    assert_eq!(open.stats.depth_reached, 3);
+}
+
+/// The forward half, and the only thing in the suite that can see a forward
+/// key ordered the wrong way round.
+///
+/// The answer is order-independent, so `nodes` and `edges` cannot detect it.
+/// `frontier_pops == nodes.len()` can: under a reversed key `relaxed` is
+/// re-expanded once per improving bound and the count rises to 9.
+#[test]
+fn the_forward_order_also_expands_each_node_once() {
+    let g = aetia_fixtures::widening_bound_forward();
+    let s = node(&g, WIDENING_FWD_SOURCE);
+
+    let open = impact(&g, s, Timestamp(i64::MIN), Budgets::unlimited());
+    let capped = impact(&g, s, Timestamp(i64::MIN), depth(10));
+
+    assert_eq!(open.nodes, capped.nodes, "the cap never binds");
+    assert_eq!(open.edges, capped.edges, "the cap never binds");
+    assert_eq!(open.nodes.len(), 6);
+    assert_eq!(open.edges.len(), 8);
+    assert!(open.complete);
+    assert_eq!(
+        open.roots,
+        vec![node(&g, WIDENING_FWD_SINK)],
+        "the file it finally wrote is the only node with nothing after it"
+    );
+
+    // The swap-catching assertion. Do not relax it.
+    assert_eq!(open.stats.frontier_pops as usize, open.nodes.len());
+    assert_eq!(open.stats.frontier_pops, 6);
+    assert_eq!(capped.stats.frontier_pops, 7);
+    assert!(capped.stats.frontier_pops > open.stats.frontier_pops);
+    assert_eq!(open.stats.edges_examined, 8);
     assert_eq!(open.stats.depth_reached, 3);
 }
 

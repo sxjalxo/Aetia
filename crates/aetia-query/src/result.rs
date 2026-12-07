@@ -32,12 +32,18 @@ pub enum TruncationReason {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct QueryStats {
     /// Size of the answer, not work done: the number of nodes returned.
-    /// Named for what it measures — a time-respecting traversal re-expands a
-    /// node once per improving bound, so the result can be two nodes while
-    /// the traversal performed forty thousand expansions.
+    /// Named for what it measures — the result can be two nodes while the
+    /// traversal examined forty thousand edges to prove it, and under a
+    /// depth budget while it performed forty thousand expansions as well.
     pub nodes_in_result: u64,
-    /// Expansions actually performed: one per node taken off the frontier,
-    /// counting every re-expansion. This is the work metric.
+    /// Expansions actually performed. This is the work metric.
+    ///
+    /// Not every entry taken off the frontier is one. Under bound order a
+    /// node's bound is final at its first pop, so a later entry for it is
+    /// stale and is discarded without expanding anything; that discard is
+    /// deliberately not counted, because counting it would report work the
+    /// traversal did not do. Under insertion order there are no stale
+    /// entries to skip and this still counts every re-expansion.
     pub frontier_pops: u64,
     pub edges_examined: u64,
     pub depth_reached: u32,

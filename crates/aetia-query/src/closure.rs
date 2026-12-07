@@ -124,10 +124,15 @@ impl<const FWD: bool> PartialOrd for Keyed<FWD> {
 ///
 /// Sound because `incoming` admits `ts <= bound` and `outgoing` admits
 /// `ts >= bound`, so a bound is monotonic along a walk: once a node is
-/// popped, no entry still in the heap can widen it. The answer is unchanged
-/// because every edge admissible at a narrower bound is also admissible at
-/// the widest one, so the single scan loses nothing, and `closure` already
-/// returns `nodes` and `edges` sorted and deduped.
+/// popped, no entry still in the heap can widen it. WHEN NO BUDGET FIRES the
+/// answer is unchanged, because every edge admissible at a narrower bound is
+/// also admissible at the widest one, so the single scan loses nothing, and
+/// `closure` already returns `nodes` and `edges` sorted and deduped.
+///
+/// A budget that fires stops the walk partway, so which nodes it has reached
+/// by then depends on the order it went in. The reasoning above is about one
+/// expansion of one node; it does not extend to a truncated answer, and the
+/// budgeted benchmark case is pinned to the eight nodes THIS order reaches.
 pub(crate) struct ByBound<const FWD: bool>(std::collections::BinaryHeap<Keyed<FWD>>);
 
 impl<const FWD: bool> ByBound<FWD> {
