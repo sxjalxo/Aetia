@@ -275,8 +275,10 @@ pub fn widening_bound_builder() -> GraphBuilder {
 /// only through the widened bound, and `relaxed` is reachable both at one
 /// hop with a narrow bound and at two with a wide one.
 ///
-/// Insertion order expands `relaxed` four times, once per improving bound.
-/// Bound order expands it once, at 35. The answer is the same either way.
+/// Under a depth budget the level order expands `relaxed` twice: at one hop
+/// with bound 10, and at two hops with bound 35, the widest of the three
+/// second-level bounds 15, 25 and 35. Bound order expands it once, at 35.
+/// The answer is the same either way.
 pub fn widening_bound() -> Graph {
     widening_bound_builder().freeze()
 }

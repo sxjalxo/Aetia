@@ -237,9 +237,9 @@ fn stats_report_the_work_actually_done() {
 /// forty thousand edge examinations were free.
 ///
 /// Under bound order the forty thousand parallel edges are scanned in ONE
-/// expansion, so the work shows in `edges_examined`. The re-expansion count
-/// this test used to assert lives in the depth-budgeted twin below, which
-/// keeps insertion order and still performs them.
+/// expansion, so the work shows in `edges_examined`. The depth-budgeted twin
+/// below asserts the same counters: under the level order the same parallel
+/// edges also collapse to one expansion.
 #[test]
 fn the_work_metric_counts_work_not_the_size_of_the_answer() {
     let g = aetia_fixtures::read_storm();
