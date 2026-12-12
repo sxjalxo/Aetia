@@ -376,6 +376,68 @@ mod tests {
         );
     }
 
+    /// The published pin compares counts, and a count cannot see a change of
+    /// membership: 82 nodes is 82 nodes whichever 82 they are. Identity is
+    /// asserted at unit scale by `a_non_binding_depth_cap_gives_the_same_answer`
+    /// on `widening_bound`, a six-node fixture. This asserts it on a real
+    /// closure.
+    ///
+    /// The claim is that the two answers are the same one, so this compares
+    /// the two runs instead of pinning 82 ids. A literal list would be
+    /// brittle and would not state the claim.
+    ///
+    /// The expansion counts are pinned APART on purpose. A cap of 1,000,000
+    /// cannot bind, so a regression that routed a non-binding cap back to
+    /// bound order would return the same 82 nodes and satisfy a
+    /// membership-only test. 82 against 90 rejects that, and pins the
+    /// residual at eight expansions beyond one per node, which is what a
+    /// level-synchronous walk costs when some nodes appear at more than one
+    /// level.
+    #[test]
+    fn the_depth_capped_case_reaches_the_same_nodes_as_the_uncapped_one() {
+        let dir = std::env::temp_dir().join("aetia-bench-query-depth-capped-ids");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (input, targets) = aetia_fixtures::synthetic_trace(&dir, 5_000, 42).expect("trace");
+        let snap = dir.join("q.aetia");
+        crate::ingest::ingest(std::slice::from_ref(&input), &snap).expect("ingest");
+        let g = aetia_graph::Graph::open(&snap).expect("open");
+
+        let n = g
+            .node_by_entity(targets.busiest_file)
+            .expect("the busiest file is in the graph");
+        let at = Timestamp(i64::MAX);
+        let uncapped = why(&g, n, at, Budgets::default());
+        let capped = why(
+            &g,
+            n,
+            at,
+            Budgets {
+                max_depth: Some(1_000_000),
+                ..Default::default()
+            },
+        );
+
+        // The answer: the same one, not merely the same size.
+        assert_eq!(
+            uncapped.nodes, capped.nodes,
+            "a cap of 1,000,000 cannot bind"
+        );
+        assert_eq!(
+            uncapped.edges, capped.edges,
+            "a cap of 1,000,000 cannot bind"
+        );
+        assert_eq!(uncapped.nodes.len(), 82, "the published node count");
+
+        // The work: measurably different, which is how we know the depth
+        // path ran rather than falling back to bound order.
+        assert_eq!(
+            uncapped.stats.frontier_pops, 82,
+            "bound order, one per node"
+        );
+        assert_eq!(capped.stats.frontier_pops, 90, "level order, one per level");
+    }
+
     /// The same graph and the same query must give the same work counters
     /// every run, or they could not be gated.
     #[test]
