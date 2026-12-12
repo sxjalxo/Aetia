@@ -126,11 +126,14 @@ pub(crate) struct ByLevel<const FWD: bool> {
     next: Vec<Entry>,
     /// Positions in `next` by node, so an improving push widens in place.
     index: HashMap<NodeId, usize>,
+    /// The depth of the level currently being served.
+    serving: u32,
 }
 
 impl<const FWD: bool> ByLevel<FWD> {
     fn new(start: Entry) -> Self {
         Self {
+            serving: start.depth,
             current: std::collections::VecDeque::from([start]),
             next: Vec::new(),
             index: HashMap::new(),
@@ -153,14 +156,15 @@ impl<const FWD: bool> Frontier for ByLevel<FWD> {
     fn push(&mut self, e: Entry) {
         // The invariant the collapse rests on. `walk` only ever pushes
         // `depth + 1` of the entry it popped, so everything buffered here
-        // belongs to one level. A future change to `walk` that broke this
-        // would silently serve a mixed level and mis-attribute depth.
-        if let Some(f) = self.next.first() {
-            debug_assert_eq!(
-                f.depth, e.depth,
-                "a level must be complete before the next is pushed into"
-            );
-        }
+        // belongs to the level after the one being served. Checking against
+        // the served depth, not against the first buffered entry, catches a
+        // mixed level and also a systematic wrong depth, which would agree
+        // with itself and pass silently.
+        debug_assert_eq!(
+            e.depth,
+            self.serving + 1,
+            "walk must push exactly one level deeper than the level being served"
+        );
         if let Some(&i) = self.index.get(&e.node) {
             if Self::wider(self.next[i].bound, e.bound) {
                 self.next[i].bound = e.bound;
@@ -175,6 +179,9 @@ impl<const FWD: bool> Frontier for ByLevel<FWD> {
         if self.current.is_empty() {
             self.current.extend(self.next.drain(..));
             self.index.clear();
+            if let Some(f) = self.current.front() {
+                self.serving = f.depth;
+            }
         }
         self.current.pop_front()
     }
@@ -308,7 +315,7 @@ fn walk<F: Frontier>(
         // A node relaxed after this entry was pushed will be popped again
         // at that wider bound, which admits everything this entry would.
         // Not counted in `frontier_pops`, whose documented meaning is
-        // expansions performed. Never taken under insertion order, where
+        // expansions performed. Never taken under the level order, where
         // the skipped entry is the one carrying the shallower `depth`.
         if F::SKIPS_STALE && best.get(&n) != Some(&bound) {
             continue;
@@ -496,6 +503,34 @@ mod tests {
     use super::*;
     use aetia_graph::GraphBuilder;
     use aetia_model::{Attribution, EdgeKind, EntityId, EntityRef, Event, NodeKind, Severed};
+
+    /// An inverted comparison in `ByLevel::wider`, in either direction, is
+    /// invisible to every fixture in the suite: the backward fixture's
+    /// duplicate is covered only by its pop count, and no forward fixture has
+    /// a within-level duplicate at all. This pins it directly: two pushes for
+    /// one node at one level collapse to a single entry holding the wider
+    /// bound, which is the later timestamp backward and the earlier forward.
+    #[test]
+    fn by_level_keeps_the_wider_bound_of_a_within_level_duplicate() {
+        fn survivor<const FWD: bool>() -> Timestamp {
+            let at = |bound, depth| Entry {
+                node: NodeId(7),
+                bound: Timestamp(bound),
+                depth,
+            };
+            let mut f = ByLevel::<FWD>::new(at(0, 0));
+            f.push(at(10, 1));
+            f.push(at(30, 1));
+            f.push(at(20, 1));
+            assert_eq!(f.pop().map(|e| e.depth), Some(0));
+            let kept = f.pop().expect("one entry survives the level");
+            assert_eq!(kept.depth, 1);
+            assert!(f.pop().is_none(), "the pushes collapsed to one entry");
+            kept.bound
+        }
+        assert_eq!(survivor::<false>(), Timestamp(30), "backward: later");
+        assert_eq!(survivor::<true>(), Timestamp(10), "forward: earlier");
+    }
 
     /// `ancestors` always calls `closure` with `classify: false`, so the
     /// public integration tests in `tests/ancestors.rs` cannot see `roots`.

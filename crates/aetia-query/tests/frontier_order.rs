@@ -114,8 +114,8 @@ fn the_forward_order_also_expands_each_node_once() {
     assert_eq!(open.stats.depth_reached, 3);
 }
 
-/// The depth budget's own semantics, pinned so the branch that keeps
-/// insertion order cannot drift. `source` is three hops back, so a one-hop
+/// The depth budget's own semantics, pinned so the branch that walks the
+/// level order cannot drift. `source` is three hops back, so a one-hop
 /// cap must not reach it, and the three workers are all real frontiers.
 #[test]
 fn a_depth_cap_of_one_stops_at_one_hop() {
