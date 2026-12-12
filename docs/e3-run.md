@@ -321,6 +321,33 @@ and the path that reached a node there runs to 37. `design.md` says the two
 values can differ and does not say which is the larger; this is that case on
 real data. Neither value is the correct one.
 
+### Depth-budgeted queries, measured
+
+A closure query that sets `--max-depth` used to expand a node once per
+improving time bound. It now walks level by level and expands each node once
+per level it appears at. This is what that is worth on the same query,
+`aetia why <snapshot> path:/tmp/vUgefal --max-depth K --stats`, against
+`Data/tc-e3-work/e3-v6.aetia` (format 6, 503,726 nodes, 1,761,817 edges),
+with the release binary built at `6b6003d`. These are the deterministic
+counters, not timings, so they are exact and were identical across three runs.
+
+| `--max-depth` | `nodes_in_result` | `frontier_pops`, before | `frontier_pops`, after |
+|---|---|---|---|
+| 8 | 928 | 9,957 | **930** |
+| 12 | 4,043 | 39,659 | **4,491** |
+| 19 | 7,296 | 54,301 | **7,937** |
+
+"Before" was measured on `main` at `d08a858`, the code prior to this change.
+"After" is not a floor: a node that appears at more than one level is still
+expanded once at each, so the pops exceed the node count by 2, 448 and 641.
+The uncapped bound-order query above pops exactly 7,296.
+
+**One observation, carrying no claim.** Between `--max-depth 6` and
+`--max-depth 8` the answer grows from 176 nodes to 928, while edge
+examinations grow from 392 to 14,487. That points at a high-degree node
+entering the frontier at level 7. Nothing in this change addresses it. It is
+recorded so the next reader does not rediscover it.
+
 ## Which commit produced which figure
 
 The record figures were first recorded at commit `61d1606` and re-measured
