@@ -739,8 +739,10 @@ while frontier not empty:
 A plain visited set would be incorrect: a node reached later has a wider
 admissible time window, so it is not final when first reached. The sketch
 above discharges that by re-expanding; "Frontier order" below discharges it
-by taking the widest bound first, which, when no depth budget is set, expands
-each node once and, when no budget fires, returns the same answer.
+by taking the widest bound first when no depth budget is set, which expands
+each node once, and by expanding each node once per level when one is set.
+Under either order, when no node or edge budget fires it returns the same
+answer.
 Termination follows from `best[]` increasing monotonically per node over a
 finite set of timestamps. `descendants` is the exact mirror over `outgoing`
 with the inequality reversed.
@@ -1083,7 +1085,7 @@ Three claims follow, and they are scoped separately on purpose.
    one expansion per node: a node that appears at two levels is expanded
    twice. That residual is real and measured; see `e3-run.md`.
 
-Measured on the six published benchmark cases, expansions fell from 1026 to
+Measured on the six cases published at the time, expansions fell from 1026 to
 82, 648 to 83, 350 to 8, 664 to 8, 515 to 60 and 166 to 140. In each the new
 count equals that case's `nodes_in_result`. Five of the six set no budget and
 none of their `nodes_in_result` moved, which is the evidence that those five
@@ -1956,7 +1958,11 @@ produces a realistic closure:** every unbounded `why` still reaches 30-42% of
 the graph and `impact` reaches 70%, while the bounded case reaches 4%. The query
 set also now contains `why_busiest_file_budgeted`, so the truncated-frontier
 path (`max_nodes` of 8, `truncation_reason == MaxNodes`) is exercised; its 8
-nodes is its cap, not an independent measurement. `mid_time`, the midpoint of
+nodes is its cap, not an independent measurement. It also contains
+`why_busiest_file_depth_capped`, which sets a non-binding `max_depth` of
+1,000,000 so the level-synchronous frontier runs under a cap that cannot bind;
+it returns 82 nodes (41.0%), the same as the uncapped `why_busiest_file`, which
+gates that the depth path returns the same answer. `mid_time`, the midpoint of
 the generated timeline, is reported by the generator as part of
 `SyntheticTargets` rather than inferred by the benchmark.
 
@@ -3862,6 +3868,7 @@ At `--quick` (scale 5,000, seed 42, 200 nodes), `nodes_in_result`:
 | `impact_mid_depth_process` | 140 | 70.0% |
 | `why_busiest_file_at_mid` | **8** | **4.0%** |
 | `why_busiest_file_budgeted` | 8 | 4.0% (its cap, not a measurement) |
+| `why_busiest_file_depth_capped` | 82 | 41.0% (a non-binding depth cap, same answer as `why_busiest_file`, so the equality is a check and not a coincidence) |
 
 Touch count does not predict closure size: the median-touched file's closure
 is 83 against the hub's 82 here, and 142 against 38 at 8,000 events. So

@@ -326,12 +326,15 @@ earlier, and the reason is above: most of it was duplicate-edge re-walking.
 The collapse's size argument is untouched.
 
 **`depth_reached` moved from 19 to 37 on both builds.** It is a `--stats`
-diagnostic and this is not a regression. Insertion order takes the maximum
-over every expansion, superseded ones included, and on this trace those reach
-no deeper than 19. Bound order expands each node once at its widest bound,
-and the path that reached a node there runs to 37. `design.md` says the two
-values can differ and does not say which is the larger; this is that case on
-real data. Neither value is the correct one.
+diagnostic and this is not a regression. Insertion order, the order that
+produced the 19 and has since been replaced, took the maximum over every
+expansion, superseded ones included, and on this trace those reached no deeper
+than 19. The 19 can still be reproduced on current code with a non-binding
+`--max-depth`, because the level order is also level-synchronous. Bound order
+expands each node once at its widest bound, and the path that reached a node
+there runs to 37. `design.md` says the frontier orders can give different
+values and does not say which is larger; this is that case on real data.
+Neither value is the correct one.
 
 ### Depth-budgeted queries, measured
 
@@ -401,6 +404,11 @@ The bound-order figures, and the matched insertion-order remeasurement beside
 them, were measured at commit `d5925c8` on the `traversal-frontier-order`
 branch, one session, on the machine named above. The pre-collapse snapshot
 there is the format 6 build of the same trace described in this document.
+
+The depth-budget figures were measured with the release binary built at
+`6b6003d`, against the format 6 snapshot `e3-v6.aetia`; their before column
+was measured on `main` at `d08a858`, the code prior to the level-synchronous
+change.
 
 ## Edge deduplication, measured on the same trace
 
