@@ -171,10 +171,12 @@ its own node's default observation time — so these are the queries
 
 This table is a dated record and is kept as measured. Every column in it is
 an insertion-order figure, the latency percentiles included. The closure now
-expands its frontier by time bound when no depth budget is set, and
-`--max-depth` still selects the order this table was measured under. The
+expands its frontier by time bound when no depth budget is set, and level by
+level when one is. Neither is the order this table was measured under. The
 figures for the bound order, on the same query, are in
-[Bound order, measured](#bound-order-measured) below.
+[Bound order, measured](#bound-order-measured) below, and those for a depth
+budget are in
+[Depth-budgeted queries, measured](#depth-budgeted-queries-measured).
 
 `why path:/tmp/vUgefal` returning **7,296** nodes is the same figure §5
 recorded for that query in either build, measured there for a different
@@ -187,10 +189,13 @@ insertion order costs, not what a time-respecting traversal costs in general.
 Under insertion order a node reached later on a backward walk has a wider
 admissible window and is expanded again (§6), so roughly seven expansions per
 node in the answer is the price of that order on real provenance structure.
-No synthetic figure predicted the ratio. It is also the ratio a query pays
-under a depth budget today. A query with no depth budget now expands each
-node once, and [Bound order, measured](#bound-order-measured) carries the
-figures for that.
+No synthetic figure predicted the ratio. It was also the ratio a query paid
+under a depth budget, until the level walk. A query with no depth budget now
+expands each node once, and [Bound order, measured](#bound-order-measured)
+carries the figures for that. A depth-budgeted query now expands a node once
+per level it appears at, and
+[Depth-budgeted queries, measured](#depth-budgeted-queries-measured) carries
+those.
 
 **More work is not slower here.** `/var/log/devc` performs the most expansions
 of the three and is the fastest of the three. So `frontier_pops` does not
@@ -218,7 +223,10 @@ order. The `remeasured` row is those same two numbers taken again on the
 branch that changed the order, and the `bound order` row is the new figure.
 Both remeasured rows are one session, one machine and one binary, medians of
 ten, interleaved. The insertion-order row came from that binary run with a
-non-binding `--max-depth 1000000`.
+non-binding `--max-depth 1000000`. That method no longer reproduces it: on a
+build after the level walk, that command runs the level walk. It applies to
+the binary at `d5925c8` and to `main` at `d08a858`, and the figures it
+produced stand.
 
 **The collapse makes the build faster, not slower.** It does strictly more
 work: every edge is still pushed through the CSR and the collapse happens
@@ -270,11 +278,15 @@ bound (`design.md` §6, "Frontier order"). This is what that cost and saved
 on this query, `aetia why <snapshot> path:/tmp/vUgefal --stats`. It is one
 query on one trace on one machine, median of ten, end to end with stdout
 redirected to a file. Nothing here says a query with `--max-depth` gets any
-of it: that query keeps insertion order and is entirely unchanged.
+of it: when this was measured, that query kept insertion order. It no longer
+does, and [Depth-budgeted queries, measured](#depth-budgeted-queries-measured)
+has its figures.
 
 Insertion order was taken from the same binary with `--max-depth 1000000`,
 a cap far above any depth either order reaches, so it is non-binding and
-the answer stays complete. The two deterministic counters reproduced the
+the answer stays complete. That reproduction applies to the binary at
+`d5925c8`, and equally to `main` at `d08a858`. On a later build the same
+command runs the level walk. The two deterministic counters reproduced the
 published figures exactly, 54,301 pops and 34,960,030 edges examined, which
 is the evidence that this is the old traversal and not something near it.
 
@@ -354,14 +366,20 @@ avoided re-expansion is one whole adjacency scan avoided, so the edge saving
 compounds where the re-expanded nodes had high degree. That explains the
 mechanism. It is not a measurement of which nodes those were.
 
+The 13,803,236 at cap 19 sits below the 13,803,907 recorded above for the
+uncapped walk, with the same 54,301 pops. Entries at depth 19 are gated and
+never expanded under the cap, so a non-binding cap examines slightly fewer
+edges.
+
 **One observation, carrying no claim.** Between `--max-depth 6` and
-`--max-depth 8` the answer grows from 176 nodes to 928, and that jump is
-independent of traversal order. It points at a high-degree node entering the
-frontier at level 7. Before this change that step cost 3,085,981 edge
-examinations; it now costs 14,487, against 392 at cap 6. So the answer still
-jumps at level 7 and the work of getting there no longer does. Nothing in
-this change addresses the underlying hub. It is recorded so the next reader
-does not rediscover it.
+`--max-depth 8` the answer grows from 176 nodes to 928. The node counts do
+not depend on traversal order, and the jump points at a high-degree node
+entering the frontier at level 7. Edge examinations do depend on order. They
+still jump across that step, from 392 at cap 6 to 14,487 at cap 8, about
+37x. The same step used to cost 786 at cap 6 and 3,085,981 at cap 8. So the
+jump remains, and is roughly 200x smaller in absolute terms. Nothing in this
+change addresses the underlying hub. It is recorded so the next reader does
+not rediscover it.
 
 ## Which commit produced which figure
 
