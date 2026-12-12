@@ -13,3 +13,7 @@
 /bench/results.json
 /bench/bench-work/
 /bench/summary.txt
+
+# The DARPA E3 trace and its snapshots: ~6 GB of inputs and build output.
+# Kept inside the project deliberately; never tracked.
+/Data/
