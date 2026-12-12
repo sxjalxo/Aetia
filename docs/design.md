@@ -1089,10 +1089,11 @@ nodes before and after and its members changed, which is claim 2 and is why a
 count is not evidence of identity.
 
 `depth_reached` is a `--stats` diagnostic and its value can differ between the
-two orders. Insertion order takes the deepest level any expansion reached,
-superseded re-expansions included. Bound order performs one expansion per node
-and so takes the depth of the path that reached it at its widest bound.
-Nothing published depends on it.
+two orders. The level-synchronous order serves one level at a time, so it
+takes the deepest level the walk served, and when `max_depth` is set that is
+bounded by the cap. Bound order performs one expansion per node and so takes
+the depth of the path that reached it at its widest bound. Nothing published
+depends on it.
 
 ### Default observation time
 
