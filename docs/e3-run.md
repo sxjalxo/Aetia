@@ -368,10 +368,13 @@ mechanism. It is not a measurement of which nodes those were.
 
 The 13,803,236 at cap 19 sits below the 13,803,907 recorded above for the
 uncapped walk, with the same 54,301 pops. A cap at the walk's own depth gates
-the deepest level's expansions. On the current release binary, same snapshot
-and query, cap 19 gives 7,937 pops and 146,506 edges examined, while caps 25
-and 40 both give 7,937 and 146,733: identical pops, 227 fewer edges examined.
-The 671 in the figures above is the same effect under the old order.
+the deepest level's expansions. That is measured, not inferred: on the binary
+built at `6b6003d`, same snapshot and query, cap 19 gives 7,937 pops and
+146,506 edges examined, while caps 25 and 40 both give 7,937 and 146,733.
+The pops are identical and cap 19 examines 227 fewer edges. The difference
+between 13,803,907 and 13,803,236 is 671, which is printed nowhere else. It
+is very likely the same effect under the old order, but the old order was not
+re-measured for it.
 
 **One observation, carrying no claim.** Between `--max-depth 6` and
 `--max-depth 8` the answer grows from 176 nodes to 928. The node counts do
