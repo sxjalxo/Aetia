@@ -342,11 +342,26 @@ counters, not timings, so they are exact and were identical across three runs.
 expanded once at each, so the pops exceed the node count by 2, 448 and 641.
 The uncapped bound-order query above pops exactly 7,296.
 
+| `--max-depth` | `edges_examined`, before | `edges_examined`, after | factor |
+|---|---|---|---|
+| 8 | 3,085,981 | **14,487** | 213x |
+| 12 | 12,105,405 | **78,621** | 154x |
+| 19 | 13,803,236 | **146,506** | 94x |
+
+The same `main` at `d08a858` produced the before column. The pops fall by
+10.7x, 8.8x and 6.8x, while the edge examinations fall by far more. One
+avoided re-expansion is one whole adjacency scan avoided, so the edge saving
+compounds where the re-expanded nodes had high degree. That explains the
+mechanism. It is not a measurement of which nodes those were.
+
 **One observation, carrying no claim.** Between `--max-depth 6` and
-`--max-depth 8` the answer grows from 176 nodes to 928, while edge
-examinations grow from 392 to 14,487. That points at a high-degree node
-entering the frontier at level 7. Nothing in this change addresses it. It is
-recorded so the next reader does not rediscover it.
+`--max-depth 8` the answer grows from 176 nodes to 928, and that jump is
+independent of traversal order. It points at a high-degree node entering the
+frontier at level 7. Before this change that step cost 3,085,981 edge
+examinations; it now costs 14,487, against 392 at cap 6. So the answer still
+jumps at level 7 and the work of getting there no longer does. Nothing in
+this change addresses the underlying hub. It is recorded so the next reader
+does not rediscover it.
 
 ## Which commit produced which figure
 
