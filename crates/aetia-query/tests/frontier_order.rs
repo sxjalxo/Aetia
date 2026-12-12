@@ -52,7 +52,15 @@ fn a_non_binding_depth_cap_gives_the_same_answer() {
     // insertion order and so keeps the re-expansions.
     assert_eq!(open.stats.frontier_pops as usize, open.nodes.len());
     assert_eq!(open.stats.frontier_pops, 6);
-    assert_eq!(capped.stats.frontier_pops, 9);
+    // Level 1 holds four distinct nodes. `w1`, `w2` and `w3` each push
+    // `relaxed` again at depth 2, with bounds 15, 25 and 35; those three
+    // entries are one level, so they collapse to a single expansion at 35.
+    // Insertion order paid all three and came to 9.
+    assert_eq!(capped.stats.frontier_pops, 7);
+    assert_eq!(
+        capped.stats.depth_reached, 3,
+        "the collapse does not change which levels were reached"
+    );
     assert!(
         capped.stats.frontier_pops > open.stats.frontier_pops,
         "the depth budget costs the re-expansions it keeps"
@@ -92,7 +100,13 @@ fn the_forward_order_also_expands_each_node_once() {
     // The swap-catching assertion. Do not relax it.
     assert_eq!(open.stats.frontier_pops as usize, open.nodes.len());
     assert_eq!(open.stats.frontier_pops, 6);
+    // Unchanged by the level collapse, and that is worth asserting rather
+    // than assuming: this fixture has no within-level duplication, because
+    // `relaxed` enters level 1 once from the source and level 2 once from
+    // `w3`. `w2` and `w1` reach it at bounds 25 and 35, neither of which
+    // improves on 15, so neither pushes.
     assert_eq!(capped.stats.frontier_pops, 7);
+    assert_eq!(capped.stats.depth_reached, 3);
     assert!(capped.stats.frontier_pops > open.stats.frontier_pops);
     assert_eq!(open.stats.edges_examined, 8);
     assert_eq!(open.stats.depth_reached, 3);

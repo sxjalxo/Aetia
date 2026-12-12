@@ -52,38 +52,15 @@ pub(crate) trait Frontier {
     /// True when the order guarantees a node's bound is final at its first
     /// pop, so a later entry for the same node is stale.
     ///
-    /// False for insertion order, and not because a narrower bound admits
-    /// anything a wider one does not. It is the `depth` each entry carries:
-    /// skipping every pop but the widest-bound one would expand a node only
-    /// at the depth of the path that widened it, and a hop cap is a claim
-    /// about the shallowest path instead. See `Fifo`.
+    /// False for the level-synchronous order, and not because a narrower
+    /// bound admits anything a wider one does not. It is the `depth` each
+    /// entry carries: skipping every pop but the widest-bound one would
+    /// expand a node only at the depth of the path that widened it, and a
+    /// hop cap is a claim about the shallowest path instead. See `ByLevel`.
     const SKIPS_STALE: bool;
 
     fn push(&mut self, e: Entry);
     fn pop(&mut self) -> Option<Entry>;
-}
-
-/// Insertion order. `depth` is then the hop distance along the shallowest
-/// path that reached the node at its current bound, which is what a depth
-/// budget is a claim about.
-pub(crate) struct Fifo(std::collections::VecDeque<Entry>);
-
-impl Fifo {
-    fn new(start: Entry) -> Self {
-        Self(std::collections::VecDeque::from([start]))
-    }
-}
-
-impl Frontier for Fifo {
-    const SKIPS_STALE: bool = false;
-
-    fn push(&mut self, e: Entry) {
-        self.0.push_back(e);
-    }
-
-    fn pop(&mut self) -> Option<Entry> {
-        self.0.pop_front()
-    }
 }
 
 /// A frontier entry keyed for the bound-ordered heap. `FWD` picks the
@@ -120,6 +97,86 @@ impl<const FWD: bool> Ord for Keyed<FWD> {
 impl<const FWD: bool> PartialOrd for Keyed<FWD> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+/// Level-synchronous order, one expansion per node per level.
+///
+/// Every push in `walk` carries `depth + 1` of the entry it popped, and the
+/// walk starts from a single entry at depth 0, so each level's membership is
+/// complete before that level is served. Duplicate entries for one node
+/// within a level can therefore be collapsed to a single entry at that
+/// level's best bound: the one expansion admits a superset of the ones it
+/// replaces, because `incoming` admits `ts <= bound` and `outgoing` admits
+/// `ts >= bound`, and `closure` returns `nodes` and `edges` sorted and
+/// deduped.
+///
+/// The collapse NEVER crosses a level. A node reached shallow with a narrow
+/// bound and deep with a wide one needs both expansions under a hop cap: the
+/// shallow one is the only one that survives the cap, and the deep one
+/// admits more edges. `depth` therefore still means what a depth budget is a
+/// claim about, and `SKIPS_STALE` stays false.
+///
+/// `FWD` picks which bound is wider, matching `walk`'s own improvement test:
+/// a backward walk widens by moving later, a forward walk by moving earlier.
+pub(crate) struct ByLevel<const FWD: bool> {
+    /// The level being served, in the order its nodes were first reached.
+    current: std::collections::VecDeque<Entry>,
+    /// The level after it, same order, one entry per node.
+    next: Vec<Entry>,
+    /// Positions in `next` by node, so an improving push widens in place.
+    index: HashMap<NodeId, usize>,
+}
+
+impl<const FWD: bool> ByLevel<FWD> {
+    fn new(start: Entry) -> Self {
+        Self {
+            current: std::collections::VecDeque::from([start]),
+            next: Vec::new(),
+            index: HashMap::new(),
+        }
+    }
+
+    /// True when `candidate` is the wider of the two bounds.
+    fn wider(held: Timestamp, candidate: Timestamp) -> bool {
+        if FWD {
+            candidate < held
+        } else {
+            candidate > held
+        }
+    }
+}
+
+impl<const FWD: bool> Frontier for ByLevel<FWD> {
+    const SKIPS_STALE: bool = false;
+
+    fn push(&mut self, e: Entry) {
+        // The invariant the collapse rests on. `walk` only ever pushes
+        // `depth + 1` of the entry it popped, so everything buffered here
+        // belongs to one level. A future change to `walk` that broke this
+        // would silently serve a mixed level and mis-attribute depth.
+        if let Some(f) = self.next.first() {
+            debug_assert_eq!(
+                f.depth, e.depth,
+                "a level must be complete before the next is pushed into"
+            );
+        }
+        if let Some(&i) = self.index.get(&e.node) {
+            if Self::wider(self.next[i].bound, e.bound) {
+                self.next[i].bound = e.bound;
+            }
+            return;
+        }
+        self.index.insert(e.node, self.next.len());
+        self.next.push(e);
+    }
+
+    fn pop(&mut self) -> Option<Entry> {
+        if self.current.is_empty() {
+            self.current.extend(self.next.drain(..));
+            self.index.clear();
+        }
+        self.current.pop_front()
     }
 }
 
@@ -177,13 +234,30 @@ pub(crate) fn closure(
         depth: 0,
     };
     // A depth budget is a claim about hop distance from the target, so a
-    // query that sets one gets hop order and today's re-expansion. With no
-    // depth budget the frontier is ordered by bound, which expands each node
-    // exactly once. That is the whole of the rule: see `ByBound` for why the
-    // answer does not change, and `docs/design.md` §6 for what it does and
-    // does not promise.
+    // query that sets one walks level by level and expands each node once
+    // per level. With no depth budget the frontier is ordered by bound,
+    // which expands each node exactly once. See `ByLevel` and `ByBound` for
+    // why neither changes the answer when no budget fires, and
+    // `docs/design.md` §6 for what each does and does not promise.
     match (budgets.max_depth, dir) {
-        (Some(_), _) => walk(g, start, at, dir, budgets, classify, Fifo::new(first)),
+        (Some(_), Direction::Backward) => walk(
+            g,
+            start,
+            at,
+            dir,
+            budgets,
+            classify,
+            ByLevel::<false>::new(first),
+        ),
+        (Some(_), Direction::Forward) => walk(
+            g,
+            start,
+            at,
+            dir,
+            budgets,
+            classify,
+            ByLevel::<true>::new(first),
+        ),
         (None, Direction::Backward) => walk(
             g,
             start,
