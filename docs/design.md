@@ -1007,11 +1007,11 @@ The implication on `severed_at` is one-directional: non-empty implies
 report `complete: false` with `severed_at` as measured, which may be empty.
 
 `nodes_in_result` and `frontier_pops` are separate because they measure
-different things: a query that sets `max_depth` re-expands a node once per
-improving bound, so a two-node answer can cost forty thousand expansions (see
-"Frontier order" below). `frontier_pops` is the work metric; `nodes_in_result`
-is the size of the answer, and is never zero for an answer that has nodes in
-it.
+different things: a query that sets `max_depth` expands a node once per level
+it appears at, so a node reached at several levels costs several expansions
+(see "Frontier order" below). `frontier_pops` is the work metric;
+`nodes_in_result` is the size of the answer, and is never zero for an answer
+that has nodes in it.
 
 `stats.elapsed` exists for the benchmark harness and never enters comparison,
 output hashing, or machine-readable results.
@@ -1043,13 +1043,15 @@ The closure holds its frontier in one of two orders, chosen by `max_depth`.
 | `max_depth` | Frontier order |
 |---|---|
 | `None` | by time bound, widest first; ties by ascending `NodeId` |
-| `Some(_)` | insertion order |
+| `Some(_)` | level-synchronous; one expansion per node per level; first-discovery order within a level |
 
 The widest bound is the largest for a backward walk, because `incoming(n, b)`
 admits `ts <= b`, and the smallest for a forward walk, because `outgoing(n, b)`
 admits `ts >= b`. The tie-break is a contract and not an implementation
 detail: `BinaryHeap` does not specify the order among equal keys, and both the
-gated work counters and every budget-truncated answer depend on it.
+gated work counters and every budget-truncated answer depend on it. The
+within-level order of the `Some(_)` row is a contract for the same reason: a
+budget-truncated answer depends on it.
 
 Bound order is sound because a bound is monotonic along a walk: an edge is only
 followed to a bound no wider than the one it was reached at. When a node is
@@ -1064,16 +1066,19 @@ Three claims follow, and they are scoped separately on purpose.
 
 1. One expansion per node holds whenever `max_depth` is `None`, whether or not
    a node or edge budget is set.
-2. The answer is identical to the insertion-order answer only when no budget
-   fires, because an edge admissible at a narrower bound is also admissible at
-   the widest one and the answer is a set. A node or edge budget truncates a
+2. The two orders agree on the answer only when no node or edge budget fires,
+   because an edge admissible at a narrower bound is also admissible at the
+   widest one and the answer is a set. A node or edge budget truncates a
    differently ordered discovery, so a budgeted answer may contain different
    members. On the benchmark workload `why` under `max_nodes: Some(8)`
    returned nodes `[0, 4, 21, 29, 50, 52, 65, 150]` before and
    `[0, 21, 27, 29, 44, 50, 52, 65]` after, and `aetia-bench` pins the latter
    by id.
-3. A query with a depth budget is unchanged: same order, same answer, same
-   work, and none of the improvement.
+3. A query with a depth budget keeps its answer and its level-synchronous
+   order, and expands each node once per level rather than once per
+   improving bound. It does NOT get one expansion per node: a node that
+   appears at two levels is expanded twice. That residual is real and
+   measured; see `e3-run.md`.
 
 Measured on the six published benchmark cases, expansions fell from 1026 to
 82, 648 to 83, 350 to 8, 664 to 8, 515 to 60 and 166 to 140. In each the new
@@ -1864,9 +1869,9 @@ the three deterministic counters `QueryStats` reports — `frontier_pops`
 `nodes_in_result` (the size of the answer). All three are deterministic and
 gated; latency is machine-dependent and is reported only. An earlier draft of
 this section said "nodes-visited", which maps to neither field: under a depth
-budget a time-respecting traversal re-expands a node once per improving bound,
-so expansions and answer size are different numbers. See "Frontier order" in
-§6 for the two orders and which claims are scoped to which.
+budget a time-respecting traversal expands a node once per level it appears
+at, so expansions and answer size are different numbers. See "Frontier order"
+in §6 for the two orders and which claims are scoped to which.
 
 **Evaluation** — not measured here at all. It is `aetia-eval`'s, it takes
 supplied inputs rather than a generated workload, and it has its own document;
