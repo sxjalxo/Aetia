@@ -739,10 +739,11 @@ while frontier not empty:
 A plain visited set would be incorrect: a node reached later has a wider
 admissible time window, so it is not final when first reached. The sketch
 above discharges that by re-expanding; "Frontier order" below discharges it
-by taking the widest bound first, which expands each node once and, when no
-budget fires, returns the same answer. Termination follows from `best[]`
-increasing monotonically per node over a finite set of timestamps.
-`descendants` is the exact mirror over `outgoing` with the inequality reversed.
+by taking the widest bound first, which, when no depth budget is set, expands
+each node once and, when no budget fires, returns the same answer.
+Termination follows from `best[]` increasing monotonically per node over a
+finite set of timestamps. `descendants` is the exact mirror over `outgoing`
+with the inequality reversed.
 
 ### `why(n, T)`
 
@@ -1074,11 +1075,13 @@ Three claims follow, and they are scoped separately on purpose.
    returned nodes `[0, 4, 21, 29, 50, 52, 65, 150]` before and
    `[0, 21, 27, 29, 44, 50, 52, 65]` after, and `aetia-bench` pins the latter
    by id.
-3. A query with a depth budget keeps its answer and its level-synchronous
-   order, and expands each node once per level rather than once per
-   improving bound. It does NOT get one expansion per node: a node that
-   appears at two levels is expanded twice. That residual is real and
-   measured; see `e3-run.md`.
+3. A query with a depth budget keeps its answer when no node or edge budget
+   fires, and keeps its level-synchronous order. It expands each node once per
+   level rather than once per improving bound. If a node or edge budget does
+   fire, it truncates a discovery order that level collapse has changed, so
+   the members may differ; that combination is unmeasured. It does NOT get
+   one expansion per node: a node that appears at two levels is expanded
+   twice. That residual is real and measured; see `e3-run.md`.
 
 Measured on the six published benchmark cases, expansions fell from 1026 to
 82, 648 to 83, 350 to 8, 664 to 8, 515 to 60 and 166 to 140. In each the new
