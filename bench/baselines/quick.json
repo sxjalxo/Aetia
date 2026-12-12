@@ -32,6 +32,7 @@
     "why_busiest_file": 2129,
     "why_busiest_file_at_mid": 727,
     "why_busiest_file_budgeted": 1373,
+    "why_busiest_file_depth_capped": 2175,
     "why_deepest_tail": 1042,
     "why_median_touched_file": 2037
   },
@@ -40,6 +41,7 @@
     "why_busiest_file": 82,
     "why_busiest_file_at_mid": 8,
     "why_busiest_file_budgeted": 8,
+    "why_busiest_file_depth_capped": 90,
     "why_deepest_tail": 60,
     "why_median_touched_file": 83
   },
@@ -48,6 +50,7 @@
     "why_busiest_file": 82,
     "why_busiest_file_at_mid": 8,
     "why_busiest_file_budgeted": 8,
+    "why_busiest_file_depth_capped": 82,
     "why_deepest_tail": 60,
     "why_median_touched_file": 83
   },
