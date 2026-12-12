@@ -329,8 +329,11 @@ The collapse's size argument is untouched.
 diagnostic and this is not a regression. Insertion order, the order that
 produced the 19 and has since been replaced, took the maximum over every
 expansion, superseded ones included, and on this trace those reached no deeper
-than 19. The 19 can still be reproduced on current code with a non-binding
-`--max-depth`, because the level order is also level-synchronous. Bound order
+than 19. The 19 still reproduces on current code, measured on the release
+binary built at `6b6003d` against the same snapshot: `--max-depth 1000000`
+gives 7,296 nodes and `depth_reached` 19, where the uncapped bound-order query
+gives the same 7,296 nodes and 37. The level order is also level-synchronous,
+which is why a cap that cannot bind lands on the old value. Bound order
 expands each node once at its widest bound, and the path that reached a node
 there runs to 37. `design.md` says the frontier orders can give different
 values and does not say which is larger; this is that case on real data.

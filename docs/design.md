@@ -1958,7 +1958,7 @@ produces a realistic closure:** every unbounded `why` still reaches 30-42% of
 the graph and `impact` reaches 70%, while the bounded case reaches 4%. The query
 set also now contains `why_busiest_file_budgeted`, so the truncated-frontier
 path (`max_nodes` of 8, `truncation_reason == MaxNodes`) is exercised; its 8
-nodes is its cap, not an independent measurement. It also contains
+nodes is its cap, not an independent measurement. The set also holds
 `why_busiest_file_depth_capped`, which sets a non-binding `max_depth` of
 1,000,000 so the level-synchronous frontier runs under a cap that cannot bind;
 it returns 82 nodes (41.0%), the same as the uncapped `why_busiest_file`, which
