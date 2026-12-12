@@ -739,10 +739,13 @@ while frontier not empty:
 A plain visited set would be incorrect: a node reached later has a wider
 admissible time window, so it is not final when first reached. The sketch
 above discharges that by re-expanding; "Frontier order" below discharges it
-by taking the widest bound first, which expands each node once and, when no
-budget fires, returns the same answer. Termination follows from `best[]`
-increasing monotonically per node over a finite set of timestamps.
-`descendants` is the exact mirror over `outgoing` with the inequality reversed.
+by taking the widest bound first when no depth budget is set, which expands
+each node once, and by expanding each node once per level when one is set.
+Under either order, when no node or edge budget fires it returns the same
+answer.
+Termination follows from `best[]` increasing monotonically per node over a
+finite set of timestamps. `descendants` is the exact mirror over `outgoing`
+with the inequality reversed.
 
 ### `why(n, T)`
 
@@ -1007,11 +1010,11 @@ The implication on `severed_at` is one-directional: non-empty implies
 report `complete: false` with `severed_at` as measured, which may be empty.
 
 `nodes_in_result` and `frontier_pops` are separate because they measure
-different things: a query that sets `max_depth` re-expands a node once per
-improving bound, so a two-node answer can cost forty thousand expansions (see
-"Frontier order" below). `frontier_pops` is the work metric; `nodes_in_result`
-is the size of the answer, and is never zero for an answer that has nodes in
-it.
+different things: a query that sets `max_depth` expands a node once per level
+it appears at, so a node reached at several levels costs several expansions
+(see "Frontier order" below). `frontier_pops` is the work metric;
+`nodes_in_result` is the size of the answer, and is never zero for an answer
+that has nodes in it.
 
 `stats.elapsed` exists for the benchmark harness and never enters comparison,
 output hashing, or machine-readable results.
@@ -1043,13 +1046,15 @@ The closure holds its frontier in one of two orders, chosen by `max_depth`.
 | `max_depth` | Frontier order |
 |---|---|
 | `None` | by time bound, widest first; ties by ascending `NodeId` |
-| `Some(_)` | insertion order |
+| `Some(_)` | level-synchronous; one expansion per node per level; first-discovery order within a level |
 
 The widest bound is the largest for a backward walk, because `incoming(n, b)`
 admits `ts <= b`, and the smallest for a forward walk, because `outgoing(n, b)`
 admits `ts >= b`. The tie-break is a contract and not an implementation
 detail: `BinaryHeap` does not specify the order among equal keys, and both the
-gated work counters and every budget-truncated answer depend on it.
+gated work counters and every budget-truncated answer depend on it. The
+within-level order of the `Some(_)` row is a contract for the same reason: a
+budget-truncated answer depends on it.
 
 Bound order is sound because a bound is monotonic along a walk: an edge is only
 followed to a bound no wider than the one it was reached at. When a node is
@@ -1064,18 +1069,23 @@ Three claims follow, and they are scoped separately on purpose.
 
 1. One expansion per node holds whenever `max_depth` is `None`, whether or not
    a node or edge budget is set.
-2. The answer is identical to the insertion-order answer only when no budget
-   fires, because an edge admissible at a narrower bound is also admissible at
-   the widest one and the answer is a set. A node or edge budget truncates a
+2. The two orders agree on the answer only when no node or edge budget fires,
+   because an edge admissible at a narrower bound is also admissible at the
+   widest one and the answer is a set. A node or edge budget truncates a
    differently ordered discovery, so a budgeted answer may contain different
    members. On the benchmark workload `why` under `max_nodes: Some(8)`
    returned nodes `[0, 4, 21, 29, 50, 52, 65, 150]` before and
    `[0, 21, 27, 29, 44, 50, 52, 65]` after, and `aetia-bench` pins the latter
    by id.
-3. A query with a depth budget is unchanged: same order, same answer, same
-   work, and none of the improvement.
+3. A query with a depth budget keeps its answer when no node or edge budget
+   fires, and keeps its level-synchronous order. It expands each node once per
+   level rather than once per improving bound. If a node or edge budget does
+   fire, it truncates a discovery order that level collapse has changed, so
+   the members may differ; that combination is unmeasured. It does NOT get
+   one expansion per node: a node that appears at two levels is expanded
+   twice. That residual is real and measured; see `e3-run.md`.
 
-Measured on the six published benchmark cases, expansions fell from 1026 to
+Measured on the six cases published at the time, expansions fell from 1026 to
 82, 648 to 83, 350 to 8, 664 to 8, 515 to 60 and 166 to 140. In each the new
 count equals that case's `nodes_in_result`. Five of the six set no budget and
 none of their `nodes_in_result` moved, which is the evidence that those five
@@ -1084,10 +1094,11 @@ nodes before and after and its members changed, which is claim 2 and is why a
 count is not evidence of identity.
 
 `depth_reached` is a `--stats` diagnostic and its value can differ between the
-two orders. Insertion order takes the deepest level any expansion reached,
-superseded re-expansions included. Bound order performs one expansion per node
-and so takes the depth of the path that reached it at its widest bound.
-Nothing published depends on it.
+two orders. The level-synchronous order serves one level at a time, so it
+takes the deepest level the walk served, and when `max_depth` is set that is
+bounded by the cap. Bound order performs one expansion per node and so takes
+the depth of the path that reached it at its widest bound. Nothing published
+depends on it.
 
 ### Default observation time
 
@@ -1864,9 +1875,9 @@ the three deterministic counters `QueryStats` reports — `frontier_pops`
 `nodes_in_result` (the size of the answer). All three are deterministic and
 gated; latency is machine-dependent and is reported only. An earlier draft of
 this section said "nodes-visited", which maps to neither field: under a depth
-budget a time-respecting traversal re-expands a node once per improving bound,
-so expansions and answer size are different numbers. See "Frontier order" in
-§6 for the two orders and which claims are scoped to which.
+budget a time-respecting traversal expands a node once per level it appears
+at, so expansions and answer size are different numbers. See "Frontier order"
+in §6 for the two orders and which claims are scoped to which.
 
 **Evaluation** — not measured here at all. It is `aetia-eval`'s, it takes
 supplied inputs rather than a generated workload, and it has its own document;
@@ -1947,7 +1958,11 @@ produces a realistic closure:** every unbounded `why` still reaches 30-42% of
 the graph and `impact` reaches 70%, while the bounded case reaches 4%. The query
 set also now contains `why_busiest_file_budgeted`, so the truncated-frontier
 path (`max_nodes` of 8, `truncation_reason == MaxNodes`) is exercised; its 8
-nodes is its cap, not an independent measurement. `mid_time`, the midpoint of
+nodes is its cap, not an independent measurement. The set also holds
+`why_busiest_file_depth_capped`, which sets a non-binding `max_depth` of
+1,000,000 so the level-synchronous frontier runs under a cap that cannot bind;
+it returns 82 nodes (41.0%), the same as the uncapped `why_busiest_file`, which
+gates that the depth path returns the same answer. `mid_time`, the midpoint of
 the generated timeline, is reported by the generator as part of
 `SyntheticTargets` rather than inferred by the benchmark.
 
@@ -3853,6 +3868,7 @@ At `--quick` (scale 5,000, seed 42, 200 nodes), `nodes_in_result`:
 | `impact_mid_depth_process` | 140 | 70.0% |
 | `why_busiest_file_at_mid` | **8** | **4.0%** |
 | `why_busiest_file_budgeted` | 8 | 4.0% (its cap, not a measurement) |
+| `why_busiest_file_depth_capped` | 82 | 41.0% (a non-binding depth cap, same answer as `why_busiest_file`, so the equality is a check and not a coincidence) |
 
 Touch count does not predict closure size: the median-touched file's closure
 is 83 against the hub's 82 here, and 142 against 38 at 8,000 events. So

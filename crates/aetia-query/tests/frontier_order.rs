@@ -27,7 +27,8 @@ fn depth(d: u32) -> Budgets {
 /// A depth cap above the graph's depth never binds, so the two frontier
 /// orders must agree on the answer. The pop counts are what tell them apart:
 /// the unbudgeted side runs bound order and expands each node exactly once,
-/// while the capped side keeps insertion order and pays the re-expansions.
+/// while the capped side walks level by level and pays one expansion per
+/// level a node appears at.
 #[test]
 fn a_non_binding_depth_cap_gives_the_same_answer() {
     let g = aetia_fixtures::widening_bound();
@@ -48,14 +49,23 @@ fn a_non_binding_depth_cap_gives_the_same_answer() {
     );
 
     // The whole point, as an assertion rather than as prose: with no depth
-    // budget every node is expanded exactly once. The capped side keeps
-    // insertion order and so keeps the re-expansions.
+    // budget every node is expanded exactly once. The capped side walks
+    // level by level, so a node that appears at more than one level is
+    // expanded once at each.
     assert_eq!(open.stats.frontier_pops as usize, open.nodes.len());
     assert_eq!(open.stats.frontier_pops, 6);
-    assert_eq!(capped.stats.frontier_pops, 9);
+    // Level 1 holds four distinct nodes. `w1`, `w2` and `w3` each push
+    // `relaxed` again at depth 2, with bounds 15, 25 and 35; those three
+    // entries are one level, so they collapse to a single expansion at 35.
+    // Insertion order paid all three and came to 9.
+    assert_eq!(capped.stats.frontier_pops, 7);
+    assert_eq!(
+        capped.stats.depth_reached, 3,
+        "the collapse does not change which levels were reached"
+    );
     assert!(
         capped.stats.frontier_pops > open.stats.frontier_pops,
-        "the depth budget costs the re-expansions it keeps"
+        "the depth budget costs a node that appears at more than one level"
     );
     assert_eq!(
         open.stats.edges_examined, 8,
@@ -92,14 +102,20 @@ fn the_forward_order_also_expands_each_node_once() {
     // The swap-catching assertion. Do not relax it.
     assert_eq!(open.stats.frontier_pops as usize, open.nodes.len());
     assert_eq!(open.stats.frontier_pops, 6);
+    // Unchanged by the level collapse, and that is worth asserting rather
+    // than assuming: this fixture has no within-level duplication, because
+    // `relaxed` enters level 1 once from the source and level 2 once from
+    // `w3`. `w2` and `w1` reach it at bounds 25 and 35, neither of which
+    // improves on 15, so neither pushes.
     assert_eq!(capped.stats.frontier_pops, 7);
+    assert_eq!(capped.stats.depth_reached, 3);
     assert!(capped.stats.frontier_pops > open.stats.frontier_pops);
     assert_eq!(open.stats.edges_examined, 8);
     assert_eq!(open.stats.depth_reached, 3);
 }
 
-/// The depth budget's own semantics, pinned so the branch that keeps
-/// insertion order cannot drift. `source` is three hops back, so a one-hop
+/// The depth budget's own semantics, pinned so the branch that walks the
+/// level order cannot drift. `source` is three hops back, so a one-hop
 /// cap must not reach it, and the three workers are all real frontiers.
 #[test]
 fn a_depth_cap_of_one_stops_at_one_hop() {

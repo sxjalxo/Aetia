@@ -13,11 +13,13 @@ use crate::{Deterministic, Measured};
 ///
 /// `QueryStats` distinguishes `nodes_in_result` (the size of the answer) from
 /// `frontier_pops` (the expansions actually performed). Both are recorded
-/// under their own names. Under a depth budget a time-respecting traversal
-/// re-expands a node once per improving bound, so the two measure different
-/// things. No case below sets a depth budget, so each expands every node
-/// once and the two come out equal; they stay separate fields because a
-/// depth-budgeted query separates them.
+/// under their own names, because the two can differ.
+///
+/// Without a depth budget each node is expanded exactly once, so for those
+/// cases the two come out equal. `why_busiest_file_depth_capped` is the one
+/// place they can differ: a depth-budgeted query walks level by level, and a
+/// node that appears at more than one level is expanded once per level. On
+/// this workload it does: 82 nodes in the result, 90 expansions.
 ///
 /// Of the cases at `--quick`, every unbounded `why` reaches 30-42% of the
 /// graph (`why_busiest_file` 41.0%, `why_median_touched_file` 41.5%,
@@ -87,6 +89,28 @@ pub fn query_bench(
                 });
                 let budgets = Budgets {
                     max_nodes: Some(8),
+                    ..Default::default()
+                };
+                why(g, n, at, budgets)
+            }),
+        ),
+        (
+            "why_busiest_file_depth_capped".into(),
+            Box::new(move || {
+                let n = g.node_by_entity(targets.busiest_file).unwrap_or_else(|| {
+                    panic!(
+                        "why_busiest_file_depth_capped: entity {:?} not in the graph",
+                        targets.busiest_file
+                    )
+                });
+                // A cap that cannot bind, so the answer is the unbudgeted
+                // answer and nothing here depends on the within-level order.
+                // What it gates is the level-synchronous frontier over every
+                // level of a real closure, which is where the saving is: a
+                // shallow binding cap would gate a case the change barely
+                // touches.
+                let budgets = Budgets {
+                    max_depth: Some(1_000_000),
                     ..Default::default()
                 };
                 why(g, n, at, budgets)
@@ -245,6 +269,7 @@ mod tests {
             "why_median_touched_file",
             "why_busiest_file_at_mid",
             "why_busiest_file_budgeted",
+            "why_busiest_file_depth_capped",
             "why_deepest_tail",
             "impact_mid_depth_process",
         ] {
@@ -277,10 +302,13 @@ mod tests {
     /// exactly at the benchmark's own `--quick` scale and seed.
     ///
     /// Measured at 5,000 events, seed 42: busiest 82, median-touched 83,
-    /// at_mid 8, budgeted 8, deepest_tail 60, impact 140. The budgeted value
-    /// must equal the budget (a larger budget gives 82); at_mid must differ
-    /// from the unbounded 82 and from the ~1 a `Timestamp(0)` bound would
-    /// give. An inequality alone would not reject that last mutation.
+    /// at_mid 8, budgeted 8, depth_capped 82, deepest_tail 60, impact 140.
+    /// The budgeted value must equal the budget (a larger budget gives 82);
+    /// at_mid must differ from the unbounded 82 and from the ~1 a
+    /// `Timestamp(0)` bound would give. An inequality alone would not reject
+    /// that last mutation. depth_capped must equal the unbudgeted 82, not
+    /// merely be close to it: a cap of 1,000,000 cannot bind, so any other
+    /// value would mean the depth branch changed the answer.
     #[test]
     fn the_published_cases_are_pinned_exactly() {
         let dir = std::env::temp_dir().join("aetia-bench-query-pinned");
@@ -300,6 +328,7 @@ mod tests {
             ("why_median_touched_file", 83),
             ("why_busiest_file_at_mid", 8),
             ("why_busiest_file_budgeted", 8),
+            ("why_busiest_file_depth_capped", 82),
             ("why_deepest_tail", 60),
             ("impact_mid_depth_process", 140),
         ];

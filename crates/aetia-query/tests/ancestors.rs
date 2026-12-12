@@ -237,9 +237,9 @@ fn stats_report_the_work_actually_done() {
 /// forty thousand edge examinations were free.
 ///
 /// Under bound order the forty thousand parallel edges are scanned in ONE
-/// expansion, so the work shows in `edges_examined`. The re-expansion count
-/// this test used to assert lives in the depth-budgeted twin below, which
-/// keeps insertion order and still performs them.
+/// expansion, so the work shows in `edges_examined`. The depth-budgeted twin
+/// below asserts the same counters: under the level order the same parallel
+/// edges also collapse to one expansion.
 #[test]
 fn the_work_metric_counts_work_not_the_size_of_the_answer() {
     let g = aetia_fixtures::read_storm();
@@ -259,11 +259,18 @@ fn the_work_metric_counts_work_not_the_size_of_the_answer() {
     );
 }
 
-/// The other half, and the reason the claim is scoped: a depth budget keeps
-/// insertion order, so it keeps every re-expansion. `read-storm` is one hop
-/// deep, so a cap of 2 never binds and the answer is unchanged.
+/// A depth budget now costs what no budget costs on this shape.
+///
+/// Forty thousand reads of one file push `noisy` into level 1 forty thousand
+/// times, once per improving bound, and they are all one level: they collapse
+/// to a single expansion at the widest bound. Insertion order paid 40,001
+/// pops for a two-node answer. The edges are still all scanned — the saving
+/// is in expansions, not in edges — so `edges_examined` does not move.
+///
+/// Its unbudgeted sibling above asserts the same three counters. That they
+/// now agree is the point of this test.
 #[test]
-fn a_depth_budget_keeps_the_re_expansions() {
+fn a_depth_budget_expands_each_node_once_per_level() {
     let g = aetia_fixtures::read_storm();
     let target = node(&g, READER);
     let budgets = Budgets {
@@ -274,9 +281,14 @@ fn a_depth_budget_keeps_the_re_expansions() {
 
     assert_eq!(sg.stats.nodes_in_result, 2);
     assert!(sg.complete, "a cap of 2 never binds on a one-hop graph");
-    assert!(
-        sg.stats.frontier_pops >= 40_000,
-        "every improving bound re-expands the file node: {}",
+    assert_eq!(
+        sg.stats.frontier_pops, 2,
+        "one expansion per node per level: {}",
         sg.stats.frontier_pops
+    );
+    assert!(
+        sg.stats.edges_examined >= 40_000,
+        "forty thousand edges, still scanned once: {}",
+        sg.stats.edges_examined
     );
 }

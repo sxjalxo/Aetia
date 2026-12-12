@@ -42,8 +42,9 @@ pub struct QueryStats {
     /// node's bound is final at its first pop, so a later entry for it is
     /// stale and is discarded without expanding anything; that discard is
     /// deliberately not counted, because counting it would report work the
-    /// traversal did not do. Under insertion order there are no stale
-    /// entries to skip and this still counts every re-expansion.
+    /// traversal did not do. Under the level order there are no stale
+    /// entries to skip, and this counts each expansion performed, including
+    /// a node expanded at more than one level.
     pub frontier_pops: u64,
     pub edges_examined: u64,
     pub depth_reached: u32,

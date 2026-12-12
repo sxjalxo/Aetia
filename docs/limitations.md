@@ -27,8 +27,8 @@ Stated here rather than discovered later.
   is never a default-path figure; `config.deduped` says which configuration
   each results document measured, and `e3-run.md` carries both paths side by
   side. The collapsed build turned out 1.26× faster to query for an answer
-  §5 had already pinned as identical, and 2.3× faster under the insertion
-  order that a depth budget still selects.
+  §5 had already pinned as identical, and 2.3× faster than the insertion order
+  that a depth budget selected before the level-synchronous walk replaced it.
 - **The synthetic workload is a deterministic regression workload, not a model
   of real telemetry — and that is now measured rather than assumed.** Both
   graphs were measured by the same function, the real one being the E3 gate
@@ -157,7 +157,3 @@ Stated here rather than discovered later.
   and the auditd reader additionally holds its entire input in memory, where the
   CDM18 reader streams through a `BufReader` in two passes. Live, streaming and
   incremental adapters are recorded in §11.
-- **A query that sets `--max-depth` keeps insertion order.** The frontier is
-  ordered by time bound only when no depth budget is set, so a depth-budgeted
-  query still re-expands a node once per improving bound and gains none of the
-  saving. Its answer is unchanged. See `design.md` §6, "Frontier order".
