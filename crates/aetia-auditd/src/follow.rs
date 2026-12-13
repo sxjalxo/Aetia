@@ -55,6 +55,10 @@ pub struct FollowReader {
     offset: u64,
     /// Bytes read but not yet terminated by a newline.
     partial: Vec<u8>,
+    /// How much of `partial` has already been searched for a newline.
+    /// Without this the search restarts at byte 0 on every read, which
+    /// makes a no-newline input quadratic.
+    scanned: usize,
     /// The line handed out by the last `next_line`, reused every call so
     /// that following costs no more allocations than reading does.
     line: String,
@@ -67,6 +71,8 @@ pub struct FollowReader {
     invalid_utf8_lines: u64,
     /// At most one: a partial line still buffered when the stop fired. In
     /// neither `lines` nor `unparseable_lines`, because it is not a line.
+    /// A Limit stop contributes nothing: what it leaves buffered is
+    /// explained by the limit, not by an incomplete write.
     partial_at_stop: u64,
     bounds: FollowBounds,
     last_byte: Instant,
@@ -80,6 +86,7 @@ impl FollowReader {
             file,
             offset: 0,
             partial: Vec::new(),
+            scanned: 0,
             line: String::new(),
             records: 0,
             invalid_utf8_lines: 0,
@@ -114,10 +121,17 @@ impl FollowReader {
             return;
         }
         self.end = Some(why);
-        if !self.partial.is_empty() {
+        // Only the read path can leave a genuine partial line behind: the
+        // newline search runs before it, so anything still buffered there
+        // has no `\n`. A Limit stop is different, because it fires BEFORE
+        // that search, so the buffer can hold whole lines the limit simply
+        // told us not to read. Counting those as a partial line would put
+        // a line that never existed into the build report on every
+        // bounded run over a non-empty file.
+        if why != FollowEnd::Limit && !self.partial.is_empty() {
             self.partial_at_stop += 1;
-            self.partial.clear();
         }
+        self.partial.clear();
     }
 
     /// The next complete line, or `None` once a bound has fired. `None` is
@@ -133,7 +147,11 @@ impl FollowReader {
                     return None;
                 }
             }
-            if let Some(i) = self.partial.iter().position(|&b| b == b'\n') {
+            if let Some(rel) = self.partial[self.scanned..]
+                .iter()
+                .position(|&b| b == b'\n')
+            {
+                let i = self.scanned + rel;
                 let mut end = i;
                 if end > 0 && self.partial[end - 1] == b'\r' {
                     end -= 1;
@@ -151,11 +169,18 @@ impl FollowReader {
                     }
                 };
                 self.partial.drain(..=i);
+                // The buffer shifted, and nothing remaining has been
+                // searched: everything before the newline we just consumed
+                // is gone.
+                self.scanned = 0;
                 if valid {
                     return Some(&self.line);
                 }
                 continue;
             }
+            // Nothing in what we hold ends a line, so the next search can
+            // start where this one gave up.
+            self.scanned = self.partial.len();
             let mut buf = [0u8; 8192];
             let read = self.file.read(&mut buf);
             match read {
@@ -174,11 +199,14 @@ impl FollowReader {
                             return None;
                         }
                     }
-                    if self.last_byte.elapsed() >= self.bounds.idle {
+                    let waited = self.last_byte.elapsed();
+                    if waited >= self.bounds.idle {
                         self.stop(FollowEnd::Idle);
                         return None;
                     }
-                    std::thread::sleep(POLL);
+                    // Never sleep past the deadline, so `idle` means what it
+                    // says instead of being rounded up to a multiple of POLL.
+                    std::thread::sleep(POLL.min(self.bounds.idle - waited));
                 }
                 Ok(n) => {
                     self.offset += n as u64;
@@ -250,11 +278,13 @@ mod tests {
         assert_eq!(drain(&mut r), vec!["a", "b"]);
     }
 
-    /// The property the whole design rests on: an unterminated line is a
-    /// write in progress, so it is held. Yielding it would make the
-    /// adapter's `unparseable_lines` a function of polling frequency.
+    /// A line split across two reads is reassembled. The stronger property,
+    /// that an unterminated tail is never yielded at all, is pinned by
+    /// `a_partial_line_still_held_at_the_stop_is_counted_and_dropped`:
+    /// this test appends before the second call, so it never reaches a
+    /// zero-byte read with a partial line buffered.
     #[test]
-    fn a_half_written_line_is_held_until_its_newline_arrives() {
+    fn a_line_split_across_two_reads_is_reassembled() {
         let p = fresh("partial.log", b"a\nhal");
         let mut r = FollowReader::open(&p, bounds(None)).expect("open");
         assert_eq!(r.next_line(), Some("a"));
@@ -290,6 +320,37 @@ mod tests {
         let mut r = FollowReader::open(&p, bounds(Some(2))).expect("open");
         assert_eq!(drain(&mut r), vec!["a", "b"]);
         assert_eq!(r.end(), Some(FollowEnd::Limit));
+        assert_eq!(r.records(), 2, "the bound counts framed lines");
+        assert_eq!(
+            r.partial_at_stop(),
+            0,
+            "`c\\n` was whole; the limit is why it went unread, not an incomplete write"
+        );
+    }
+
+    /// `None` is final. The drive loop in `source.rs` does not depend on
+    /// this today, because it latches its own `finished` flag, but the
+    /// contract is documented there as a requirement on every reader, and
+    /// an undocumented-but-tested invariant outlives a verified-once one.
+    #[test]
+    fn none_is_final_even_if_the_file_grows_again() {
+        let p = fresh("fused.log", b"a\n");
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(drain(&mut r), vec!["a"]);
+        assert_eq!(r.end(), Some(FollowEnd::Idle));
+        append(&p, b"b\nc\n");
+        for _ in 0..3 {
+            assert_eq!(r.next_line(), None, "a latched stop never resumes");
+        }
+        assert_eq!(r.end(), Some(FollowEnd::Idle), "nor does the reason change");
+    }
+
+    #[test]
+    fn a_bare_newline_and_a_bare_crlf_each_frame_an_empty_line() {
+        let p = fresh("empty.log", b"\n\r\na\n");
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(drain(&mut r), vec!["", "", "a"]);
+        assert_eq!(r.records(), 3, "an empty line is still a line that arrived");
     }
 
     /// `logrotate copytruncate` shrinks the file under the open handle. A
