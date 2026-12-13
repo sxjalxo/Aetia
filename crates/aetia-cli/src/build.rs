@@ -187,19 +187,6 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
     s
 }
 
-/// The auditd adapter's own counts: line and group conservation, the identity
-/// counters, the timestamp range, and whether the pass was drained.
-///
-/// A free function taking `AuditdCounts` rather than code inline in
-/// `build_auditd`, because `build_auditd` opens a real file and the two
-/// branches that matter most here cannot be reached that way: an input with no
-/// representable timestamp at all, and a pass that was not drained.
-///
-/// The range is rendered as RFC 3339, not as the bare `i64`. A bare integer
-/// carries no unit, so an adapter building `Timestamp` on the wrong scale reads
-/// as plausible — which is exactly how the auditd adapter shipped four tasks in
-/// milliseconds against a nanosecond type. A date is self-checking: the wrong
-/// scale says `1970-` on the first look.
 /// The follow block of a build report, empty for a read build. A free
 /// function taking `AuditdCounts`, like `render_auditd_counts`, so each
 /// branch is reachable from a unit test with synthetic counts.
@@ -236,6 +223,19 @@ fn render_follow_end(a: &AuditdCounts) -> String {
     s
 }
 
+/// The auditd adapter's own counts: line and group conservation, the identity
+/// counters, the timestamp range, and whether the pass was drained.
+///
+/// A free function taking `AuditdCounts` rather than code inline in
+/// `build_auditd`, because `build_auditd` opens a real file and the two
+/// branches that matter most here cannot be reached that way: an input with no
+/// representable timestamp at all, and a pass that was not drained.
+///
+/// The range is rendered as RFC 3339, not as the bare `i64`. A bare integer
+/// carries no unit, so an adapter building `Timestamp` on the wrong scale reads
+/// as plausible — which is exactly how the auditd adapter shipped four tasks in
+/// milliseconds against a nanosecond type. A date is self-checking: the wrong
+/// scale says `1970-` on the first look.
 fn render_auditd_counts(a: AuditdCounts) -> String {
     let mut s = String::new();
     let _ = writeln!(
@@ -595,23 +595,40 @@ type=SYSCALL msg=audit(11.0:2): syscall=257 success=yes a2=1 pid=10 ppid=1
 type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype=NORMAL
 ";
 
-    /// The seam did not change what the adapter means: same bytes, same
-    /// graph, through two different readers. The REPORTS differ, because a
-    /// follow always marks the read truncated and names a stop reason.
-    type NodeRow = (u32, u8, u64, Option<u32>, Option<String>, i64, i64);
+    type NodeRow = (
+        (
+            u32,
+            u8,
+            u64,
+            Option<u32>,
+            Option<u32>,
+            Option<String>,
+            Option<String>,
+        ),
+        (i64, i64, bool, bool, Option<String>),
+    );
 
     fn node_rows(g: &aetia_graph::Graph) -> Vec<NodeRow> {
         (0..g.counts().nodes as u32)
             .map(|i| {
                 let n = g.node(aetia_model::NodeId(i));
                 (
-                    i,
-                    n.kind() as u8,
-                    n.entity().0 as u64,
-                    n.pid(),
-                    n.path().map(str::to_string),
-                    n.first_ts().0,
-                    n.last_ts().0,
+                    (
+                        i,
+                        n.kind() as u8,
+                        n.entity().0 as u64,
+                        n.pid(),
+                        n.ppid(),
+                        n.path().map(str::to_string),
+                        n.exe_path().map(str::to_string),
+                    ),
+                    (
+                        n.first_ts().0,
+                        n.last_ts().0,
+                        n.severed_inbound(),
+                        n.severed_outbound(),
+                        n.severance_reason().map(str::to_string),
+                    ),
                 )
             })
             .collect()
@@ -633,6 +650,9 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             .collect()
     }
 
+    /// The seam did not change what the adapter means: same bytes, same
+    /// graph, through two different readers. The REPORTS differ, because a
+    /// follow always marks the read truncated and names a stop reason.
     #[test]
     fn a_followed_build_and_a_read_build_agree_on_the_graph() {
         let d = tmp("follow_equiv");
@@ -777,12 +797,22 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     #[test]
     fn an_idle_stop_names_the_reason_the_count_and_the_rotation_caveat() {
         let s = render_follow_end(&followed(aetia_auditd::FollowEnd::Idle));
-        assert!(
-            s.starts_with("follow: stopped (idle) after 7 lines; the snapshot is a partial read\n")
+        assert_eq!(
+            s,
+            "follow: stopped (idle) after 7 lines; the snapshot is a partial read\n  note: a rotation that renames the log rather than truncating it is indistinguishable from a quiet log, and stops here as `idle`.\n"
         );
-        assert!(s.contains("a rotation that renames the log rather than truncating it"));
-        assert!(!s.contains("partial line was held"));
-        assert!(!s.contains("could not be decoded"));
+    }
+
+    /// Pins the ORDER of the lines, which no single-branch test can.
+    #[test]
+    fn partial_undecodable_and_idle_together_come_out_in_a_fixed_order() {
+        let mut a = followed(aetia_auditd::FollowEnd::Idle);
+        a.partial_line_at_stop = 1;
+        a.invalid_utf8_lines = 2;
+        assert_eq!(
+            render_follow_end(&a),
+            "follow: stopped (idle) after 7 lines; the snapshot is a partial read\n  a partial line was held when the read stopped, and discarded: it had no newline, so whether the writer had finished it is unknowable\n  2 line(s) could not be decoded and are counted unparseable. A read build rejects the whole file for one such byte; a followed build rejects the line.\n  note: a rotation that renames the log rather than truncating it is indistinguishable from a quiet log, and stops here as `idle`.\n"
+        );
     }
 
     #[test]
