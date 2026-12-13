@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/aetia-model", "crates/aetia-graph", "crates/aetia-fixtures", "crates/aetia-query", "crates/aetia-cli", "crates/aetia-cadets", "crates/aetia-bench", "crates/aetia-auditd", "crates/aetia-eval"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/sxjalxo/Aetia"

@@ -109,6 +109,7 @@ explains the one surprising line in that report.
 | [Limitations](docs/limitations.md) | What has not been built, and what the published figures cannot be read as |
 | [docs/design.md](docs/design.md) | The specification |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | The five gates, the house rules, and how to open a pull request |
+| [CHANGELOG.md](CHANGELOG.md) | What each version changed, and which of the six schema versions moved |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability, and what counts as one here |
 
 `docs/design.md` is binding: where this README and the specification disagree,
