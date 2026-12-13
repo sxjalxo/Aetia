@@ -240,8 +240,8 @@ pub enum Command {
         /// stream order, or an event the graph rejects. Unsupported records and
         /// duplicates are counted, never fatal. Under --limit it judges only
         /// the records read. For --source auditd only the last of those can
-        /// fire: that reader reports no malformed record and cannot truncate,
-        /// so --strict is there as the builder's own safety net against an
+        /// fire: that reader reports no malformed record and cannot truncate
+        /// when read once, so --strict is there as the builder's own safety net against an
         /// event it rejects. Under --follow the read IS truncated, by the
         /// operator's own request rather than by damage, and that alone
         /// does not violate --strict.
@@ -271,7 +271,7 @@ pub enum Command {
         /// bytes. Milliseconds rather than a duration string, so that no
         /// dependency is needed to parse it. Measured from the last byte
         /// read, not from the last event produced.
-        #[arg(long, default_value_t = 5_000)]
+        #[arg(long, default_value_t = 5_000, requires = "follow")]
         follow_idle: u64,
         /// Accepted for compatibility and ignored: collapsing identical edges
         /// is the default. Passing it changes nothing; passing it together

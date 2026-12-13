@@ -37,7 +37,7 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 ///
 /// Each adapter's pre-flight and its own counts live in its own arm; only the
 /// tail after the source is open is shared. See `ingest_and_write`.
-#[allow(clippy::too_many_arguments)] // signature fixed by the CLI contract: one parameter per flag
+#[allow(clippy::too_many_arguments)] // signature fixed by the task brief, not by any CLI contract; see the BuildOptions follow-up
 pub fn build(
     inputs: &[PathBuf],
     out: &Path,
@@ -57,7 +57,8 @@ pub fn build(
         return Err(CliError::Ingest(
             "--follow is only supported for --source auditd: the CDM reader indexes entities \
              across the whole input before mapping any event, so a tail would report every \
-             not-yet-defined entity as damage"
+             not-yet-defined entity as damage. Read the finished file without --follow, or bound a \
+             CADETS read with --limit"
                 .to_string(),
         ));
     }
@@ -199,6 +200,42 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
 /// as plausible — which is exactly how the auditd adapter shipped four tasks in
 /// milliseconds against a nanosecond type. A date is self-checking: the wrong
 /// scale says `1970-` on the first look.
+/// The follow block of a build report, empty for a read build. A free
+/// function taking `AuditdCounts`, like `render_auditd_counts`, so each
+/// branch is reachable from a unit test with synthetic counts.
+fn render_follow_end(a: &AuditdCounts) -> String {
+    let mut s = String::new();
+    if let Some(end) = a.follow_end {
+        let _ = writeln!(
+            s,
+            "follow: stopped ({}) after {} lines; the snapshot is a partial read",
+            end.as_str(),
+            a.follow_records,
+        );
+        if a.partial_line_at_stop > 0 {
+            s.push_str(
+                "  a partial line was held when the read stopped, and discarded: it had no \
+                 newline, so whether the writer had finished it is unknowable\n",
+            );
+        }
+        if a.invalid_utf8_lines > 0 {
+            let _ = writeln!(
+                s,
+                "  {} line(s) could not be decoded and are counted unparseable. A read build \
+                 rejects the whole file for one such byte; a followed build rejects the line.",
+                a.invalid_utf8_lines,
+            );
+        }
+        if end == aetia_auditd::FollowEnd::Idle {
+            s.push_str(
+                "  note: a rotation that renames the log rather than truncating it is \
+                 indistinguishable from a quiet log, and stops here as `idle`.\n",
+            );
+        }
+    }
+    s
+}
+
 fn render_auditd_counts(a: AuditdCounts) -> String {
     let mut s = String::new();
     let _ = writeln!(
@@ -431,34 +468,7 @@ fn build_auditd(
 
     let mut s = render_head(out, &graph);
     s.push_str(&render_auditd_counts(a));
-    if let Some(end) = a.follow_end {
-        let _ = writeln!(
-            s,
-            "follow: stopped ({}) after {} records; the snapshot is a partial read",
-            end.as_str(),
-            a.follow_records,
-        );
-        if a.partial_line_at_stop > 0 {
-            s.push_str(
-                "  a partial line was held when the read stopped, and discarded: it had no \
-                 newline, so whether the writer had finished it is unknowable\n",
-            );
-        }
-        if a.invalid_utf8_lines > 0 {
-            let _ = writeln!(
-                s,
-                "  {} line(s) could not be decoded and are counted unparseable. A read build \
-                 rejects the whole file for one such byte; a followed build rejects the line.",
-                a.invalid_utf8_lines,
-            );
-        }
-        if end == aetia_auditd::FollowEnd::Idle {
-            s.push_str(
-                "  note: a rotation that renames the log rather than truncating it is \
-                 indistinguishable from a quiet log, and stops here as `idle`.\n",
-            );
-        }
-    }
+    s.push_str(&render_follow_end(&a));
     s.push_str(&render_graph_report(&graph));
     s.push_str(
         "note: `events unsupported` counts gaps and damaged groups together, because the model \
@@ -588,6 +598,41 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     /// The seam did not change what the adapter means: same bytes, same
     /// graph, through two different readers. The REPORTS differ, because a
     /// follow always marks the read truncated and names a stop reason.
+    type NodeRow = (u32, u8, u64, Option<u32>, Option<String>, i64, i64);
+
+    fn node_rows(g: &aetia_graph::Graph) -> Vec<NodeRow> {
+        (0..g.counts().nodes as u32)
+            .map(|i| {
+                let n = g.node(aetia_model::NodeId(i));
+                (
+                    i,
+                    n.kind() as u8,
+                    n.entity().0 as u64,
+                    n.pid(),
+                    n.path().map(str::to_string),
+                    n.first_ts().0,
+                    n.last_ts().0,
+                )
+            })
+            .collect()
+    }
+
+    fn edge_rows(g: &aetia_graph::Graph) -> Vec<(u32, u32, u32, u8, i64, Vec<u64>)> {
+        (0..g.counts().edges as u32)
+            .map(|i| {
+                let e = g.edge(aetia_model::EdgeId(i));
+                (
+                    i,
+                    e.src().0,
+                    e.dst().0,
+                    e.kind() as u8,
+                    e.ts().0,
+                    e.source_offsets().to_vec(),
+                )
+            })
+            .collect()
+    }
+
     #[test]
     fn a_followed_build_and_a_read_build_agree_on_the_graph() {
         let d = tmp("follow_equiv");
@@ -613,6 +658,8 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         let f = aetia_graph::Graph::open(&follow_out).expect("open follow");
         assert_eq!(b.counts().nodes, f.counts().nodes);
         assert_eq!(b.counts().edges, f.counts().edges);
+        assert_eq!(node_rows(&b), node_rows(&f), "same nodes, id for id");
+        assert_eq!(edge_rows(&b), edge_rows(&f), "same edges, id for id");
         assert!(!b.report().truncated, "a read file is complete");
         assert!(f.report().truncated, "a follow is partial by construction");
     }
@@ -712,6 +759,71 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             partial_line_at_stop: 0,
             invalid_utf8_lines: 0,
         }
+    }
+
+    fn followed(end: aetia_auditd::FollowEnd) -> AuditdCounts {
+        AuditdCounts {
+            follow_end: Some(end),
+            follow_records: 7,
+            ..auditd_counts()
+        }
+    }
+
+    #[test]
+    fn a_read_build_has_no_follow_block() {
+        assert_eq!(render_follow_end(&auditd_counts()), "");
+    }
+
+    #[test]
+    fn an_idle_stop_names_the_reason_the_count_and_the_rotation_caveat() {
+        let s = render_follow_end(&followed(aetia_auditd::FollowEnd::Idle));
+        assert!(
+            s.starts_with("follow: stopped (idle) after 7 lines; the snapshot is a partial read\n")
+        );
+        assert!(s.contains("a rotation that renames the log rather than truncating it"));
+        assert!(!s.contains("partial line was held"));
+        assert!(!s.contains("could not be decoded"));
+    }
+
+    #[test]
+    fn a_limit_stop_does_not_print_the_idle_only_rotation_caveat() {
+        let s = render_follow_end(&followed(aetia_auditd::FollowEnd::Limit));
+        assert_eq!(
+            s,
+            "follow: stopped (limit) after 7 lines; the snapshot is a partial read\n"
+        );
+    }
+
+    #[test]
+    fn a_rotation_stop_is_named_and_has_no_caveat() {
+        let s = render_follow_end(&followed(aetia_auditd::FollowEnd::Rotation));
+        assert_eq!(
+            s,
+            "follow: stopped (rotation) after 7 lines; the snapshot is a partial read\n"
+        );
+    }
+
+    #[test]
+    fn a_held_partial_line_is_reported_as_discarded() {
+        let mut a = followed(aetia_auditd::FollowEnd::Limit);
+        a.partial_line_at_stop = 1;
+        let s = render_follow_end(&a);
+        assert!(s.contains(
+            "  a partial line was held when the read stopped, and discarded: it had no newline, \
+             so whether the writer had finished it is unknowable\n"
+        ));
+        assert!(s.contains("after 7 lines"), "the count is follow_records");
+    }
+
+    #[test]
+    fn undecodable_lines_are_reported_with_their_count() {
+        let mut a = followed(aetia_auditd::FollowEnd::Limit);
+        a.invalid_utf8_lines = 2;
+        let s = render_follow_end(&a);
+        assert!(s.contains(
+            "  2 line(s) could not be decoded and are counted unparseable. A read build rejects \
+             the whole file for one such byte; a followed build rejects the line.\n"
+        ));
     }
 
     /// A measurement that could not be taken is reported as absent, never as
