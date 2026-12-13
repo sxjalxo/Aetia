@@ -114,6 +114,7 @@ fn a_trace_builds_into_a_queryable_snapshot() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -144,6 +145,7 @@ fn the_summary_reports_every_drop_counter() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     assert_eq!(
@@ -227,6 +229,7 @@ fn the_whole_cadets_summary_is_pinned_byte_for_byte() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -279,6 +282,7 @@ fn the_whole_default_cadets_summary_is_pinned_byte_for_byte() {
         None,
         None,
         true,
+        None,
     )
     .expect("build");
 
@@ -330,6 +334,7 @@ fn unsupported_records_are_counted_rather_than_failing_the_build() {
         None,
         None,
         false,
+        None,
     )
     .expect("build succeeds");
     let g = Graph::open(&out).expect("open");
@@ -350,6 +355,7 @@ fn the_summary_names_why_events_were_unsupported() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     assert_eq!(
@@ -384,6 +390,7 @@ fn pass_one_unsupported_records_are_counted_and_named_by_type() {
         None,
         None,
         false,
+        None,
     )
     .expect("unsupported is never fatal");
     assert_eq!(
@@ -426,6 +433,7 @@ fn the_summary_separates_gaps_from_damage_in_the_pass_one_breakdown() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     assert_eq!(
@@ -458,6 +466,7 @@ fn strict_mode_does_not_fail_on_unsupported_records() {
         None,
         None,
         false,
+        None,
     )
     .expect("unsupported is counted, not fatal");
     assert!(line(&s, EVENTS).ends_with("unsupported: 1"), "{s}");
@@ -487,6 +496,7 @@ fn strict_mode_fails_on_a_malformed_record_and_names_it() {
         None,
         None,
         false,
+        None,
     )
     .unwrap_err();
     assert_eq!(err.exit_code().code(), 1);
@@ -504,6 +514,7 @@ fn strict_mode_fails_on_a_malformed_record_and_names_it() {
         None,
         None,
         false,
+        None,
     )
     .expect("lenient still builds");
     assert_eq!(
@@ -553,6 +564,7 @@ fn strict_mode_does_not_fail_on_a_duplicate() {
         None,
         None,
         false,
+        None,
     )
     .expect("fine");
     assert_eq!(
@@ -573,6 +585,7 @@ fn strict_mode_fails_on_a_kind_conflict() {
         None,
         None,
         false,
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
@@ -591,6 +604,7 @@ fn a_limit_bounds_what_strict_judges_for_a_kind_conflict() {
         Some(1),
         None,
         false,
+        None,
     )
     .expect("conflict is beyond the limit");
     assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
@@ -603,6 +617,7 @@ fn a_limit_bounds_what_strict_judges_for_a_kind_conflict() {
         Some(8),
         None,
         false,
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("kind_conflicts = 1"), "{err}");
@@ -622,6 +637,7 @@ fn a_limit_bounds_what_strict_judges_for_a_malformed_record() {
         Some(1),
         None,
         false,
+        None,
     )
     .expect("malformed is beyond the limit");
     assert!(s.contains("CUT SHORT BY LIMIT"), "{s}");
@@ -635,6 +651,7 @@ fn a_limit_bounds_what_strict_judges_for_a_malformed_record() {
         Some(8),
         None,
         false,
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("malformed = 1"), "{err}");
@@ -655,6 +672,7 @@ fn a_limit_stops_both_passes_and_is_recorded() {
         Some(5),
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -720,6 +738,7 @@ fn a_limit_makes_a_later_definition_unresolved_and_says_so() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     assert!(whole.contains("mapped: 1"), "{whole}");
@@ -732,6 +751,7 @@ fn a_limit_makes_a_later_definition_unresolved_and_says_so() {
         Some(2),
         None,
         false,
+        None,
     )
     .expect("bounded");
     assert!(
@@ -754,6 +774,7 @@ fn a_limit_that_is_not_reached_says_so() {
         Some(50),
         None,
         false,
+        None,
     )
     .expect("build");
     assert!(s.contains("limit: 50 source records (not reached)"), "{s}");
@@ -768,6 +789,7 @@ fn a_limit_that_is_not_reached_says_so() {
         Some(7),
         None,
         false,
+        None,
     )
     .expect("build");
     assert!(s.contains("limit: 7 source records (not reached)"), "{s}");
@@ -784,6 +806,7 @@ fn a_missing_input_file_is_an_error_not_a_panic() {
         None,
         None,
         false,
+        None,
     )
     .unwrap_err();
     assert_eq!(err.exit_code().code(), 1);
@@ -820,6 +843,7 @@ fn a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph() {
         None,
         Some(&schema_path),
         false,
+        None,
     )
     .expect("lenient build writes");
     assert!(s.contains("READ TRUNCATED"), "{s}");
@@ -857,6 +881,7 @@ fn a_truncated_read_is_stated_plainly_and_still_builds_the_salvaged_graph() {
         None,
         Some(&schema_path),
         false,
+        None,
     )
     .unwrap_err();
     assert_eq!(err.exit_code().code(), 1);
@@ -877,6 +902,7 @@ fn a_limit_that_reaches_a_truncation_does_not_hide_it() {
         Some(10),
         Some(&schema_path),
         false,
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("truncated = 1"), "{err}");
@@ -952,6 +978,7 @@ fn a_truncated_build_marks_the_snapshot_partial() {
         None,
         Some(&schema_path),
         false,
+        None,
     )
     .expect("lenient build writes");
 
@@ -1006,6 +1033,7 @@ fn a_truncated_read_and_a_collapse_are_both_recorded() {
             None,
             Some(&schema_path),
             dedupe,
+            None,
         )
         .expect("lenient build writes");
         (summary, Graph::open(&dir.join(out)).expect("open"))
@@ -1069,6 +1097,7 @@ fn a_bounded_build_is_not_marked_truncated() {
         Some(5),
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -1092,6 +1121,7 @@ fn inspect_does_not_call_a_bounded_snapshot_complete() {
         Some(5),
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -1115,6 +1145,7 @@ fn a_complete_build_is_not_marked_truncated() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -1134,6 +1165,7 @@ fn inspect_reports_a_partial_graph_in_both_formats() {
         None,
         Some(&schema_path),
         false,
+        None,
     )
     .expect("lenient build writes");
 
@@ -1153,7 +1185,17 @@ fn two_files_build_one_graph_with_the_cross_file_edge() {
     let d = fresh("two_files_build_one_graph_with_the_cross_file_edge");
     let paths = aetia_fixtures::split_trace(&d).expect("fixture");
     let out = d.join("split.aetia");
-    build(&paths, &out, SourceKind::Cadets, false, None, None, false).expect("build");
+    build(
+        &paths,
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        false,
+        None,
+    )
+    .expect("build");
 
     let g = Graph::open(&out).expect("open");
     assert_eq!(
@@ -1179,7 +1221,17 @@ fn an_edge_ordinal_from_a_two_file_build_resolves_to_its_input() {
     let d = fresh("an_edge_ordinal_from_a_two_file_build_resolves_to_its_input");
     let paths = aetia_fixtures::split_trace(&d).expect("fixture");
     let out = d.join("resolve.aetia");
-    build(&paths, &out, SourceKind::Cadets, false, None, None, false).expect("build");
+    build(
+        &paths,
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        false,
+        None,
+    )
+    .expect("build");
 
     let g = Graph::open(&out).expect("open");
     let r = g.report();
@@ -1217,7 +1269,17 @@ fn auditd_refuses_several_inputs() {
     let b = aetia_fixtures::auditd_clean_trace(&d).expect("fixture");
     let out = d.join("o.aetia");
 
-    let err = build(&[a, b], &out, SourceKind::Auditd, false, None, None, false).unwrap_err();
+    let err = build(
+        &[a, b],
+        &out,
+        SourceKind::Auditd,
+        false,
+        None,
+        None,
+        false,
+        None,
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("one input"), "{err}");
 }
 
@@ -1226,7 +1288,17 @@ fn inspect_names_the_inputs_a_snapshot_was_built_from() {
     let d = fresh("inspect_names_the_inputs_a_snapshot_was_built_from");
     let paths = aetia_fixtures::split_trace(&d).expect("fixture");
     let out = d.join("two.aetia");
-    build(&paths, &out, SourceKind::Cadets, false, None, None, false).expect("build");
+    build(
+        &paths,
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        false,
+        None,
+    )
+    .expect("build");
 
     let text = aetia_cli::inspect(&out, false, aetia_cli::InspectFormat::Text).unwrap();
     assert!(text.contains("split-a.bin"), "{text}");
@@ -1245,7 +1317,17 @@ fn a_strict_build_refuses_out_of_order_inputs() {
     let reversed = vec![paths[1].clone(), paths[0].clone()];
     let out = d.join("o.aetia");
 
-    let err = build(&reversed, &out, SourceKind::Cadets, true, None, None, false).unwrap_err();
+    let err = build(
+        &reversed,
+        &out,
+        SourceKind::Cadets,
+        true,
+        None,
+        None,
+        false,
+        None,
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("out_of_order"), "{err}");
     assert!(!out.exists(), "strict writes no snapshot");
 
@@ -1258,6 +1340,7 @@ fn a_strict_build_refuses_out_of_order_inputs() {
         None,
         None,
         false,
+        None,
     )
     .expect("lenient");
     assert!(s.contains("INPUTS OUT OF ORDER"), "{s}");
@@ -1276,6 +1359,7 @@ fn an_in_order_build_does_not_warn_and_the_warning_reads_cleanly() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     assert!(!ok.contains("OUT OF ORDER"), "{ok}");
@@ -1289,6 +1373,7 @@ fn an_in_order_build_does_not_warn_and_the_warning_reads_cleanly() {
         None,
         None,
         false,
+        None,
     )
     .expect("lenient");
     let l = line(&s, "INPUTS OUT OF ORDER");
@@ -1305,7 +1390,17 @@ fn an_in_order_build_does_not_warn_and_the_warning_reads_cleanly() {
 fn an_empty_input_list_is_an_error_not_a_panic() {
     let d = fresh("an_empty_input_list_is_an_error_not_a_panic");
     for kind in [SourceKind::Cadets, SourceKind::Auditd] {
-        let err = build(&[], &d.join("o.aetia"), kind, false, None, None, false).unwrap_err();
+        let err = build(
+            &[],
+            &d.join("o.aetia"),
+            kind,
+            false,
+            None,
+            None,
+            false,
+            None,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("no input"), "{err}");
     }
 }
@@ -1338,7 +1433,17 @@ fn a_query_document_names_every_input_in_order() {
     let d = fresh("a_query_document_names_every_input_in_order");
     let paths = aetia_fixtures::split_trace(&d).expect("fixture");
     let out = d.join("two.aetia");
-    build(&paths, &out, SourceKind::Cadets, false, None, None, false).expect("build");
+    build(
+        &paths,
+        &out,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        false,
+        None,
+    )
+    .expect("build");
 
     let doc = why_doc_of(&out, "/tmp/vUgefal");
     let inputs = doc["provenance"]["inputs"]
@@ -1368,6 +1473,7 @@ fn a_query_document_reports_a_truncated_build() {
         None,
         Some(&schema_path),
         false,
+        None,
     )
     .expect("lenient build writes");
 
@@ -1390,6 +1496,7 @@ fn a_query_document_reports_a_bounded_build() {
         Some(8),
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -1414,6 +1521,7 @@ fn a_zero_node_snapshot_survives_every_surface() {
         Some(4),
         None,
         false,
+        None,
     )
     .expect("build");
     assert!(summary.contains("nodes: 0   edges: 0"), "{summary}");
@@ -1456,6 +1564,7 @@ fn a_query_against_an_empty_graph_is_no_match_not_a_crash() {
         Some(4),
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -1502,6 +1611,7 @@ fn dedupe_collapses_a_doubled_trace_and_keeps_every_offset() {
         None,
         None,
         false,
+        None,
     )
     .expect("single");
     let doubled = vec![input.clone(), input.clone()];
@@ -1513,9 +1623,20 @@ fn dedupe_collapses_a_doubled_trace_and_keeps_every_offset() {
         None,
         None,
         false,
+        None,
     )
     .expect("plain");
-    build(&doubled, &dd, SourceKind::Cadets, false, None, None, true).expect("dedup");
+    build(
+        &doubled,
+        &dd,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        true,
+        None,
+    )
+    .expect("dedup");
 
     let gs = Graph::open(&single).expect("single");
     let gp = Graph::open(&plain).expect("plain");
@@ -1575,6 +1696,7 @@ fn the_summary_says_when_edges_were_deduplicated_and_only_then() {
             None,
             None,
             dedupe,
+            None,
         )
         .expect("build")
     };

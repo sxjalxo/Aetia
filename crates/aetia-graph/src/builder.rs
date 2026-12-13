@@ -77,9 +77,12 @@ impl GraphBuilder {
     }
 
     /// Stop accepting events after `limit` have been mapped. Recorded in the
-    /// report so a bounded build can never be mistaken for a full one — and
-    /// kept distinct from `truncated`, which is a decode error rather than a
-    /// bound the operator asked for.
+    /// report so a bounded build can never be mistaken for a full one — and,
+    /// for a CADETS read, kept distinct from `truncated`, which there is a
+    /// decode error rather than a bound the operator asked for. Under
+    /// `--follow --limit N` both are set on every snapshot, whichever stop
+    /// fired first: `truncated` then records only that the read did not reach
+    /// the end of the input.
     ///
     /// This counts mapped events, which is not what `aetia build --limit` means:
     /// that bounds how many SOURCE RECORDS each pass reads, so it usually stops
@@ -91,8 +94,11 @@ impl GraphBuilder {
         self
     }
 
-    /// Record that the source's read ended early at a decode error, so the
-    /// graph this builder freezes is PARTIAL.
+    /// Record that the source's read did not reach the end of its input, so
+    /// the graph this builder freezes is PARTIAL. The cause is either a
+    /// decode error (CADETS) or a follow stop (auditd); the flag does not say
+    /// which. A limit or idle stop is not damage; a rotation or error stop
+    /// may be, and the stop reason in the build report says which.
     ///
     /// Deliberately not on the `Source` trait: only an adapter reading a
     /// framed binary stream has the concept, and §4's seam stays two methods

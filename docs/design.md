@@ -347,9 +347,20 @@ the construction side never holds the input and its memory grows only with the
 graph. Whether the *adapter* holds the input is the adapter's own choice and is
 stated per adapter: `aetia-cadets` streams through a `BufReader` and never holds
 the file, while `aetia-auditd` reads the whole file into a `String` before
-iterating (Appendix C states the ceiling and why). Neither is a live or
-incremental reader — see §11. A malformed record is counted and skipped;
-`--strict` promotes it to a fatal error for CI use.
+iterating (Appendix C states the ceiling and why), unless it is asked to
+follow. A malformed record is counted and skipped; `--strict` promotes it to
+a fatal error for CI use.
+
+The auditd adapter reads its lines through one of two readers: the resident
+string above, or, under `--follow`, a reader over a file still being written.
+The follow reader stops at the first of four reasons, rendered `limit`,
+`idle`, `rotation` and `error`, and every one of them marks the snapshot a
+truncated read. It yields a line only once its newline has arrived. `None`
+from it means no further line will arrive, never "not yet", and that is why
+`Grouper::finish` runs on every exit path: the last open group is closed
+rather than lost. CADETS has no follow reader, because its pass one must see
+every input before pass two maps any event. What a follow does and does not
+cover is in `limitations.md`.
 
 `aetia-cadets` accepts several input files and reads them as one logical
 stream. Its pass one indexes entities across **every** input before pass two
@@ -609,12 +620,20 @@ size. The flag has to be stored, because a frozen graph cannot reconstruct it at
 any price: it exists only at build time and nothing in the snapshot implies it.
 `severed_nodes` is the precedent for persisting a build-time fact so that
 `inspect` can answer after the build, not for leaving one to be derived. It is
-kept distinct from `limit_applied`, because one is a decode error that ended
-the read and the other is a bound the operator asked for; conflating them is
-the confusion Appendix A §2 exists to prevent. An adapter with no notion of a
-truncated read, such as auditd, leaves the flag false, vacuously: so
-`read: complete` means no adapter reported a truncated read, not that the input
-was proven whole.
+kept distinct from `limit_applied` for a CADETS read, because there one is a
+decode error that ended the read and the other is a bound the operator asked
+for; conflating them is the confusion Appendix A §2 exists to prevent. The
+flag itself means only that the read did not reach the end of its input: a
+decode error sets it, and so does any follow stop. A limit or idle stop is not
+damage; a rotation or error stop may be, and the stop reason in the build
+report says which. Under `--follow --limit N` both flags are set on every
+snapshot, whichever stop fired first, so `truncated` alone says nothing about
+damage. An adapter with no notion of a
+truncated read, such as a read-once auditd build, leaves the flag false,
+vacuously: so `read: complete` means no adapter reported a truncated read, not
+that the input was proven whole. A followed auditd build always sets it,
+including after an idle stop over a log that had in fact ended, because the
+reader cannot tell a quiet log from a finished one.
 
 **The report says whether the edge table was collapsed.** `ReportBlock` stores
 `deduped` as a `u64` holding 0 or 1, in the slot immediately after `truncated`,
@@ -1128,7 +1147,7 @@ a different set, which is exactly what the gap used to hide.
 ## 7. Command-Line Interface (`aetia-cli`)
 
 ```
-aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored]
+aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored] [--follow [--follow-idle MS]]
 aetia inspect     trace.aetia [--verify] [--format text|json]
 aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
@@ -1173,25 +1192,31 @@ read the same prefix, so the entity set is bounded too: an event in that prefix
 whose subject or object is defined later in the trace is counted as "never
 defined", which a bounded run expects and which is not evidence of damage. It is
 recorded in the `IngestReport`, so a bounded build can never be mistaken for
-a full one — and it is kept distinct there from `truncated`, which records a
-decode error that ended the read rather than a bound the operator asked for.
+a full one — and, for a CADETS read, it is kept distinct there from
+`truncated`, which records a decode error that ended the read rather than a
+bound the operator asked for. (A followed auditd build with `--limit` sets both
+on every snapshot; see the `truncated` paragraph above.)
 
 `--schema FILE` on `build` supplies the Avro schema for a raw datum stream (no
 container header). A container file carries its own schema, so the flag is
 unneeded for one; a raw stream without it is rejected. With several inputs the
 one schema applies to all of them, which are chunks of one topic.
 
-`--source` selects the adapter and defaults to `cadets`. `--limit` and
-`--schema` are both CADETS pre-flight concepts — one bounds a two-pass read, the
-other describes a raw Avro datum stream — so under `--source auditd` they are
-**refused with an error, not ignored**. A bounded auditd build does not exist
-and the error says so; accepting a flag that cannot mean what it says is the
+`--source` selects the adapter and defaults to `cadets`. `--schema`
+describes a raw Avro datum stream, so under `--source auditd` it is **refused
+with an error, not ignored**. `--limit` bounds a two-pass read, which a log
+read once does not have, so it is refused for auditd too, and the error says
+so, unless `--follow` is given: a follow is one bounded pass, and a cap on
+records read is exactly what `--limit` then means. Accepting a flag that
+cannot mean what it says is the
 same class of dishonesty as reporting an unmeasured number as zero, and silently
 giving it a different meaning per adapter is worse. The same holds for more
 than one input: `--source auditd` reads one log and **refuses several**, saying
 so. An empty input list is an error under either adapter. Under `--source auditd`,
 `--strict` has exactly one live effect, an event the graph rejects: that adapter
-reports no truncated read, no kind conflict and no malformed record.
+reports no truncated read when read once, no kind conflict and no malformed
+record. Under `--follow` the read is always truncated, by the operator's own
+request rather than by damage, and that alone does not violate `--strict`.
 
 **`build` deduplicates by default; `--no-dedupe` opts out.** The collapse §5
 describes — edges identical in all four of `(src, dst, kind, ts)` become one
@@ -3011,11 +3036,12 @@ Deliberately excluded from v0.1. Each requires its own design pass.
 - PyO3 Python bindings over the stabilized Rust API.
 - Live and streaming telemetry adapters: tailing a running auditd, Sysmon,
   Falco, Tetragon. The auditd adapter in Appendix C reads a completed log file,
-  as the CADETS adapter does; no live source exists, and reading a batch from
-  disk is a choice both adapters share.
+  as the CADETS adapter does. Following a growing auditd file shipped later,
+  as a polling tail (`limitations.md`); no pushed or daemon source exists.
 - Wider auditd coverage: the `ausearch` and `auparse` formats, syscall tables
   for architectures other than x86_64, setuid/setgid privilege transitions, and
-  a bounded (`--limit`) auditd build.
+  a bounded (`--limit`) auditd build of a log read once. A bounded build exists
+  only under `--follow`.
 - Sysmon/EVTX, the next structurally distant direction, gated on the
   no-new-dependency decision: EVTX is binary and its XML export needs a parser.
 - Graph reduction: CPR-style merging and redundant-dependency elimination.
@@ -4212,8 +4238,9 @@ conflates them. §12.4 is why that is a reporting matter, not a model one.
 
     aetia build path/to/audit.log --source auditd -o auditd.aetia
 
-`--limit` and `--schema` are refused rather than ignored, and `--strict` has one
-live effect (§7). The summary on a synthetic twelve-line trace, elided:
+`--schema` is refused rather than ignored, `--limit` is refused unless
+`--follow` is given, and `--strict` has one live effect (§7). The summary on a
+synthetic twelve-line trace, elided:
 
 ```
 nodes: 7   edges: 7
@@ -4364,7 +4391,8 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    position. Failing loudly is still right, since lossy decoding would silently
    corrupt field values, and it is moot for the input that matters: 0 non-ASCII
    bytes in 30,299,824. The same read sets the memory ceiling, roughly 30 MB
-   resident for the measured capture.
+   resident for the measured capture. That describes a read build; a followed
+   build validates UTF-8 per line instead (`limitations.md`).
 5. **A quoted value is never searched for fields.** Double-quoted values measured
    zero key-like tokens in 539,172 quoted fields, because auditd hex-encodes
    values with special characters instead. Single-quoted `msg='…'` regions on
@@ -4376,9 +4404,15 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    holds one entry per **distinct serial** it has seen (31,893 on the capture,
    against 32,236 groups) and the
    drop-reason map's cardinality is bounded only by the input line count. Both are
-   accepted: the whole file is resident by design, so neither can amplify beyond a
-   constant factor of memory already committed, and bounding the serial set would
-   make `reopened serials` inexact.
+   accepted for a read build: the whole file is resident by design, so neither
+   can amplify beyond a constant factor of memory already committed, and
+   bounding the serial set would make `reopened serials` inexact. Under
+   `--follow` the file is not resident and the premise lapses for the serial
+   set: a follow can run indefinitely, so that ceiling is reachable, and the
+   growth is not observable from the build report. It prints `reopened
+   serials`, a different measurement that is no proxy for the size of the
+   set. The reason map stays unbounded in cardinality; `map.rs` bounds the
+   values interpolated into a reason.
 7. **`AuditdCounts` describes however much of the iterator was consumed**, with
    `drained` saying whether that was all of it. A partially consumed pass is
    internally consistent — `mapped + gaps + damaged == groups` still holds — so
@@ -4395,5 +4429,5 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
 10. **Timestamps are exact to the millisecond and no finer**, and the representable
     range ends in the year 2262. Both are stated in §4, where a reader comparing
     the two adapters' graphs will look.
-11. **`--limit` and `--schema` are refused, not ignored**, and a bounded auditd
-    build does not exist yet. Stated in §7.
+11. **`--schema` is refused, not ignored**, and `--limit` is refused for a log
+    read once; under `--follow` it bounds the records read. Stated in §7.

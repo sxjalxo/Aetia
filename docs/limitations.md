@@ -147,13 +147,94 @@ Stated here rather than discovered later.
 - **Severance marking is best-effort in one respect.** It no longer depends on
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
-- **Batch readers only. No live or streaming source exists.** `Source` now
-  carries two structurally unalike adapters — an Avro container of typed CDM
-  records with a uuid per entity, and a line-oriented text log carrying no entity
-  ids at all — and making it do so required factoring a generic tail out of a CLI
-  that had been CADETS-shaped. That much is proven, and `design.md` §12 is
-  the evidence. The axis that is *not* proven is a different one: **both adapters
-  read a whole file that is already on disk.** Neither tails a running source,
-  and the auditd reader additionally holds its entire input in memory, where the
-  CDM18 reader streams through a `BufReader` in two passes. Live, streaming and
-  incremental adapters are recorded in §11.
+- **Live reading exists for auditd only, and a followed snapshot is a partial
+  read by construction.** `build --source auditd --follow` tails a log that is
+  still being written. It stops at the first of: a record limit (`--limit`),
+  an idle timeout (`--follow-idle <MS>`, default 5000, valid only with
+  `--follow`), a detected truncation of the file, or a read error. The report
+  names the reason (`limit`, `idle`, `rotation`, `error`) and says the snapshot
+  is a partial read, and the snapshot is stored with its truncated flag set.
+  This is true on every exit path, including the ones that went well. An idle
+  stop over a log that genuinely ended produces a snapshot that is in fact
+  complete, but the reader cannot tell a quiet log from a finished one, so it
+  reports partial either way. That is deliberate and conservative: the tool
+  never claims a completeness it cannot know. Under `--strict` the truncation
+  is the operator's own request, not damage, and by itself does not violate
+  it. A line with no terminating newline when the read stops is a write in
+  progress; it is always discarded, never parsed. It is reported (the
+  follow block says a partial line was held) on an idle, rotation or error
+  stop, but not on a `limit` stop: there the buffer can hold whole lines the
+  limit merely declined to read, so no count is made. Snapshots stay
+  immutable and single-freeze: a follow builds one snapshot when it stops, and
+  nothing updates it afterwards.
+
+  **CADETS stays batch, and cannot be tailed.** Its pass one indexes entities
+  across every input before pass two maps any event. A tail would report every
+  entity not yet defined as damage and sever the causal chain at each cut.
+  The auditd adapter has no such first pass, which is why it can follow.
+
+  What the wider axis still lacks: the live reader is a polling file tail
+  (100 ms, not configurable). Nothing receives pushed records, and Sysmon,
+  Falco and Tetragon sources are recorded in §11. `Source` carries two
+  structurally unalike adapters, an Avro container of typed CDM records with a
+  uuid per entity and a text log with no entity ids at all, and `design.md`
+  §12 is the evidence for that.
+- **A followed build and a read build decode UTF-8 differently.** A read build
+  decodes the whole file at once, so one invalid byte rejects every line. A
+  followed build validates per line, so one invalid line is rejected and
+  counted unparseable while the rest survive. The same bytes therefore give
+  different results through the two readers. The follow report prints how many
+  lines it rejected this way. Unifying them would change a shipped path with
+  golden tests and the E3 snapshot behind it, so the divergence was accepted.
+- **Rotation detection is partial, and one case misleads.** Rotation is
+  checked only when a read returns no bytes, by comparing the file's length
+  with the reader's offset. Three cases follow from that.
+  - *Truncation in place* (`logrotate copytruncate`) is detected and stops
+    the follow as `rotation`.
+  - *Rename, then create* is not detected without a per-platform file
+    identity check. The old handle keeps serving the old file, nothing
+    shrinks, and the read ends as `idle`. The report says so. Both this and
+    the case above end in a partial snapshot; only the reason differs.
+  - *Truncate, then regrow past the old offset within one poll* (100 ms) is
+    not detected and is worse, because it is not merely unnoticed. The handle's
+    position now points into the middle of different content, so the next read
+    returns bytes from mid-record. They are appended to any partial line
+    already buffered and the splice is yielded as an ordinary line. The length
+    check never fires, because the file is no longer short. The spliced line
+    is almost certainly counted unparseable, since the parser requires a
+    `type=` and an `msg=audit(...)` header, but almost certainly is not
+    never. No stop reason or count reveals that this happened.
+
+  The third case was not fixed. A metadata check on non-zero reads was
+  considered and rejected: placed correctly, it collides with the invariant
+  that anything buffered at a read-path stop contains no newline, since bytes
+  from the new file can carry one, and breaking that invariant is what
+  produced a miscounted partial line during development. Closing the hole
+  needs per-platform file identity, which the detect-and-report scope of this
+  feature excludes.
+- **A followed input with no newline never terminates and grows without
+  bound.** Three bad properties share one input. The idle clock runs from the
+  last byte read, not the last line framed, because a follow that stopped
+  while records were still arriving would be a bug. So a writer that emits
+  bytes forever without completing a line keeps the follow alive forever.
+  Its buffer grows without bound, because a line is released only when its
+  newline arrives. And there is no signal handling, so killing the process
+  produces no snapshot and no diagnostic: the operator gets nothing rather
+  than a partial answer. `--limit` is no escape, since it counts framed lines
+  and none are ever framed. auditd writes whole lines, so this is pathological
+  rather than expected; following a binary file, or a log with one corrupt and
+  very long record, is how it would happen. No maximum line length was added,
+  because that would introduce a drop class the design explicitly excludes.
+  Do not follow a file you have not already confirmed is a text auditd log.
+- **A follow can reach a memory ceiling that a file read never could, and
+  the report does not show it coming.** The grouper keeps a set of closed
+  serials that grows with every distinct serial, and the drop-reason map
+  grows with the number of distinct reasons. Both were accepted because a
+  file read keeps the whole input resident anyway. A follow can run
+  indefinitely, since nothing in the input bounds it, so the ceiling is now
+  reachable. The growth is not observable from the build report: it prints
+  `reopened serials`, which counts reopen events, one per time a serial
+  returns after its group closed (a serial split into N fragments gives N-1).
+  That is a different measurement and not a proxy for the size of the set, so
+  a log with no reopen events can still hold an enormous one. Bounding the set
+  would make the reopened count inexact, which is why it was not bounded.

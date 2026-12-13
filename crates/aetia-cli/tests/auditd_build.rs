@@ -32,6 +32,7 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -113,6 +114,7 @@ fn the_whole_auditd_summary_is_pinned_byte_for_byte() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -165,6 +167,7 @@ fn the_whole_default_auditd_summary_is_pinned_byte_for_byte() {
         None,
         None,
         true,
+        None,
     )
     .expect("build");
 
@@ -194,6 +197,7 @@ fn the_enriched_form_builds_an_identical_graph() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     build(
@@ -204,6 +208,7 @@ fn the_enriched_form_builds_an_identical_graph() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -230,6 +235,7 @@ fn the_summary_separates_gaps_from_damage() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -287,6 +293,58 @@ fn the_binary_builds_an_auditd_trace_through_the_source_flag() {
 }
 
 #[test]
+fn the_binary_follows_an_auditd_log_and_marks_the_snapshot_truncated() {
+    let d = dir("binary_follow");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let out = d.join("g.aetia");
+
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_aetia"))
+        .args([
+            "build",
+            "--source",
+            "auditd",
+            "--follow",
+            "--follow-idle",
+            "50",
+        ])
+        .arg(&input)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .expect("run aetia");
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "stderr {stderr}");
+    assert!(
+        stdout.contains("follow: stopped (idle)"),
+        "the follow block is printed: {stdout}"
+    );
+    let g = aetia_graph::Graph::open(&out).expect("open");
+    assert!(g.report().truncated, "a follow is partial by construction");
+}
+
+#[test]
+fn follow_idle_without_follow_is_a_usage_error_and_a_plain_build_is_not() {
+    let d = dir("idle_requires_follow");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let run = |extra: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_aetia"))
+            .args(["build", "--source", "auditd"])
+            .args(extra)
+            .arg(&input)
+            .arg("-o")
+            .arg(d.join("g.aetia"))
+            .output()
+            .expect("run aetia")
+    };
+    assert!(!run(&["--follow-idle", "50"]).status.success());
+    assert!(
+        run(&[]).status.success(),
+        "the default must not trip requires"
+    );
+}
+
+#[test]
 fn the_default_source_is_cadets_so_existing_invocations_are_unchanged() {
     assert_eq!(SourceKind::default(), SourceKind::Cadets);
 }
@@ -307,6 +365,7 @@ fn limit_and_schema_are_refused_for_auditd() {
         Some(10),
         None,
         false,
+        None,
     )
     .expect_err("--limit must be refused");
     assert!(err.to_string().contains("limit"), "{err}");
@@ -320,6 +379,7 @@ fn limit_and_schema_are_refused_for_auditd() {
         None,
         Some(&schema),
         false,
+        None,
     )
     .expect_err("--schema must be refused");
     assert!(err.to_string().contains("schema"), "{err}");

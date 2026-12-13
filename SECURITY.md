@@ -47,11 +47,17 @@ attacker-controlled by assumption. So the following are in scope:
 Out of scope:
 
 - Running out of memory or disk on an input genuinely larger than the machine.
-  Aetia reads whole files, and the auditd adapter holds its entire input in
-  memory; that limit is documented, not a vulnerability.
+  Aetia reads whole files, and a read-once auditd build holds its entire input
+  in memory; that limit is documented, not a vulnerability.
 - Incorrect modelling of an event type. That's a correctness issue, so please do
   file it as a normal issue.
 - Anything in `bench/`, `eval/` or the fixtures, which take trusted local input.
+
+Not decided either way: `aetia build --source auditd --follow` can run without
+terminating and can grow memory without bound on some inputs.
+`docs/limitations.md` describes these conditions. They are neither excluded
+above nor promised as in scope. A researcher who finds one should report it
+privately, as for anything else here.
 
 ## Disclosure
 
