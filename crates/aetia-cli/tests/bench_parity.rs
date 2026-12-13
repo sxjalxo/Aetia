@@ -3,6 +3,7 @@
 //! they ever diverge, the benchmark is measuring something the product does
 //! not do, and that must fail loudly rather than quietly.
 
+use aetia_cli::BuildOptions;
 use aetia_graph::Graph;
 
 fn dir(name: &str) -> std::path::PathBuf {
@@ -27,11 +28,7 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
         std::slice::from_ref(&input),
         &via_build,
         aetia_cli::SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
     let built = Graph::open(&via_build).expect("open build output");
@@ -75,11 +72,7 @@ fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
         std::slice::from_ref(&input),
         &plain_path,
         aetia_cli::SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("plain build");
     let plain = Graph::open(&plain_path).expect("open plain");
@@ -89,11 +82,10 @@ fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
         std::slice::from_ref(&input),
         &dedup_path,
         aetia_cli::SourceKind::Cadets,
-        false,
-        None,
-        None,
-        true,
-        None,
+        BuildOptions {
+            dedupe: true,
+            ..Default::default()
+        },
     )
     .expect("dedup build");
     let dedup = Graph::open(&dedup_path).expect("open dedup");
@@ -178,11 +170,7 @@ fn the_bench_loop_and_build_agree_on_inputs_with_drops() {
             std::slice::from_ref(input),
             &via_build,
             aetia_cli::SourceKind::Cadets,
-            false,
-            None,
-            None,
-            false,
-            None,
+            BuildOptions::default(),
         )
         .expect("build");
         let built = Graph::open(&via_build).expect("open");
@@ -219,11 +207,7 @@ fn the_bench_loop_and_build_agree_across_several_inputs() {
         &inputs,
         &via_build,
         aetia_cli::SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
     let built = Graph::open(&via_build).expect("open build output");

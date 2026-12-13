@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use aetia_cli::{build, BudgetArgs, Format, QueryKind, SourceKind};
+use aetia_cli::{build, BudgetArgs, BuildOptions, Format, QueryKind, SourceKind};
 use aetia_graph::Graph;
 use aetia_model::EdgeId;
 
@@ -216,33 +216,24 @@ fn dedupe_changes_no_answer_when_it_actually_collapses() {
         std::slice::from_ref(&input),
         &single,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("single");
     build(
         &doubled,
         &plain,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("plain");
     build(
         &doubled,
         &dd,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        true,
-        None,
+        BuildOptions {
+            dedupe: true,
+            ..Default::default()
+        },
     )
     .expect("dedup");
 
@@ -304,26 +295,15 @@ fn dedupe_keeps_the_false_dependency_guarantee_through_auditd() {
         let plain = dir.join("plain.aetia");
         let dd = dir.join("dedup.aetia");
         let inputs = vec![input];
-        build(
-            &inputs,
-            &plain,
-            SourceKind::Auditd,
-            false,
-            None,
-            None,
-            false,
-            None,
-        )
-        .expect("plain");
+        build(&inputs, &plain, SourceKind::Auditd, BuildOptions::default()).expect("plain");
         build(
             &inputs,
             &dd,
             SourceKind::Auditd,
-            false,
-            None,
-            None,
-            true,
-            None,
+            BuildOptions {
+                dedupe: true,
+                ..Default::default()
+            },
         )
         .expect("dedup");
 
@@ -396,22 +376,21 @@ fn dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix() {
         &inputs,
         &plain,
         SourceKind::Cadets,
-        false,
-        Some(LIMIT),
-        None,
-        false,
-        None,
+        BuildOptions {
+            limit: Some(LIMIT),
+            ..Default::default()
+        },
     )
     .expect("plain");
     build(
         &inputs,
         &dd,
         SourceKind::Cadets,
-        false,
-        Some(LIMIT),
-        None,
-        true,
-        None,
+        BuildOptions {
+            limit: Some(LIMIT),
+            dedupe: true,
+            ..Default::default()
+        },
     )
     .expect("dedup");
     let (gp, gd) = (
@@ -481,26 +460,15 @@ fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
     ];
     let plain = dir.join("plain.aetia");
     let dd = dir.join("dedup.aetia");
-    build(
-        &inputs,
-        &plain,
-        SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
-    )
-    .expect("plain");
+    build(&inputs, &plain, SourceKind::Cadets, BuildOptions::default()).expect("plain");
     build(
         &inputs,
         &dd,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        true,
-        None,
+        BuildOptions {
+            dedupe: true,
+            ..Default::default()
+        },
     )
     .expect("dedup");
     let (gp, gd) = (
