@@ -129,8 +129,27 @@ impl AuditdSource {
     }
 }
 
+/// Where lines come from. A two-variant enum rather than a trait object:
+/// dispatch stays static, and the batch path keeps handing out borrows of
+/// the resident string with no per-line allocation.
+enum Lines<'a> {
+    Memory(std::str::Lines<'a>),
+}
+
+impl Lines<'_> {
+    /// `None` means no further line will arrive. For `Memory` that is end
+    /// of file. A follow reader returns it when a stop condition fires,
+    /// which is how `Grouper::finish` ends up called on every exit path
+    /// without the drive loop growing a second one.
+    fn next_line(&mut self) -> Option<Result<&str, SourceError>> {
+        match self {
+            Lines::Memory(it) => it.next().map(Ok),
+        }
+    }
+}
+
 pub struct AuditdEvents<'a> {
-    lines: std::str::Lines<'a>,
+    lines: Lines<'a>,
     state: &'a mut State,
     pending: VecDeque<Result<Event, SourceError>>,
     finished: bool,
@@ -192,19 +211,38 @@ impl Iterator for AuditdEvents<'_> {
                 self.state.drained = true;
                 return None;
             }
-            match self.lines.next() {
-                Some(line) => {
-                    self.state.lines += 1;
-                    if let Push::Completed(g) = self.state.grouper.push(line) {
-                        self.handle(g);
+            // The yielded line borrows `lines`, so `state` and `pending`
+            // must be reached as separate fields rather than through
+            // `self`. The block ends both borrows, and `Push::Completed`
+            // owns its group, so it moves out to where `self` is free
+            // again.
+            let completed: Option<Group> = {
+                let Self {
+                    lines,
+                    state,
+                    pending,
+                    finished,
+                } = self;
+                match lines.next_line() {
+                    Some(Ok(line)) => {
+                        state.lines += 1;
+                        match state.grouper.push(line) {
+                            Push::Completed(g) => Some(g),
+                            Push::Buffered | Push::Unparseable => None,
+                        }
+                    }
+                    Some(Err(e)) => {
+                        pending.push_back(Err(e));
+                        None
+                    }
+                    None => {
+                        *finished = true;
+                        state.grouper.finish()
                     }
                 }
-                None => {
-                    self.finished = true;
-                    if let Some(g) = self.state.grouper.finish() {
-                        self.handle(g);
-                    }
-                }
+            };
+            if let Some(g) = completed {
+                self.handle(g);
             }
         }
     }
@@ -221,7 +259,7 @@ impl Source for AuditdSource {
         // A fresh pass starts from fresh state, so counts never double.
         self.state = State::default();
         AuditdEvents {
-            lines: self.text.lines(),
+            lines: Lines::Memory(self.text.lines()),
             state: &mut self.state,
             pending: VecDeque::new(),
             finished: false,
@@ -251,6 +289,21 @@ type=SYSCALL msg=audit(12.0:3): syscall=257 success=no a2=0 pid=10 ppid=1
 not an audit line at all
 type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
 ";
+
+    /// The contract the follow reader must match: a `\r` is stripped and a
+    /// final unterminated line is yielded. The follow reader deliberately
+    /// differs on the second point, because there the absence of a newline
+    /// means the write is still in progress; see `follow.rs`.
+    #[test]
+    fn the_memory_reader_yields_what_str_lines_yields() {
+        let body = "a\r\nb\nc";
+        let mut l = Lines::Memory(body.lines());
+        let mut got = Vec::new();
+        while let Some(item) = l.next_line() {
+            got.push(item.expect("the memory reader never errors").to_string());
+        }
+        assert_eq!(got, vec!["a", "b", "c"]);
+    }
 
     #[test]
     fn the_adapter_reads_every_event_it_can_and_counts_the_rest() {
