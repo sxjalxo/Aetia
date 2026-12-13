@@ -50,6 +50,11 @@ pub struct AuditdCounts {
     /// by `follow_end` and by the build's `truncated`, never by this
     /// field.
     pub drained: bool,
+    /// Whether a read pass stopped at `--limit` with input still unread,
+    /// which is what makes a bounded read partial. False for a limit the
+    /// input never reached, and false for a follow, which reports its own
+    /// stop through `follow_end` instead.
+    pub read_capped: bool,
     /// Why a followed read stopped, or `None` for a read file.
     pub follow_end: Option<FollowEnd>,
     /// Complete lines the follow reader framed, valid or not.
@@ -105,6 +110,15 @@ enum Input {
 
 pub struct AuditdSource {
     input: Input,
+    /// Framed lines a read pass may consume, or `None` for all of them.
+    /// Ignored for a followed input, which carries its own cap in
+    /// `FollowBounds` and reports it as a `FollowEnd`.
+    limit: Option<u64>,
+    /// Whether that cap will cut this input short. Decided at open rather
+    /// than at the stop, because the caller marks the snapshot truncated
+    /// BEFORE the pass runs and a flag only the stop could set would
+    /// arrive after the freeze.
+    read_capped: bool,
     /// Passes begun. A followed file cannot be re-read, so the second pass
     /// reports an error instead of silently accounting for nothing.
     passes: u32,
@@ -124,9 +138,32 @@ impl std::fmt::Debug for AuditdSource {
 
 impl AuditdSource {
     pub fn open(path: &Path) -> Result<Self, SourceError> {
+        Self::open_limited(path, None)
+    }
+
+    /// Read a finished log, stopping after `limit` framed lines. The graph
+    /// built from a cap that fired is partial by construction, exactly as a
+    /// follow's is, and the caller is expected to say so: see
+    /// `GraphBuilder::mark_truncated` and `AuditdCounts::read_capped`.
+    ///
+    /// The whole file is still read into memory. The cap bounds what is
+    /// parsed, grouped and mapped, not what is loaded, because UTF-8 is
+    /// validated for the file as a whole here -- one bad byte rejects the
+    /// log rather than the line, which is the divergence from the follow
+    /// reader that `docs/limitations.md` states. A cap that made the
+    /// validation partial would make `--limit` change what counts as a
+    /// decodable log.
+    pub fn open_limited(path: &Path, limit: Option<u64>) -> Result<Self, SourceError> {
         let text = std::fs::read_to_string(path).map_err(|e| SourceError::Io(e.to_string()))?;
+        // One scan of a string already resident, against a parse of the same
+        // string that costs far more. It buys an exact answer to a question
+        // the stop cannot answer in time: whether the cap CUT the read, or
+        // the input simply ended on it. Only the first is a partial read.
+        let read_capped = limit.is_some_and(|n| text.lines().count() as u64 > n);
         Ok(Self {
             input: Input::Memory(text),
+            limit,
+            read_capped,
             passes: 0,
             state: State::default(),
         })
@@ -139,6 +176,10 @@ impl AuditdSource {
     pub fn follow(path: &Path, bounds: FollowBounds) -> Result<Self, SourceError> {
         Ok(Self {
             input: Input::Follow(FollowReader::open(path, bounds)?),
+            // The follow reader holds the cap itself, in `bounds`, and
+            // reports its own stop as a `FollowEnd`.
+            limit: None,
+            read_capped: false,
             passes: 0,
             state: State::default(),
         })
@@ -179,6 +220,7 @@ impl AuditdSource {
             first_ts: s.first_ts,
             last_ts: s.last_ts,
             drained: s.drained,
+            read_capped: self.read_capped,
             follow_end: end,
             follow_records: records,
             partial_line_at_stop: partial,
@@ -196,7 +238,14 @@ impl AuditdSource {
 /// dispatch stays static, and the batch path keeps handing out borrows of
 /// the resident string with no per-line allocation.
 enum Lines<'a> {
-    Memory(std::str::Lines<'a>),
+    Memory {
+        lines: std::str::Lines<'a>,
+        /// Framed lines still allowed, or `None` for an unbounded read.
+        /// Counts LINES, not events, because `--limit` means the same
+        /// thing here as it does under `--follow`, where one audit event
+        /// already spans several of them.
+        remaining: Option<u64>,
+    },
     /// Borrowed, not owned: the reader outlives the pass so that its
     /// counters survive into `counts()`.
     Follow(&'a mut FollowReader),
@@ -214,7 +263,16 @@ impl Lines<'_> {
     /// loop and it has nowhere to put one.
     fn next_line(&mut self) -> Option<&str> {
         match self {
-            Lines::Memory(it) => it.next(),
+            Lines::Memory { lines, remaining } => {
+                if let Some(0) = remaining {
+                    return None;
+                }
+                let line = lines.next()?;
+                if let Some(n) = remaining {
+                    *n -= 1;
+                }
+                Some(line)
+            }
             // An undecodable line is counted and skipped inside the reader
             // rather than surfaced, and a read error becomes a stop reason.
             // Both are reported through `counts()`. That is why this
@@ -350,10 +408,18 @@ impl Source for AuditdSource {
             self.state = State::default();
         }
         self.passes += 1;
-        let Self { input, state, .. } = self;
+        let Self {
+            input,
+            limit,
+            state,
+            ..
+        } = self;
         let mut pending = VecDeque::new();
         let lines = match input {
-            Input::Memory(text) => Lines::Memory(text.lines()),
+            Input::Memory(text) => Lines::Memory {
+                lines: text.lines(),
+                remaining: *limit,
+            },
             Input::Follow(r) => {
                 if rejected {
                     // The bytes are consumed and gone. An empty pass would
@@ -408,7 +474,10 @@ type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
     #[test]
     fn the_memory_reader_yields_what_str_lines_yields() {
         let body = "a\r\nb\nc";
-        let mut l = Lines::Memory(body.lines());
+        let mut l = Lines::Memory {
+            lines: body.lines(),
+            remaining: None,
+        };
         let mut got = Vec::new();
         while let Some(line) = l.next_line() {
             got.push(line.to_string());
@@ -1031,5 +1100,90 @@ type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
             !f.counts().drained,
             "a pass that read nothing cannot relabel an abandoned pass as drained"
         );
+    }
+    /// A bounded read stops at exactly N framed lines, the way a bounded
+    /// follow does. N counts LINES, not events: one audit event spans
+    /// several lines, so the two cannot be the same cap without `--limit`
+    /// meaning one thing here and another under `--follow`.
+    #[test]
+    fn a_bounded_read_stops_at_exactly_n_lines() {
+        let p = write("bounded-read.log", TRACE);
+        let mut src = AuditdSource::open_limited(&p, Some(3)).expect("open");
+        let _: Vec<_> = src.events().collect();
+        let c = src.counts();
+
+        assert_eq!(c.lines, 3, "the cap is a line cap and it fired");
+        assert!(
+            c.read_capped,
+            "input was left unread, so the read is partial"
+        );
+        assert!(
+            c.drained,
+            "the caller took everything the bounded pass produced"
+        );
+    }
+
+    /// The cap firing and the input ending are different facts, and only the
+    /// first makes the snapshot partial. A limit equal to the line count
+    /// reads the whole log, so claiming it truncated would mark a complete
+    /// snapshot as a partial read forever.
+    #[test]
+    fn a_limit_that_the_input_never_reaches_is_not_a_capped_read() {
+        let p = write("bounded-exact.log", TRACE);
+        let whole = {
+            let mut s = AuditdSource::open(&p).expect("open");
+            let _: Vec<_> = s.events().collect();
+            s.counts().lines
+        };
+
+        for (limit, capped) in [(whole, false), (whole + 1, false), (whole - 1, true)] {
+            let mut src = AuditdSource::open_limited(&p, Some(limit)).expect("open");
+            let _: Vec<_> = src.events().collect();
+            assert_eq!(
+                src.counts().read_capped,
+                capped,
+                "limit {limit} against {whole} lines"
+            );
+        }
+    }
+
+    /// `Grouper::finish` flushes the group still open at the cut, so a cap
+    /// landing mid-group yields that group built from the lines it got
+    /// rather than discarding it. Pinned because it is a real cost of a
+    /// line cap and is stated in `docs/limitations.md`: line 3 of `TRACE`
+    /// opens serial 2, whose PATH line is line 4 and is never read, so the
+    /// group is accounted for without the name its own event needed.
+    #[test]
+    fn a_group_still_open_at_the_cut_is_flushed_from_the_lines_it_got() {
+        let p = write("bounded-cut.log", TRACE);
+        let mut src = AuditdSource::open_limited(&p, Some(3)).expect("open");
+        let _: Vec<_> = src.events().collect();
+        let c = src.counts();
+
+        assert_eq!(c.groups, 2, "the completed group and the one cut open");
+        assert_eq!(
+            c.lines,
+            c.unparseable_lines + c.grouped_lines,
+            "conservation holds across the cut"
+        );
+    }
+
+    /// A bounded read is the same reader as an unbounded one up to the cap:
+    /// no limit must leave every count where `open` leaves it, or the cap
+    /// is changing more than where the read stops.
+    #[test]
+    fn no_limit_reads_exactly_what_the_unbounded_reader_reads() {
+        let p = write("bounded-none.log", TRACE);
+        let mut plain = AuditdSource::open(&p).expect("open");
+        let _: Vec<_> = plain.events().collect();
+        let mut limited = AuditdSource::open_limited(&p, None).expect("open");
+        let _: Vec<_> = limited.events().collect();
+
+        let (a, b) = (plain.counts(), limited.counts());
+        assert_eq!(
+            (a.lines, a.groups, a.mapped_groups),
+            (b.lines, b.groups, b.mapped_groups)
+        );
+        assert!(!b.read_capped, "nothing was capped");
     }
 }
