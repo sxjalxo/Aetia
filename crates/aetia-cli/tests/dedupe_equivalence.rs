@@ -220,6 +220,7 @@ fn dedupe_changes_no_answer_when_it_actually_collapses() {
         None,
         None,
         false,
+        None,
     )
     .expect("single");
     build(
@@ -230,9 +231,20 @@ fn dedupe_changes_no_answer_when_it_actually_collapses() {
         None,
         None,
         false,
+        None,
     )
     .expect("plain");
-    build(&doubled, &dd, SourceKind::Cadets, false, None, None, true).expect("dedup");
+    build(
+        &doubled,
+        &dd,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        true,
+        None,
+    )
+    .expect("dedup");
 
     let (gs, gp, gd) = (
         Graph::open(&single).expect("single"),
@@ -300,9 +312,20 @@ fn dedupe_keeps_the_false_dependency_guarantee_through_auditd() {
             None,
             None,
             false,
+            None,
         )
         .expect("plain");
-        build(&inputs, &dd, SourceKind::Auditd, false, None, None, true).expect("dedup");
+        build(
+            &inputs,
+            &dd,
+            SourceKind::Auditd,
+            false,
+            None,
+            None,
+            true,
+            None,
+        )
+        .expect("dedup");
 
         let (gp, gd) = (
             Graph::open(&plain).expect("plain"),
@@ -377,6 +400,7 @@ fn dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix() {
         Some(LIMIT),
         None,
         false,
+        None,
     )
     .expect("plain");
     build(
@@ -387,6 +411,7 @@ fn dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix() {
         Some(LIMIT),
         None,
         true,
+        None,
     )
     .expect("dedup");
     let (gp, gd) = (
@@ -464,9 +489,20 @@ fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
         None,
         None,
         false,
+        None,
     )
     .expect("plain");
-    build(&inputs, &dd, SourceKind::Cadets, false, None, None, true).expect("dedup");
+    build(
+        &inputs,
+        &dd,
+        SourceKind::Cadets,
+        false,
+        None,
+        None,
+        true,
+        None,
+    )
+    .expect("dedup");
     let (gp, gd) = (
         Graph::open(&plain).expect("plain"),
         Graph::open(&dd).expect("dedup"),

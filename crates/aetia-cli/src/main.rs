@@ -161,6 +161,8 @@ fn main() -> std::process::ExitCode {
             strict,
             limit,
             schema,
+            follow,
+            follow_idle,
             // Accepted and ignored: the default collapses. clap has already
             // rejected it alongside --no-dedupe.
             dedupe: _,
@@ -173,6 +175,7 @@ fn main() -> std::process::ExitCode {
             limit,
             schema.as_deref(),
             !no_dedupe,
+            follow.then_some(follow_idle),
         )
         .map(|rendered| (rendered, ExitCode::Ok)),
     };

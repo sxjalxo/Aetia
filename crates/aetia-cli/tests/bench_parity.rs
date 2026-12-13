@@ -31,6 +31,7 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     let built = Graph::open(&via_build).expect("open build output");
@@ -78,6 +79,7 @@ fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
         None,
         None,
         false,
+        None,
     )
     .expect("plain build");
     let plain = Graph::open(&plain_path).expect("open plain");
@@ -91,6 +93,7 @@ fn the_default_build_differs_from_the_bench_loop_only_by_the_collapse() {
         None,
         None,
         true,
+        None,
     )
     .expect("dedup build");
     let dedup = Graph::open(&dedup_path).expect("open dedup");
@@ -179,6 +182,7 @@ fn the_bench_loop_and_build_agree_on_inputs_with_drops() {
             None,
             None,
             false,
+            None,
         )
         .expect("build");
         let built = Graph::open(&via_build).expect("open");
@@ -219,6 +223,7 @@ fn the_bench_loop_and_build_agree_across_several_inputs() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     let built = Graph::open(&via_build).expect("open build output");

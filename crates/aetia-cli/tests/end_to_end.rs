@@ -35,6 +35,7 @@ fn a_cadets_trace_answers_why_the_dropped_file_exists() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -79,6 +80,7 @@ fn every_edge_in_the_answer_traces_back_to_its_record_ordinal() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -127,6 +129,7 @@ fn a_trace_in_the_real_envelope_shape_builds_the_whole_graph() {
         None,
         None,
         false,
+        None,
     )
     .expect("strict: nothing here is damaged");
 
@@ -172,6 +175,7 @@ fn the_malformed_fixture_is_counted_not_silently_skipped() {
         None,
         None,
         false,
+        None,
     )
     .expect("non-strict build succeeds");
 
@@ -258,6 +262,7 @@ fn the_malformed_fixture_fails_a_strict_build() {
         None,
         None,
         false,
+        None,
     )
     .unwrap_err();
     assert!(err.to_string().contains("malformed = 1"), "{err}");
@@ -301,6 +306,7 @@ fn assert_severed_frontier(
         None,
         None,
         false,
+        None,
     )
     .expect("lenient build");
     // DAMAGE, not a gap: a write is a flow this model represents, so this drop
@@ -381,6 +387,7 @@ fn an_interior_drop_leaves_the_end_to_end_answer_complete() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     // Per-kind counts travel in the snapshot and reached no human until now:
@@ -441,6 +448,7 @@ fn why_reaches_a_pipe_writer_through_the_pipe() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 

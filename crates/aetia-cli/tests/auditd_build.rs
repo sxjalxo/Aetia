@@ -32,6 +32,7 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -113,6 +114,7 @@ fn the_whole_auditd_summary_is_pinned_byte_for_byte() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -165,6 +167,7 @@ fn the_whole_default_auditd_summary_is_pinned_byte_for_byte() {
         None,
         None,
         true,
+        None,
     )
     .expect("build");
 
@@ -194,6 +197,7 @@ fn the_enriched_form_builds_an_identical_graph() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
     build(
@@ -204,6 +208,7 @@ fn the_enriched_form_builds_an_identical_graph() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -230,6 +235,7 @@ fn the_summary_separates_gaps_from_damage() {
         None,
         None,
         false,
+        None,
     )
     .expect("build");
 
@@ -307,6 +313,7 @@ fn limit_and_schema_are_refused_for_auditd() {
         Some(10),
         None,
         false,
+        None,
     )
     .expect_err("--limit must be refused");
     assert!(err.to_string().contains("limit"), "{err}");
@@ -320,6 +327,7 @@ fn limit_and_schema_are_refused_for_auditd() {
         None,
         Some(&schema),
         false,
+        None,
     )
     .expect_err("--schema must be refused");
     assert!(err.to_string().contains("schema"), "{err}");

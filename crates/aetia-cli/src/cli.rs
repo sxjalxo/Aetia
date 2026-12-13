@@ -242,7 +242,9 @@ pub enum Command {
         /// the records read. For --source auditd only the last of those can
         /// fire: that reader reports no malformed record and cannot truncate,
         /// so --strict is there as the builder's own safety net against an
-        /// event it rejects.
+        /// event it rejects. Under --follow the read IS truncated, by the
+        /// operator's own request rather than by damage, and that alone
+        /// does not violate --strict.
         #[arg(long)]
         strict: bool,
         /// Read only the first N source records of the whole logical trace
@@ -250,14 +252,27 @@ pub enum Command {
         /// in both passes, for fast iteration over a large trace. The entity set is
         /// bounded too, so events that reference an entity defined later are
         /// reported as "never defined". --source cadets only: a
-        /// bounded auditd build does not exist, so --limit with --source
-        /// auditd is refused rather than quietly ignored.
+        /// bounded auditd build does not exist for a log read once, so
+        /// --limit with --source auditd is refused unless --follow is also
+        /// given, where bounding the records read is exactly its meaning.
         #[arg(long)]
         limit: Option<u64>,
         /// Schema for a raw Avro datum stream, applied to every input. Not
         /// needed for a container file.
         #[arg(long)]
         schema: Option<PathBuf>,
+        /// Follow the log instead of reading it once: read what is there,
+        /// then keep reading as it is written, and freeze one snapshot when
+        /// a bound fires. The snapshot is always marked a truncated read,
+        /// because a followed input has no end. --source auditd only.
+        #[arg(long)]
+        follow: bool,
+        /// Stop a --follow read after this many milliseconds with no new
+        /// bytes. Milliseconds rather than a duration string, so that no
+        /// dependency is needed to parse it. Measured from the last byte
+        /// read, not from the last event produced.
+        #[arg(long, default_value_t = 5_000)]
+        follow_idle: u64,
         /// Accepted for compatibility and ignored: collapsing identical edges
         /// is the default. Passing it changes nothing; passing it together
         /// with --no-dedupe is a usage error rather than a silent precedence

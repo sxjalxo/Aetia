@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use aetia_auditd::{AuditdCounts, AuditdSource, ADAPTER_VERSION as AUDITD_VERSION};
+use aetia_auditd::{AuditdCounts, AuditdSource, FollowBounds, ADAPTER_VERSION as AUDITD_VERSION};
 use aetia_cadets::{CadetsSource, ADAPTER_VERSION as CADETS_VERSION};
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
 use aetia_model::{EdgeKind, Event, InputRecord, NodeKind, Source, SourceError};
@@ -37,6 +37,7 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 ///
 /// Each adapter's pre-flight and its own counts live in its own arm; only the
 /// tail after the source is open is shared. See `ingest_and_write`.
+#[allow(clippy::too_many_arguments)] // signature fixed by the CLI contract: one parameter per flag
 pub fn build(
     inputs: &[PathBuf],
     out: &Path,
@@ -45,15 +46,24 @@ pub fn build(
     limit: Option<u64>,
     schema: Option<&Path>,
     dedupe: bool,
+    follow: Option<u64>,
 ) -> Result<String, CliError> {
     // clap enforces this on the command line; a library caller gets an error
     // rather than an index panic.
     if inputs.is_empty() {
         return Err(CliError::Ingest("no input files were given".to_string()));
     }
+    if follow.is_some() && !matches!(kind, SourceKind::Auditd) {
+        return Err(CliError::Ingest(
+            "--follow is only supported for --source auditd: the CDM reader indexes entities \
+             across the whole input before mapping any event, so a tail would report every \
+             not-yet-defined entity as damage"
+                .to_string(),
+        ));
+    }
     match kind {
         SourceKind::Cadets => build_cadets(inputs, out, strict, limit, schema, dedupe),
-        SourceKind::Auditd => build_auditd(inputs, out, strict, limit, schema, dedupe),
+        SourceKind::Auditd => build_auditd(inputs, out, strict, limit, schema, dedupe, follow),
     }
 }
 
@@ -368,6 +378,7 @@ fn build_auditd(
     limit: Option<u64>,
     schema: Option<&Path>,
     dedupe: bool,
+    follow: Option<u64>,
 ) -> Result<String, CliError> {
     if inputs.len() > 1 {
         return Err(CliError::Ingest(
@@ -378,9 +389,12 @@ fn build_auditd(
     let input = &inputs[0];
     // Both are CADETS pre-flight concepts and this reader can honour neither,
     // so they are refused rather than silently given another meaning.
-    if limit.is_some() {
+    // A bounded read build does not exist, but a bounded FOLLOW is exactly
+    // what --limit means: a cap on source records read.
+    if limit.is_some() && follow.is_none() {
         return Err(CliError::Ingest(
-            "--limit is not supported for --source auditd: bounded auditd builds do not exist yet"
+            "--limit is not supported for --source auditd without --follow: a bounded read of \
+             a finished log does not exist"
                 .to_string(),
         ));
     }
@@ -391,14 +405,25 @@ fn build_auditd(
         ));
     }
 
-    let mut source = AuditdSource::open(input)?;
+    let mut source = match follow {
+        None => AuditdSource::open(input)?,
+        Some(idle_ms) => AuditdSource::follow(
+            input,
+            FollowBounds {
+                limit,
+                idle: std::time::Duration::from_millis(idle_ms),
+            },
+        )?,
+    };
     let (graph, reasons) = ingest_and_write(
         &mut source,
         out,
         AUDITD_VERSION,
         strict,
-        None,
-        false,
+        limit,
+        // A followed graph is partial by construction. `ingest_and_write`
+        // already takes both of these; the read path passes None and false.
+        follow.is_some(),
         dedupe,
         Vec::new(),
     )?;
@@ -406,6 +431,34 @@ fn build_auditd(
 
     let mut s = render_head(out, &graph);
     s.push_str(&render_auditd_counts(a));
+    if let Some(end) = a.follow_end {
+        let _ = writeln!(
+            s,
+            "follow: stopped ({}) after {} records; the snapshot is a partial read",
+            end.as_str(),
+            a.follow_records,
+        );
+        if a.partial_line_at_stop > 0 {
+            s.push_str(
+                "  a partial line was held when the read stopped, and discarded: it had no \
+                 newline, so whether the writer had finished it is unknowable\n",
+            );
+        }
+        if a.invalid_utf8_lines > 0 {
+            let _ = writeln!(
+                s,
+                "  {} line(s) could not be decoded and are counted unparseable. A read build \
+                 rejects the whole file for one such byte; a followed build rejects the line.",
+                a.invalid_utf8_lines,
+            );
+        }
+        if end == aetia_auditd::FollowEnd::Idle {
+            s.push_str(
+                "  note: a rotation that renames the log rather than truncating it is \
+                 indistinguishable from a quiet log, and stops here as `idle`.\n",
+            );
+        }
+    }
     s.push_str(&render_graph_report(&graph));
     s.push_str(
         "note: `events unsupported` counts gaps and damaged groups together, because the model \
@@ -523,6 +576,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("dir");
         d
+    }
+
+    const FOLLOW_TRACE: &str = "\
+type=SYSCALL msg=audit(10.100:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"
+type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL
+type=SYSCALL msg=audit(11.0:2): syscall=257 success=yes a2=1 pid=10 ppid=1
+type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype=NORMAL
+";
+
+    /// The seam did not change what the adapter means: same bytes, same
+    /// graph, through two different readers. The REPORTS differ, because a
+    /// follow always marks the read truncated and names a stop reason.
+    #[test]
+    fn a_followed_build_and_a_read_build_agree_on_the_graph() {
+        let d = tmp("follow_equiv");
+        let log = d.join("in.log");
+        std::fs::write(&log, FOLLOW_TRACE).expect("write");
+
+        let batch_out = d.join("batch.aetia");
+        build_auditd(
+            std::slice::from_ref(&log),
+            &batch_out,
+            false,
+            None,
+            None,
+            false,
+            None,
+        )
+        .expect("batch build");
+        let follow_out = d.join("follow.aetia");
+        build_auditd(&[log], &follow_out, false, None, None, false, Some(50))
+            .expect("follow build");
+
+        let b = aetia_graph::Graph::open(&batch_out).expect("open batch");
+        let f = aetia_graph::Graph::open(&follow_out).expect("open follow");
+        assert_eq!(b.counts().nodes, f.counts().nodes);
+        assert_eq!(b.counts().edges, f.counts().edges);
+        assert!(!b.report().truncated, "a read file is complete");
+        assert!(f.report().truncated, "a follow is partial by construction");
+    }
+
+    #[test]
+    fn limit_is_refused_for_a_read_auditd_log_and_accepted_for_a_followed_one() {
+        let d = tmp("follow_limit");
+        let log = d.join("in.log");
+        std::fs::write(&log, FOLLOW_TRACE).expect("write");
+
+        let e = build_auditd(
+            std::slice::from_ref(&log),
+            &d.join("a.aetia"),
+            false,
+            Some(1),
+            None,
+            false,
+            None,
+        )
+        .expect_err("a bounded read build does not exist");
+        assert!(
+            format!("{e}").contains("--follow"),
+            "the refusal names the way in"
+        );
+
+        build_auditd(
+            &[log],
+            &d.join("b.aetia"),
+            false,
+            Some(1),
+            None,
+            false,
+            Some(50),
+        )
+        .expect("a bounded follow is exactly what --limit means");
     }
 
     #[test]
