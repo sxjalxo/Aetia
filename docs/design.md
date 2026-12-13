@@ -353,9 +353,12 @@ a fatal error for CI use.
 
 The auditd adapter reads its lines through one of two readers: the resident
 string above, or, under `--follow`, a reader over a file still being written.
-The follow reader stops at the first of four reasons, rendered `limit`,
-`idle`, `rotation` and `error`, and every one of them marks the snapshot a
-truncated read. It yields a line only once its newline has arrived. `None`
+The follow reader stops at the first of five reasons, rendered `limit`,
+`idle`, `rotation`, `error` and `unframed`, and every one of them marks the
+snapshot a truncated read. `unframed` is the memory bound: more than
+`MAX_UNFRAMED` bytes held with no line terminator, checked only after a
+newline search has failed over the whole buffer, so a line of exactly that
+length still frames rather than being discarded. It yields a line only once its newline has arrived. `None`
 from it means no further line will arrive, never "not yet", and that is why
 `Grouper::finish` runs on every exit path: the last open group is closed
 rather than lost. CADETS has no follow reader, because its pass one must see

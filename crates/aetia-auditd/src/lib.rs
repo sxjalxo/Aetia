@@ -25,5 +25,5 @@ pub mod map;
 pub mod parse;
 pub mod source;
 
-pub use follow::{FollowBounds, FollowEnd, FollowReader};
+pub use follow::{FollowBounds, FollowEnd, FollowReader, MAX_UNFRAMED};
 pub use source::{AuditdCounts, AuditdEvents, AuditdSource, ADAPTER_VERSION};

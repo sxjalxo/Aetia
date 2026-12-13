@@ -16,6 +16,13 @@ use std::time::{Duration, Instant};
 /// the value.
 const POLL: Duration = Duration::from_millis(100);
 
+/// The most unterminated bytes to hold before giving up on the line they
+/// belong to. Not configurable, for the same reason `POLL` is not: nothing
+/// in the design depends on the value, and no real auditd record comes
+/// close to it. It exists to bound memory on an input that never completes
+/// a line, which a follow can meet and a whole-file read cannot.
+pub const MAX_UNFRAMED: usize = 1 << 20;
+
 /// Why a follow stopped. Every variant means the snapshot is partial, so
 /// every one of them also sets `truncated` on the build's report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +31,9 @@ pub enum FollowEnd {
     Idle,
     Rotation,
     Error,
+    /// More than `MAX_UNFRAMED` bytes held with no line terminator. The
+    /// bytes are discarded and counted like any other non-limit stop's.
+    Unframed,
 }
 
 impl FollowEnd {
@@ -33,6 +43,7 @@ impl FollowEnd {
             FollowEnd::Idle => "idle",
             FollowEnd::Rotation => "rotation",
             FollowEnd::Error => "error",
+            FollowEnd::Unframed => "unframed",
         }
     }
 }
@@ -187,6 +198,17 @@ impl FollowReader {
             // Nothing in what we hold ends a line, so the next search can
             // start where this one gave up.
             self.scanned = self.partial.len();
+            // Checked HERE, where the search has just failed over the whole
+            // buffer, so these bytes provably cannot complete a line.
+            // Checking as bytes ARRIVE would stop on the read carrying a
+            // long line's terminator and discard a complete line, which is
+            // the one outcome this reader exists to prevent. The bound is
+            // therefore reached, not exceeded, by a line of exactly
+            // `MAX_UNFRAMED` bytes.
+            if self.partial.len() > MAX_UNFRAMED {
+                self.stop(FollowEnd::Unframed);
+                return None;
+            }
             let mut buf = [0u8; 8192];
             let read = self.file.read(&mut buf);
             match read {
@@ -374,5 +396,43 @@ mod tests {
             .expect("truncate");
         assert_eq!(r.next_line(), None);
         assert_eq!(r.end(), Some(FollowEnd::Rotation));
+    }
+    /// The bound fires only when NOTHING in what we hold completes a line,
+    /// so it must be checked after the newline search fails, not when the
+    /// bytes arrive. A line that ends exactly AT the bound proves the
+    /// difference: checking on arrival would stop on the read that carries
+    /// its terminator and discard a complete line, which is the one thing
+    /// this reader exists to avoid.
+    #[test]
+    fn a_line_ending_exactly_at_the_bound_is_framed_not_discarded() {
+        let mut body = vec![b'a'; MAX_UNFRAMED];
+        body.extend_from_slice(b"\ntail\n");
+        let p = fresh("atbound.log", &body);
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        let got = drain(&mut r);
+        assert_eq!(got.len(), 2, "the long line and its successor both arrive");
+        assert_eq!(got[0].len(), MAX_UNFRAMED);
+        assert_eq!(got[1], "tail");
+        assert_eq!(
+            r.end(),
+            Some(FollowEnd::Idle),
+            "the bound was reached, not exceeded"
+        );
+        assert_eq!(r.records(), 2);
+        assert_eq!(r.partial_at_stop(), 0);
+    }
+
+    /// Past the bound with no terminator the read stops and the snapshot is
+    /// written. The held bytes are discarded and counted exactly as every
+    /// other non-limit stop already counts them.
+    #[test]
+    fn an_unframed_buffer_past_the_bound_stops_the_read() {
+        let body = vec![b'a'; MAX_UNFRAMED + 1];
+        let p = fresh("pastbound.log", &body);
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(drain(&mut r), Vec::<String>::new());
+        assert_eq!(r.end(), Some(FollowEnd::Unframed));
+        assert_eq!(r.records(), 0, "nothing was ever framed");
+        assert_eq!(r.partial_at_stop(), 1, "the held bytes are not a line");
     }
 }

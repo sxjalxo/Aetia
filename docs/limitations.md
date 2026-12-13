@@ -151,8 +151,9 @@ Stated here rather than discovered later.
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),
   an idle timeout (`--follow-idle <MS>`, default 5000, valid only with
-  `--follow`), a detected truncation of the file, or a read error. The report
-  names the reason (`limit`, `idle`, `rotation`, `error`) and says the snapshot
+  `--follow`), a detected truncation of the file, a read error, or more than
+  1 MiB held with no line terminator. The report
+  names the reason (`limit`, `idle`, `rotation`, `error`, `unframed`) and says the snapshot
   is a partial read, and the snapshot is stored with its truncated flag set.
   This is true on every exit path, including the ones that went well. An idle
   stop over a log that genuinely ended produces a snapshot that is in fact
@@ -212,20 +213,27 @@ Stated here rather than discovered later.
   produced a miscounted partial line during development. Closing the hole
   needs per-platform file identity, which the detect-and-report scope of this
   feature excludes.
-- **A followed input with no newline never terminates and grows without
-  bound.** Three bad properties share one input. The idle clock runs from the
-  last byte read, not the last line framed, because a follow that stopped
-  while records were still arriving would be a bug. So a writer that emits
-  bytes forever without completing a line keeps the follow alive forever.
-  Its buffer grows without bound, because a line is released only when its
-  newline arrives. And there is no signal handling, so killing the process
-  produces no snapshot and no diagnostic: the operator gets nothing rather
-  than a partial answer. `--limit` is no escape, since it counts framed lines
-  and none are ever framed. auditd writes whole lines, so this is pathological
-  rather than expected; following a binary file, or a log with one corrupt and
-  very long record, is how it would happen. No maximum line length was added,
-  because that would introduce a drop class the design explicitly excludes.
-  Do not follow a file you have not already confirmed is a text auditd log.
+- **A followed input with no newline stops at a byte bound, not at a time
+  bound.** The idle clock runs from the last byte read, not the last line
+  framed, because a follow that stopped while records were still arriving
+  would be a bug. So a writer that emits bytes forever without completing a
+  line keeps the idle clock from ever firing, and `--limit` is no escape
+  either, since it counts framed lines and none are ever framed. What ends
+  such a read is the unframed-buffer bound: once more than 1 MiB is held with
+  no line terminator, the follow stops with reason `unframed`, discards the
+  held bytes, counts them in `partial line at stop` exactly as every other
+  non-limit stop does, and writes the snapshot. The bound is reached, not
+  exceeded, by a line of exactly 1 MiB, so a legitimate record of any
+  plausible size still frames.
+  That bounds memory absolutely. It bounds time only in proportion to how
+  fast the bytes arrive: a hostile writer fills the buffer in moments, while
+  a slow trickle of unterminated bytes can keep a follow alive for hours
+  before the bound fires. It is finite, not prompt. There is still no signal
+  handling, so killing the process in the meantime produces no snapshot.
+  auditd writes whole lines, so this remains pathological rather than
+  expected; following a binary file, or a log with one corrupt and very long
+  record, is how it would happen. Do not follow a file you have not already
+  confirmed is a text auditd log.
 - **A follow can reach a memory ceiling that a file read never could, and
   the report does not show it coming.** The grouper keeps a set of closed
   serials that grows with every distinct serial, and the drop-reason map
