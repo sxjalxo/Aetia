@@ -249,13 +249,15 @@ pub enum Command {
         strict: bool,
         /// Read only the first N source records of the whole logical trace
         /// (malformed ones count; the bound spans all inputs, not each file),
-        /// in both passes, for fast iteration over a large trace. The entity set is
-        /// bounded too, so events that reference an entity defined later are
-        /// reported as "never defined". --source cadets only: a
-        /// bounded auditd build does not exist for a log read once, so
-        /// --limit with --source auditd is refused unless --follow is also
-        /// given, where bounding the records read is exactly its meaning. For
-        /// auditd a source record is a log line, and one audit event spans several.
+        /// in both passes, for fast iteration over a large trace. For CADETS
+        /// the entity set is bounded too, so events that reference an entity
+        /// defined later are reported as "never defined". For auditd a source
+        /// record is a log LINE, and one audit event spans several, on both
+        /// the read and the followed path; the group still open where the cap
+        /// lands is accounted for from the lines it got, so an event there can
+        /// be thinner than the log supports. A cap that cuts the input short
+        /// marks the snapshot a partial read; a cap the input never reaches
+        /// does not.
         #[arg(long)]
         limit: Option<u64>,
         /// Schema for a raw Avro datum stream, applied to every input. Not

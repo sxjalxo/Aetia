@@ -235,6 +235,36 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
 }
 
 /// The follow block of a build report, empty for a read build. A free
+/// What `--limit` did to a read of a finished log. Nothing for an unbounded
+/// read, and nothing for a follow, which reports its own stop as a
+/// `FollowEnd` instead.
+///
+/// A free function over `AuditdCounts` for the same reason as
+/// `render_follow_end`: both branches stay reachable from a unit test with
+/// synthetic counts.
+fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
+    let mut s = String::new();
+    let (Some(n), None) = (limit, a.follow_end) else {
+        return s;
+    };
+    if a.read_capped {
+        let _ = writeln!(
+            s,
+            "CUT SHORT BY LIMIT: stopped after {n} lines; counts describe the bounded run, not \
+             the whole log. The group still open at the cut was accounted for from the lines it \
+             got, so an event there can be thinner than the log supports: a SYSCALL whose PATH \
+             line fell past the cap maps without the name it would have had. The snapshot is a \
+             partial read."
+        );
+    } else {
+        // Said rather than left silent: an operator who passed --limit and
+        // sees no cut-short line should learn the log ended first, not be
+        // left to infer it from the absence of a warning.
+        let _ = writeln!(s, "limit: {n} lines (not reached)");
+    }
+    s
+}
+
 /// function taking `AuditdCounts`, like `render_auditd_counts`, so each
 /// branch is reachable from a unit test with synthetic counts.
 fn render_follow_end(a: &AuditdCounts) -> String {
@@ -482,17 +512,10 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         ));
     }
     let input = &inputs[0];
-    // Both are CADETS pre-flight concepts and this reader can honour neither,
-    // so they are refused rather than silently given another meaning.
-    // A bounded read build does not exist, but a bounded FOLLOW is exactly
-    // what --limit means: a cap on source records read.
-    if limit.is_some() && follow.is_none() {
-        return Err(CliError::Ingest(
-            "--limit is not supported for --source auditd without --follow: a bounded read of \
-             a finished log does not exist"
-                .to_string(),
-        ));
-    }
+    // A schema is a CADETS pre-flight concept this reader cannot honour, so
+    // it is refused rather than silently given another meaning. `--limit` is
+    // not one: it means the same thing on both paths here, a cap on framed
+    // LINES, which is what it already meant under `--follow`.
     if schema.is_some() {
         return Err(CliError::Ingest(
             "--schema is not supported for --source auditd: a schema describes an Avro datum stream"
@@ -501,7 +524,7 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     }
 
     let mut source = match follow {
-        None => AuditdSource::open(input)?,
+        None => AuditdSource::open_limited(input, limit)?,
         Some(idle_ms) => AuditdSource::follow(
             input,
             FollowBounds {
@@ -510,15 +533,22 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
             },
         )?,
     };
+    // Read BEFORE the pass, which is the only time it can be: the builder is
+    // marked truncated before it is frozen, so a flag the stop set would
+    // arrive too late. On a fresh source this reports the configured read
+    // rather than a consumed one, which is exactly the question.
+    let cut_short = source.counts().read_capped;
     let (graph, reasons) = ingest_and_write(
         &mut source,
         out,
         AUDITD_VERSION,
         strict,
         limit,
-        // A followed graph is partial by construction. `ingest_and_write`
-        // already takes both of these; the read path passes None and false.
-        follow.is_some(),
+        // A followed graph is partial by construction, and so is a read the
+        // limit cut short. A limit the input never reached cuts nothing, and
+        // marking that snapshot partial would be a permanent claim about a
+        // complete read.
+        follow.is_some() || cut_short,
         dedupe,
         Vec::new(),
     )?;
@@ -526,6 +556,7 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
 
     let mut s = render_head(out, &graph);
     s.push_str(&render_auditd_counts(a));
+    s.push_str(&render_read_limit(&a, limit));
     s.push_str(&render_follow_end(&a));
     s.push_str(&render_graph_report(&graph));
     s.push_str(
@@ -766,36 +797,127 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         assert!(f.report().truncated, "a follow is partial by construction");
     }
 
+    /// `--limit` means a cap on framed LINES on both paths, so a read of a
+    /// finished log accepts it as a follow always did. A cap that cuts makes
+    /// the snapshot a partial read, exactly as a follow's is.
     #[test]
-    fn limit_is_refused_for_a_read_auditd_log_and_accepted_for_a_followed_one() {
-        let d = tmp("follow_limit");
+    fn a_bounded_read_build_is_accepted_and_marked_partial() {
+        let d = tmp("read_limit_cut");
         let log = d.join("in.log");
         std::fs::write(&log, FOLLOW_TRACE).expect("write");
+        let out = d.join("cut.aetia");
 
-        let e = build_auditd(
-            std::slice::from_ref(&log),
-            &d.join("a.aetia"),
+        let report = build_auditd(
+            &[log],
+            &out,
             BuildOptions {
-                limit: Some(1),
+                limit: Some(3),
                 ..Default::default()
             },
         )
-        .expect_err("a bounded read build does not exist");
-        assert!(
-            format!("{e}").contains("--follow"),
-            "the refusal names the way in"
-        );
+        .expect("a bounded read of a finished log");
 
+        assert!(
+            report.contains("CUT SHORT BY LIMIT: stopped after 3 lines"),
+            "the report says the run was bounded:\n{report}"
+        );
+        let g = aetia_graph::Graph::open(&out).expect("open");
+        assert!(
+            g.report().truncated,
+            "a cap that cut the read is a partial read"
+        );
+    }
+
+    /// The cap firing and the log ending are different facts. A limit the
+    /// log never reaches read everything, so marking that snapshot partial
+    /// would be a permanent false claim about a complete read -- and the
+    /// report has to say the limit went unreached rather than stay silent.
+    #[test]
+    fn a_limit_the_log_never_reaches_leaves_the_snapshot_complete() {
+        let d = tmp("read_limit_uncut");
+        let log = d.join("in.log");
+        std::fs::write(&log, FOLLOW_TRACE).expect("write");
+        let lines = FOLLOW_TRACE.lines().count() as u64;
+        let out = d.join("whole.aetia");
+
+        let report = build_auditd(
+            &[log],
+            &out,
+            BuildOptions {
+                limit: Some(lines),
+                ..Default::default()
+            },
+        )
+        .expect("a limit equal to the line count");
+
+        assert!(
+            report.contains(&format!("limit: {lines} lines (not reached)")),
+            "the report accounts for the limit it was given:\n{report}"
+        );
+        assert!(!report.contains("CUT SHORT"), "nothing was cut:\n{report}");
+        let g = aetia_graph::Graph::open(&out).expect("open");
+        assert!(!g.report().truncated, "the whole log was read");
+    }
+
+    /// A bounded read and a bounded follow over the same log, stopped at the
+    /// same line, must agree about the graph. They are two readers of one
+    /// format and `--limit` is one concept; a divergence here would mean the
+    /// flag had quietly acquired two meanings.
+    #[test]
+    fn a_bounded_read_and_a_bounded_follow_agree_at_the_same_cap() {
+        let d = tmp("read_follow_limit");
+        let log = d.join("in.log");
+        std::fs::write(&log, FOLLOW_TRACE).expect("write");
+
+        let read_out = d.join("read.aetia");
+        build_auditd(
+            std::slice::from_ref(&log),
+            &read_out,
+            BuildOptions {
+                limit: Some(3),
+                ..Default::default()
+            },
+        )
+        .expect("bounded read");
+
+        let follow_out = d.join("follow.aetia");
         build_auditd(
             &[log],
-            &d.join("b.aetia"),
+            &follow_out,
             BuildOptions {
-                limit: Some(1),
+                limit: Some(3),
                 follow: Some(50),
                 ..Default::default()
             },
         )
         .expect("a bounded follow is exactly what --limit means");
+
+        let r = aetia_graph::Graph::open(&read_out).expect("open read");
+        let f = aetia_graph::Graph::open(&follow_out).expect("open follow");
+        assert_eq!(node_rows(&r), node_rows(&f), "same nodes, id for id");
+        assert_eq!(edge_rows(&r), edge_rows(&f), "same edges, id for id");
+        assert!(r.report().truncated && f.report().truncated, "both partial");
+    }
+
+    /// Neither branch of the read-limit line may fire for a follow, which
+    /// reports its stop as a `FollowEnd`. Driven with synthetic counts so
+    /// both renderers stay unit-testable.
+    #[test]
+    fn the_read_limit_line_is_silent_for_a_follow_and_for_no_limit() {
+        let capped = AuditdCounts {
+            read_capped: true,
+            ..auditd_counts()
+        };
+        assert_eq!(
+            render_read_limit(&capped, None),
+            "",
+            "no limit, nothing to say"
+        );
+        assert_eq!(
+            render_read_limit(&followed(aetia_auditd::FollowEnd::Limit), Some(3)),
+            "",
+            "a follow's stop belongs to render_follow_end"
+        );
     }
 
     #[test]
@@ -855,6 +977,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             first_ts: None,
             last_ts: None,
             drained: true,
+            read_capped: false,
             follow_end: None,
             follow_records: 0,
             partial_line_at_stop: 0,

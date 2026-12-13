@@ -328,15 +328,17 @@ fn the_default_source_is_cadets_so_existing_invocations_are_unchanged() {
     assert_eq!(SourceKind::default(), SourceKind::Cadets);
 }
 
-/// Both are CADETS pre-flight concepts and the auditd reader cannot honour
-/// either, so they are refused rather than silently given another meaning.
+/// A schema describes an Avro datum stream, which this reader never sees, so
+/// it is refused rather than silently given another meaning. `--limit` is no
+/// longer refused beside it: it means a cap on framed lines on both of this
+/// adapter's paths.
 #[test]
-fn limit_and_schema_are_refused_for_auditd() {
+fn schema_is_refused_for_auditd_and_limit_is_not() {
     let d = dir("refused");
     let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
     let out = d.join("g.aetia");
 
-    let err = build(
+    let report = build(
         std::slice::from_ref(&input),
         &out,
         SourceKind::Auditd,
@@ -345,8 +347,11 @@ fn limit_and_schema_are_refused_for_auditd() {
             ..Default::default()
         },
     )
-    .expect_err("--limit must be refused");
-    assert!(err.to_string().contains("limit"), "{err}");
+    .expect("a bounded read of a finished log");
+    assert!(
+        report.contains("CUT SHORT BY LIMIT: stopped after 10 lines"),
+        "the clean trace is longer than ten lines, so the cap cut it:\n{report}"
+    );
 
     let schema = d.join("whatever.avsc");
     let err = build(

@@ -10,6 +10,22 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+### Added
+
+- **A finished auditd log can be read bounded.** `--limit` is no longer refused
+  for `--source auditd` without `--follow`. It means a cap on framed lines on
+  both of the adapter's paths, which is what it already meant under `--follow`.
+  A cap that cuts the input marks the snapshot a partial read and prints a
+  `CUT SHORT BY LIMIT` line; a cap the input never reaches cuts nothing, is
+  reported as unreached, and leaves the snapshot complete. The group still open
+  where the cap lands is flushed from the lines it got rather than discarded,
+  so an event there can be thinner than the log supports: `docs/limitations.md`
+  records that and why rounding the cap to a group boundary was refused. This
+  closes the last named item in the wider-auditd-coverage entry of
+  `docs/design.md` §11 that was not a new format or a new architecture.
+
 ## 0.2.0 — 2026-12-13
 
 `v0.1.0` was tagged before the repository had any of its public documentation:

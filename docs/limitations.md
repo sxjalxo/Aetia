@@ -257,6 +257,24 @@ Stated here rather than discovered later.
   a read-path stop contains no newline, since bytes from the new file can
   carry one, and breaking that invariant is what produced a miscounted
   partial line during development.
+- **`--limit` cuts an auditd read at a line, not at an event boundary, and
+  the group it lands in is kept.** The cap counts framed lines, on the read
+  path and the followed one alike, because one audit event spans several lines
+  and a cap that meant events here and lines under `--follow` would be two
+  flags wearing one name. The consequence is that a cap can land inside a
+  group. `Grouper::finish` flushes the group still open at that point rather
+  than discarding it, so the group is accounted for from the lines it got and
+  an event built from it can be thinner than the log supports: a SYSCALL whose
+  PATH line fell past the cap maps without the name it would have had. Such a
+  group does reach a counter — an `openat` with no PATH line is counted
+  `damaged` on the build's `groups:` line — but no counter says the cap is why,
+  so a bounded run's damage count cannot be compared with an unbounded one's.
+  Rounding the cap up to the next group boundary was rejected: it would make
+  `--limit N` read more than N lines, which is not what the flag means
+  anywhere else. What marks the difference instead is the snapshot's truncated
+  flag, set whenever the cap cuts the input, so a bounded run's counts are
+  never mistaken for a whole log's. A cap the input never reaches cuts
+  nothing, is reported as unreached, and leaves the snapshot complete.
 - **A followed input with no newline stops at a byte bound, not at a time
   bound.** The idle clock runs from the last byte read, not the last line
   framed, because a follow that stopped while records were still arriving

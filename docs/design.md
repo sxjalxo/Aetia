@@ -3051,9 +3051,13 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   as the CADETS adapter does. Following a growing auditd file shipped later,
   as a polling tail (`limitations.md`); no pushed or daemon source exists.
 - Wider auditd coverage: the `ausearch` and `auparse` formats, syscall tables
-  for architectures other than x86_64, setuid/setgid privilege transitions, and
-  a bounded (`--limit`) auditd build of a log read once. A bounded build exists
-  only under `--follow`.
+  for architectures other than x86_64, and setuid/setgid privilege transitions.
+  A bounded (`--limit`) auditd build of a log read once was on this list and
+  has shipped: the cap means framed lines on both of the adapter's paths, and a
+  cap that cuts the input marks the snapshot a partial read while one the input
+  never reaches does not. What it does NOT do is round the cap to a group
+  boundary: the group open where the cap lands is flushed from the lines it
+  got, which `limitations.md` records.
 - Sysmon/EVTX, the next structurally distant direction, gated on the
   no-new-dependency decision: EVTX is binary and its XML export needs a parser.
 - Graph reduction: CPR-style merging and redundant-dependency elimination.
