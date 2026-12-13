@@ -226,6 +226,9 @@ pub struct AuditdEvents<'a> {
     state: &'a mut State,
     pending: VecDeque<Result<Event, SourceError>>,
     finished: bool,
+    /// This pass was refused before it began, so it read nothing and must
+    /// not touch the accounting of the pass that did.
+    rejected: bool,
 }
 
 impl AuditdEvents<'_> {
@@ -279,9 +282,16 @@ impl Iterator for AuditdEvents<'_> {
                 return Some(item);
             }
             if self.finished {
-                // Set here rather than at EOF: the accounting is complete only
-                // once the caller has taken everything the pass produced.
-                self.state.drained = true;
+                // Set here rather than at EOF: the accounting is complete
+                // only once the caller has taken everything the pass
+                // produced.
+                //
+                // Never for a rejected pass. It read nothing, and claiming
+                // it drained would overwrite a real pass's flag, including
+                // turning an abandoned `false` into a `true`.
+                if !self.rejected {
+                    self.state.drained = true;
+                }
                 return None;
             }
             // The yielded line borrows `lines`, so `state` and `pending`
@@ -325,20 +335,24 @@ impl Source for AuditdSource {
     }
 
     fn events(&mut self) -> Self::Events<'_> {
-        // A fresh pass starts from fresh state, so counts never double.
-        self.state = State::default();
+        // Evaluated BEFORE the reset. A rejected pass must not destroy the
+        // accounting of the pass that actually read the file: `counts()`
+        // would then report a drained pass with no groups beside a non-zero
+        // record count, which reads as a clean empty result rather than as
+        // the caller error it is. Telling those two apart is the whole
+        // reason this guard exists.
+        let rejected = self.passes > 0 && matches!(self.input, Input::Follow(_));
+        if !rejected {
+            // A fresh pass starts from fresh state, so counts never double.
+            self.state = State::default();
+        }
         self.passes += 1;
-        let Self {
-            input,
-            passes,
-            state,
-        } = self;
+        let Self { input, state, .. } = self;
         let mut pending = VecDeque::new();
-        let mut finished = false;
         let lines = match input {
             Input::Memory(text) => Lines::Memory(text.lines()),
             Input::Follow(r) => {
-                if *passes > 1 {
+                if rejected {
                     // The bytes are consumed and gone. An empty pass would
                     // be indistinguishable from a log with no records, so
                     // this is an error the caller sees.
@@ -347,7 +361,6 @@ impl Source for AuditdSource {
                          pass are consumed"
                             .to_string(),
                     )));
-                    finished = true;
                 }
                 Lines::Follow(r)
             }
@@ -356,7 +369,8 @@ impl Source for AuditdSource {
             lines,
             state,
             pending,
-            finished,
+            finished: rejected,
+            rejected,
         }
     }
 }
@@ -941,6 +955,52 @@ type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
         assert!(
             matches!(second[0], Err(SourceError::Io(_))),
             "an empty pass would be mistaken for a log with no records"
+        );
+    }
+
+    /// A followed pass consumed to its stop IS drained: the end of the
+    /// iterator is the stop condition, and `follow_end` is the field that
+    /// says the input itself did not end. The last assertion is a
+    /// cross-check that holds because `lines` and `follow_records` both
+    /// count valid and undecodable lines alike.
+    #[test]
+    fn a_followed_pass_consumed_to_its_stop_is_drained() {
+        let p = write("follow-drained.log", TRACE);
+        let mut f = AuditdSource::follow(&p, follow_bounds()).expect("follow");
+        for _ in f.events() {}
+        let c = f.counts();
+        assert!(c.drained, "the iterator reached its stop");
+        assert_eq!(c.follow_end.map(|e| e.as_str()), Some("idle"));
+        assert_eq!(
+            c.lines, c.follow_records,
+            "every framed line either reached the grouper or was counted undecodable"
+        );
+    }
+
+    /// A rejected second pass must not erase what the first one accounted
+    /// for. Before the guard was ordered correctly, `counts()` reported a
+    /// drained pass with zero groups beside a non-zero record count: a
+    /// clean-looking empty result standing in for a caller error.
+    #[test]
+    fn a_rejected_second_pass_does_not_erase_the_first_ones_counts() {
+        let p = write("follow-keeps.log", TRACE);
+        let mut f = AuditdSource::follow(&p, follow_bounds()).expect("follow");
+        for _ in f.events() {}
+        let first = f.counts();
+        assert!(first.groups > 0, "the fixture produced groups");
+
+        let second: Vec<_> = f.events().collect();
+        assert_eq!(second.len(), 1, "one error and nothing else");
+        let after = f.counts();
+        assert_eq!(
+            after.groups, first.groups,
+            "the pass that read the file still accounts for its groups"
+        );
+        assert_eq!(after.lines, first.lines);
+        assert_eq!(after.grouped_lines, first.grouped_lines);
+        assert_eq!(
+            after.drained, first.drained,
+            "a pass that read nothing does not relabel one that did"
         );
     }
 }
