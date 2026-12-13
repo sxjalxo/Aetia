@@ -18,10 +18,12 @@
 //! adapter's known limits. Section 12 of the same document is what writing it
 //! established about the substrate.
 
+pub mod follow;
 pub mod group;
 pub mod identity;
 pub mod map;
 pub mod parse;
 pub mod source;
 
+pub use follow::{FollowBounds, FollowEnd, FollowReader};
 pub use source::{AuditdCounts, AuditdEvents, AuditdSource, ADAPTER_VERSION};
