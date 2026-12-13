@@ -254,7 +254,8 @@ pub enum Command {
         /// reported as "never defined". --source cadets only: a
         /// bounded auditd build does not exist for a log read once, so
         /// --limit with --source auditd is refused unless --follow is also
-        /// given, where bounding the records read is exactly its meaning.
+        /// given, where bounding the records read is exactly its meaning. For
+        /// auditd a source record is a log line, and one audit event spans several.
         #[arg(long)]
         limit: Option<u64>,
         /// Schema for a raw Avro datum stream, applied to every input. Not

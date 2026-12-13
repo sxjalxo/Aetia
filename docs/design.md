@@ -620,9 +620,13 @@ size. The flag has to be stored, because a frozen graph cannot reconstruct it at
 any price: it exists only at build time and nothing in the snapshot implies it.
 `severed_nodes` is the precedent for persisting a build-time fact so that
 `inspect` can answer after the build, not for leaving one to be derived. It is
-kept distinct from `limit_applied`, because one is a decode error that ended
-the read and the other is a bound the operator asked for; conflating them is
-the confusion Appendix A §2 exists to prevent. An adapter with no notion of a
+kept distinct from `limit_applied` for a CADETS read, because there one is a
+decode error that ended the read and the other is a bound the operator asked
+for; conflating them is the confusion Appendix A §2 exists to prevent. The
+flag itself means only that the read did not reach the end of its input: a
+decode error sets it, and so does any follow stop, which is not damage, so
+under `--follow` a limit stop sets both and `truncated` alone says nothing
+about damage. An adapter with no notion of a
 truncated read, such as a read-once auditd build, leaves the flag false,
 vacuously: so `read: complete` means no adapter reported a truncated read, not
 that the input was proven whole. A followed auditd build always sets it,
@@ -1186,8 +1190,10 @@ read the same prefix, so the entity set is bounded too: an event in that prefix
 whose subject or object is defined later in the trace is counted as "never
 defined", which a bounded run expects and which is not evidence of damage. It is
 recorded in the `IngestReport`, so a bounded build can never be mistaken for
-a full one — and it is kept distinct there from `truncated`, which records a
-decode error that ended the read rather than a bound the operator asked for.
+a full one — and, for a CADETS read, it is kept distinct there from
+`truncated`, which records a decode error that ended the read rather than a
+bound the operator asked for. (A followed auditd build sets both on a limit
+stop; see the `truncated` paragraph above.)
 
 `--schema FILE` on `build` supplies the Avro schema for a raw datum stream (no
 container header). A container file carries its own schema, so the flag is

@@ -37,7 +37,18 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 ///
 /// Each adapter's pre-flight and its own counts live in its own arm; only the
 /// tail after the source is open is shared. See `ingest_and_write`.
-#[allow(clippy::too_many_arguments)] // signature fixed by the task brief, not by any CLI contract; see the BuildOptions follow-up
+// Two pairs of same-typed parameters that a transposition would silently swap:
+// `strict`/`dedupe` (both `bool`) and `limit`/`follow` (both `Option<u64>`, a
+// record cap versus an idle timeout in milliseconds). An options struct is the
+// answer. It was kept out of the change that added the eighth parameter on
+// purpose, to avoid mixing a mechanical refactor of dozens of call sites
+// into a behavioural change. `ingest_and_write` below argues the opposite
+// ("bundling them hides which is which") about the same pattern; that is a
+// real disagreement, not a distinction in kind, since it also takes
+// same-typed bools (`strict`, `truncated`, `dedupe`). What separates them is
+// reach: that one is private and has two production callers, this one is
+// the public entry point that the CLI and dozens of tests call.
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     inputs: &[PathBuf],
     out: &Path,
@@ -90,6 +101,15 @@ fn ingest_and_write<S: Source>(
     let mut builder = GraphBuilder::new(source.name(), adapter_version);
     // Records the limit, so a bounded build is never mistaken for a full one.
     // The adapter already stops at N records, so this can never reject an event.
+    //
+    // For a followed auditd build the reader's N counts framed LINES and this
+    // backstop counts mapped EVENTS, so it is a backstop only if events never
+    // exceed lines, and today they cannot: `map_group` yields at most one event
+    // per arm except `map_open`, which yields up to two but needs a SYSCALL and
+    // a PATH line, and unparseable lines spend the reader's budget without
+    // yielding any. A rejection here would be dropped (lenient) or fatal
+    // (strict) with no counter and no line in the auditd report, so a new
+    // event-producing arm in `map_group` must keep events <= lines.
     if let Some(n) = limit {
         builder = builder.with_limit(n);
     }
@@ -548,11 +568,14 @@ mod tests {
     /// A source that yields one malformed record, so `ingest`'s own strict
     /// abort is reachable from a test.
     ///
-    /// Neither real adapter can reach it. CADETS aborts in its pre-flight on a
-    /// malformed record, before `ingest` runs, and the auditd reader's only
-    /// `Err` is `UnsupportedRecord`, which is never fatal. So the generic tail
-    /// could pass a hardcoded `false` for `strict` and the whole suite would
-    /// still pass.
+    /// Neither real adapter can reach it from this CLI. CADETS aborts in its
+    /// pre-flight on a malformed record, before `ingest` runs, and `build`
+    /// calls the auditd reader's `events()` once, where its `Err` is
+    /// `UnsupportedRecord`, which is never fatal. (A library caller can reach
+    /// the arm through auditd: a second `events()` pass over a followed
+    /// source yields a `SourceError::Io` as the pass's only item.) So the
+    /// generic tail could pass a hardcoded `false` for `strict` and the whole
+    /// suite would still pass.
     struct OneMalformed {
         items: Vec<Result<Event, SourceError>>,
     }
