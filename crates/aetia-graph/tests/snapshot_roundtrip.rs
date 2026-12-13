@@ -1376,3 +1376,44 @@ fn a_deduplicated_snapshot_with_a_short_offset_array_is_rejected() {
         }
     );
 }
+
+/// The absent-value sentinel in the `u32` attribute columns is `u32::MAX`,
+/// which is also the number Linux uses for an unset login uid, so a uid
+/// genuinely equal to 4294967295 cannot be told from one the source never
+/// gave. This pins that it reads back as `None` on BOTH stores rather than
+/// as `Some(4294967295)` on one of them, which would be worse than the
+/// collision: the two paths would disagree about the same snapshot.
+///
+/// `docs/limitations.md` records the loss and `NONE_U32` carries the reason
+/// at its definition. The auditd adapter rejects such a record before it
+/// reaches a column; the CADETS adapter parses `Principal.userId` without a
+/// guard, so this is the path that value takes.
+#[test]
+fn a_uid_equal_to_the_absent_sentinel_reads_back_as_absent() {
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    let mut p = EntityRef::new(EntityId(1), NodeKind::Process);
+    p.attrs.uid = Some(u32::MAX);
+    p.attrs.pid = Some(7);
+    let f = EntityRef::new(EntityId(2), NodeKind::File);
+    b.push(Event {
+        ts: Timestamp(1),
+        kind: EdgeKind::Write,
+        src: p,
+        dst: f,
+        source_offset: 0,
+    });
+    let built = b.freeze();
+
+    let path = tmp("uid-sentinel.aetia");
+    built.write_snapshot(&path).expect("write");
+    let opened = Graph::open(&path).expect("open");
+
+    for (store, g) in [("built", &built), ("opened", &opened)] {
+        let proc = g.node(NodeId(0));
+        assert_eq!(proc.kind(), NodeKind::Process, "{store}");
+        // The neighbouring attribute survives, so this is the sentinel
+        // colliding and not the whole node losing its attributes.
+        assert_eq!(proc.pid(), Some(7), "{store}");
+        assert_eq!(proc.uid(), None, "{store}: u32::MAX must read as absent");
+    }
+}

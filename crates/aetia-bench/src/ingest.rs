@@ -44,6 +44,13 @@ pub struct Ingested {
 /// This mirrors the lenient path of `aetia_cli::build`'s loop and must stay in
 /// step with it. The parity test in `aetia-cli` asserts that both produce an
 /// identical graph, report and section layout for the same inputs.
+///
+/// The lenient path is the WHOLE of what is mirrored. `strict` and `--limit`
+/// are deliberately absent: a benchmark that aborted partway through a trace
+/// would be measuring the abort, and one that stopped at N records would be
+/// measuring N rather than the trace. Their absence is the design, not a gap
+/// to be closed by a later reader bringing the two loops into fuller
+/// agreement.
 pub fn ingest(inputs: &[PathBuf], snapshot_out: &Path) -> Result<Ingested, SourceError> {
     let bytes = inputs
         .iter()

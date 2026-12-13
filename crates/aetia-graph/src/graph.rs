@@ -6,6 +6,27 @@ use crate::builder::{SEVERED_IN, SEVERED_OUT};
 use crate::snapshot::format::SectionId;
 use crate::StringId;
 
+/// The absent-value sentinel for the `u32` node attribute columns: pid,
+/// ppid, uid and the two ports. A column holds one every time the source
+/// did not supply the attribute.
+///
+/// It collides with a real value, and the collision is reachable. 4294967295
+/// is `u32::MAX` and is also the number Linux uses for an unset login uid, so
+/// a uid stored here as that value reads back as `None`, indistinguishable
+/// from an attribute the source never gave.
+///
+/// Both adapters meet it and neither loses anything that matters. auditd
+/// never stores it: `aetia_auditd::identity::AUID_UNSET` is the same number
+/// and `map_user` returns a gap rather than a node when an `auid` equals it.
+/// CADETS parses `Principal.userId` without a guard, so the value does reach
+/// this column and does come back as `None` — which is the defensible
+/// reading, since the number means "unset" wherever it appears. What is NOT
+/// defensible is a source that uses it as a genuine uid: that attribute
+/// would be dropped here with no counter, which `docs/limitations.md` records
+/// alongside the other uncounted attribute losses.
+///
+/// Any new adapter reading uids has to make the same decision, which is why
+/// this is written at the sentinel rather than only at the adapters.
 pub(crate) const NONE_U32: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

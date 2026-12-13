@@ -97,8 +97,11 @@ impl Graph {
             sections.insert(entry.id, (off, len));
         }
 
-        // Every accessor indexes `sections` directly, so a missing section has
-        // to be caught once, here, rather than at each of the 31 call sites.
+        // Every accessor reaches `sections` through `raw`, which indexes it
+        // directly, so a missing section has to be caught once, here, rather
+        // than at every accessor. Deliberately no count of them: the figure
+        // was written as 31, was 38 a plan later, and nobody updates a
+        // number a comment keeps.
         for id in SectionId::ALL {
             if !sections.contains_key(&(id as u16)) {
                 return Err(SnapshotError::CorruptSection { id: id as u16 });
