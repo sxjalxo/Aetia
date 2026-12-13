@@ -1003,4 +1003,30 @@ type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
             "a pass that read nothing does not relabel one that did"
         );
     }
+
+    /// The `drained` guard needs its own case. The test above cannot reach
+    /// it: its first pass is fully drained, so `drained` is already true
+    /// and a refused pass setting it true again would still satisfy the
+    /// assertion. Here the first pass is ABANDONED after one event, so
+    /// `drained` is false, and a refused pass that touched it would flip a
+    /// pass that stopped early into claiming it ran to its end.
+    #[test]
+    fn a_rejected_second_pass_does_not_claim_an_abandoned_first_one_drained() {
+        let p = write("follow-abandoned.log", TRACE);
+        let mut f = AuditdSource::follow(&p, follow_bounds()).expect("follow");
+        {
+            let mut it = f.events();
+            let _ = it
+                .next()
+                .expect("at least one event before abandoning the pass");
+        }
+        assert!(!f.counts().drained, "the first pass stopped early");
+
+        let second: Vec<_> = f.events().collect();
+        assert_eq!(second.len(), 1, "one error and nothing else");
+        assert!(
+            !f.counts().drained,
+            "a pass that read nothing cannot relabel an abandoned pass as drained"
+        );
+    }
 }
