@@ -5,6 +5,7 @@
 //! exactly one of mapped, gap or unsupported, and every input line is either
 //! unparseable or inside a group.
 
+use crate::follow::{FollowBounds, FollowEnd, FollowReader};
 use crate::group::{Group, Grouper, Push};
 use crate::identity::Identities;
 use crate::map::{group_ts, map_group, Mapped};
@@ -39,11 +40,26 @@ pub struct AuditdCounts {
     /// range rather than poisoning it: it is counted as damage instead.
     pub first_ts: Option<Timestamp>,
     pub last_ts: Option<Timestamp>,
-    /// Whether `events()` ran to the end of the input. The counters above
-    /// describe however much of the iterator was consumed, and a partial pass
-    /// is internally consistent, so conservation alone cannot reveal the
-    /// undercount. This is the field that can.
+    /// Whether `events()` ran to the end of the iterator. The counters
+    /// above describe however much of the pass was consumed, and a partial
+    /// pass is internally consistent, so conservation alone cannot reveal
+    /// the undercount. This is the field that can.
+    ///
+    /// Under a follow the end of the iterator is the stop condition, not
+    /// the end of the input. That the input itself did not end is carried
+    /// by `follow_end` and by the build's `truncated`, never by this
+    /// field.
     pub drained: bool,
+    /// Why a followed read stopped, or `None` for a read file.
+    pub follow_end: Option<FollowEnd>,
+    /// Complete lines the follow reader framed, valid or not.
+    pub follow_records: u64,
+    /// A partial line still buffered when the stop fired, at most one. In
+    /// neither `lines` nor `unparseable_lines`: it is not a line.
+    pub partial_line_at_stop: u64,
+    /// Lines that arrived and could not be decoded. Included in both
+    /// `lines` and `unparseable_lines`.
+    pub invalid_utf8_lines: u64,
 }
 
 #[derive(Default)]
@@ -69,24 +85,37 @@ struct State {
     reasons: BTreeMap<String, u64>,
 }
 
+/// Where the adapter's bytes come from.
+enum Input {
+    /// The whole file, resident. The measured capture was 29 MB, which is
+    /// fine; `read_to_string` also makes UTF-8 whole-file and
+    /// all-or-nothing, so a single invalid byte anywhere rejects every
+    /// line. Failing loudly is right for a finished file, lossy decoding
+    /// would silently corrupt field values, and it is moot for the input
+    /// that matters, which has no non-ASCII bytes at all.
+    Memory(String),
+    /// A file still being written. Nothing is resident, and UTF-8 is
+    /// validated per line instead, so one bad line is rejected rather than
+    /// the whole log. That divergence is stated in `docs/limitations.md`.
+    Follow(FollowReader),
+}
+
 pub struct AuditdSource {
-    // The whole file is read into memory. The measured capture was 29 MB,
-    // which is fine; a multi-gigabyte log would need a streaming reader, which
-    // nothing needs yet. `read_to_string` also makes the UTF-8 requirement
-    // whole-file and all-or-nothing: a single invalid byte anywhere rejects
-    // every line, and that is the one drop in this adapter that reaches no
-    // counter and names no position. Failing loudly is still the right
-    // behaviour — lossy decoding would silently corrupt field values — and it
-    // is moot for the input that matters, which has no non-ASCII bytes at all.
-    text: String,
+    input: Input,
+    /// Passes begun. A followed file cannot be re-read, so the second pass
+    /// reports an error instead of silently accounting for nothing.
+    passes: u32,
     state: State,
 }
 
 impl std::fmt::Debug for AuditdSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuditdSource")
-            .field("bytes", &self.text.len())
-            .finish()
+        let mut d = f.debug_struct("AuditdSource");
+        match &self.input {
+            Input::Memory(t) => d.field("bytes", &t.len()),
+            Input::Follow(r) => d.field("followed_records", &r.records()),
+        };
+        d.finish()
     }
 }
 
@@ -94,7 +123,20 @@ impl AuditdSource {
     pub fn open(path: &Path) -> Result<Self, SourceError> {
         let text = std::fs::read_to_string(path).map_err(|e| SourceError::Io(e.to_string()))?;
         Ok(Self {
-            text,
+            input: Input::Memory(text),
+            passes: 0,
+            state: State::default(),
+        })
+    }
+
+    /// Follow a file that is still being written, stopping at the first of
+    /// `bounds` to fire. The graph built from this is partial by
+    /// construction, and the caller is expected to say so: see
+    /// `GraphBuilder::mark_truncated`.
+    pub fn follow(path: &Path, bounds: FollowBounds) -> Result<Self, SourceError> {
+        Ok(Self {
+            input: Input::Follow(FollowReader::open(path, bounds)?),
+            passes: 0,
             state: State::default(),
         })
     }
@@ -106,9 +148,23 @@ impl AuditdSource {
     /// is the only way to tell a complete accounting from a plausible one.
     pub fn counts(&self) -> AuditdCounts {
         let s = &self.state;
+        // An undecodable line never reaches the grouper, so it is added to
+        // BOTH totals here: it is a line that arrived and could not be
+        // used, and `lines == unparseable + grouped` must still hold. A
+        // partial line held at the stop is added to neither, because it is
+        // not a line.
+        let (end, records, partial, invalid) = match &self.input {
+            Input::Memory(_) => (None, 0, 0, 0),
+            Input::Follow(r) => (
+                r.end(),
+                r.records(),
+                r.partial_at_stop(),
+                r.invalid_utf8_lines(),
+            ),
+        };
         AuditdCounts {
-            lines: s.lines,
-            unparseable_lines: s.grouper.unparseable_lines(),
+            lines: s.lines + invalid,
+            unparseable_lines: s.grouper.unparseable_lines() + invalid,
             grouped_lines: s.grouped_lines,
             groups: s.groups,
             mapped_groups: s.mapped,
@@ -120,6 +176,10 @@ impl AuditdSource {
             first_ts: s.first_ts,
             last_ts: s.last_ts,
             drained: s.drained,
+            follow_end: end,
+            follow_records: records,
+            partial_line_at_stop: partial,
+            invalid_utf8_lines: invalid,
         }
     }
 
@@ -134,6 +194,9 @@ impl AuditdSource {
 /// the resident string with no per-line allocation.
 enum Lines<'a> {
     Memory(std::str::Lines<'a>),
+    /// Borrowed, not owned: the reader outlives the pass so that its
+    /// counters survive into `counts()`.
+    Follow(&'a mut FollowReader),
 }
 
 impl Lines<'_> {
@@ -149,6 +212,11 @@ impl Lines<'_> {
     fn next_line(&mut self) -> Option<&str> {
         match self {
             Lines::Memory(it) => it.next(),
+            // An undecodable line is counted and skipped inside the reader
+            // rather than surfaced, and a read error becomes a stop reason.
+            // Both are reported through `counts()`. That is why this
+            // signature has no error channel.
+            Lines::Follow(r) => r.next_line(),
         }
     }
 }
@@ -259,11 +327,36 @@ impl Source for AuditdSource {
     fn events(&mut self) -> Self::Events<'_> {
         // A fresh pass starts from fresh state, so counts never double.
         self.state = State::default();
+        self.passes += 1;
+        let Self {
+            input,
+            passes,
+            state,
+        } = self;
+        let mut pending = VecDeque::new();
+        let mut finished = false;
+        let lines = match input {
+            Input::Memory(text) => Lines::Memory(text.lines()),
+            Input::Follow(r) => {
+                if *passes > 1 {
+                    // The bytes are consumed and gone. An empty pass would
+                    // be indistinguishable from a log with no records, so
+                    // this is an error the caller sees.
+                    pending.push_back(Err(SourceError::Io(
+                        "a followed auditd log cannot be read twice: the bytes of the first \
+                         pass are consumed"
+                            .to_string(),
+                    )));
+                    finished = true;
+                }
+                Lines::Follow(r)
+            }
+        };
         AuditdEvents {
-            lines: Lines::Memory(self.text.lines()),
-            state: &mut self.state,
-            pending: VecDeque::new(),
-            finished: false,
+            lines,
+            state,
+            pending,
+            finished,
         }
     }
 }
@@ -766,5 +859,88 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
     fn a_missing_file_is_an_error_not_a_panic() {
         let err = AuditdSource::open(std::path::Path::new("no/such/file")).expect_err("io error");
         assert!(matches!(err, SourceError::Io(_)));
+    }
+
+    fn follow_bounds() -> FollowBounds {
+        FollowBounds {
+            limit: None,
+            idle: std::time::Duration::from_millis(50),
+        }
+    }
+
+    #[test]
+    fn a_followed_file_yields_the_same_events_as_a_read_one() {
+        let p = write("follow-same.log", TRACE);
+        let mut batch = AuditdSource::open(&p).expect("open");
+        let b: Vec<String> = batch.events().map(|e| format!("{e:?}")).collect();
+        let bc = batch.counts();
+
+        let mut f = AuditdSource::follow(&p, follow_bounds()).expect("follow");
+        let g: Vec<String> = f.events().map(|e| format!("{e:?}")).collect();
+        let fc = f.counts();
+
+        assert_eq!(b, g, "the same bytes give the same events either way");
+        assert_eq!(bc.lines, fc.lines);
+        assert_eq!(bc.groups, fc.groups);
+        assert_eq!(bc.mapped_groups, fc.mapped_groups);
+        assert_eq!(fc.follow_end.map(|e| e.as_str()), Some("idle"));
+    }
+
+    /// Without `Grouper::finish` on the stop path the newest group is lost
+    /// every time, and nothing else shows it: `push` completes a group only
+    /// when the serial CHANGES, so the last one is always still open.
+    #[test]
+    fn the_last_group_survives_the_stop() {
+        let one = "\
+type=SYSCALL msg=audit(10.100:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"
+type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL
+";
+        let p = write("follow-finish.log", one);
+        let mut f = AuditdSource::follow(&p, follow_bounds()).expect("follow");
+        let n = f.events().filter(|e| e.is_ok()).count();
+        assert_eq!(n, 1, "the only group completes at the stop, not before");
+        assert_eq!(f.counts().groups, 1);
+    }
+
+    /// `lines == unparseable_lines + grouped_lines` is documented as
+    /// checkable from outside the crate. An undecodable line must therefore
+    /// count in BOTH `lines` and `unparseable_lines`, and a partial line
+    /// held at the stop in NEITHER.
+    #[test]
+    fn conservation_holds_across_an_undecodable_line_and_a_partial_one() {
+        let d = std::env::temp_dir().join("aetia-auditd-src");
+        std::fs::create_dir_all(&d).expect("dir");
+        let p = d.join("follow-conserve.log");
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            b"type=SYSCALL msg=audit(10.100:1): syscall=59 success=yes pid=10 ppid=1\n",
+        );
+        body.extend_from_slice(b"\xff\xfe\n");
+        body.extend_from_slice(b"half a line with no newline");
+        std::fs::write(&p, &body).expect("write");
+
+        let mut f = AuditdSource::follow(&p, follow_bounds()).expect("follow");
+        for _ in f.events() {}
+        let c = f.counts();
+        assert_eq!(
+            c.lines,
+            c.unparseable_lines + c.grouped_lines,
+            "line-level conservation"
+        );
+        assert_eq!(c.invalid_utf8_lines, 1);
+        assert_eq!(c.partial_line_at_stop, 1);
+    }
+
+    #[test]
+    fn a_second_pass_over_a_followed_file_errors_rather_than_reads_nothing() {
+        let p = write("follow-twice.log", TRACE);
+        let mut f = AuditdSource::follow(&p, follow_bounds()).expect("follow");
+        for _ in f.events() {}
+        let second: Vec<_> = f.events().collect();
+        assert_eq!(second.len(), 1, "one error and nothing else");
+        assert!(
+            matches!(second[0], Err(SourceError::Io(_))),
+            "an empty pass would be mistaken for a log with no records"
+        );
     }
 }

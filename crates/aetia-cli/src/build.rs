@@ -582,6 +582,10 @@ mod tests {
             first_ts: None,
             last_ts: None,
             drained: true,
+            follow_end: None,
+            follow_records: 0,
+            partial_line_at_stop: 0,
+            invalid_utf8_lines: 0,
         }
     }
 
