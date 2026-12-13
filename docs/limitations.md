@@ -230,10 +230,11 @@ Stated here rather than discovered later.
   the report does not show it coming.** The grouper keeps a set of closed
   serials that grows with every distinct serial, and the drop-reason map
   grows with the number of distinct reasons. Both were accepted because a
-  file read keeps the whole input resident anyway. A follow has no end, so
-  the ceiling is now reachable. The growth is not observable from the build
-  report: it prints `reopened serials`, which counts serials that came back
-  after their group closed. That is a different measurement and not a proxy
-  for the size of the set, so a log with no reopened serials can still hold
-  an enormous one. Bounding the set would make the reopened count inexact,
-  which is why it was not bounded.
+  file read keeps the whole input resident anyway. A follow can run
+  indefinitely, since nothing in the input bounds it, so the ceiling is now
+  reachable. The growth is not observable from the build report: it prints
+  `reopened serials`, which counts reopen events, one per time a serial
+  returns after its group closed (a serial split into N fragments gives N-1).
+  That is a different measurement and not a proxy for the size of the set, so
+  a log with no reopen events can still hold an enormous one. Bounding the set
+  would make the reopened count inexact, which is why it was not bounded.
