@@ -85,16 +85,20 @@ pub struct IngestReport {
     /// The source's read did not reach the end of its input, so this graph is
     /// PARTIAL: records after that point were never read. Two things set it:
     /// a decode error (CADETS), which is damage, and a follow stop (auditd),
-    /// which is not. A followed build always sets it, whatever ended the
+    /// which may or may not be: a limit or idle stop is not, a rotation or
+    /// error stop may be. A followed build always sets it, whatever ended the
     /// follow, so `true` alone does not say the input was damaged.
     ///
     /// Distinct from `limit_applied` for a CADETS read, where one is a
     /// decode error and the other is a bound the operator asked for. Under
-    /// `--follow` it is not: a limit stop sets both, and neither is damage.
+    /// `--follow --limit N` it is not: both are set on every snapshot,
+    /// whichever stop fired first.
     /// Appendix A tells an operator to tell damage from a bound, and
     /// persisting this is what lets the snapshot answer that question once
     /// the build summary has scrolled away; for a followed build the
-    /// answer is in the stop reason the build report names, not in this bit.
+    /// answer is in the stop reason the build report names (which says
+    /// whether a rotation or error stop may have lost records), not in this
+    /// bit.
     pub truncated: bool,
     /// Edges identical in `(src, dst, kind, ts)` were collapsed into one at
     /// freeze, each keeping every source offset behind it.
