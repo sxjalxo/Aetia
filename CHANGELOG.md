@@ -1,0 +1,184 @@
+# Changelog
+
+Versions are `0.x`, so a minor bump is where a breaking change goes.
+
+The six schema versions are independent of this one and of each other: the
+snapshot format version, and the query, inspect, bench, eval and label-file
+document versions, each move only for a reason specific to themselves
+(`CONTRIBUTING.md`). Each release below says which of them moved, because that
+is the part a consumer has to act on. The snapshot format is checked with a
+strict `!=` and has no migration path, by design, so a format bump means old
+snapshots must be rebuilt rather than converted.
+
+## 0.2.0 — 2026-12-13
+
+`v0.1.0` was tagged before the repository had any of its public documentation:
+`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `docs/usage.md`,
+`docs/limitations.md` and `docs/e3-run.md` all arrived after it, as did the
+issue and pull-request templates. Thirteen pull requests have landed since, and
+two document schemas moved with them while the version string stayed at
+`0.1.0`. This release is what the tag should have been pointing at.
+
+### Schema versions
+
+| Schema | 0.1.0 | 0.2.0 | |
+|---|---|---|---|
+| Snapshot format | 6 | 6 | unchanged |
+| Query JSON | 4 | 4 | unchanged |
+| Inspect JSON | 4 | 4 | unchanged |
+| Bench results JSON | 2 | **3** | `scale` and `seed` replaced by `workload` |
+| Eval report JSON | 2 | **3** | new `budgets` field |
+| Label file | 2 | 2 | unchanged |
+
+A reader of `bench` results written by 0.1.0 will not find `workload`, and one
+written by 0.2.0 will not find `scale` or `seed` at the top level. They moved
+inside `workload`, which is now a tagged union: `Synthetic { scale, seed }` for
+the generated trace, or `File { inputs }` for telemetry already on disk. The
+change is what let a real trace be measured at all — a run over E3 has no scale
+and no seed, and reporting zeros for them would have been a lie about what was
+measured.
+
+### Added
+
+- **Follow a growing auditd log into one snapshot.**
+  `build --source auditd --follow` tails a log that is still being written and
+  freezes one snapshot when it stops, with `--follow-idle <MS>` (default 5000)
+  setting how long a quiet log is waited on. The report names why the read
+  stopped — `limit`, `idle`, `rotation`, `error` or `unframed` — and the
+  snapshot is stored with its truncated flag set on every exit path, including
+  the ones that went well, because a reader cannot tell a quiet log from a
+  finished one. It is an item from the post-v0.1 checkpoint list in
+  `docs/design.md` §11, which is where live and streaming adapters sit.
+  CADETS stays batch and cannot be tailed: its first pass indexes entities
+  across every input before the second maps any event, so a tail would report
+  every entity not yet defined as damage.
+  ([#10](https://github.com/sxjalxo/Aetia/pull/10))
+- **The benchmark can measure telemetry already on disk.** `aetia bench all
+  --input <PATH>` measures a real trace as it is, with `--target` naming the
+  entities the query cases start from. `--baseline` is refused with `--input`,
+  because a real trace's deterministic metrics are a different population from
+  the generated workload's and comparing them would mean nothing. The E3 CADETS
+  figures this produced are published in `docs/e3-run.md`.
+  ([#6](https://github.com/sxjalxo/Aetia/pull/6))
+- **Select a network endpoint by address.** `addr:<ip>`, `addr:<ip>:<port>` and
+  the bracketed IPv6 forms join the selector grammar, which previously could
+  not reach an endpoint at all: a `NetFlowObject` carries addresses and ports
+  and no path, so the text output rendered endpoints that nothing could select.
+  An address and port must be the pair that actually exists — a local address
+  is tested against the local port and a remote against the remote, never
+  crosswise. The IP is parsed before any lookup, so a typo reports a bad
+  selector rather than no match.
+  ([#3](https://github.com/sxjalxo/Aetia/pull/3))
+- **The evaluation document records the bound every closure ran under.** The
+  eval report carries a `budgets` field, so a recall figure can no longer be
+  read without knowing what truncated the walks that produced it.
+  ([#5](https://github.com/sxjalxo/Aetia/pull/5))
+- **Public documentation.** `docs/usage.md` walks through the commands,
+  `docs/limitations.md` states what has not been built and what the published
+  figures cannot be read as, and `docs/e3-run.md` holds the real-dataset run.
+  `CONTRIBUTING.md` carries the five gates and the house rules.
+  ([#2](https://github.com/sxjalxo/Aetia/pull/2))
+
+### Changed
+
+- **A query with no depth budget expands each node once.** The closure holds its
+  frontier in bound order — widest bound first, ties by ascending `NodeId` —
+  which makes a node's bound final when it is popped, so re-expansion is no
+  longer needed for correctness. Measured over the six published cases,
+  expansions fell from 1026 to 82, 648 to 83, 350 to 8, 664 to 8, 515 to 60 and
+  166 to 140, each new count equal to that case's `nodes_in_result`. Five of the
+  six set no budget and none of their `nodes_in_result` moved, which is the
+  evidence their answers did not change. The sixth sets `max_nodes` and its
+  members did change: a budget truncates a differently ordered discovery, so a
+  count is not evidence of identity. Both orders are now a documented contract,
+  including the tie-break, because every budget-truncated answer depends on
+  them. ([#7](https://github.com/sxjalxo/Aetia/pull/7))
+- **A depth-budgeted query expands each node once per level.** With `max_depth`
+  set the frontier is level-synchronous, in first-discovery order within a
+  level. It does not get one expansion per node: a node appearing at two levels
+  is expanded twice, and that residual is measured in `docs/e3-run.md` rather
+  than claimed away. The depth-capped answer is pinned at workload scale by its
+  members and not only by its size, because a count is the one thing a
+  reordering cannot disturb.
+  ([#8](https://github.com/sxjalxo/Aetia/pull/8),
+  [#9](https://github.com/sxjalxo/Aetia/pull/9))
+- **`build()` takes a `BuildOptions` struct** instead of eight positional
+  parameters. Two pairs could previously be transposed with nothing to catch
+  it: `strict`/`dedupe`, both `bool`, and `limit`/`follow`, both `Option<u64>`
+  though one is a record cap and the other an idle timeout. The bools were the
+  worse pair, since `dedupe` is persisted into the snapshot's report, so a swap
+  would have changed what a snapshot claims about itself with the whole suite
+  still green. ([#16](https://github.com/sxjalxo/Aetia/pull/16))
+
+### Fixed
+
+- **A renamed log is a rotation, not a quiet log.** A follow now compares the
+  file's identity, on Unix by inode, against the handle it is reading, so a
+  `logrotate` move ends the read as `rotation` rather than waiting out the idle
+  timeout and reporting a complete-looking stop. Creation time is not used: NTFS
+  file-system tunneling gives a recreated file the old one's creation time
+  within about 15 seconds, which is exactly the logrotate pattern.
+  ([#15](https://github.com/sxjalxo/Aetia/pull/15))
+- **A follow holds at most 1 MiB for one unframed line.** A line with no
+  terminating newline is a write in progress and was buffered without bound; it
+  now stops the read with reason `unframed`. A partial line is always discarded,
+  never parsed. ([#14](https://github.com/sxjalxo/Aetia/pull/14))
+- **The snapshot's little-endian flag is taken from the host.** The writer
+  stamped it unconditionally while `bytemuck::bytes_of` emits native-endian
+  bytes, so a big-endian host would have written a file claiming little-endian
+  that a little-endian reader accepts and reads byte-swapped. The reader's
+  existing rejection now makes the claim true by construction. Unreachable on
+  any target Rust ships as tier one, which is why it was a claim nothing
+  checked. No byte of a little-endian snapshot changed.
+  ([#17](https://github.com/sxjalxo/Aetia/pull/17))
+- **Opening a snapshot is not O(1), and `docs/design.md` said it was.** The
+  string blob is UTF-8 validated once on open so the mapped `text()` accessor
+  can skip the check per read. The cost is bounded by the blob rather than the
+  file, and it is paid because `text()` has nowhere to fail: an invalid blob
+  would otherwise make every string read as empty, and `nodes_by_path("")`
+  would answer with every path-bearing node. The specification now says what
+  open actually does. ([#17](https://github.com/sxjalxo/Aetia/pull/17))
+
+### Known
+
+- **The retrieval run exercised no absence assertion, and E3 cannot supply
+  one.** All seven of §3.1's labels are `present`, and the label file's only
+  `absent` label belongs to a scenario declared outside the dataset's coverage.
+  This is not a pending transcription task: absence is scoped to a scenario's
+  closure, and §3.1 has no defensible candidate for either arm — the one entity
+  the report names and the trace might lack was refused during transcription,
+  because a connect that failed need leave no endpoint behind, and no entity the
+  report names falls outside the closure, since that closure is the union of a
+  backward and a forward walk from the same payload. Closing it needs a
+  different dataset rather than another pass over this one.
+  ([#4](https://github.com/sxjalxo/Aetia/pull/4))
+- **The absent-value sentinel collides with a real uid.** `u32::MAX` marks an
+  absent `u32` attribute and is also the number Linux uses for an unset login
+  uid, so a uid genuinely equal to 4294967295 reads back as absent. The auditd
+  adapter never stores it; the CADETS adapter parses `Principal.userId` without
+  a guard, so that is the path the value takes. Pinned by a test on both the
+  built and the opened store, so the two cannot disagree about one snapshot.
+  ([#17](https://github.com/sxjalxo/Aetia/pull/17))
+- **An unusable attribute reaches no counter, unlike an unusable record.** Every
+  counter in the ingest report is per record. A record that maps but carries one
+  value the adapter cannot use keeps its node and loses the value in silence.
+  Recorded in `docs/limitations.md` and not scheduled: a per-attribute counter
+  would be a new report field, so a format change, for a loss no measurement has
+  shown to be non-zero on a real trace.
+  ([#17](https://github.com/sxjalxo/Aetia/pull/17))
+
+Everything deliberately not built is in `docs/design.md` §11, and what the
+published figures cannot be read as is in `docs/limitations.md`. Neither list is
+shortened by this release.
+
+## 0.1.0 — 2026-12-06
+
+First tagged version: the canonical provenance model, the DARPA TC E3 CADETS
+adapter, the Linux auditd adapter over the `ENRICHED` and `RAW` formats, the
+immutable snapshot format, the five queries (`why`, `ancestors`, `descendants`,
+`path`, `impact`), the `aetia` CLI with text, JSON and DOT output, and the
+benchmark and evaluation harnesses. Duplicate-edge collapse became the default
+for `aetia build` here, with `--no-dedupe` recovering the pre-collapse graph.
+
+Tagged before the repository's public documentation existed, so it has no
+`CONTRIBUTING.md`, no `docs/usage.md` and no `docs/limitations.md`.

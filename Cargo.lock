@@ -10,14 +10,14 @@ checksum = "aae1277d39aeec15cb388266ecc24b11c80469deae6067e17a1a7aa9e5c1f234"
 
 [[package]]
 name = "aetia-auditd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aetia-model",
 ]
 
 [[package]]
 name = "aetia-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aetia-cadets",
  "aetia-fixtures",
@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-cadets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aetia-fixtures",
  "aetia-model",
@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aetia-auditd",
  "aetia-bench",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-eval"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aetia-bench",
  "aetia-fixtures",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-fixtures"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aetia-auditd",
  "aetia-cadets",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-graph"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aetia-model",
  "bytemuck",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "thiserror 2.0.20",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-query"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aetia-auditd",
  "aetia-fixtures",
