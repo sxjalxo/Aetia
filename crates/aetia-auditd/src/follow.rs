@@ -132,6 +132,12 @@ impl FollowReader {
             self.partial_at_stop += 1;
         }
         self.partial.clear();
+        // `scanned` is left stale on purpose: it can now exceed
+        // `partial.len()`, but it is only used to slice `partial` in
+        // `next_line`, right after the `end.is_some()` early return, and
+        // every `stop` call site returns `None` at once with `end` set for
+        // good, so no later call reaches that slice. Resetting it would be
+        // dead code.
     }
 
     /// The next complete line, or `None` once a bound has fired. `None` is

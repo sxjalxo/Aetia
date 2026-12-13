@@ -78,10 +78,12 @@ struct State {
     last_ts: Option<Timestamp>,
     drained: bool,
     // No cardinality cap, deliberately: distinct reasons are bounded by the
-    // number of input lines, and the whole file is resident by design, so
-    // reason cardinality cannot amplify beyond a constant factor of memory
-    // already committed. The interpolated values are bounded at the `map.rs`
-    // end instead, which is where an arbitrary-length token enters a reason.
+    // number of input lines. For a read build the whole file is resident by
+    // design, so reason cardinality cannot amplify beyond a constant factor
+    // of memory already committed. Under a follow that premise lapses: the
+    // file is not resident and the log may run indefinitely. The conclusion
+    // stands: the interpolated values are bounded at the `map.rs` end, which
+    // is where an arbitrary-length token enters a reason.
     reasons: BTreeMap<String, u64>,
 }
 
