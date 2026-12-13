@@ -603,7 +603,16 @@ Sections (each 64-byte aligned):
   `aetia inspect --verify`; hashing gigabytes on every query would destroy the
   fast-open property that motivates the snapshot.
 - Loading is `mmap` plus header validation plus zero-copy slice casts via
-  `bytemuck`. Opening is O(1) plus page faults; queries re-parse nothing.
+  `bytemuck`; queries re-parse nothing. Opening is O(1) plus page faults
+  except for one linear check: the string blob is UTF-8 validated once, so
+  the mapped `text()` accessor can use `from_utf8_unchecked` afterwards.
+  That cost is bounded by the blob, not by the file, and the columns are
+  where everything large lives. It is paid because `text()` has no other
+  place to fail, and an invalid blob would otherwise make every string read
+  as empty: `nodes_by_path("")` would answer with every path-bearing node
+  and every other lookup with none, silently. An earlier version of this
+  bullet claimed opening was O(1) outright, which the reader has not been
+  true to since the blob check landed.
 
 **`IngestReport` is a typed binary section, not JSON.** Text serialization
 inside the snapshot would put key ordering, escaping, and whitespace on the

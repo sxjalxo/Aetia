@@ -147,6 +147,29 @@ Stated here rather than discovered later.
 - **Severance marking is best-effort in one respect.** It no longer depends on
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
+- **An unusable ATTRIBUTE reaches no counter, unlike an unusable record.**
+  Every counter in the ingest report is per record. A record that maps but
+  carries one value the adapter cannot use keeps its node and loses the value
+  in silence. In the CADETS adapter that is a `cid` outside `u32`, a port
+  above 65535, a `startTimestampNanos` that is not an `i64`, and a `userId`
+  that does not parse: each is read with a fallible parse whose failure
+  becomes `None`, which is the same `None` an absent field gives. Leaving the
+  value unset is the right choice over coercing it to a wrong number, and
+  `a_non_numeric_user_id_leaves_uid_unset_rather_than_guessing` pins that; what
+  is missing is any record that it happened.
+
+  One case is a value collision rather than a parse failure. The absent-value
+  sentinel in the `u32` attribute columns is `u32::MAX`, which is also the
+  number Linux uses for an unset login uid, so a uid of 4294967295 is stored
+  and read back as "no uid". That is the defensible reading, since the number
+  means unset wherever it appears, and the auditd adapter rejects such a
+  record outright. A source using it as a genuine uid would lose it, with no
+  counter, like any other attribute above. `NONE_U32` in `aetia-graph` carries
+  the same note at its definition.
+
+  This is not hard to fix and is not scheduled: a per-attribute counter would
+  have to be a new report field, which is a format change, and no measurement
+  has shown the loss to be non-zero on a real trace.
 - **Live reading exists for auditd only, and a followed snapshot is a partial
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),

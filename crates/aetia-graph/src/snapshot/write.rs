@@ -101,7 +101,20 @@ impl Graph {
         let header = Header {
             magic: MAGIC,
             format_version: FORMAT_VERSION,
-            flags: FLAG_LITTLE_ENDIAN,
+            // Set from the host rather than unconditionally, because
+            // `bytes_of` below emits native-endian bytes. Stamped blindly,
+            // a big-endian host would write a file CLAIMING little-endian,
+            // and a little-endian reader would accept it and read every
+            // column byte-swapped. Clearing the flag instead makes the
+            // reader's existing `flags & FLAG_LITTLE_ENDIAN == 0` check
+            // reject it, so the claim is true by construction rather than
+            // by assertion. Unreachable on any target Rust ships as tier
+            // one, which is why it was a claim nothing checked.
+            flags: if cfg!(target_endian = "little") {
+                FLAG_LITTLE_ENDIAN
+            } else {
+                0
+            },
             node_count: counts.nodes,
             edge_count: counts.edges,
             section_count: table.len() as u32,
