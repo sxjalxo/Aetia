@@ -1,4 +1,4 @@
-use aetia_cli::{build, SourceKind};
+use aetia_cli::{build, BuildOptions, SourceKind};
 
 fn dir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join("aetia-cli-auditd").join(name);
@@ -28,11 +28,7 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Auditd,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
 
@@ -110,11 +106,7 @@ fn the_whole_auditd_summary_is_pinned_byte_for_byte() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Auditd,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
 
@@ -163,11 +155,10 @@ fn the_whole_default_auditd_summary_is_pinned_byte_for_byte() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Auditd,
-        false,
-        None,
-        None,
-        true,
-        None,
+        BuildOptions {
+            dedupe: true,
+            ..Default::default()
+        },
     )
     .expect("build");
 
@@ -193,22 +184,14 @@ fn the_enriched_form_builds_an_identical_graph() {
         std::slice::from_ref(&raw),
         &a,
         SourceKind::Auditd,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
     build(
         std::slice::from_ref(&enr),
         &b,
         SourceKind::Auditd,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
 
@@ -231,11 +214,7 @@ fn the_summary_separates_gaps_from_damage() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Auditd,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
 
@@ -361,11 +340,10 @@ fn limit_and_schema_are_refused_for_auditd() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Auditd,
-        false,
-        Some(10),
-        None,
-        false,
-        None,
+        BuildOptions {
+            limit: Some(10),
+            ..Default::default()
+        },
     )
     .expect_err("--limit must be refused");
     assert!(err.to_string().contains("limit"), "{err}");
@@ -375,11 +353,10 @@ fn limit_and_schema_are_refused_for_auditd() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Auditd,
-        false,
-        None,
-        Some(&schema),
-        false,
-        None,
+        BuildOptions {
+            schema: Some(&schema),
+            ..Default::default()
+        },
     )
     .expect_err("--schema must be refused");
     assert!(err.to_string().contains("schema"), "{err}");

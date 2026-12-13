@@ -28,6 +28,42 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
     }
 }
 
+/// What a build does with its input, as against where the input is and
+/// which reader opens it.
+///
+/// These five travelled as positional parameters until two pairs of them
+/// could be transposed with nothing to catch it: `strict` and `dedupe`, both
+/// `bool`, and `limit` and `follow`, both `Option<u64>` though one is a
+/// record cap and the other an idle timeout in milliseconds. The bools were
+/// the worse pair, because `dedupe` is persisted into the snapshot's report,
+/// so a swap would have changed what a snapshot claims about itself while the
+/// whole suite still passed.
+///
+/// `inputs`, `out` and `kind` stay positional. They are distinctly typed, so
+/// a transposition there does not compile, and every call has to supply them.
+///
+/// `BuildOptions::default()` is a lenient, unbounded read with no schema, no
+/// follow and no edge de-duplication. That is what most tests want, and it is
+/// deliberately NOT what `aetia build` does: the command de-duplicates unless
+/// `--no-dedupe` is passed, so `main` names every field rather than starting
+/// from the default.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BuildOptions<'a> {
+    /// Abort the build on malformed records, kind conflicts or a truncated
+    /// read. Unsupported records and duplicates are never fatal.
+    pub strict: bool,
+    /// Stop after this many source records. For auditd a source record is a
+    /// log line, and one audit event spans several.
+    pub limit: Option<u64>,
+    /// A reader schema for the Avro datum stream. CADETS only.
+    pub schema: Option<&'a Path>,
+    /// Collapse repeated edges between the same pair of nodes.
+    pub dedupe: bool,
+    /// Follow a growing log, stopping after this many milliseconds with no
+    /// new bytes. auditd only.
+    pub follow: Option<u64>,
+}
+
 /// Ingest a telemetry file into a snapshot, returning the summary printed.
 ///
 /// A record the adapter cannot use is counted and ingestion continues. With
@@ -37,34 +73,18 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 ///
 /// Each adapter's pre-flight and its own counts live in its own arm; only the
 /// tail after the source is open is shared. See `ingest_and_write`.
-// Two pairs of same-typed parameters that a transposition would silently swap:
-// `strict`/`dedupe` (both `bool`) and `limit`/`follow` (both `Option<u64>`, a
-// record cap versus an idle timeout in milliseconds). An options struct is the
-// answer. It was kept out of the change that added the eighth parameter on
-// purpose, to avoid mixing a mechanical refactor of dozens of call sites
-// into a behavioural change. `ingest_and_write` below argues the opposite
-// ("bundling them hides which is which") about the same pattern; that is a
-// real disagreement, not a distinction in kind, since it also takes
-// same-typed bools (`strict`, `truncated`, `dedupe`). What separates them is
-// reach: that one is private and has two production callers, this one is
-// the public entry point that the CLI and dozens of tests call.
-#[allow(clippy::too_many_arguments)]
 pub fn build(
     inputs: &[PathBuf],
     out: &Path,
     kind: SourceKind,
-    strict: bool,
-    limit: Option<u64>,
-    schema: Option<&Path>,
-    dedupe: bool,
-    follow: Option<u64>,
+    opts: BuildOptions,
 ) -> Result<String, CliError> {
     // clap enforces this on the command line; a library caller gets an error
     // rather than an index panic.
     if inputs.is_empty() {
         return Err(CliError::Ingest("no input files were given".to_string()));
     }
-    if follow.is_some() && !matches!(kind, SourceKind::Auditd) {
+    if opts.follow.is_some() && !matches!(kind, SourceKind::Auditd) {
         return Err(CliError::Ingest(
             "--follow is only supported for --source auditd: the CDM reader indexes entities \
              across the whole input before mapping any event, so a tail would report every \
@@ -74,8 +94,8 @@ pub fn build(
         ));
     }
     match kind {
-        SourceKind::Cadets => build_cadets(inputs, out, strict, limit, schema, dedupe),
-        SourceKind::Auditd => build_auditd(inputs, out, strict, limit, schema, dedupe, follow),
+        SourceKind::Cadets => build_cadets(inputs, out, opts),
+        SourceKind::Auditd => build_auditd(inputs, out, opts),
     }
 }
 
@@ -87,7 +107,14 @@ pub fn build(
 /// pre-flight. CADETS has a two-pass index; auditd has line and group
 /// conservation counts. Neither belongs in the trait, and widening `Source`
 /// to hold one adapter's idea of a pre-flight is how a seam becomes a hole.
-#[allow(clippy::too_many_arguments)] // one parameter per fact about the build; bundling them hides which is which
+// One parameter per fact about the build. `build` above bundles the same
+// pattern into `BuildOptions`, and what separates them is reach: this one is
+// private with two production callers, both in this file, each passing the
+// values through from a `BuildOptions` destructured at the top of the same
+// function, so the names a transposition would swap are in view. `build` is
+// the public entry point the CLI and dozens of tests call, where they were
+// not.
+#[allow(clippy::too_many_arguments)]
 fn ingest_and_write<S: Source>(
     source: &mut S,
     out: &Path,
@@ -313,14 +340,17 @@ fn display_name(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
-fn build_cadets(
-    inputs: &[PathBuf],
-    out: &Path,
-    strict: bool,
-    limit: Option<u64>,
-    schema: Option<&Path>,
-    dedupe: bool,
-) -> Result<String, CliError> {
+fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<String, CliError> {
+    // Named rather than `..`, so a sixth option forces a decision here
+    // instead of being silently ignored. `follow` is already refused for
+    // CADETS by `build`, which is the only caller.
+    let BuildOptions {
+        strict,
+        limit,
+        schema,
+        dedupe,
+        follow: _,
+    } = opts;
     let mut source = CadetsSource::open_limited(inputs, schema, limit)?;
     let index = source.index_counts();
 
@@ -437,15 +467,14 @@ fn build_cadets(
     Ok(s)
 }
 
-fn build_auditd(
-    inputs: &[PathBuf],
-    out: &Path,
-    strict: bool,
-    limit: Option<u64>,
-    schema: Option<&Path>,
-    dedupe: bool,
-    follow: Option<u64>,
-) -> Result<String, CliError> {
+fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<String, CliError> {
+    let BuildOptions {
+        strict,
+        limit,
+        schema,
+        dedupe,
+        follow,
+    } = opts;
     if inputs.len() > 1 {
         return Err(CliError::Ingest(
             "--source auditd reads one input; it has no notion of a trace split across files. Pass a single log."
@@ -550,6 +579,24 @@ fn ingest(
 mod tests {
     use super::*;
     use aetia_model::{EdgeKind, EntityId, EntityRef, NodeKind, Timestamp};
+
+    /// Dozens of call sites say `BuildOptions::default()` and mean "the
+    /// plain build", so the default is a contract, not a convenience. Were
+    /// a field's default to change, every one of those sites would quietly
+    /// start asking for something else and most would still pass. Pinned
+    /// here so the change has to be deliberate.
+    ///
+    /// `dedupe` is false on purpose: it is NOT the CLI's default, which is
+    /// de-duplicating unless `--no-dedupe`. `main` names all five fields.
+    #[test]
+    fn the_default_build_is_lenient_unbounded_and_plain() {
+        let d = BuildOptions::default();
+        assert!(!d.strict, "default must not abort on a damaged input");
+        assert_eq!(d.limit, None, "default must read the whole input");
+        assert!(d.schema.is_none(), "default must use the writer's schema");
+        assert!(!d.dedupe, "default must keep repeated edges");
+        assert_eq!(d.follow, None, "default must not follow");
+    }
 
     /// A Write edge whose endpoints are the wrong way round.
     fn swapped() -> Event {
@@ -695,16 +742,19 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         build_auditd(
             std::slice::from_ref(&log),
             &batch_out,
-            false,
-            None,
-            None,
-            false,
-            None,
+            BuildOptions::default(),
         )
         .expect("batch build");
         let follow_out = d.join("follow.aetia");
-        build_auditd(&[log], &follow_out, false, None, None, false, Some(50))
-            .expect("follow build");
+        build_auditd(
+            &[log],
+            &follow_out,
+            BuildOptions {
+                follow: Some(50),
+                ..Default::default()
+            },
+        )
+        .expect("follow build");
 
         let b = aetia_graph::Graph::open(&batch_out).expect("open batch");
         let f = aetia_graph::Graph::open(&follow_out).expect("open follow");
@@ -725,11 +775,10 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         let e = build_auditd(
             std::slice::from_ref(&log),
             &d.join("a.aetia"),
-            false,
-            Some(1),
-            None,
-            false,
-            None,
+            BuildOptions {
+                limit: Some(1),
+                ..Default::default()
+            },
         )
         .expect_err("a bounded read build does not exist");
         assert!(
@@ -740,11 +789,11 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         build_auditd(
             &[log],
             &d.join("b.aetia"),
-            false,
-            Some(1),
-            None,
-            false,
-            Some(50),
+            BuildOptions {
+                limit: Some(1),
+                follow: Some(50),
+                ..Default::default()
+            },
         )
         .expect("a bounded follow is exactly what --limit means");
     }

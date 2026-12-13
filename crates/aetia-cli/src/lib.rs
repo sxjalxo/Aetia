@@ -11,7 +11,7 @@ pub mod selector;
 pub mod time;
 
 pub use bench_cmd::{run_bench, BenchWhat};
-pub use build::build;
+pub use build::{build, BuildOptions};
 pub use cli::{BudgetArgs, Cli, CliError, Command, ExitCode, Format, InspectFormat, SourceKind};
 pub use eval_cmd::run_eval;
 pub use inspect::inspect;

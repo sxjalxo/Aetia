@@ -1,4 +1,4 @@
-use aetia_cli::{build, SourceKind};
+use aetia_cli::{build, BuildOptions, SourceKind};
 use aetia_graph::Graph;
 use aetia_model::{EdgeKind, NodeKind, Timestamp};
 use aetia_query::{why, Budgets};
@@ -31,11 +31,7 @@ fn a_cadets_trace_answers_why_the_dropped_file_exists() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
 
@@ -76,11 +72,7 @@ fn every_edge_in_the_answer_traces_back_to_its_record_ordinal() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
 
@@ -125,11 +117,10 @@ fn a_trace_in_the_real_envelope_shape_builds_the_whole_graph() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Cadets,
-        true,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions {
+            strict: true,
+            ..Default::default()
+        },
     )
     .expect("strict: nothing here is damaged");
 
@@ -171,11 +162,7 @@ fn the_malformed_fixture_is_counted_not_silently_skipped() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("non-strict build succeeds");
 
@@ -258,11 +245,10 @@ fn the_malformed_fixture_fails_a_strict_build() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Cadets,
-        true,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions {
+            strict: true,
+            ..Default::default()
+        },
     )
     .unwrap_err();
     assert!(err.to_string().contains("malformed = 1"), "{err}");
@@ -302,11 +288,7 @@ fn assert_severed_frontier(
         std::slice::from_ref(&input),
         &out,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("lenient build");
     // DAMAGE, not a gap: a write is a flow this model represents, so this drop
@@ -383,11 +365,7 @@ fn an_interior_drop_leaves_the_end_to_end_answer_complete() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
     // Per-kind counts travel in the snapshot and reached no human until now:
@@ -444,11 +422,7 @@ fn why_reaches_a_pipe_writer_through_the_pipe() {
         std::slice::from_ref(&input),
         &out,
         SourceKind::Cadets,
-        false,
-        None,
-        None,
-        false,
-        None,
+        BuildOptions::default(),
     )
     .expect("build");
 
