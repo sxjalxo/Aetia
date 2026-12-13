@@ -233,6 +233,15 @@ fn render_follow_end(a: &AuditdCounts) -> String {
                 a.invalid_utf8_lines,
             );
         }
+        if end == aetia_auditd::FollowEnd::Unframed {
+            let _ = writeln!(
+                s,
+                "  note: {} bytes accumulated with no line terminator, so the read stopped \
+                 rather than hold an unterminated line without bound. A log this far from \
+                 line-oriented is probably not an auditd log.",
+                aetia_auditd::MAX_UNFRAMED,
+            );
+        }
         if end == aetia_auditd::FollowEnd::Idle {
             s.push_str(
                 "  note: a rotation that renames the log rather than truncating it is \
@@ -844,6 +853,26 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         assert_eq!(
             s,
             "follow: stopped (limit) after 7 lines; the snapshot is a partial read\n"
+        );
+    }
+
+    /// The reason word alone does not tell an operator what happened, so
+    /// the note carries the actual threshold. It reads it from the adapter's
+    /// constant rather than restating the figure, so the two cannot drift.
+    #[test]
+    fn an_unframed_stop_names_the_threshold_it_hit() {
+        let mut a = followed(aetia_auditd::FollowEnd::Unframed);
+        a.partial_line_at_stop = 1;
+        let s = render_follow_end(&a);
+        assert!(s.contains("follow: stopped (unframed) after 7 lines"));
+        assert!(
+            s.contains(&aetia_auditd::MAX_UNFRAMED.to_string()),
+            "the note states the bound, not a prose approximation: {s}"
+        );
+        assert!(s.contains("probably not an auditd log"));
+        assert!(
+            s.contains("a partial line was held"),
+            "the held bytes are reported as discarded, as at every non-limit stop"
         );
     }
 

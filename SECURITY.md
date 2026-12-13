@@ -53,10 +53,13 @@ Out of scope:
   file it as a normal issue.
 - Anything in `bench/`, `eval/` or the fixtures, which take trusted local input.
 
-Not decided either way: `aetia build --source auditd --follow` can run without
-terminating and can grow memory without bound on some inputs.
-`docs/limitations.md` describes these conditions. They are neither excluded
-above nor promised as in scope. A researcher who finds one should report it
+Not decided either way: `aetia build --source auditd --follow` keeps a set of
+closed serials that grows with every distinct serial, so a log carrying enough
+of them can exhaust memory. The unframed-buffer bound now caps the related
+no-newline case, but it bounds memory rather than time: a slow writer emitting
+unterminated bytes can hold a follow open for a long while before the bound
+fires. `docs/limitations.md` describes both. They are neither excluded above
+nor promised as in scope. A researcher who finds one should report it
 privately, as for anything else here.
 
 ## Disclosure
