@@ -8,7 +8,7 @@
 use aetia_model::SourceError;
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long to wait before looking for new bytes again. Not configurable:
@@ -22,6 +22,57 @@ const POLL: Duration = Duration::from_millis(100);
 /// close to it. It exists to bound memory on an input that never completes
 /// a line, which a follow can meet and a whole-file read cannot.
 pub const MAX_UNFRAMED: usize = 1 << 20;
+
+/// Enough of a file's identity to tell "the same file" from "a different
+/// file at the same path". Only equality is ever asked of it.
+type FileId = (u64, u64);
+
+#[cfg(unix)]
+fn id_from(m: &std::fs::Metadata) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    Some((m.dev(), m.ino()))
+}
+
+/// No identity on Windows, which disables the check rather than failing
+/// it. `volume_serial_number` and `file_index` are behind an unstable std
+/// feature, and the stable alternative does not work: NTFS file-system
+/// tunneling restores a deleted file's creation time to a new file of the
+/// same name created within about 15 seconds, which is precisely the
+/// rename-then-create pattern this would be trying to catch. A real
+/// identity needs `GetFileInformationByHandle` through hand-written FFI.
+/// Not worth it here: an auditd log is a Linux artifact, so following one
+/// live on Windows is not a deployment.
+#[cfg(not(unix))]
+fn id_from(_m: &std::fs::Metadata) -> Option<FileId> {
+    None
+}
+
+/// The identity of whatever the path names NOW, which need not be the file
+/// the reader holds open. `Err(NotFound)` means the path is gone. Opens
+/// the file because a handle's metadata is what carries an identity on
+/// some platforms.
+fn id_at_path(p: &Path) -> std::io::Result<Option<FileId>> {
+    let f = File::open(p)?;
+    Ok(id_from(&f.metadata()?))
+}
+
+/// Whether a probe of the path says the handle we hold is no longer the
+/// log. Split out as a pure function so the decision is covered on every
+/// platform, including those where `id_from` reports nothing and the
+/// integration tests below cannot run.
+fn path_says_rotated(open: FileId, probe: &std::io::Result<Option<FileId>>) -> bool {
+    match probe {
+        // The path names a different file than the one we hold.
+        Ok(Some(now)) => *now != open,
+        // Rotated away with no replacement.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        // An identity this platform does not report, or a path we could
+        // not examine. Never stop on missing information: the handle still
+        // works, and a rotation reported from a failed probe would truncate
+        // a healthy snapshot and name a cause that never happened.
+        Ok(None) | Err(_) => false,
+    }
+}
 
 /// Why a follow stopped. Every variant means the snapshot is partial, so
 /// every one of them also sets `truncated` on the build's report.
@@ -61,6 +112,13 @@ pub struct FollowBounds {
 
 pub struct FollowReader {
     file: File,
+    /// Kept so the path can be re-examined. The open handle cannot answer
+    /// what the path names now: it follows the file, so after a rename it
+    /// serves the renamed one and reports its own unchanged metadata.
+    path: PathBuf,
+    /// The identity of the file this reader opened, or `None` where the
+    /// platform does not report one.
+    id: Option<FileId>,
     /// Bytes read so far. Compared against the file's length to notice a
     /// truncation under the open handle.
     offset: u64,
@@ -93,8 +151,11 @@ pub struct FollowReader {
 impl FollowReader {
     pub fn open(path: &Path, bounds: FollowBounds) -> Result<Self, SourceError> {
         let file = File::open(path).map_err(|e| SourceError::Io(e.to_string()))?;
+        let id = file.metadata().ok().and_then(|m| id_from(&m));
         Ok(Self {
             file,
+            path: path.to_path_buf(),
+            id,
             offset: 0,
             partial: Vec::new(),
             scanned: 0,
@@ -224,6 +285,19 @@ impl FollowReader {
                         Ok(_) => {}
                         Err(_) => {
                             self.stop(FollowEnd::Error);
+                            return None;
+                        }
+                    }
+                    // A rename-then-create rotation can only surface here.
+                    // Our handle keeps serving the renamed file, so nothing
+                    // shrinks and the length check above passes, while the
+                    // read stays empty for good. Checking identity on an
+                    // empty read also keeps clear of the invariant that
+                    // anything buffered at a read-path stop has no newline:
+                    // no bytes arrived, so nothing was buffered.
+                    if let Some(open_id) = self.id {
+                        if path_says_rotated(open_id, &id_at_path(&self.path)) {
+                            self.stop(FollowEnd::Rotation);
                             return None;
                         }
                     }
@@ -381,9 +455,88 @@ mod tests {
         assert_eq!(r.records(), 3, "an empty line is still a line that arrived");
     }
 
-    /// `logrotate copytruncate` shrinks the file under the open handle. A
-    /// rename-then-create rotation is NOT detectable this way and ends as
-    /// `Idle`; that gap is stated in the spec and in limitations.md.
+    /// The decision these feed is pure, so it is checked on every platform
+    /// even where no identity is reported and the rename tests are skipped.
+    #[test]
+    fn an_unchanged_identity_is_not_a_rotation() {
+        assert!(!path_says_rotated((1, 2), &Ok(Some((1, 2)))));
+    }
+
+    #[test]
+    fn a_changed_identity_is_a_rotation() {
+        assert!(path_says_rotated((1, 2), &Ok(Some((1, 3)))));
+        assert!(path_says_rotated((1, 2), &Ok(Some((9, 2)))));
+    }
+
+    #[test]
+    fn a_vanished_path_is_a_rotation() {
+        let gone = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        assert!(path_says_rotated((1, 2), &Err(gone)));
+    }
+
+    /// The two ways identity can be missing rather than different. Both
+    /// must leave the follow alone: a rotation invented from a failed probe
+    /// would cut a healthy read short and blame something that never
+    /// happened.
+    #[test]
+    fn missing_information_is_never_a_rotation() {
+        assert!(!path_says_rotated((1, 2), &Ok(None)));
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "no");
+        assert!(!path_says_rotated((1, 2), &Err(denied)));
+    }
+
+    #[cfg(unix)]
+    fn rename_away(p: &std::path::Path) -> std::path::PathBuf {
+        let moved = p.with_extension("1");
+        let _ = std::fs::remove_file(&moved);
+        std::fs::rename(p, &moved).expect("rename");
+        moved
+    }
+
+    /// `logrotate` without `copytruncate`: the log is renamed and a fresh
+    /// one created at the same path. Our handle keeps serving the renamed
+    /// file, which never grows again, so nothing shrinks and the length
+    /// check cannot see it. Identity does, and the operator gets
+    /// `rotation` instead of being told the log went quiet.
+    #[cfg(unix)]
+    #[test]
+    fn a_log_renamed_and_recreated_ends_the_read_as_rotation() {
+        let p = fresh("renamed.log", b"a\n");
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(r.next_line(), Some("a"));
+        let moved = rename_away(&p);
+        std::fs::write(&p, b"b\n").expect("recreate");
+        assert_eq!(r.next_line(), None, "the new file is not ours to read");
+        assert_eq!(r.end(), Some(FollowEnd::Rotation));
+        let _ = std::fs::remove_file(moved);
+    }
+
+    /// Rotated away with no replacement. Still a rotation, not an error and
+    /// not a quiet log.
+    #[cfg(unix)]
+    #[test]
+    fn a_log_renamed_with_no_replacement_ends_the_read_as_rotation() {
+        let p = fresh("vanished.log", b"a\n");
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(r.next_line(), Some("a"));
+        let moved = rename_away(&p);
+        assert_eq!(r.next_line(), None);
+        assert_eq!(r.end(), Some(FollowEnd::Rotation));
+        let _ = std::fs::remove_file(moved);
+    }
+
+    /// The guard on all of the above: an untouched quiet log still ends as
+    /// `idle`, on every platform.
+    #[test]
+    fn an_untouched_quiet_log_still_ends_as_idle_not_rotation() {
+        let p = fresh("quiet.log", b"a\n");
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(drain(&mut r), vec!["a"]);
+        assert_eq!(r.end(), Some(FollowEnd::Idle));
+    }
+
+    /// `logrotate copytruncate` shrinks the file under the open handle,
+    /// which the length check catches without needing an identity.
     #[test]
     fn a_file_truncated_under_the_handle_ends_the_read_as_rotation() {
         let p = fresh("rotate.log", b"a\n");

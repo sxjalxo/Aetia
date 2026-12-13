@@ -189,13 +189,23 @@ Stated here rather than discovered later.
   golden tests and the E3 snapshot behind it, so the divergence was accepted.
 - **Rotation detection is partial, and one case misleads.** Rotation is
   checked only when a read returns no bytes, by comparing the file's length
-  with the reader's offset. Three cases follow from that.
+  with the reader's offset and, on Unix, the file's identity against the
+  path's. Three cases follow from that.
   - *Truncation in place* (`logrotate copytruncate`) is detected and stops
     the follow as `rotation`.
-  - *Rename, then create* is not detected without a per-platform file
-    identity check. The old handle keeps serving the old file, nothing
-    shrinks, and the read ends as `idle`. The report says so. Both this and
-    the case above end in a partial snapshot; only the reason differs.
+  - *Rename, then create* is detected on Unix, by comparing the identity
+    (`dev` and `ino`) of the file the reader opened against whatever the path
+    names now. The old handle keeps serving the renamed file, so nothing
+    shrinks and the length check cannot see it, but the path has come to name
+    a different file. A log rotated away with no replacement counts the same
+    way. Not detected on Windows, where the reader reports no identity at
+    all: the std fields that would give one are unstable, and the stable
+    alternative of comparing creation times is defeated by NTFS file-system
+    tunneling, which restores a deleted file's creation time to a new file of
+    the same name created within about fifteen seconds -- exactly this
+    pattern. An auditd log is a Linux artifact, so following one live on
+    Windows is not a deployment. Where no identity is reported the check is
+    disabled rather than failed, and the read ends as `idle` as before.
   - *Truncate, then regrow past the old offset within one poll* (100 ms) is
     not detected and is worse, because it is not merely unnoticed. The handle's
     position now points into the middle of different content, so the next read
@@ -206,13 +216,24 @@ Stated here rather than discovered later.
     `type=` and an `msg=audit(...)` header, but almost certainly is not
     never. No stop reason or count reveals that this happened.
 
-  The third case was not fixed. A metadata check on non-zero reads was
-  considered and rejected: placed correctly, it collides with the invariant
-  that anything buffered at a read-path stop contains no newline, since bytes
-  from the new file can carry one, and breaking that invariant is what
-  produced a miscounted partial line during development. Closing the hole
-  needs per-platform file identity, which the detect-and-report scope of this
-  feature excludes.
+  The third case is not fixed, and cannot be by polling. An earlier version
+  of this document said it needed per-platform file identity; that was wrong,
+  and worth stating plainly because it sent an issue down the wrong path.
+  Truncating a file does not change its identity -- `copytruncate` and
+  `open(O_TRUNC)` both work in place, leaving `dev` and `ino` untouched -- so
+  the check added for the case above is invariant across precisely the event
+  this one is. Nor does any other metadata field reveal it: the length went
+  up rather than down, and both mtime and ctime advance on ordinary writes.
+  Between two observations the file was emptied and refilled, and neither
+  observation can show it. Checking more often does not help, because the
+  whole truncate-and-regrow can land inside one sleep. `tail -F` has the same
+  hole. Closing it needs event-based watching, `inotify` or `fanotify`, which
+  is Linux-only and contradicts the deliberate absence of an async runtime
+  here. A metadata check on non-zero reads was also considered and rejected:
+  placed correctly, it collides with the invariant that anything buffered at
+  a read-path stop contains no newline, since bytes from the new file can
+  carry one, and breaking that invariant is what produced a miscounted
+  partial line during development.
 - **A followed input with no newline stops at a byte bound, not at a time
   bound.** The idle clock runs from the last byte read, not the last line
   framed, because a follow that stopped while records were still arriving
