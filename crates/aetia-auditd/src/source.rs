@@ -137,13 +137,18 @@ enum Lines<'a> {
 }
 
 impl Lines<'_> {
-    /// `None` means no further line will arrive. For `Memory` that is end
-    /// of file. A follow reader returns it when a stop condition fires,
-    /// which is how `Grouper::finish` ends up called on every exit path
-    /// without the drive loop growing a second one.
-    fn next_line(&mut self) -> Option<Result<&str, SourceError>> {
+    /// `None` means no further line will arrive, and is FINAL: once a
+    /// reader returns it, every later call returns it too. For `Memory`
+    /// that is end of file. A follow reader returns it when a stop
+    /// condition fires, which is how `Grouper::finish` ends up called on
+    /// every exit path without the drive loop growing a second one. A
+    /// reader that cannot decode a line counts it and moves on rather
+    /// than reporting it here: a per-line error has no path to the
+    /// caller, by design, because the one caller is this file's drive
+    /// loop and it has nowhere to put one.
+    fn next_line(&mut self) -> Option<&str> {
         match self {
-            Lines::Memory(it) => it.next().map(Ok),
+            Lines::Memory(it) => it.next(),
         }
     }
 }
@@ -220,20 +225,16 @@ impl Iterator for AuditdEvents<'_> {
                 let Self {
                     lines,
                     state,
-                    pending,
                     finished,
+                    ..
                 } = self;
                 match lines.next_line() {
-                    Some(Ok(line)) => {
+                    Some(line) => {
                         state.lines += 1;
                         match state.grouper.push(line) {
                             Push::Completed(g) => Some(g),
                             Push::Buffered | Push::Unparseable => None,
                         }
-                    }
-                    Some(Err(e)) => {
-                        pending.push_back(Err(e));
-                        None
                     }
                     None => {
                         *finished = true;
@@ -299,8 +300,8 @@ type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
         let body = "a\r\nb\nc";
         let mut l = Lines::Memory(body.lines());
         let mut got = Vec::new();
-        while let Some(item) = l.next_line() {
-            got.push(item.expect("the memory reader never errors").to_string());
+        while let Some(line) = l.next_line() {
+            got.push(line.to_string());
         }
         assert_eq!(got, vec!["a", "b", "c"]);
     }
