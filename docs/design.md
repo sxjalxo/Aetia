@@ -1141,7 +1141,7 @@ a different set, which is exactly what the gap used to hide.
 ## 7. Command-Line Interface (`aetia-cli`)
 
 ```
-aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored]
+aetia build       <input>... [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored] [--follow [--follow-idle MS]]
 aetia inspect     trace.aetia [--verify] [--format text|json]
 aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
@@ -1194,11 +1194,13 @@ container header). A container file carries its own schema, so the flag is
 unneeded for one; a raw stream without it is rejected. With several inputs the
 one schema applies to all of them, which are chunks of one topic.
 
-`--source` selects the adapter and defaults to `cadets`. `--limit` and
-`--schema` are both CADETS pre-flight concepts — one bounds a two-pass read, the
-other describes a raw Avro datum stream — so under `--source auditd` they are
-**refused with an error, not ignored**. A bounded auditd build does not exist
-and the error says so; accepting a flag that cannot mean what it says is the
+`--source` selects the adapter and defaults to `cadets`. `--schema`
+describes a raw Avro datum stream, so under `--source auditd` it is **refused
+with an error, not ignored**. `--limit` bounds a two-pass read, which a log
+read once does not have, so it is refused for auditd too, and the error says
+so, unless `--follow` is given: a follow is one bounded pass, and a cap on
+records read is exactly what `--limit` then means. Accepting a flag that
+cannot mean what it says is the
 same class of dishonesty as reporting an unmeasured number as zero, and silently
 giving it a different meaning per adapter is worse. The same holds for more
 than one input: `--source auditd` reads one log and **refuses several**, saying
@@ -4228,8 +4230,9 @@ conflates them. §12.4 is why that is a reporting matter, not a model one.
 
     aetia build path/to/audit.log --source auditd -o auditd.aetia
 
-`--limit` and `--schema` are refused rather than ignored, and `--strict` has one
-live effect (§7). The summary on a synthetic twelve-line trace, elided:
+`--schema` is refused rather than ignored, `--limit` is refused unless
+`--follow` is given, and `--strict` has one live effect (§7). The summary on a
+synthetic twelve-line trace, elided:
 
 ```
 nodes: 7   edges: 7
@@ -4380,7 +4383,8 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    position. Failing loudly is still right, since lossy decoding would silently
    corrupt field values, and it is moot for the input that matters: 0 non-ASCII
    bytes in 30,299,824. The same read sets the memory ceiling, roughly 30 MB
-   resident for the measured capture.
+   resident for the measured capture. That describes a read build; a followed
+   build validates UTF-8 per line instead (`limitations.md`).
 5. **A quoted value is never searched for fields.** Double-quoted values measured
    zero key-like tokens in 539,172 quoted fields, because auditd hex-encodes
    values with special characters instead. Single-quoted `msg='…'` regions on
@@ -4397,9 +4401,10 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    bounding the serial set would make `reopened serials` inexact. Under
    `--follow` the file is not resident and the premise lapses for the serial
    set: a follow can run indefinitely, so that ceiling is reachable, and the
-   serial count in the build report is how it is watched. The reason map
-   stays unbounded in cardinality; `map.rs` bounds the values interpolated
-   into a reason.
+   growth is not observable from the build report. It prints `reopened
+   serials`, a different measurement that is no proxy for the size of the
+   set. The reason map stays unbounded in cardinality; `map.rs` bounds the
+   values interpolated into a reason.
 7. **`AuditdCounts` describes however much of the iterator was consumed**, with
    `drained` saying whether that was all of it. A partially consumed pass is
    internally consistent — `mapped + gaps + damaged == groups` still holds — so
@@ -4416,5 +4421,5 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
 10. **Timestamps are exact to the millisecond and no finer**, and the representable
     range ends in the year 2262. Both are stated in §4, where a reader comparing
     the two adapters' graphs will look.
-11. **`--limit` and `--schema` are refused, not ignored**, and a bounded auditd
-    build does not exist yet. Stated in §7.
+11. **`--schema` is refused, not ignored**, and `--limit` is refused for a log
+    read once; under `--follow` it bounds the records read. Stated in §7.

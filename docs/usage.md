@@ -6,6 +6,7 @@ Back to the [README](../README.md).
 
 ```
 aetia build    <input>... -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S] [--no-dedupe]
+               [--follow [--follow-idle MS]]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
 aetia impact   snapshot.aetia <selector> [--at T]

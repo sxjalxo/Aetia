@@ -48,8 +48,9 @@ pub struct Grouper {
     // reopened count inexact, and that count is what makes the cost of
     // closing groups early visible. The accuracy was chosen over the bound.
     // A follow makes that ceiling reachable in a way a file read never did,
-    // since a followed log can run indefinitely; the serial count appears in
-    // the build report so the growth is visible.
+    // since a followed log can run indefinitely. The set's size is not
+    // reported anywhere: `reopened serials` in the build report is a
+    // different count and does not track it.
     closed: HashSet<u64>,
     unparseable: u64,
     reopened: u64,

@@ -161,7 +161,10 @@ Stated here rather than discovered later.
   never claims a completeness it cannot know. Under `--strict` the truncation
   is the operator's own request, not damage, and by itself does not violate
   it. A line with no terminating newline when the read stops is a write in
-  progress; it is discarded and reported, not parsed. Snapshots stay
+  progress; it is always discarded, never parsed. It is reported (the
+  follow block says a partial line was held) on an idle, rotation or error
+  stop, but not on a `limit` stop: there the buffer can hold whole lines the
+  limit merely declined to read, so no count is made. Snapshots stay
   immutable and single-freeze: a follow builds one snapshot when it stops, and
   nothing updates it afterwards.
 
@@ -223,9 +226,14 @@ Stated here rather than discovered later.
   very long record, is how it would happen. No maximum line length was added,
   because that would introduce a drop class the design explicitly excludes.
   Do not follow a file you have not already confirmed is a text auditd log.
-- **A followed build holds the grouper's serial set, which a follow makes
-  reachable.** The set of closed serials grows with every distinct serial and
-  was accepted when the whole file was resident anyway. A follow can run
-  indefinitely, so the ceiling is now reachable in a way a file read never
-  made it. The serial count is in the build report, so an operator can see
-  how large it grew.
+- **A follow can reach a memory ceiling that a file read never could, and
+  the report does not show it coming.** The grouper keeps a set of closed
+  serials that grows with every distinct serial, and the drop-reason map
+  grows with the number of distinct reasons. Both were accepted because a
+  file read keeps the whole input resident anyway. A follow has no end, so
+  the ceiling is now reachable. The growth is not observable from the build
+  report: it prints `reopened serials`, which counts serials that came back
+  after their group closed. That is a different measurement and not a proxy
+  for the size of the set, so a log with no reopened serials can still hold
+  an enormous one. Bounding the set would make the reopened count inexact,
+  which is why it was not bounded.

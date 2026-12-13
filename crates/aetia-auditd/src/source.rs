@@ -81,9 +81,10 @@ struct State {
     // number of input lines. For a read build the whole file is resident by
     // design, so reason cardinality cannot amplify beyond a constant factor
     // of memory already committed. Under a follow that premise lapses: the
-    // file is not resident and the log may run indefinitely. The conclusion
-    // stands: the interpolated values are bounded at the `map.rs` end, which
-    // is where an arbitrary-length token enters a reason.
+    // file is not resident and the log may run indefinitely, so the number
+    // of distinct reasons is now unbounded over a follow and nothing here
+    // limits it. What `map.rs` bounds is the length of each interpolated
+    // value, which is where an arbitrary-length token enters a reason.
     reasons: BTreeMap<String, u64>,
 }
 
