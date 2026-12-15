@@ -4159,7 +4159,9 @@ nodes for directories, 424 of them on the capture.
 
 ### C.4 The mapping
 
-Syscall numbers are **x86_64** and `arch=` is ignored; see `Known limits`.
+Syscall numbers are **x86_64**. A `SYSCALL` record that names another
+architecture is refused rather than read against this table; a record with no
+`arch=` at all keeps a legacy x86_64 assumption. See `Known limits`.
 
 | group | condition | edge | direction |
 |---|---|---|---|
@@ -4418,9 +4420,18 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    emitting one half of a declared pair is arbitrary and less faithful than
    emitting both. Measured: 179 `O_RDWR` against 836 `O_WRONLY` and 23,309
    `O_RDONLY`.
-2. **Syscall numbers are x86_64-only and `arch=` is ignored.** On aarch64, 56 is
-   `openat` rather than `clone`, so the mapping would be wrong. The capture is
-   x86_64.
+2. **Syscall numbers are x86_64-only, and a record that says otherwise is
+   refused.** On aarch64, 56 is `openat` rather than `clone`, so reading a
+   foreign record against this table would not fail — it would emit a
+   confidently wrong `Spawn` with a child pid taken from `exit`. The guard is
+   therefore a refusal and not a translation: `arch=` is compared against
+   `AUDIT_ARCH_X86_64` before the syscall number is read, and anything else,
+   including a value this adapter cannot parse or does not recognise, is
+   counted as damage with a reason naming what it saw. What remains is the
+   **absent** case: auditd always writes `arch=`, and a record without it is
+   still read as x86_64, which is a legacy assumption rather than a verified
+   architecture (`limitations.md`). The capture is x86_64 throughout, so these
+   figures exercise the accepting path only.
 3. **Pid reuse is mitigated, not cured.** A generation advances only when a pid
    the adapter has already seen is created again, so a reused pid whose creation
    was never observed stays collapsed, and `exe` cannot detect it because a

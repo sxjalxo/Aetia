@@ -91,6 +91,55 @@ const REASON_VALUE_MAX: usize = 32;
 /// carries its own name rather than borrowing one of theirs.
 const UID_UNCHANGED: u32 = u32::MAX;
 
+/// `AUDIT_ARCH_*` in `linux/audit.h` is an ELF machine number OR'd with flags
+/// for word size and endianness. Composed here rather than written as a single
+/// literal so each value can be checked against `elf.h` instead of trusted.
+const ARCH_64BIT: u64 = 0x8000_0000;
+const ARCH_LE: u64 = 0x4000_0000;
+const ARCH_X86_64: u64 = 62 | ARCH_64BIT | ARCH_LE;
+
+/// Architectures this adapter can NAME when it refuses one. The list serves
+/// the message and nothing else: an architecture missing from it is refused
+/// exactly the same way with its raw value echoed, so a wrong or absent name
+/// here cannot mislead anyone about the outcome.
+const ARCH_NAMES: &[(u64, &str)] = &[
+    (3 | ARCH_LE, "i386"),
+    (40 | ARCH_LE, "arm"),
+    (183 | ARCH_64BIT | ARCH_LE, "aarch64"),
+    (21 | ARCH_64BIT, "ppc64"),
+    (21 | ARCH_64BIT | ARCH_LE, "ppc64le"),
+    (22 | ARCH_64BIT, "s390x"),
+    (243 | ARCH_64BIT | ARCH_LE, "riscv64"),
+];
+
+/// `None` when the record may be read against the x86_64 syscall table, and
+/// otherwise the reason it may not.
+///
+/// Only a PRESENT value is judged. An absent `arch=` keeps the legacy x86_64
+/// assumption this adapter has always made, which `limitations.md` records as
+/// an assumption rather than a verified architecture.
+fn foreign_architecture(arch: &str) -> Option<String> {
+    let tail = "and this adapter's syscall numbers are x86_64's";
+    match u64::from_str_radix(arch, 16) {
+        Ok(ARCH_X86_64) => None,
+        Ok(v) => Some(match ARCH_NAMES.iter().find(|(k, _)| *k == v) {
+            Some((_, name)) => {
+                format!("SYSCALL record is from architecture {name} (arch={arch}), {tail}")
+            }
+            // Refused, not assumed: the field says the log came from
+            // somewhere this table does not describe, and guessing x86_64 is
+            // the exact mistake this check removes.
+            None => {
+                format!("SYSCALL record is from an unrecognised architecture (arch={arch}), {tail}")
+            }
+        }),
+        Err(_) => Some(format!(
+            "SYSCALL record has a malformed architecture (arch={}), {tail}",
+            bounded(arch)
+        )),
+    }
+}
+
 fn bounded(v: &str) -> String {
     if v.len() <= REASON_VALUE_MAX {
         return v.to_string();
@@ -287,6 +336,14 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
         Some(p) => lost(ids, p, Severed::Both),
         None => Vec::new(),
     };
+    // Before the syscall number is read, so a foreign number never reaches
+    // the x86_64 dispatch below. On aarch64, 56 is `openat` and not `clone`,
+    // so the mapping would not fail: it would emit a confidently wrong
+    // `Spawn` with a child pid read out of `exit`. A counted refusal is a
+    // reading the report can be trusted on; a wrong edge is not.
+    if let Some(reason) = field(sys, "arch").and_then(foreign_architecture) {
+        return unsupported(reason, both(ids));
+    }
     let Some(nr) = u64_field(sys, "syscall") else {
         return unsupported("SYSCALL record has no syscall number", both(ids));
     };
@@ -880,6 +937,86 @@ mod tests {
             e[0].dst.attrs.remote_addr.as_deref(),
             Some("2001:0db8:0000:0000:0000:0000:0000:0001")
         );
+    }
+
+    /// The syscall numbers in this adapter are x86_64's, so a record that
+    /// names x86_64 is the only one they can be read against. `c000003e` is
+    /// `AUDIT_ARCH_X86_64`, and 59 there is `execve`.
+    #[test]
+    fn an_x86_64_record_is_mapped_against_the_x86_64_table() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): arch=c000003e syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::Exec);
+    }
+
+    /// The danger this guard exists for: on aarch64, 56 is `openat`, not
+    /// `clone`. Mapped against the x86_64 table it would become a `Spawn`
+    /// with a child pid read out of `exit` -- a confidently wrong edge, which
+    /// is worse than no edge. The reason has to NAME the architecture, not
+    /// merely say the group was refused, because the whole point is telling
+    /// an operator which table their log needs.
+    #[test]
+    fn a_non_x86_64_record_is_refused_and_the_reason_names_the_architecture() {
+        for (hex, name) in [
+            ("c00000b7", "aarch64"),
+            ("40000003", "i386"),
+            ("40000028", "arm"),
+        ] {
+            let line = format!(
+                "type=SYSCALL msg=audit(5.0:1): arch={hex} syscall=56 success=yes exit=201 pid=10 ppid=1"
+            );
+            let r = drop_reason(&[&line]);
+            assert!(r.contains(name), "{hex}: the reason must name it: {r}");
+            assert!(r.contains(hex), "{hex}: the raw value must appear: {r}");
+        }
+    }
+
+    /// A value present but not one this adapter knows is still not x86_64, so
+    /// it is refused with the value echoed. Assuming x86_64 here is the exact
+    /// mistake the guard removes: the field says the log is from somewhere
+    /// this table does not describe.
+    #[test]
+    fn a_malformed_or_unknown_architecture_is_refused_rather_than_assumed() {
+        for bad in ["zz", "", "c000003", "ffffffffffffffffff", "0"] {
+            let line = format!(
+                "type=SYSCALL msg=audit(5.0:1): arch={bad} syscall=59 success=yes pid=10 ppid=1"
+            );
+            let r = drop_reason(&[&line]);
+            assert!(
+                r.contains("architecture"),
+                "arch={bad:?} must be refused as an architecture: {r}"
+            );
+        }
+    }
+
+    /// Compatibility, deliberately kept: auditd always writes `arch=`, but a
+    /// record without it is read against the x86_64 table as it always has
+    /// been. That is a LEGACY ASSUMPTION and not a verified architecture,
+    /// which `limitations.md` states. Refusing it instead would reject older
+    /// or incomplete logs that this adapter has read correctly until now.
+    #[test]
+    fn an_absent_architecture_keeps_the_legacy_x86_64_assumption() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL",
+        ]);
+        assert_eq!(e.len(), 1, "an absent arch still maps");
+        assert_eq!(e[0].kind, EdgeKind::Exec);
+    }
+
+    /// The check runs BEFORE the syscall number is read, so a foreign number
+    /// never reaches the x86_64 dispatch at all. Pinned by a group whose
+    /// syscall number is absent as well: were the order reversed, the reason
+    /// would complain about the missing number instead of the architecture.
+    #[test]
+    fn the_architecture_is_checked_before_the_syscall_number() {
+        let r = drop_reason(&[
+            "type=SYSCALL msg=audit(5.0:1): arch=c00000b7 success=yes pid=10 ppid=1",
+        ]);
+        assert!(r.contains("aarch64"), "arch first, number second: {r}");
     }
 
     /// A successful `setuid` changes the identity the process acts under, so
