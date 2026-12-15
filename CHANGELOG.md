@@ -14,6 +14,19 @@ snapshots must be rebuilt rather than converted.
 
 ### Added
 
+- **A non-x86_64 auditd record is refused instead of mismapped.** The adapter's
+  syscall numbers are x86_64's and `arch=` was never read, so an aarch64 or
+  i386 log did not fail — it produced a wrong graph, with `openat` calls
+  becoming `Spawn` edges carrying a child pid taken from `exit`. `arch=` is now
+  compared against `AUDIT_ARCH_X86_64` before the syscall number is read, and
+  anything else is counted as damage with a reason naming the architecture and
+  echoing the raw value. A value the adapter cannot parse or does not
+  recognise is refused too, rather than assumed to be x86_64.
+
+  A record with **no** `arch=` keeps the x86_64 assumption it has always had,
+  so no existing log changes its reading. `docs/limitations.md` now records
+  that as a legacy assumption rather than a verified architecture.
+
 - **uid privilege transitions become `RunsAs` edges.** `setuid`, `setreuid`
   and `setresuid` now map from the new effective user to the process, the same
   edge a login already produced. The effective uid is the identity: `a0` for

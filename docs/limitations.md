@@ -257,6 +257,23 @@ Stated here rather than discovered later.
   a read-path stop contains no newline, since bytes from the new file can
   carry one, and breaking that invariant is what produced a miscounted
   partial line during development.
+- **A SYSCALL record with no `arch=` is assumed to be x86_64, and that is an
+  assumption rather than a reading.** The adapter's syscall numbers are
+  x86_64's, so a record naming any other architecture is refused outright:
+  `arch=` is checked against `AUDIT_ARCH_X86_64` before the number is read,
+  and a value that is some other architecture, one the adapter does not
+  recognise, or one it cannot parse at all is counted as damage with the
+  value echoed. None of that covers a record where the field is simply
+  missing. Such a record is read against the x86_64 table exactly as before,
+  because auditd always writes `arch=` and refusing the absent case would
+  reject older or incomplete logs this adapter has read correctly until now.
+  The cost is that a log stripped of its `arch=` fields — by a lossy
+  pipeline, a hand-written fixture, or a converter — is mapped as x86_64
+  with no warning, and on a non-x86_64 host those edges would be wrong in the
+  way the guard exists to prevent. Nothing in a snapshot records which
+  assumption was made. Requiring the field was rejected for this change
+  alone, not on principle.
+
 - **A group-identity change is recognised and cannot be represented.**
   `setgid`, `setregid` and `setresgid` are real privilege transitions, and the
   model has no node for what they change: §4's `NodeKind` is a closed, persisted
