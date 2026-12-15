@@ -3050,8 +3050,15 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   Falco, Tetragon. The auditd adapter in Appendix C reads a completed log file,
   as the CADETS adapter does. Following a growing auditd file shipped later,
   as a polling tail (`limitations.md`); no pushed or daemon source exists.
-- Wider auditd coverage: the `ausearch` and `auparse` formats, syscall tables
-  for architectures other than x86_64, and setuid/setgid privilege transitions.
+- Wider auditd coverage: the `ausearch` and `auparse` formats, and syscall
+  tables for architectures other than x86_64. **uid** privilege transitions
+  were on this list and have shipped: `setuid`, `setreuid` and `setresuid` map
+  to `RunsAs` from the new effective user, per C.4. The **gid** half did not,
+  and cannot as the model stands: `NodeKind` is a closed, persisted enum
+  carrying `User` and no group, so `setgid`, `setregid` and `setresgid` are
+  recognised and named unrepresentable instead. Adding a group identity node is
+  its own design pass and a format change, and it is what that half is waiting
+  on.
   A bounded (`--limit`) auditd build of a log read once was on this list and
   has shipped: the cap means framed lines on both of the adapter's paths, and a
   cap that cuts the input marks the snapshot a partial read while one the input
@@ -4162,7 +4169,25 @@ Syscall numbers are **x86_64** and `arch=` is ignored; see `Known limits`.
 | `openat`, `open` | access mode `O_WRONLY` or `O_RDWR` | `Write` | process → file |
 | `openat`, `open` | `O_CREAT` **and** the `PATH` record says `nametype=CREATE` | `Create` | process → file |
 | `connect` | INET family, and success or `EINPROGRESS` | `Connect` | process → endpoint |
+| `setuid`, `setreuid`, `setresuid` | success, and the effective uid is not `-1` | `RunsAs` | user → process |
 | any record type beginning `USER_` — the capture carries `USER_START` (17), `USER_ACCT` (17), `USER_END` (17), `USER_CMD` (15), `USER_AUTH` (1) | no `SYSCALL` record in the group, `auid` set, and the inner `msg` not a refusal | `RunsAs` | user → process |
+
+**The effective uid is the identity, and `setgid` has no row.** `setuid(uid)`
+carries it in `a0`; `setreuid(ruid, euid)` and `setresuid(ruid, euid, suid)`
+carry it in `a1`, because `a0` is the REAL uid and does not govern privilege —
+reading `a0` would name the wrong identity on exactly the calls that drop
+privilege asymmetrically. An argument of `-1` means "leave this id alone" and
+reaches the log as `ffffffff`; where the effective uid is unchanged nothing was
+lost, so the group is a gap rather than damage. The transition is the edge and
+never an attribute on the process: a process that changes uid is what
+`attr_conflicts` exists to catch, which is the same reason `exe_path` is written
+only at exec. `setgid`, `setregid` and `setresgid` are recognised and
+unrepresentable — §4's `NodeKind` is closed and carries `User` with no group —
+so they are named as such rather than left in the `unmapped syscall` bucket, on
+the same principle as a unix-socket `connect`. `setfsuid` and `setfsgid` stay
+unmapped with every other syscall: they change the identity used for file-access
+checks alone, not the identity the process acts under, so a `RunsAs` would
+overstate them.
 
 The `RunsAs` row is the record-type **prefix** `USER_`, which is the only rule
 the code has, and the five types listed are what the capture happened to carry.

@@ -257,6 +257,29 @@ Stated here rather than discovered later.
   a read-path stop contains no newline, since bytes from the new file can
   carry one, and breaking that invariant is what produced a miscounted
   partial line during development.
+- **A group-identity change is recognised and cannot be represented.**
+  `setgid`, `setregid` and `setresgid` are real privilege transitions, and the
+  model has no node for what they change: §4's `NodeKind` is a closed, persisted
+  enum carrying `Process`, `File`, `NetworkEndpoint`, `Pipe` and `User`, with no
+  group. The adapter therefore counts them as damage with a reason naming the
+  missing node kind, rather than leaving them in the `unmapped syscall` bucket,
+  so a reader can tell "this adapter ignores it" from "this model has no node
+  for it" — the same distinction a unix-socket `connect` already carries. The
+  consequence is that a process which drops only its group privileges shows no
+  transition at all, and a `RunsAs` from the uid-side `User` node would be worse
+  than silence, since it would assert a uid the process never held. Adding a
+  group node is a `NodeKind` variant, which the snapshot persists, so it is a
+  format change and its own design pass; §11 records it as what the gid half is
+  waiting on. `setfsuid` and `setfsgid` are a different case and stay unmapped
+  with the long tail: they change the identity used for file-access checks
+  alone, not the identity the process acts under.
+
+  Also unmeasured: the mapping has never run on real telemetry. C.7's capture
+  is private and uncommitted, but its damage taxonomy names `sendto` as the
+  only unmapped syscall it contained, so it held no transition of either kind
+  — which is also why C.7's published counts are unaffected by this and did
+  not need re-running. What exists is unit tests over synthetic groups, which
+  is implementation evidence and not a measurement.
 - **`--limit` cuts an auditd read at a line, not at an event boundary, and
   the group it lands in is kept.** The cap counts framed lines, on the read
   path and the followed one alike, because one audit event spans several lines

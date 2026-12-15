@@ -14,6 +14,21 @@ snapshots must be rebuilt rather than converted.
 
 ### Added
 
+- **uid privilege transitions become `RunsAs` edges.** `setuid`, `setreuid`
+  and `setresuid` now map from the new effective user to the process, the same
+  edge a login already produced. The effective uid is the identity: `a0` for
+  `setuid`, `a1` for the other two, because `a0` there is the real uid and does
+  not govern privilege. An argument of `-1`, which reaches the log as
+  `ffffffff`, means the id was left alone, so an unchanged effective uid is a
+  gap rather than damage. A uid names an account, so a transition and a login
+  for the same uid are one `User` node.
+
+  The **gid** half of that §11 item did not ship and cannot as the model
+  stands: `NodeKind` is closed and persisted, with `User` and no group, so
+  `setgid`, `setregid` and `setresgid` are recognised and counted as damage
+  with a reason naming the missing node kind instead of being left in the
+  `unmapped syscall` bucket. `docs/limitations.md` records what that costs.
+
 - **A finished auditd log can be read bounded.** `--limit` is no longer refused
   for `--source auditd` without `--follow`. It means a cap on framed lines on
   both of the adapter's paths, which is what it already meant under `--follow`.

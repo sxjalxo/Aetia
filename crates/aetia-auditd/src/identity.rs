@@ -85,8 +85,13 @@ impl Identities {
         EntityId(hash128("net", &[addr.as_bytes(), &port.to_be_bytes()]))
     }
 
-    pub fn user(auid: u32) -> EntityId {
-        EntityId(hash128("user", &[&auid.to_be_bytes()]))
+    /// A uid names an ACCOUNT, not a way of arriving at one, so a login's
+    /// `auid` and a `setuid`'s effective uid hash to the same entity. The
+    /// parameter was called `auid` while login was the only producer; a
+    /// privilege transition is the second, and both mean account 1000 when
+    /// they say 1000.
+    pub fn user(uid: u32) -> EntityId {
+        EntityId(hash128("user", &[&uid.to_be_bytes()]))
     }
 
     pub fn path_only_files(&self) -> u64 {

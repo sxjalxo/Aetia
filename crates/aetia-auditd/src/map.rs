@@ -33,6 +33,12 @@ const SYS_CLONE: u64 = 56;
 const SYS_FORK: u64 = 57;
 const SYS_VFORK: u64 = 58;
 const SYS_EXECVE: u64 = 59;
+const SYS_SETUID: u64 = 105;
+const SYS_SETGID: u64 = 106;
+const SYS_SETREUID: u64 = 113;
+const SYS_SETREGID: u64 = 114;
+const SYS_SETRESUID: u64 = 117;
+const SYS_SETRESGID: u64 = 119;
 const SYS_OPENAT: u64 = 257;
 const SYS_EXECVEAT: u64 = 322;
 const SYS_CLONE3: u64 = 435;
@@ -78,6 +84,13 @@ const REASON_VALUE_MAX: usize = 32;
 /// `res` value produced a 4,121-byte map key. The real capture's longest reason
 /// is 52 bytes in total, so 32 bytes of value loses nothing that matters, and
 /// the marker says the value was cut rather than being that short.
+/// `-1` in a `setre*`/`setres*` argument means "leave this id alone", and it
+/// reaches the log as `ffffffff`. The number is `u32::MAX`, which is also the
+/// snapshot's absent-attribute sentinel and the kernel's unset login uid
+/// (`AUID_UNSET`); those are three unrelated meanings of one value, so this
+/// carries its own name rather than borrowing one of theirs.
+const UID_UNCHANGED: u32 = u32::MAX;
+
 fn bounded(v: &str) -> String {
     if v.len() <= REASON_VALUE_MAX {
         return v.to_string();
@@ -334,6 +347,50 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
             kid.attrs.ppid = Some(pid);
             Mapped::Events(vec![ev(EdgeKind::Spawn, parent, kid)])
         }
+        SYS_SETUID | SYS_SETREUID | SYS_SETRESUID => {
+            // `setuid(uid)` has the effective uid as its only argument.
+            // `setreuid(ruid, euid)` and `setresuid(ruid, euid, suid)` keep
+            // it in `a1`: `a0` is the REAL uid, which does not govern
+            // privilege, so reading it would name the wrong identity on
+            // exactly the calls that drop privilege asymmetrically.
+            let reg = if nr == SYS_SETUID { "a0" } else { "a1" };
+            let Some(raw) = hex_field(sys, reg) else {
+                return unsupported(
+                    format!("privilege transition syscall {nr} has no {reg}"),
+                    lost(ids, pid, Severed::Inbound),
+                );
+            };
+            let Ok(uid) = u32::try_from(raw) else {
+                return unsupported(
+                    format!("privilege transition syscall {nr} has a {reg} outside u32"),
+                    lost(ids, pid, Severed::Inbound),
+                );
+            };
+            if uid == UID_UNCHANGED {
+                // Nothing was lost: the call succeeded and deliberately left
+                // this id alone, so there is no transition to record.
+                return gap(format!(
+                    "syscall {nr} left the effective uid unchanged ({reg} = -1)"
+                ));
+            }
+            let mut user = EntityRef::new(Identities::user(uid), NodeKind::User);
+            user.attrs.uid = Some(uid);
+            // Deliberately nothing on the process: changing uid is what this
+            // call IS, and writing it as a process attribute would make every
+            // privilege drop collide with the uid the process had before.
+            // `exe_path` carries the same lesson at exec.
+            let proc = process_ref(ids, pid);
+            Mapped::Events(vec![ev(EdgeKind::RunsAs, user, proc)])
+        }
+        SYS_SETGID | SYS_SETREGID | SYS_SETRESGID => unsupported(
+            // Recognised and unrepresentable, which is a different fact from
+            // unmapped, exactly as a unix-socket connect is. `NodeKind` is a
+            // closed enum carrying `User` and no group, so a `RunsAs` has
+            // nothing to start from. Giving it the `User` node for the gid
+            // would claim a uid the process never held.
+            format!("syscall {nr} changes group identity, and the model has no group node kind"),
+            lost(ids, pid, Severed::Inbound),
+        ),
         SYS_OPEN | SYS_OPENAT => map_open(g, sys, nr, pid, ids, &ev),
         SYS_CONNECT => {
             let Some(saddr) = g.first("SOCKADDR").and_then(|s| field(s, "saddr")) else {
@@ -823,6 +880,129 @@ mod tests {
             e[0].dst.attrs.remote_addr.as_deref(),
             Some("2001:0db8:0000:0000:0000:0000:0000:0001")
         );
+    }
+
+    /// A successful `setuid` changes the identity the process acts under, so
+    /// it is a `RunsAs` from the new user to the process -- the same edge a
+    /// login produces, because it is the same relationship. `a0` is the uid,
+    /// written as hex with no prefix like every syscall argument.
+    #[test]
+    fn a_setuid_is_a_runs_as_edge_to_the_new_effective_user() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=105 success=yes a0=3e8 pid=10 ppid=1",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::RunsAs);
+        assert_eq!(e[0].src.kind, NodeKind::User);
+        assert_eq!(e[0].src.attrs.uid, Some(1000));
+        assert_eq!(e[0].dst.kind, NodeKind::Process);
+        assert_eq!(e[0].dst.attrs.pid, Some(10));
+    }
+
+    /// `setresuid(ruid, euid, suid)` can change three ids at once and only the
+    /// effective one governs privilege, so `a1` is the identity and `a0` is
+    /// not. Pinned with a real uid in `a0` that must NOT be chosen: a test
+    /// where the two agree would pass against an implementation reading
+    /// either.
+    #[test]
+    fn setresuid_takes_its_identity_from_the_effective_uid_not_the_real_one() {
+        for line in [
+            "type=SYSCALL msg=audit(5.0:1): syscall=117 success=yes a0=7b a1=3e8 a2=0 pid=10 ppid=1",
+            "type=SYSCALL msg=audit(5.0:1): syscall=113 success=yes a0=7b a1=3e8 pid=10 ppid=1",
+        ] {
+            let e = events(&[line]);
+            assert_eq!(e.len(), 1, "{line}");
+            assert_eq!(e[0].src.attrs.uid, Some(1000), "{line}: euid, not ruid");
+        }
+    }
+
+    /// `-1` in a `setre*`/`setres*` argument means "leave this id alone", and
+    /// it reaches the log as `ffffffff`. That is `u32::MAX`, the same number
+    /// the snapshot uses for an absent attribute and the same one an unset
+    /// login uid carries. A call that left the effective uid alone changed
+    /// nothing about the identity the process runs under, so nothing was
+    /// lost: a gap, not damage.
+    #[test]
+    fn an_unchanged_effective_uid_is_a_gap_and_not_a_lost_edge() {
+        let lines =
+            ["type=SYSCALL msg=audit(5.0:1): syscall=117 success=yes a0=0 a1=ffffffff a2=0 pid=10 ppid=1"];
+        assert!(is_gap(&lines), "{}", drop_reason(&lines));
+        assert!(
+            drop_reason(&lines).contains("effective uid"),
+            "the reason says which id was unchanged: {}",
+            drop_reason(&lines)
+        );
+    }
+
+    /// The transition is the edge, never an attribute on the process. A
+    /// process that changes uid is exactly what `attr_conflicts` is there to
+    /// catch, and writing the uid here would make every privilege drop look
+    /// like a damaged input -- the lesson `exe_path` already carries.
+    #[test]
+    fn a_privilege_transition_leaves_the_process_uid_attribute_unset() {
+        let e =
+            events(&["type=SYSCALL msg=audit(5.0:1): syscall=105 success=yes a0=0 pid=10 ppid=1"]);
+        assert_eq!(e[0].dst.attrs.uid, None, "the edge carries the change");
+    }
+
+    /// A gid transition is real and unrepresentable: `NodeKind` is a closed
+    /// enum with no group identity, so there is nothing for a `RunsAs` to
+    /// start from. Named rather than left in the `unmapped syscall` bucket,
+    /// the way an unrepresentable connect is named, because a reader has to
+    /// be able to tell "this adapter ignores it" from "this model has no
+    /// node for it".
+    #[test]
+    fn a_group_id_transition_is_named_rather_than_left_unmapped() {
+        for nr in [106, 114, 119] {
+            let line = format!(
+                "type=SYSCALL msg=audit(5.0:1): syscall={nr} success=yes a0=3e8 pid=10 ppid=1"
+            );
+            let r = drop_reason(&[&line]);
+            assert!(
+                r.contains("group"),
+                "syscall {nr} must say why it cannot map: {r}"
+            );
+            assert!(
+                !r.contains("unmapped"),
+                "syscall {nr} is recognised, not unmapped: {r}"
+            );
+        }
+    }
+
+    /// A uid names an account, so the user a transition reaches and the user
+    /// a login reaches are one node. Were they two, a process that logged in
+    /// as 1000 and later set its euid to 1000 would show two unrelated
+    /// identities for one account.
+    #[test]
+    fn a_transition_and_a_login_for_the_same_uid_are_one_user_node() {
+        let t = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=105 success=yes a0=3e8 pid=10 ppid=1",
+        ]);
+        let l = events(&["type=USER_START msg=audit(5.0:1): pid=10 uid=0 auid=1000 res=success"]);
+        assert_eq!(t[0].src.id, l[0].src.id, "one account, one node");
+    }
+
+    /// No argument means the record cannot say what the process became, and
+    /// an edge INTO the process was lost, so the attribution is inbound --
+    /// the same direction a lost `RunsAs` already takes.
+    #[test]
+    fn a_privilege_transition_with_no_argument_is_damage_attributed_inbound() {
+        let mut ids = Identities::new();
+        let g = group(&["type=SYSCALL msg=audit(5.0:1): syscall=105 success=yes pid=10 ppid=1"]);
+        match map_group(&g, &mut ids) {
+            Mapped::Unsupported { reason, touched } => {
+                assert!(reason.contains("105"), "{reason}");
+                assert_eq!(
+                    touched,
+                    vec![Attribution {
+                        entity: ids.process(10),
+                        severed: Severed::Inbound
+                    }]
+                );
+            }
+            Mapped::Events(e) => panic!("expected damage, got {} events", e.len()),
+            Mapped::Gap { reason } => panic!("expected damage, got a gap: {reason}"),
+        }
     }
 
     #[test]
