@@ -1402,6 +1402,32 @@ mod tests {
         assert_eq!(ids.weakly_keyed_entities(), 1);
     }
 
+    /// The same path reached through DIFFERENT event kinds is one weakly keyed
+    /// entity. Driven through `map_group` and two separate groups, because a
+    /// direct double call to `Identities::file` cannot show that two record
+    /// kinds resolve to one `EntityId`. The PATH records are `nametype=NORMAL`
+    /// with no `dev`/`inode`: `target_path` accepts only NORMAL and CREATE, so
+    /// that is the shape that genuinely reaches the weak-key fallback.
+    #[test]
+    fn one_path_reached_through_open_and_execve_is_one_weakly_keyed_entity() {
+        let mut ids = Identities::new();
+        let open = group(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/shared\" nametype=NORMAL",
+        ]);
+        let exec = group(&[
+            "type=SYSCALL msg=audit(6.0:2): syscall=59 success=yes pid=10 ppid=1 exe=\"/tmp/shared\"",
+            "type=PATH msg=audit(6.0:2): item=0 name=\"/tmp/shared\" nametype=NORMAL",
+        ]);
+        assert!(matches!(map_group(&open, &mut ids), Mapped::Events(_)));
+        assert!(matches!(map_group(&exec, &mut ids), Mapped::Events(_)));
+        assert_eq!(
+            ids.weakly_keyed_entities(),
+            1,
+            "one path, two record kinds, one entity"
+        );
+    }
+
     /// A read-only open also resolves its file exactly once.
     #[test]
     fn a_read_only_open_counts_a_path_only_file_once() {

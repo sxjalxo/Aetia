@@ -196,19 +196,6 @@ mod tests {
         assert_eq!(ids.weakly_keyed_entities(), 0);
     }
 
-    /// The same path reached through DIFFERENT event kinds is one entity, so
-    /// long as it resolves to one `EntityId`. This is the case the first two
-    /// tests cannot reach: they call `file` directly, where a single call site
-    /// could pass by accident. Here the identity arrives from two directions.
-    #[test]
-    fn one_path_reached_through_different_event_kinds_is_one_entity() {
-        let mut ids = Identities::new();
-        let read = ids.file(None, None, "/tmp/shared");
-        let write = ids.file(None, None, "/tmp/shared");
-        assert_eq!(read, write, "the key is the path, whatever named it");
-        assert_eq!(ids.weakly_keyed_entities(), 1);
-    }
-
     #[test]
     fn an_assumption_is_counted_once_per_application() {
         let mut ids = Identities::new();

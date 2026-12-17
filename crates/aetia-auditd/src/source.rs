@@ -739,6 +739,10 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
             c.weakly_keyed_entities, 1,
             "the exec PATH record carries no dev/inode"
         );
+        assert_eq!(
+            c.assumed_records, 4,
+            "all four SYSCALL lines in the fixture lack arch="
+        );
         assert_eq!(c.pid_generations, 1, "pid 20 is spawned twice");
         assert_eq!(c.reopened_serials, 1, "serial 1 returns after it closed");
     }
