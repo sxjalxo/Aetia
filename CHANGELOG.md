@@ -83,7 +83,9 @@ snapshots must be rebuilt rather than converted.
 
 - **A snapshot records what its build qualified: three fidelity counters, and
   the snapshot format moves 6 to 7.** The counters are `values_dropped`
-  (source attribute values read and discarded, in values), `assumed_records`
+  (source attribute values read, not convertible and discarded, in values:
+  CADETS pass-one entity-attribute conversion failures, not every value an
+  adapter discards), `assumed_records`
   (records read under an explicit fallback assumption, in records) and
   `weakly_keyed_entities` (distinct entities identified by a weaker key than
   the source offered, in entities). They are not summable or comparable and no

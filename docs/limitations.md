@@ -185,7 +185,7 @@ Stated here rather than discovered later.
   it in text and in `--json`; the entry below on the three counters describes
   what each one means.
 
-  Two things this does not do. The count covers the four CADETS entity
+  Three things to read with this count. It covers the four CADETS entity
   attributes named above and nothing else, which is a narrower claim than
   "values the adapter discarded": a value the model has nowhere to put is not a
   conversion failure and reaches no counter, as an event's
@@ -391,7 +391,9 @@ Stated here rather than discovered later.
   would make the reopened count inexact, which is why it was not bounded.
 - **The three fidelity counters are three facts in three units, and are never
   summed.** A snapshot records `values_dropped` (source attribute values the
-  adapter read and discarded, per value), `assumed_records` (records read under
+  adapter read, could not convert, and discarded, per value: for CADETS the
+  pass-one entity attributes `cid`, `startTimestampNanos`, a port and a
+  `userId`, not every value discarded), `assumed_records` (records read under
   an explicit fallback assumption; for auditd, a `SYSCALL` with no `arch=`,
   read as x86_64) and `weakly_keyed_entities` (distinct entities whose identity
   used a weaker key than the source offered). Those are values, records and

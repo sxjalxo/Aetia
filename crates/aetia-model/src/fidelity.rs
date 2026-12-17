@@ -102,8 +102,9 @@ impl std::error::Error for FidelityError {}
 impl Fidelity {
     /// No qualification occurred, as an assertion rather than a default.
     ///
-    /// Reachable only from callers that are not production adapters: the
-    /// synthetic benchmark builder, fixtures and test helpers. Adapters
+    /// Reachable only from callers that are not production adapters: fixtures,
+    /// test helpers and test-only `Source` implementations. The benchmark
+    /// ingest path takes its adapter's own declaration instead. Adapters
     /// declare through `Source::fidelity`, which has no default body, so the
     /// adapter path cannot reach this by omission.
     pub fn unqualified() -> Self {

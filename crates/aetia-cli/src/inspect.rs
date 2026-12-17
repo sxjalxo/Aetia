@@ -209,7 +209,8 @@ mod tests {
     }
 
     /// Each unit gets its own noun, pinned as the whole line: three numbers
-    /// cannot read as one quantity, and nothing else can appear beside them.
+    /// cannot read as one quantity. This pins the fidelity line alone, not the
+    /// output around it.
     /// Spelling the line out is what rules a total out -- the earlier
     /// `!contains("11")` ruled out the single sum 7+3+1 and would have broken
     /// on any build whose own counter happened to read 11.
