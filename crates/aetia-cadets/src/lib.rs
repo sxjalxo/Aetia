@@ -16,6 +16,8 @@ mod source;
 mod value;
 
 /// Public because `CadetsSource::index_counts` returns it.
+pub use entity::AttrLoss;
+
 pub use index::IndexCounts;
 /// Public as fixture and test support: it writes an Avro container file.
 pub use reader::write_ocf;

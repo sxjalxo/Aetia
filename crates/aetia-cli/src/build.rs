@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use aetia_auditd::{AuditdCounts, AuditdSource, FollowBounds, ADAPTER_VERSION as AUDITD_VERSION};
-use aetia_cadets::{CadetsSource, ADAPTER_VERSION as CADETS_VERSION};
+use aetia_cadets::{AttrLoss, CadetsSource, ADAPTER_VERSION as CADETS_VERSION};
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
 use aetia_model::{EdgeKind, Event, InputRecord, NodeKind, Source, SourceError};
 
@@ -242,6 +242,35 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
 /// A free function over `AuditdCounts` for the same reason as
 /// `render_follow_end`: both branches stay reachable from a unit test with
 /// synthetic counts.
+/// What the ingest lost at ATTRIBUTE level, which no record counter can show.
+///
+/// Printed even when nothing was lost. Every other line here reports a
+/// quantity the reader can see is zero; this one answers a question the report
+/// could not answer at all before, so silence would leave "no line" and "no
+/// loss" indistinguishable and make a measured zero unquotable.
+fn render_attr_loss(l: &AttrLoss) -> String {
+    let mut s = String::new();
+    if l.total() == 0 {
+        let _ = writeln!(s, "attributes: every present value was usable (0 dropped)");
+        return s;
+    }
+    let named: Vec<String> = l
+        .named()
+        .iter()
+        .map(|(what, n)| format!("{what}: {n}"))
+        .collect();
+    let _ = writeln!(
+        s,
+        "ATTRIBUTES DROPPED: {} present value(s) could not be used ({}). Each record \
+         still mapped and kept its node, so these losses appear in NO record counter \
+         above: only the value is gone. An absent field, or one the producer wrote as \
+         null, is not counted here.",
+        l.total(),
+        named.join(", ")
+    );
+    s
+}
+
 fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
     let mut s = String::new();
     let (Some(n), None) = (limit, a.follow_end) else {
@@ -440,6 +469,7 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         index.duplicates,
         index.kind_conflicts,
     );
+    s.push_str(&render_attr_loss(&index.attrs_lost));
     s.push_str(&render_graph_report(&graph));
     if let Some((a, b)) = index.out_of_order {
         let _ = writeln!(
@@ -902,6 +932,35 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     /// Neither branch of the read-limit line may fire for a follow, which
     /// reports its stop as a `FollowEnd`. Driven with synthetic counts so
     /// both renderers stay unit-testable.
+    /// A measured zero has to be sayable, not inferred from a missing line.
+    #[test]
+    fn the_attribute_line_states_a_zero_instead_of_staying_silent() {
+        let s = render_attr_loss(&AttrLoss::default());
+        assert!(s.contains("every present value was usable"), "{s}");
+        assert!(s.contains('0'), "{s}");
+    }
+
+    /// The line must name WHICH attributes went, and say the loss is invisible
+    /// to the record counters: that is the whole reason it exists.
+    #[test]
+    fn the_attribute_line_names_each_lost_attribute_and_its_count() {
+        let s = render_attr_loss(&AttrLoss {
+            pid: 2,
+            uid: 5,
+            ..AttrLoss::default()
+        });
+        assert!(s.contains("ATTRIBUTES DROPPED: 7"), "the total: {s}");
+        assert!(s.contains("pid: 2") && s.contains("uid: 5"), "{s}");
+        assert!(
+            !s.contains("port") && !s.contains("start_ts"),
+            "an attribute that lost nothing is not listed: {s}"
+        );
+        assert!(
+            s.contains("NO record counter"),
+            "a reader must learn why no other count moved: {s}"
+        );
+    }
+
     #[test]
     fn the_read_limit_line_is_silent_for_a_follow_and_for_no_limit() {
         let capped = AuditdCounts {
