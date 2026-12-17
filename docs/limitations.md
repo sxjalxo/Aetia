@@ -147,29 +147,54 @@ Stated here rather than discovered later.
 - **Severance marking is best-effort in one respect.** It no longer depends on
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
-- **An unusable ATTRIBUTE reaches no counter, unlike an unusable record.**
-  Every counter in the ingest report is per record. A record that maps but
-  carries one value the adapter cannot use keeps its node and loses the value
-  in silence. In the CADETS adapter that is a `cid` outside `u32`, a port
-  above 65535, a `startTimestampNanos` that is not an `i64`, and a `userId`
-  that does not parse: each is read with a fallible parse whose failure
-  becomes `None`, which is the same `None` an absent field gives. Leaving the
-  value unset is the right choice over coercing it to a wrong number, and
+- **An unusable ATTRIBUTE is counted at build time only, and the count is not
+  in the snapshot.** Every other counter in the ingest report is per record. A
+  record that maps but carries one value the adapter cannot use keeps its node
+  and loses the value, and until now it did so in silence: in the CADETS
+  adapter a `cid` outside `u32`, a port above 65535, a `startTimestampNanos`
+  that is not an `i64`, and a `userId` that does not parse each read through a
+  fallible parse whose failure becomes `None` — the same `None` an absent field
+  gives. Leaving the value unset is still the right choice over coercing it to
+  a wrong number, and
   `a_non_numeric_user_id_leaves_uid_unset_rather_than_guessing` pins that; what
-  is missing is any record that it happened.
+  was missing was any record that it happened. The build report now says, on
+  every CADETS build, either `attributes: every present value was usable (0
+  dropped)` or an `ATTRIBUTES DROPPED` line naming each attribute and its
+  count.
 
-  One case is a value collision rather than a parse failure. The absent-value
-  sentinel in the `u32` attribute columns is `u32::MAX`, which is also the
-  number Linux uses for an unset login uid, so a uid of 4294967295 is stored
-  and read back as "no uid". That is the defensible reading, since the number
-  means unset wherever it appears, and the auditd adapter rejects such a
-  record outright. A source using it as a genuine uid would lose it, with no
-  counter, like any other attribute above. `NONE_U32` in `aetia-graph` carries
-  the same note at its definition.
+  **What it cost nothing to learn: the loss on the E3 trace is zero.** Over
+  13,911,713 records the adapter dropped no usable value at all. That is not
+  the first answer the counter gave. Counting every unusable value, it reported
+  9,740 — 9,739 ports and one `userId` — and every one of them turned out to be
+  the number -1: CDM types a port as a signed int and a `userId` as a string,
+  so a source with nothing to report has no null to write INSIDE the field and
+  writes -1 instead, as a number in the first case and as the text "-1" in the
+  second. Those are the producer saying absent, exactly as `u32::MAX` says
+  unset login uid elsewhere in this codebase, and `is_negative_sentinel` now
+  reads them that way. No port in the trace exceeded 65535, no `cid` failed,
+  and no timestamp was of the wrong type. The figures come from
+  `aetia build` over all three `ta1-cadets-e3-official.bin*` parts; the graph
+  it produced is identical in nodes and edges to the run before the sentinel
+  rule, because the rule changes what is COUNTED and never what is stored.
 
-  This is not hard to fix and is not scheduled: a per-attribute counter would
-  have to be a new report field, which is a format change, and no measurement
-  has shown the loss to be non-zero on a real trace.
+  Three things this does not do. The count lives in `IndexCounts`, which is
+  printed and never serialized, so **a reader of a `.aetia` file still cannot
+  see it** — putting it in the snapshot would be a format change and is not
+  done here. It covers the four CADETS entity attributes named above and
+  nothing else; no equivalent audit has been made of the auditd adapter's
+  attributes. And a negative `cid` is still counted as a loss rather than read
+  as the same sentinel, because the E3 trace contained none and reclassifying
+  an unobserved case would be a guess dressed as a reading.
+
+  One case is a value collision rather than a parse failure, and it is
+  unchanged. The absent-value sentinel in the `u32` attribute columns is
+  `u32::MAX`, which is also the number Linux uses for an unset login uid, so a
+  uid of 4294967295 is stored and read back as "no uid". That is the defensible
+  reading, since the number means unset wherever it appears, and the auditd
+  adapter rejects such a record outright. A source using it as a genuine uid
+  would lose it, with no counter, unlike the attributes above. `NONE_U32` in
+  `aetia-graph` carries the same note at its definition.
+
 - **Live reading exists for auditd only, and a followed snapshot is a partial
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),

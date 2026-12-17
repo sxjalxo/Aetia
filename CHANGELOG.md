@@ -14,6 +14,29 @@ snapshots must be rebuilt rather than converted.
 
 ### Added
 
+- **An unusable CADETS attribute now reaches a counter, and the loss on E3
+  measures zero.** A record that mapped but carried one value the adapter could
+  not use kept its node and dropped the value in silence, because every other
+  ingest counter is per record. `IndexCounts` now carries an `AttrLoss` — pid,
+  start_ts, port, uid — and every CADETS build reports it, saying `attributes:
+  every present value was usable (0 dropped)` when nothing went, so a measured
+  zero is stated rather than inferred from a missing line. No schema version
+  moves: `IndexCounts` is printed and never serialized.
+
+  The 0.2.0 known-issues entry deferred this partly because "no measurement has
+  shown the loss to be non-zero on a real trace". One has now been made, over
+  all 13,911,713 records of the E3 CADETS trace, and the answer is **zero**.
+  Counting naively it was 9,740 — 9,739 ports and one `userId` — and every one
+  was the value -1, which CADETS writes for "none" in fields CDM types as a
+  signed int and as a string respectively. Those are absence, not loss, and
+  `is_negative_sentinel` reads them so. A port above 65535 is still counted, as
+  a real value the model cannot hold; E3 contained none.
+
+  Still open, in `docs/limitations.md`: the count is not in the snapshot, so a
+  reader of a `.aetia` file cannot see it; the audit covers the four CADETS
+  entity attributes and no others; and a negative `cid` is still counted rather
+  than read as the same sentinel, since E3 showed no such record.
+
 - **A non-x86_64 auditd record is refused instead of mismapped.** The adapter's
   syscall numbers are x86_64's and `arch=` was never read, so an aarch64 or
   i386 log did not fail — it produced a wrong graph, with `openat` calls
