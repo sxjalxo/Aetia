@@ -77,6 +77,32 @@ snapshots must be rebuilt rather than converted.
   closes the last named item in the wider-auditd-coverage entry of
   `docs/design.md` §11 that was not a new format or a new architecture.
 
+### Changed
+
+- **A snapshot records what its build qualified: three fidelity counters, and
+  the snapshot format moves 6 to 7.** The counters are `values_dropped`
+  (source attribute values read and discarded, in values), `assumed_records`
+  (records read under an explicit fallback assumption, in records) and
+  `weakly_keyed_entities` (distinct entities identified by a weaker key than
+  the source offered, in entities). They are not summable or comparable and no
+  output totals them. `Source::fidelity()` is required with no default and
+  `GraphBuilder::freeze` takes a `Fidelity`, so no build yields a snapshot
+  without declaring one.
+
+  Two of the six versions moved. The **snapshot format** went 6 to 7: a reader
+  of format 6 no longer finds the three counters, and a format-7 file is
+  refused by a format-6 reader under the strict `!=` check. The **inspect JSON**
+  went 4 to 5: a reader of schema 4 no longer finds the counters in the
+  document, and `path_only_files` is gone, replaced by `weakly_keyed_entities`.
+  The query, bench, eval and label-file versions did not move.
+
+  `weakly_keyed_entities` counts distinct issued identities, where
+  `path_only_files` counted fallback uses. The capture measured 0, so no
+  published figure changes. The build report's `path-only files:` label is
+  unchanged. Every format-6 snapshot is now unreadable, including the E3 build
+  under `Data/tc-e3-work` and `bench-work/bench.aetia`; they are stale by design
+  and deliberately not rebuilt, with no migration path.
+
 ## 0.2.0 — 2026-12-13
 
 `v0.1.0` was tagged before the repository had any of its public documentation:

@@ -373,3 +373,26 @@ Stated here rather than discovered later.
   That is a different measurement and not a proxy for the size of the set, so
   a log with no reopen events can still hold an enormous one. Bounding the set
   would make the reopened count inexact, which is why it was not bounded.
+- **The three fidelity counters are three facts in three units, and are never
+  summed.** A snapshot records `values_dropped` (source attribute values the
+  adapter read and discarded, per value), `assumed_records` (records read under
+  an explicit fallback assumption; for auditd, a `SYSCALL` with no `arch=`,
+  read as x86_64) and `weakly_keyed_entities` (distinct entities whose identity
+  used a weaker key than the source offered). Those are values, records and
+  entities. One weakly keyed entity is not better or worse than a thousand
+  dropped attributes, and there is deliberately no total, in the struct or in
+  any output, so the three cannot become an implicit quality score. Read each
+  against its own unit and its own source. CADETS declares the latter two as 0
+  positively: an undecodable UUID rejects its entity as `unsupported` and issues
+  no identity, and it makes no fallback assumption of the kind counted.
+- **`weakly_keyed_entities` changed meaning, and no published figure moved.**
+  It was `path_only_files`, a count of fallback uses, and now counts distinct
+  issued identities. The capture in [the E3 run](e3-run.md) measured 0, and zero
+  uses is zero entities, so every published figure stays as measured and was not
+  re-measured. The printed label `path-only files:` is unchanged.
+- **Every format-6 snapshot on disk is now unreadable, and they are not
+  rebuilt.** The format moved 6 to 7 and is checked with a strict `!=` with no
+  migration path. That strands the E3 build under `Data/tc-e3-work` and
+  `bench-work/bench.aetia`. Neither is rebuilt as part of this change.
+  `e3-plain.aetia` has been stranded at format 5 since before it, which is the
+  precedent: rebuild from the source log when one is next needed.
