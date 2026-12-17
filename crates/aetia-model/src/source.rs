@@ -1,4 +1,4 @@
-use crate::{EntityId, Event};
+use crate::{EntityId, Event, Fidelity, FidelityError};
 
 /// Which side of an entity a dropped edge would have attached to.
 ///
@@ -49,6 +49,15 @@ pub trait Source {
 
     fn name(&self) -> &'static str;
     fn events(&mut self) -> Self::Events<'_>;
+
+    /// What this source qualified about its own output.
+    ///
+    /// Deliberately has NO default body. A default returning
+    /// `Fidelity::unqualified()` would let a new adapter inherit three zeros
+    /// in silence, which is the failure this method exists to prevent: a zero
+    /// here must mean the adapter established that nothing was qualified, not
+    /// that nobody asked it.
+    fn fidelity(&self) -> Result<Fidelity, FidelityError>;
 }
 
 #[cfg(test)]
@@ -72,6 +81,10 @@ mod tests {
 
         fn events(&mut self) -> Self::Events<'_> {
             self.events.drain(..)
+        }
+
+        fn fidelity(&self) -> Result<Fidelity, FidelityError> {
+            Ok(Fidelity::unqualified())
         }
     }
 

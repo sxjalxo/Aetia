@@ -639,7 +639,9 @@ fn ingest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aetia_model::{EdgeKind, EntityId, EntityRef, NodeKind, Timestamp};
+    use aetia_model::{
+        EdgeKind, EntityId, EntityRef, Fidelity, FidelityError, NodeKind, Timestamp,
+    };
 
     /// Dozens of call sites say `BuildOptions::default()` and mean "the
     /// plain build", so the default is a contract, not a convenience. Were
@@ -709,6 +711,10 @@ mod tests {
 
         fn events(&mut self) -> Self::Events<'_> {
             self.items.drain(..)
+        }
+
+        fn fidelity(&self) -> Result<Fidelity, FidelityError> {
+            Ok(Fidelity::unqualified())
         }
     }
 

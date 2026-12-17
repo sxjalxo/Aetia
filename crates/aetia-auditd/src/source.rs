@@ -9,7 +9,7 @@ use crate::follow::{FollowBounds, FollowEnd, FollowReader};
 use crate::group::{Group, Grouper, Push};
 use crate::identity::Identities;
 use crate::map::{group_ts, map_group, Mapped};
-use aetia_model::{Event, Source, SourceError, Timestamp};
+use aetia_model::{Event, Fidelity, FidelityError, Source, SourceError, Timestamp};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 
@@ -450,6 +450,14 @@ impl Source for AuditdSource {
             rejected,
         }
     }
+
+    fn fidelity(&self) -> Result<Fidelity, FidelityError> {
+        // Zero dropped values is established, not unexamined: an unusable
+        // value in this adapter decides its group's fate and reaches a damage
+        // reason with its own text, rather than being discarded quietly.
+        let c = self.counts();
+        Fidelity::checked_from(0, c.assumed_records, c.weakly_keyed_entities)
+    }
 }
 
 #[cfg(test)]
@@ -491,6 +499,24 @@ type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
             got.push(line.to_string());
         }
         assert_eq!(got, vec!["a", "b", "c"]);
+    }
+
+    /// The declaration must come from the adapter's own accounting, not from a
+    /// constant. A log with no `arch=` has an assumption to declare.
+    #[test]
+    fn the_auditd_source_declares_its_own_accounting() {
+        let p = write(
+            "fidelity.log",
+            "type=SYSCALL msg=audit(5.0:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"\n\
+             type=PATH msg=audit(5.0:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        for e in s.events() {
+            let _ = e;
+        }
+        let f = s.fidelity().expect("in range");
+        assert_eq!(f.assumed_records, 1, "the absent arch was declared");
+        assert_eq!(f.values_dropped, 0, "auditd drops no value silently");
     }
 
     #[test]

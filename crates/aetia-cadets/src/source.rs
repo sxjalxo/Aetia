@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use aetia_model::{
-    Attribution, EntityId, Event, NodeKind, Severed, Source, SourceError, Timestamp,
+    Attribution, EntityId, Event, Fidelity, FidelityError, NodeKind, Severed, Source, SourceError,
+    Timestamp,
 };
 
 use crate::events::edge_for;
@@ -93,6 +94,14 @@ impl Source for CadetsSource {
             stream: None,
             opened: None,
         }
+    }
+
+    fn fidelity(&self) -> Result<Fidelity, FidelityError> {
+        // Both zeros are established, not unexamined. An undecodable UUID
+        // rejects the entity and is counted `unsupported`, so no identity is
+        // issued and nothing is keyed weakly; and this adapter makes no
+        // fallback assumption of the kind `assumed_records` counts.
+        Fidelity::checked_from(self.index_counts().attrs_lost.total(), 0, 0)
     }
 }
 
