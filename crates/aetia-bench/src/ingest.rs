@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use aetia_cadets::{CadetsSource, ADAPTER_VERSION};
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
-use aetia_model::{InputRecord, Source, SourceError};
+use aetia_model::{Fidelity, InputRecord, Source, SourceError};
 
 use crate::rss::peak_rss_bytes;
 
@@ -106,7 +106,8 @@ pub fn ingest(inputs: &[PathBuf], snapshot_out: &Path) -> Result<Ingested, Sourc
     stage("decode_and_push", t);
 
     let t = Instant::now();
-    let graph = builder.freeze();
+    // The synthetic workload has no adapter and qualifies nothing.
+    let graph = builder.freeze(Fidelity::unqualified());
     stage("freeze", t);
 
     let t = Instant::now();

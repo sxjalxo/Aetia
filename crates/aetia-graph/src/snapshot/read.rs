@@ -248,6 +248,9 @@ impl Graph {
             limit_applied: (b.limit_present != 0).then_some(b.limit_applied),
             truncated: b.truncated != 0,
             deduped: b.deduped != 0,
+            values_dropped: b.values_dropped,
+            assumed_records: b.assumed_records,
+            weakly_keyed_entities: b.weakly_keyed_entities,
             ..IngestReport::default()
         };
         let rows = self.raw(SectionId::Manifest);

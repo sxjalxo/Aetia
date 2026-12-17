@@ -18,7 +18,7 @@ fn snapshot(name: &str) -> std::path::PathBuf {
 #[test]
 fn text_output_reports_shape_and_provenance_of_the_graph() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
-    assert!(out.contains("format version: 6"), "{out}");
+    assert!(out.contains("format version: 7"), "{out}");
     assert!(out.contains("nodes: 5"), "{out}");
     assert!(out.contains("edges: 4"), "{out}");
     assert!(out.contains("source: fixture"), "{out}");
@@ -131,6 +131,7 @@ fn a_complete_snapshot_says_so_in_json() {
 /// it: four identical records, so the deduplicated build really does collapse.
 fn dedupe_pair() -> &'static (std::path::PathBuf, std::path::PathBuf) {
     use aetia_graph::GraphBuilder;
+    use aetia_model::Fidelity;
     use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeKind, Timestamp};
 
     static PAIR: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)> =
@@ -153,7 +154,9 @@ fn dedupe_pair() -> &'static (std::path::PathBuf, std::path::PathBuf) {
                 });
             }
             let path = dir.join(name);
-            b.freeze().write_snapshot(&path).expect("write");
+            b.freeze(Fidelity::unqualified())
+                .write_snapshot(&path)
+                .expect("write");
             path
         };
         (build("deduped.aetia", true), build("plain.aetia", false))

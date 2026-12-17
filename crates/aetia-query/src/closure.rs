@@ -502,6 +502,7 @@ pub fn descendants(g: &Graph, source: NodeId, at: Timestamp, budgets: Budgets) -
 mod tests {
     use super::*;
     use aetia_graph::GraphBuilder;
+    use aetia_model::Fidelity;
     use aetia_model::{Attribution, EdgeKind, EntityId, EntityRef, Event, NodeKind, Severed};
 
     /// An inverted comparison in `ByLevel::wider`, in either direction, is
@@ -633,7 +634,7 @@ mod tests {
             }],
             "EVENT_CREATE_OBJECT on Pipe",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let target = g.node_by_entity(EntityId(2)).expect("node 2");
         let severed = g.node_by_entity(EntityId(1)).expect("node 1");
 
@@ -669,7 +670,7 @@ mod tests {
             }],
             "EVENT_CREATE_OBJECT on Pipe",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let target = g.node_by_entity(EntityId(3)).expect("node 3");
 
         let sg = crate::why(&g, target, Timestamp(100), Budgets::default());
@@ -691,7 +692,7 @@ mod tests {
             }],
             "EVENT_CREATE_OBJECT on Pipe",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let target = g.node_by_entity(EntityId(2)).expect("node 2");
         let root = g.node_by_entity(EntityId(1)).expect("node 1");
 
@@ -716,7 +717,7 @@ mod tests {
             }],
             "EVENT_CREATE_OBJECT on Pipe",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let target = g.node_by_entity(EntityId(2)).expect("node 2");
 
         let sg = ancestors(&g, target, Timestamp(100), Budgets::default());
@@ -738,7 +739,7 @@ mod tests {
             }],
             "EVENT_CREATE_OBJECT on Pipe",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let source = g.node_by_entity(EntityId(1)).expect("node 1");
         let severed = g.node_by_entity(EntityId(2)).expect("node 2");
 
@@ -765,7 +766,7 @@ mod tests {
             }],
             "EVENT_CREATE_OBJECT on Pipe",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let target = g.node_by_entity(EntityId(3)).expect("node 3");
         let mid = g.node_by_entity(EntityId(2)).expect("node 2");
 

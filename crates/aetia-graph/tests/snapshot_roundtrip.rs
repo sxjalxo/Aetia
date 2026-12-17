@@ -1,11 +1,11 @@
 use aetia_graph::{Graph, GraphBuilder, SnapshotError, FORMAT_VERSION};
-use aetia_model::{Attribution, IngestReport, InputRecord, Severed};
+use aetia_model::{Attribution, Fidelity, IngestReport, InputRecord, Severed};
 use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
 /// The frozen sample. Every test that does not need to record a fact about
 /// the build itself uses this.
 fn sample() -> Graph {
-    builder_with_one_write().freeze()
+    builder_with_one_write().freeze(Fidelity::unqualified())
 }
 
 /// `sample()` one step earlier: still a builder, so a test can record a fact
@@ -129,7 +129,7 @@ fn rich_sample() -> Graph {
         dst: f,
         source_offset: 6,
     });
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 #[test]
@@ -628,7 +628,7 @@ fn the_unsupported_record_count_travels_inside_the_snapshot() {
         dst: EntityRef::new(EntityId(2), NodeKind::File),
         source_offset: 7,
     });
-    let built = b.freeze();
+    let built = b.freeze(Fidelity::unqualified());
     assert_eq!(built.report().events_unsupported, 2);
 
     built.write_snapshot(&path).expect("write");
@@ -657,7 +657,7 @@ fn the_kind_collision_count_travels_inside_the_snapshot() {
         dst: EntityRef::new(EntityId(3), NodeKind::Process),
         source_offset: 2,
     });
-    let built = b.freeze();
+    let built = b.freeze(Fidelity::unqualified());
     assert_eq!(built.report().kind_collisions, 1);
     assert_eq!(built.counts().nodes, 3);
 
@@ -688,7 +688,9 @@ fn an_invalid_utf8_blob_is_rejected_even_when_the_report_still_resolves() {
         dst: f,
         source_offset: 1,
     });
-    b.freeze().write_snapshot(&path).expect("write");
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("write");
 
     let mut bytes = std::fs::read(&path).unwrap();
     let e = entry_of(&bytes, SECTION_STRING_BLOB);
@@ -855,7 +857,7 @@ fn severance_survives_a_snapshot_round_trip() {
         }],
         "EVENT_CREATE_OBJECT on Pipe",
     );
-    let built = b.freeze();
+    let built = b.freeze(Fidelity::unqualified());
     built.write_snapshot(&path).expect("write");
 
     let mapped = Graph::open(&path).expect("open");
@@ -893,7 +895,9 @@ fn a_severance_table_whose_arrays_disagree_is_rejected() {
         }],
         "r",
     );
-    b.freeze().write_snapshot(&path).expect("write");
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("write");
     let mut bytes = std::fs::read(&path).unwrap();
 
     shrink_by_one_element(&mut bytes, 72);
@@ -929,7 +933,7 @@ fn each_severed_node_keeps_its_own_reason_and_direction() {
     b.note_drop(&[sev(10, Severed::Outbound)], "reason-ten");
     b.note_drop(&[sev(12, Severed::Both)], "reason-twelve");
     b.note_drop(&[sev(13, Severed::Inbound)], "reason-thirteen");
-    let built = b.freeze();
+    let built = b.freeze(Fidelity::unqualified());
     built.write_snapshot(&path).expect("write");
     let mapped = Graph::open(&path).expect("open");
 
@@ -1057,7 +1061,7 @@ fn a_truncated_read_travels_inside_the_snapshot() {
     let path = tmp("rt-truncated.aetia");
     let mut b = builder_with_one_write();
     b.mark_truncated();
-    let built = b.freeze();
+    let built = b.freeze(Fidelity::unqualified());
     built.write_snapshot(&path).expect("write");
 
     let g = Graph::open(&path).expect("open");
@@ -1085,7 +1089,9 @@ fn a_deduplicated_build_travels_inside_the_snapshot() {
     let path = tmp("rt-deduped.aetia");
     let mut b = builder_with_one_write();
     b.dedupe_edges();
-    b.freeze().write_snapshot(&path).expect("write");
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("write");
 
     let g = Graph::open(&path).expect("open");
     assert!(
@@ -1099,6 +1105,45 @@ fn a_plain_build_travels_as_not_deduplicated() {
     let path = tmp("rt-not-deduped.aetia");
     sample().write_snapshot(&path).expect("write");
     assert!(!Graph::open(&path).expect("open").report().deduped);
+}
+
+fn a_graph_frozen_with(f: Fidelity) -> Graph {
+    builder_with_one_write().freeze(f)
+}
+
+/// Each counter must survive write and reopen as its own number. A shared
+/// slot or a transposed pair passes a one-counter test and fails this.
+#[test]
+fn the_three_fidelity_counters_survive_a_round_trip_distinctly() {
+    let g = a_graph_frozen_with(Fidelity::checked_from(7, 3, 1).expect("in range"));
+    let p = tmp("rt-fidelity.aetia");
+    g.write_snapshot(&p).expect("write");
+    let re = Graph::open(&p).expect("open");
+    let r = re.report();
+    assert_eq!(r.values_dropped, 7);
+    assert_eq!(r.assumed_records, 3);
+    assert_eq!(r.weakly_keyed_entities, 1);
+}
+
+/// Strict by design: no migration path, and no reinterpretation of an
+/// older block as a newer one.
+#[test]
+fn a_snapshot_claiming_format_six_is_refused_by_version_not_misread() {
+    let p = tmp("rt-old-six.aetia");
+    a_graph_frozen_with(Fidelity::unqualified())
+        .write_snapshot(&p)
+        .expect("write");
+    // Rewrite the header's version word, leaving every payload byte as
+    // format 7 wrote it: a reader that trusted the version would read 312
+    // bytes of block as 288 and silently shift the arrays after it.
+    let mut bytes = std::fs::read(&p).expect("read");
+    bytes[8..12].copy_from_slice(&6u32.to_le_bytes());
+    std::fs::write(&p, &bytes).expect("rewrite");
+    let e = Graph::open(&p).expect_err("refused");
+    assert!(
+        format!("{e:?}").contains("ersion"),
+        "the error must name the version: {e:?}"
+    );
 }
 
 #[test]
@@ -1115,7 +1160,9 @@ fn the_input_manifest_travels_inside_the_snapshot() {
             records: 4_200_000,
         },
     ]);
-    b.freeze().write_snapshot(&path).expect("write");
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("write");
 
     let g = Graph::open(&path).expect("open");
     let m = &g.report().inputs;
@@ -1219,7 +1266,7 @@ fn identical_edges_collapse_into_one_carrying_every_offset() {
         });
     }
     b.dedupe_edges();
-    let g = b.freeze();
+    let g = b.freeze(Fidelity::unqualified());
 
     assert_eq!(g.counts().edges, 1, "34 identical edges are one edge");
     let e = g.edge(EdgeId(0));
@@ -1259,7 +1306,7 @@ fn edges_differing_only_in_time_are_not_collapsed() {
         source_offset: 2,
     });
     b.dedupe_edges();
-    let g = b.freeze();
+    let g = b.freeze(Fidelity::unqualified());
 
     assert_eq!(
         g.counts().edges,
@@ -1275,8 +1322,14 @@ fn dedupe_does_not_change_the_duplicate_edge_metric() {
     let mut deduped = builder_with_one_write();
     deduped.dedupe_edges();
     assert_eq!(
-        plain.freeze().report().duplicate_edges,
-        deduped.freeze().report().duplicate_edges,
+        plain
+            .freeze(Fidelity::unqualified())
+            .report()
+            .duplicate_edges,
+        deduped
+            .freeze(Fidelity::unqualified())
+            .report()
+            .duplicate_edges,
         "section 5 keeps this figure as the baseline a reduction must beat"
     );
 }
@@ -1306,7 +1359,7 @@ fn a_deduplicated_graph_keeps_its_adjacency_through_a_reopen() {
         });
     }
     b.dedupe_edges();
-    let g = b.freeze();
+    let g = b.freeze(Fidelity::unqualified());
     let path = tmp("dedupe-adj.aetia");
     g.write_snapshot(&path).expect("write");
     let o = Graph::open(&path).expect("open");
@@ -1355,7 +1408,9 @@ fn a_deduplicated_snapshot_with_a_short_offset_array_is_rejected() {
     }
     b.dedupe_edges();
     let path = tmp("short-edge-offset.aetia");
-    b.freeze().write_snapshot(&path).expect("write");
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("write");
     let mut bytes = std::fs::read(&path).unwrap();
     Graph::open(&path).expect("the unforged file opens");
 
@@ -1402,7 +1457,7 @@ fn a_uid_equal_to_the_absent_sentinel_reads_back_as_absent() {
         dst: f,
         source_offset: 0,
     });
-    let built = b.freeze();
+    let built = b.freeze(Fidelity::unqualified());
 
     let path = tmp("uid-sentinel.aetia");
     built.write_snapshot(&path).expect("write");

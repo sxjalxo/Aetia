@@ -152,6 +152,7 @@ pub(crate) fn completeness_statement(a: &PathAnswer, proven: &str, unproven: &st
 mod tests {
     use super::*;
     use aetia_graph::GraphBuilder;
+    use aetia_model::Fidelity;
     use aetia_model::{EntityId, EntityRef, Event, NodeAttrs, NodeKind};
 
     fn proc() -> EntityRef {
@@ -231,7 +232,7 @@ mod tests {
                 source_offset: ts as u64,
             });
         }
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let ids: Vec<EdgeId> = (0..g.counts().edges as u32).map(EdgeId).collect();
 
         let out = collapse(&g, &ids);
@@ -280,7 +281,7 @@ mod tests {
             if dedupe {
                 b.dedupe_edges();
             }
-            b.freeze()
+            b.freeze(Fidelity::unqualified())
         };
         let summarise = |g: &Graph| {
             let ids: Vec<EdgeId> = (0..g.counts().edges as u32).map(EdgeId).collect();
@@ -320,7 +321,7 @@ mod tests {
             }],
             "EVENT_CREATE_OBJECT on Pipe",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let target = g.node_by_entity(EntityId(2)).expect("node 2");
         let sg = aetia_query::why(&g, target, Timestamp(100), aetia_query::Budgets::default());
         (g, sg)
@@ -361,7 +362,7 @@ mod tests {
             }],
             "EVENT_WRITE whose subject was never defined",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let target = g.node_by_entity(EntityId(1)).expect("node 1");
         let sg = aetia_query::why(&g, target, Timestamp(100), aetia_query::Budgets::default());
         assert_eq!(sg.severed_at, vec![target]);
@@ -415,7 +416,7 @@ mod tests {
                 "dropped",
             );
         }
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let start = g.node_by_entity(EntityId(1)).expect("node 1");
         let sg = aetia_query::impact(&g, start, Timestamp(0), aetia_query::Budgets::default());
         let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Impact, "x");
@@ -463,7 +464,7 @@ mod tests {
             }],
             "dropped",
         );
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         let target = g.node_by_entity(EntityId(3)).expect("node 3");
         let budgets = aetia_query::Budgets {
             max_depth: Some(1),

@@ -1,5 +1,6 @@
 use aetia_fixtures::{DROPPED, NET, NGINX, SH, WGET};
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
+use aetia_model::Fidelity;
 use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeId, NodeKind, Timestamp};
 use aetia_query::path;
 
@@ -51,7 +52,7 @@ fn diverging_relaxation() -> Graph {
     spawn(&mut b, 1, process(1, 100, "s"), process(3, 102, "b"), 2);
     spawn(&mut b, 5, process(3, 102, "b"), process(2, 101, "a"), 3);
     spawn(&mut b, 200, process(2, 101, "a"), process(4, 103, "t"), 4);
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 #[test]

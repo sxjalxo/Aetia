@@ -1,4 +1,5 @@
 use aetia_graph::{GraphBuilder, FORMAT_VERSION, MAGIC};
+use aetia_model::Fidelity;
 use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeKind, Timestamp};
 
 fn sample() -> aetia_graph::Graph {
@@ -14,7 +15,7 @@ fn sample() -> aetia_graph::Graph {
         dst: f,
         source_offset: 42,
     });
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 #[test]

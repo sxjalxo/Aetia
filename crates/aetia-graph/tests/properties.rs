@@ -1,4 +1,5 @@
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
+use aetia_model::Fidelity;
 use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 use proptest::prelude::*;
 
@@ -36,7 +37,7 @@ fn build(raws: &[RawEvent]) -> Graph {
             PushOutcome::Accepted(_)
         ));
     }
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 fn tmp(name: &str) -> std::path::PathBuf {

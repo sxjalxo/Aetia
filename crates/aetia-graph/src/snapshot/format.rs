@@ -1,6 +1,15 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 7 for the three fidelity counters in `ReportBlock`:
+/// `values_dropped`, `assumed_records` and `weakly_keyed_entities`. What a
+/// build discarded, assumed, or keyed weakly qualifies the graph and was
+/// previously lost with the build report. They are three facts in three
+/// different units -- values, records and entities -- and are NEVER summable,
+/// comparable, or a reliability score: one weakly keyed entity is not better
+/// or worse than a thousand dropped attributes. Forward-only, as every bump
+/// before it.
+///
 /// Bumped to 6 for the `deduped` slot in `ReportBlock`: whether the edge table
 /// was collapsed is a property of the snapshot, not only of the build summary.
 /// `duplicate_edges` is counted before the collapse and can exceed the edge
@@ -29,7 +38,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 7;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -90,6 +99,12 @@ pub struct ReportBlock {
     /// is a `u64` here. Appended after `truncated` and before the arrays, the
     /// slot `truncated` took for the same reason.
     pub deduped: u64,
+    /// The three fidelity counters, appended after `deduped` and before the
+    /// arrays, the slot `truncated` and `deduped` each took. Separate facts in
+    /// separate units; see `IngestReport` for what each counts.
+    pub values_dropped: u64,
+    pub assumed_records: u64,
+    pub weakly_keyed_entities: u64,
     pub nodes_by_kind: [u64; 5],
     pub edges_by_kind: [u64; 14],
 }
@@ -129,6 +144,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            7 => 312,
             6 => 288,
             v => panic!(
                 "FORMAT_VERSION is {v}, which this test has no ReportBlock size for: add `{v} => <size_of::<ReportBlock>()>` above"

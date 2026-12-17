@@ -152,7 +152,11 @@ fn ingest_and_write<S: Source>(
 
     let reasons = ingest(source.events(), &mut builder, strict)?;
 
-    let graph = builder.freeze();
+    let graph = builder.freeze(
+        source
+            .fidelity()
+            .map_err(|e| CliError::Ingest(e.to_string()))?,
+    );
     graph.write_snapshot(out)?;
     Ok((graph, reasons))
 }
