@@ -53,10 +53,14 @@ impl Fidelity {
         Self::default()
     }
 
-    /// The three counts, refusing any that saturated. `u64::MAX` is treated as
-    /// the ceiling rather than as a count: an adapter accumulating with
-    /// `checked_add` stops there, and persisting it would store a number
-    /// nobody counted.
+    /// The three counts, refusing any that saturated.
+    ///
+    /// This is a backstop at the `Fidelity` boundary, not a discipline the
+    /// adapters follow: their per-counter sums are plain additions (for CADETS,
+    /// `AttrLoss::total`), whose overflow is unreachable at any real trace
+    /// size. `u64::MAX` is treated as "not a count" because it is the value a
+    /// saturated or wrapped counter would most plausibly show, and persisting
+    /// it would store a number nobody counted.
     pub fn checked_from(
         values_dropped: u64,
         assumed_records: u64,

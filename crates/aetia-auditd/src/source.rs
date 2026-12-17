@@ -508,14 +508,19 @@ type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
         let p = write(
             "fidelity.log",
             "type=SYSCALL msg=audit(5.0:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"\n\
-             type=PATH msg=audit(5.0:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL\n",
+             type=PATH msg=audit(5.0:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL\n\
+             type=SYSCALL msg=audit(6.0:2): syscall=257 success=yes a2=1 pid=10 ppid=1\n\
+             type=PATH msg=audit(6.0:2): item=0 name=\"/tmp/weak\" nametype=NORMAL\n",
         );
         let mut s = AuditdSource::open(&p).expect("open");
         for e in s.events() {
             let _ = e;
         }
         let f = s.fidelity().expect("in range");
-        assert_eq!(f.assumed_records, 1, "the absent arch was declared");
+        // Two groups, each without `arch=`; one path with no inode or device.
+        // The expected values differ so a swapped pair of fields fails.
+        assert_eq!(f.assumed_records, 2, "the absent arch was declared twice");
+        assert_eq!(f.weakly_keyed_entities, 1, "one path-only file");
         assert_eq!(f.values_dropped, 0, "auditd drops no value silently");
     }
 

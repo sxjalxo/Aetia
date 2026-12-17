@@ -591,12 +591,12 @@ mod tests {
         assert_eq!(lost.named(), vec![("uid", 3)]);
     }
 
-    /// An entity REJECTED for an undecodable UUID is `unsupported`. It issues
-    /// no identity, so it is not a weakly keyed entity -- the two counters
-    /// must never both move for one record, and nothing in this adapter may
-    /// start reading a rejection as a weak key.
+    /// An entity with an undecodable UUID is rejected (`None`) and does not
+    /// count a lost attribute. That it is then tallied as `unsupported` happens
+    /// in `index.rs`; the end-to-end consequence for `Fidelity` is pinned by
+    /// `the_cadets_source_declares_its_own_accounting` in `source.rs`.
     #[test]
-    fn an_undecodable_uuid_is_unsupported_and_never_weakly_keyed() {
+    fn an_undecodable_uuid_rejects_the_entity_without_counting_a_lost_attribute() {
         let mut lost = AttrLoss::default();
         // A uuid that is not sixteen bytes wide fails `as_uuid`.
         let v = rec(vec![
@@ -608,16 +608,8 @@ mod tests {
         ]);
         assert!(
             entity_from_record("Subject", &v, &mut lost).is_none(),
-            "the entity is rejected, not weakly keyed"
+            "the entity is rejected"
         );
         assert_eq!(lost.total(), 0, "a rejection is not an attribute loss");
-    }
-
-    #[test]
-    fn a_rejected_entity_leaves_weakly_keyed_entities_at_zero() {
-        // CADETS declares 0 for this counter positively: it has no weak-key
-        // fallback at all. The test guards the declaration, not the branch.
-        let f = aetia_model::Fidelity::checked_from(0, 0, 0).expect("in range");
-        assert_eq!(f.weakly_keyed_entities, 0);
     }
 }
