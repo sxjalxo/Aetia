@@ -366,7 +366,7 @@ fn render_auditd_counts(a: AuditdCounts) -> String {
     let _ = writeln!(
         s,
         "path-only files: {}   pid generations: {}",
-        a.path_only_files, a.pid_generations
+        a.weakly_keyed_entities, a.pid_generations
     );
     match (a.first_ts, a.last_ts) {
         (Some(first), Some(last)) => {
@@ -1031,7 +1031,8 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             gap_groups: 1,
             unsupported_groups: 0,
             reopened_serials: 0,
-            path_only_files: 0,
+            assumed_records: 0,
+            weakly_keyed_entities: 0,
             pid_generations: 0,
             first_ts: None,
             last_ts: None,

@@ -29,7 +29,14 @@ pub struct AuditdCounts {
     pub gap_groups: u64,
     pub unsupported_groups: u64,
     pub reopened_serials: u64,
-    pub path_only_files: u64,
+    /// Records read under an explicit fallback assumption -- here, a `SYSCALL`
+    /// record with no `arch=`, read as x86_64. Not a bound: `--limit` never
+    /// moves this.
+    pub assumed_records: u64,
+    /// Distinct entities keyed more weakly than the input offered. Replaces a
+    /// count of fallback USES, which counted one file once per event that
+    /// named it.
+    pub weakly_keyed_entities: u64,
     pub pid_generations: u64,
     /// Timestamp of the first and last group with a REPRESENTABLE header
     /// timestamp, in FILE order, not the minimum and maximum. A capture spans
@@ -215,7 +222,8 @@ impl AuditdSource {
             gap_groups: s.gaps,
             unsupported_groups: s.unsupported,
             reopened_serials: s.grouper.reopened_groups(),
-            path_only_files: s.ids.path_only_files(),
+            weakly_keyed_entities: s.ids.weakly_keyed_entities(),
+            assumed_records: s.ids.assumed_records(),
             pid_generations: s.ids.pid_generations(),
             first_ts: s.first_ts,
             last_ts: s.last_ts,
@@ -728,7 +736,7 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
         for _ in s.events() {}
         let c = s.counts();
         assert_eq!(
-            c.path_only_files, 1,
+            c.weakly_keyed_entities, 1,
             "the exec PATH record carries no dev/inode"
         );
         assert_eq!(c.pid_generations, 1, "pid 20 is spawned twice");
