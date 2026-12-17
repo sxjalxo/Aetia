@@ -103,8 +103,14 @@ fn json(g: &Graph) -> String {
 /// it as a score.
 fn fidelity_line(r: &IngestReport) -> String {
     if (r.values_dropped, r.assumed_records, r.weakly_keyed_entities) == (0, 0, 0) {
-        "fidelity: nothing dropped, assumed or weakly keyed (the adapter \
-         established each of these; it did not decline to say)\n"
+        // "this build declared", not "the adapter established": this line is
+        // printed over every snapshot, and a fixture or test helper freezes
+        // with `Fidelity::unqualified()`, where no adapter examined anything.
+        // The distinction the line exists to draw is still drawn -- a declared
+        // zero against no answer at all -- and it is now one the artifact
+        // itself can support.
+        "fidelity: nothing dropped, assumed or weakly keyed (this build \
+         declared each of these; it did not decline to say)\n"
             .to_string()
     } else {
         format!(
@@ -202,15 +208,18 @@ mod tests {
         );
     }
 
-    /// Each unit gets its own noun, so three numbers cannot read as one
-    /// quantity.
+    /// Each unit gets its own noun, pinned as the whole line: three numbers
+    /// cannot read as one quantity, and nothing else can appear beside them.
+    /// Spelling the line out is what rules a total out -- the earlier
+    /// `!contains("11")` ruled out the single sum 7+3+1 and would have broken
+    /// on any build whose own counter happened to read 11.
     #[test]
     fn the_fidelity_line_names_each_unit_separately() {
-        let s = render_text(&report_with(7, 3, 1));
-        assert!(s.contains("7 values dropped"), "{s}");
-        assert!(s.contains("3 records assumed"), "{s}");
-        assert!(s.contains("1 entity weakly keyed"), "{s}");
-        assert!(!s.contains("11"), "no total is printed: {s}");
+        assert_eq!(
+            render_text(&report_with(7, 3, 1)),
+            "fidelity: 7 values dropped, 3 records assumed, 1 entity weakly keyed \
+             (three separate facts in three units, not a score)\n"
+        );
     }
 
     #[test]

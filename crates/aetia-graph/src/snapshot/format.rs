@@ -134,10 +134,12 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
-        // 288 = source_name (4) + adapter_version (4) + sixteen u64 counters
-        // and flags (128) + nodes_by_kind [u64; 5] (40) + edges_by_kind
-        // [u64; 14] (112). Alignment is 8 and 288 is a multiple of it, so the
-        // struct carries no trailing pad either.
+        // 312 = source_name (4) + adapter_version (4) + nineteen u64 counters
+        // and flags (152) + nodes_by_kind [u64; 5] (40) + edges_by_kind
+        // [u64; 14] (112). Alignment is 8 and 312 is a multiple of it, so the
+        // struct carries no trailing pad either. Format 6's 288 is the same
+        // sum over the sixteen counters it had, before the three fidelity
+        // slots were appended.
         //
         // The size is keyed by the version it belongs to, so the pair is what
         // is pinned: bumping `FORMAT_VERSION` without adding its row here

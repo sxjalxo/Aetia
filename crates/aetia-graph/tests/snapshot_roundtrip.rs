@@ -1139,10 +1139,18 @@ fn a_snapshot_claiming_format_six_is_refused_by_version_not_misread() {
     let mut bytes = std::fs::read(&p).expect("read");
     bytes[8..12].copy_from_slice(&6u32.to_le_bytes());
     std::fs::write(&p, &bytes).expect("rewrite");
-    let e = Graph::open(&p).expect_err("refused");
-    assert!(
-        format!("{e:?}").contains("ersion"),
-        "the error must name the version: {e:?}"
+    // The variant and both numbers, compared exactly as the rest of this
+    // suite compares errors: a substring of the Debug output passes for any
+    // error whose name happens to contain "ersion", and says nothing about
+    // WHICH version was found or expected. The 7 is spelled out rather than
+    // taken from `FORMAT_VERSION`, so the next bump fails here and the author
+    // has to decide what this test should then be rewriting the header to.
+    assert_eq!(
+        Graph::open(&p).expect_err("refused"),
+        SnapshotError::UnsupportedVersion {
+            found: 6,
+            expected: 7
+        }
     );
 }
 

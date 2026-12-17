@@ -455,8 +455,14 @@ impl Source for AuditdSource {
         // Zero dropped values is established, not unexamined: an unusable
         // value in this adapter decides its group's fate and reaches a damage
         // reason with its own text, rather than being discarded quietly.
-        let c = self.counts();
-        Fidelity::checked_from(0, c.assumed_records, c.weakly_keyed_entities)
+        //
+        // Taken from the accounting rather than from `counts()`, because the
+        // assumed count is accumulated and so carries an overflow flag that
+        // the printed counts do not: `checked_from` refuses a flagged one and
+        // the build writes nothing. The weakly keyed count is a set's `len`
+        // and cannot overflow a `u64`.
+        let ids = &self.state.ids;
+        Fidelity::checked_from(0, ids.assumed_accounting(), ids.weakly_keyed_entities())
     }
 }
 

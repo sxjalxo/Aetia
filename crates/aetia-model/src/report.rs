@@ -110,12 +110,18 @@ pub struct IngestReport {
     /// indistinguishable from a broken counter, and a deduplicated build that
     /// happened to collapse nothing is indistinguishable from a plain one.
     pub deduped: bool,
-    /// Source attribute values the adapter read and discarded, in this build.
+    /// Source attribute values the adapter read, could not convert, and
+    /// discarded, in this build.
     ///
     /// Persisted for the reason `truncated` and `deduped` are: it qualifies
     /// the graph and is otherwise lost with the build report. The three
     /// fidelity counters are separate facts in three different units --
     /// values, records, entities -- and are never summed or compared.
+    ///
+    /// Not every discarded value: CADETS declares its entity-attribute
+    /// conversion failures and nothing else, so a value dropped for having
+    /// nowhere to go in the model is absent from this number. `Fidelity` says
+    /// which values each adapter counts.
     pub values_dropped: u64,
     /// Records interpreted under an explicit fallback assumption, counted
     /// where it was applied whether or not the record went on to map. A read

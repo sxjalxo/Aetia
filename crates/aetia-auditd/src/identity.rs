@@ -2,7 +2,7 @@
 //! synthesised. That is the point of this adapter: CDM hands the other one a
 //! uuid per entity, so the identity abstraction has never been tested.
 
-use aetia_model::EntityId;
+use aetia_model::{Counted, EntityId};
 use std::collections::{HashMap, HashSet};
 
 /// auditd writes an unset login uid as `u32::MAX`.
@@ -41,11 +41,20 @@ pub struct Identities {
     /// nothing. Counting fallback-branch executions instead would count a file
     /// once per event that named it, which measures identity reuse rather
     /// than identity strength.
+    ///
+    /// No overflow flag, and none is possible: the count is this set's `len`,
+    /// which cannot exceed `usize::MAX` and so cannot exceed what a `u64`
+    /// holds. Nothing is accumulated, so there is no `checked_add` to fail.
     weak: HashSet<EntityId>,
     /// Records interpreted under an explicit fallback assumption. Counted
     /// where the assumption is APPLIED, so a group refused later still counts:
     /// the outcome does not retract the assumption.
-    assumed: u64,
+    ///
+    /// Accumulated one record at a time, so unlike `weak` it can in principle
+    /// overflow and carries its own flag. `Fidelity::checked_from` refuses a
+    /// flagged count and the build writes no snapshot, rather than persisting
+    /// a wrapped one.
+    assumed: Counted,
     generations: u64,
 }
 
@@ -105,16 +114,28 @@ impl Identities {
 
     /// Distinct entities whose identity used a weaker key than the input
     /// offered. Counts issued identities, not references to them.
+    ///
+    /// A `len`, not an accumulation, so there is nothing here to overflow: a
+    /// `HashSet` holds at most `usize::MAX` entries and this crate is built
+    /// for no target where that exceeds `u64::MAX`.
     pub fn weakly_keyed_entities(&self) -> u64 {
         self.weak.len() as u64
     }
 
     /// One record was interpreted under an explicit fallback assumption.
     pub fn note_assumption(&mut self) {
-        self.assumed += 1;
+        self.assumed.add(1);
     }
 
     pub fn assumed_records(&self) -> u64 {
+        self.assumed.value
+    }
+
+    /// The assumed count as accounted, overflow flag and all, for the
+    /// declaration this adapter makes. `assumed_records` above is the number
+    /// the build report prints; this is the number the snapshot would persist,
+    /// and it carries whether it can be trusted.
+    pub fn assumed_accounting(&self) -> Counted {
         self.assumed
     }
 
@@ -203,6 +224,30 @@ mod tests {
         ids.note_assumption();
         ids.note_assumption();
         assert_eq!(ids.assumed_records(), 2);
+        assert!(
+            !ids.assumed_accounting().overflowed,
+            "and it is trustworthy"
+        );
+    }
+
+    /// The accumulation is checked, and the flag is what says so. A plain `+`
+    /// would wrap to 0 and the snapshot would claim no record was read under
+    /// an assumption when every one of them was. Unreachable from any log --
+    /// this would need 2^64 `SYSCALL` records -- so the brink is set directly.
+    #[test]
+    fn an_assumption_past_the_ceiling_flags_the_accounting_rather_than_wrapping() {
+        let mut ids = Identities::new();
+        ids.assumed = Counted::exact(u64::MAX);
+        ids.note_assumption();
+        assert_eq!(
+            ids.assumed_records(),
+            u64::MAX,
+            "the count stops rather than wrapping"
+        );
+        assert!(
+            ids.assumed_accounting().overflowed,
+            "and says that it stopped"
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ mod report;
 mod source;
 
 pub use event::{EntityRef, Event, EventInvalid, NodeAttrs};
-pub use fidelity::{Fidelity, FidelityError};
+pub use fidelity::{Counted, Fidelity, FidelityError};
 pub use ids::{EdgeId, EntityId, NodeId, Timestamp};
 pub use kinds::{EdgeKind, NodeKind};
 pub use report::{IngestReport, InputRecord};

@@ -254,7 +254,7 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
 /// loss" indistinguishable and make a measured zero unquotable.
 fn render_attr_loss(l: &AttrLoss) -> String {
     let mut s = String::new();
-    if l.total() == 0 {
+    if l.total().value == 0 {
         let _ = writeln!(s, "attributes: every present value was usable (0 dropped)");
         return s;
     }
@@ -269,7 +269,7 @@ fn render_attr_loss(l: &AttrLoss) -> String {
          still mapped and kept its node, so these losses appear in NO record counter \
          above: only the value is gone. An absent field, or one the producer wrote as \
          null, is not counted here.",
-        l.total(),
+        l.total().value,
         named.join(", ")
     );
     s

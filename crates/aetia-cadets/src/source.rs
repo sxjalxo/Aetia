@@ -100,7 +100,10 @@ impl Source for CadetsSource {
         // Both zeros are established, not unexamined. An undecodable UUID
         // rejects the entity and is counted `unsupported`, so no identity is
         // issued and nothing is keyed weakly; and this adapter makes no
-        // fallback assumption of the kind `assumed_records` counts.
+        // fallback assumption of the kind `assumed_records` counts. Neither
+        // is accumulated, so neither can overflow; the dropped values are,
+        // and `AttrLoss::total` hands its overflow flag on for
+        // `checked_from` to refuse.
         Fidelity::checked_from(self.index_counts().attrs_lost.total(), 0, 0)
     }
 }
@@ -462,10 +465,13 @@ mod tests {
 
     /// The `attrs_lost` -> `values_dropped` wiring, end to end. A `userId` that
     /// is a non-numeric NAME is an unusable value; `"-1"` is the absence
-    /// sentinel and is deliberately not a loss. A record whose UUID cannot be
-    /// decoded is rejected before its attributes are read, so it adds nothing
-    /// to `values_dropped` and, issuing no identity, nothing to
-    /// `weakly_keyed_entities`.
+    /// sentinel and is deliberately not a loss. A record carrying no `uuid` at
+    /// all is rejected before its attributes are read, so it adds nothing to
+    /// `values_dropped` and, issuing no identity, nothing to
+    /// `weakly_keyed_entities`. Absent and undecodable are one case to
+    /// `entity_from_record` -- both fail `as_uuid` and reach the same
+    /// `with an undecodable uuid` reason -- and absent is the one a record
+    /// written against the CDM fixture schema can express.
     #[test]
     fn the_cadets_source_declares_its_own_accounting() {
         use aetia_fixtures::{cdm_uuid, datum};
@@ -486,7 +492,8 @@ mod tests {
             )
         };
         // Unusable present values: two non-numeric names, plus one local port
-        // outside u16. Not losses: the "-1" sentinel and the rejected record.
+        // outside u16. Not losses: the "-1" sentinel and the last record,
+        // which carries no `uuid` field at all and is rejected for it.
         let unusable: u64 = 2 + 1;
         let records = [
             principal(1, "daemon"),
@@ -510,7 +517,11 @@ mod tests {
         crate::write_ocf(&path, &records, &schema).expect("write");
 
         let s = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
-        assert_eq!(s.index_counts().unsupported, 1, "the undecodable uuid");
+        assert_eq!(
+            s.index_counts().unsupported,
+            1,
+            "the record with no uuid field"
+        );
         let f = s.fidelity().expect("in range");
         assert_eq!(f.values_dropped, unusable);
         assert_eq!(f.assumed_records, 0);
