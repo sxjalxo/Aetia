@@ -386,10 +386,11 @@ Stated here rather than discovered later.
   positively: an undecodable UUID rejects its entity as `unsupported` and issues
   no identity, and it makes no fallback assumption of the kind counted.
 - **`weakly_keyed_entities` changed meaning, and no published figure moved.**
-  It was `path_only_files`, a count of fallback uses, and now counts distinct
-  issued identities. The capture in [the E3 run](e3-run.md) measured 0, and zero
-  uses is zero entities, so every published figure stays as measured and was not
-  re-measured. The printed label `path-only files:` is unchanged.
+  It was the auditd `path-only files` count, of fallback uses, and now counts
+  distinct issued identities. The capture in [the E3 run](e3-run.md) measured
+  0, and zero uses is zero entities, so every published figure stays as
+  measured and was not re-measured. The printed label `path-only files:` is
+  unchanged.
 - **Every format-6 snapshot on disk is now unreadable, and they are not
   rebuilt.** The format moved 6 to 7 and is checked with a strict `!=` with no
   migration path. That strands the E3 build under `Data/tc-e3-work` and

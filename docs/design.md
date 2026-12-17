@@ -584,11 +584,13 @@ Sections (each 64-byte aligned):
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` is **6**, and a mismatch is a hard error. No migrations in
-  v0.1. Each bump is forward-only: version 6 reads no version 5 file, and a
-  binary built for an older version refuses a version 6 file by the
+- `format_version` is **7**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 7 reads no version 6 file, and a
+  binary built for an older version refuses a version 7 file by the
   magic-and-version check rather than misreading a shorter report block.
-  Version 6 broke for the `deduped` flag below, which records whether the edge
+  Version 7 broke for the three fidelity counters, which record what the build
+  qualified (values dropped, records assumed, entities weakly keyed); version 6
+  broke for the `deduped` flag below, which records whether the edge
   table was collapsed; version 5 broke for the edge offset CSR
   (`edge_offset_start`, section id 25,
   with `edge_offset` re-read as the flat array it indexes), so an edge carries a
@@ -1357,7 +1359,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 6, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 7, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1417,13 +1419,15 @@ The count is not pluralised, so a one-record input reads `(1 records)`. A
 snapshot with no manifest, which an auditd build is, prints no `inputs:` line.
 
 `inspect --format json` is a **separate document with its own
-`schema_version`**, currently **4**. It is five top-level groups beside that
-version — `graph`, `inputs`, `read`, `report` and `severance`. Keys are emitted
+`schema_version`**, currently **5**. It is six top-level groups beside that
+version — `fidelity`, `graph`, `inputs`, `read`, `report` and `severance`. Keys are emitted
 in sorted order, which is how they are shown here:
 
 ```json
 {
-  "graph":     { "edge_count": 0, "format_version": 6, "node_count": 0 },
+  "fidelity":  { "assumed_records": 0, "values_dropped": 0,
+                 "weakly_keyed_entities": 0 },
+  "graph":     { "edge_count": 0, "format_version": 7, "node_count": 0 },
   "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
   "report":    { "adapter_version": "", "attr_conflicts": 0, "deduped": false,
@@ -1432,7 +1436,7 @@ in sorted order, which is how they are shown here:
                  "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
                  "limit_applied": null, "source_name": "",
                  "unattributable_drops": 0 },
-  "schema_version": 4,
+  "schema_version": 5,
   "severance": { "inbound": 0, "nodes": 0, "outbound": 0 }
 }
 ```
@@ -1448,7 +1452,8 @@ and is empty (`[]`) for a snapshot with no manifest. `deduped` sits inside
 `truncated` already means a budget cap in the query document, and `deduped`
 carries no such collision. `schema_version` moved
 from 1 to 2 when `read` was added, from 2 to 3 when `inputs` was added, and
-from 3 to 4 when `report` gained `deduped`,
+from 3 to 4 when `report` gained `deduped`, and from 4 to 5 when `fidelity`
+was added, carrying the three counters of what the build qualified,
 since this object is a documented contract and each was a new key. The
 other JSON documents version independently: the query document above, now at
 `schema_version` 4 (2 when it gained its own `provenance` block, 3 when

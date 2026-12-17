@@ -89,19 +89,21 @@ snapshots must be rebuilt rather than converted.
   `GraphBuilder::freeze` takes a `Fidelity`, so no build yields a snapshot
   without declaring one.
 
-  Two of the six versions moved. The **snapshot format** went 6 to 7: a reader
-  of format 6 no longer finds the three counters, and a format-7 file is
-  refused by a format-6 reader under the strict `!=` check. The **inspect JSON**
-  went 4 to 5: a reader of schema 4 no longer finds the counters in the
-  document, and `path_only_files` is gone, replaced by `weakly_keyed_entities`.
+  Two of the six versions moved. The **snapshot format** went 6 to 7: this
+  build cannot read a format-6 file, and an older build refuses a format-7 file,
+  under the strict `!=` check. The **inspect JSON** went 4 to 5: a schema-4
+  document has no `fidelity` group, so it cannot say what the build discarded,
+  assumed or keyed weakly. The auditd `path-only files` count was only ever in
+  the build report, never in this document.
   The query, bench, eval and label-file versions did not move.
 
   `weakly_keyed_entities` counts distinct issued identities, where
-  `path_only_files` counted fallback uses. The capture measured 0, so no
-  published figure changes. The build report's `path-only files:` label is
-  unchanged. Every format-6 snapshot is now unreadable, including the E3 build
-  under `Data/tc-e3-work` and `bench-work/bench.aetia`; they are stale by design
-  and deliberately not rebuilt, with no migration path.
+  the auditd `path-only files` count counted fallback uses. The capture
+  measured 0, so no published figure changes. The build report's `path-only
+  files:` label is unchanged. Every format-6 snapshot is now unreadable,
+  including the E3 build under `Data/tc-e3-work` and `bench-work/bench.aetia`;
+  they are stale by design and deliberately not rebuilt, with no migration
+  path.
 
 ## 0.2.0 — 2026-12-13
 
