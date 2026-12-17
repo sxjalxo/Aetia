@@ -32,10 +32,12 @@ snapshots must be rebuilt rather than converted.
   `is_negative_sentinel` reads them so. A port above 65535 is still counted, as
   a real value the model cannot hold; E3 contained none.
 
-  Still open, in `docs/limitations.md`: the count is not in the snapshot, so a
-  reader of a `.aetia` file cannot see it; the audit covers the four CADETS
-  entity attributes and no others; and a negative `cid` is still counted rather
-  than read as the same sentinel, since E3 showed no such record.
+  Still open, in `docs/limitations.md`: the audit covers the four CADETS entity
+  attributes and no others, so a value the model has nowhere to put reaches no
+  counter; and a negative `cid` is still counted rather than read as the same
+  sentinel, since E3 showed no such record. The count no longer stops at the
+  build report — the fidelity-counter entry under **Changed** persists it in
+  the snapshot as `values_dropped`.
 
 - **A non-x86_64 auditd record is refused instead of mismapped.** The adapter's
   syscall numbers are x86_64's and `arch=` was never read, so an aarch64 or

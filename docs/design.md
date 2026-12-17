@@ -558,6 +558,14 @@ baseline needed re-blessing. `docs/e3-run.md` carries the format 6 measurement
 against the commit that produced it, as §10 requires, and `README.md`
 summarises it.
 
+**Format 7 does not disturb the table either, by the same arithmetic.** The
+three fidelity counters took `ReportBlock` from 288 to 312, and 312 pads up to
+the same 320 that 280 and 288 did, so the argument above carries without
+re-measuring: nothing in the table is restated as measured at format 7, and the
+figures stand against the format 6 commit that produced them. `section_bytes.60`
+moves again, from 288 to 312, which is why §9's baseline needed re-blessing a
+second time.
+
 ### Stage 4 — Snapshot
 
 ```
@@ -1405,15 +1413,19 @@ two facts about the snapshot alone.
 Arrays are sorted; no timings are present. Output is byte-stable across runs
 and diffable in tests.
 
-`inspect` text ends with the manifest, on lines after `read:` and before
-`verified:`. For a two-input snapshot:
+`inspect` text ends with the manifest, on lines after `read:` and `fidelity:`
+and before `verified:`. For a two-input snapshot that qualified nothing:
 
 ```
 read: complete
+fidelity: nothing dropped, assumed or weakly keyed (this build declared each of these; it did not decline to say)
 inputs: 2
   1: split-a.bin (8 records)
   2: split-b.bin (1 records)
 ```
+
+The `fidelity:` line is printed on every snapshot, zeros included; §3 below says
+why and gives the non-zero form.
 
 The count is not pluralised, so a one-record input reads `(1 records)`. A
 snapshot with no manifest, which an auditd build is, prints no `inputs:` line.
@@ -2771,10 +2783,13 @@ set, because blessing there would overwrite the gate instead of running it. `res
 machine-dependent figures are inspectable without gating anything.
 
 Platform status: **not currently observed.** `bench/baselines/quick.json` was
-re-blessed for snapshot format 6, whose report block gained a `deduped: u64`:
-`section_bytes.60` moved from 280 to 288. That is the only metric that moved.
+re-blessed at commit `5c6eb2b` for snapshot format 7, whose report block gained
+the three fidelity counters: `section_bytes.60` moved from 288 to 312. That is
+the only metric that moved.
 The observations described below were made against superseded baselines and do
-not transfer. The format 5 re-bless added an edge-offset-start section, a new
+not transfer. The format 6 re-bless added a `deduped: u64`, moving
+`section_bytes.60` from 280 to 288, and that was the only metric that moved
+then. The format 5 re-bless added an edge-offset-start section, a new
 `section_bytes.25` of 20,200 bytes, and that was the only metric that moved
 then. The format 4 re-bless added an input-manifest section, a new
 `section_bytes.80` of 16 bytes, and grew `section_bytes.40` from 1511 to 1532
@@ -3621,6 +3636,25 @@ is already stated by its own `limit applied: N source records` line, so the
 read line on a bounded snapshot is `read: complete` — the read of what was
 asked for hit no decode error.
 
+**The fidelity counters reach the text surface too**, on the line directly after
+`read:`, on every snapshot. Where all three are zero it reads
+
+    fidelity: nothing dropped, assumed or weakly keyed (this build declared each of these; it did not decline to say)
+
+and otherwise it names each count with its own unit:
+
+    fidelity: 7 values dropped, 3 records assumed, 1 entity weakly keyed (three separate facts in three units, not a score)
+
+The zero form is printed rather than omitted, for the reason the build summary's
+attribute line is: silence leaves "nothing was qualified" and "nobody asked"
+indistinguishable, and a measured zero is the useful answer. The parenthesis is
+the warning §5 states in `format.rs` and `limitations.md`, carried to the place
+a reader meets the three numbers: they are three facts in three units, and no
+output totals them. Counts are not pluralised here either, so one dropped value
+reads `1 values dropped`; the entity noun alone agrees with its number, because
+it is the subject of `weakly keyed` rather than a unit appended to a count.
+`--format json` carries the same three under `fidelity`.
+
 ### 4. Ask the question the project exists to answer
 
 The TA5.1 ground-truth report for E3, under `ground truth/` in the same
@@ -4064,7 +4098,7 @@ Other measured facts the design rests on:
 
 | fact | measured |
 |---|---|
-| `(dev, inode)` on `PATH` records, so file identity is viable | 35,995 of 36,167 (99.5%) — a **record-level** figure, not a graph-level one: the 172 without are exactly the `nametype=UNKNOWN` records, `target_path` accepts only `NORMAL` and `CREATE`, and so the path-only fallback was reached **0** times and `path-only files` printed 0. All 35,571 `NORMAL` and `CREATE` records carry both fields |
+| `(dev, inode)` on `PATH` records, so file identity is viable | 35,995 of 36,167 (99.5%) — a **record-level** figure, not a graph-level one: the 172 without are exactly the `nametype=UNKNOWN` records, `target_path` accepts only `NORMAL` and `CREATE`, and so the path-only fallback was reached **0** times and `path-only files` printed 0. The counter now reports distinct path-keyed FILES rather than fallback uses, and zero uses issue zero identities, so the figure is the same 0 and was not re-measured. All 35,571 `NORMAL` and `CREATE` records carry both fields |
 | `nametype` discriminates targets from directories | `NORMAL` 35,250, `CREATE` 321, `PARENT` 424, `UNKNOWN` 172 — the `UNKNOWN` count is exactly the records missing `dev` and `inode` |
 | pid alone is not an identity | 179 of 832 pids (21.5%) appear with more than one `exe`; 85 (10%) with more than one `ppid` |
 | non-contiguous serials, from rotation and interleaving | 212 of the 31,893 distinct serials (0.66%), producing 343 reopen events (1.1% of the 32,236 groups); fragment counts 119/59/31/2/1, maximum 6 on one serial |
@@ -4139,7 +4173,7 @@ domain string and the key parts. §12.3 records what that cost.
 |---|---|
 | `Process` | `hash128("proc", pid, generation)` |
 | `File` | `hash128("file", dev, inode)` when a `NORMAL` or `CREATE` `PATH` record carries both — all 35,571 of them on the capture |
-| `File`, fallback | `hash128("path", name)`, reported as `path-only files`, which printed **0** on the capture: the only `PATH` records missing `dev`/`inode` are `nametype=UNKNOWN`, and `target_path` never returns one. The 0.5% in C.1 is a count of records, not of file nodes |
+| `File`, fallback | `hash128("path", name)`, reported as `path-only files`, which printed **0** on the capture: the only `PATH` records missing `dev`/`inode` are `nametype=UNKNOWN`, and `target_path` never returns one. The count is of DISTINCT file identities issued from a path, not of the times the branch ran — a file named by twenty events is one — and it is the number persisted as `weakly_keyed_entities`. On a capture that took the branch 0 times the two readings coincide at 0, which is why no published figure moved. The 0.5% in C.1 is a count of records, not of file nodes |
 | `NetworkEndpoint` | `hash128("net", addr, port)`, from the decoded hex `saddr` |
 | `User` | `hash128("user", auid)`, excluding the unset sentinel `4294967295` |
 

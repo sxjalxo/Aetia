@@ -147,10 +147,11 @@ Stated here rather than discovered later.
 - **Severance marking is best-effort in one respect.** It no longer depends on
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
-- **An unusable ATTRIBUTE is counted at build time only, and the count is not
-  in the snapshot.** Every other counter in the ingest report is per record. A
-  record that maps but carries one value the adapter cannot use keeps its node
-  and loses the value, and until now it did so in silence: in the CADETS
+- **An unusable ATTRIBUTE is counted per value, and the audit behind that count
+  covers four CADETS attributes and no others.** Every other counter in the
+  ingest report is per record. A record that maps but carries one value the
+  adapter cannot use keeps its node
+  and loses the value, and until recently it did so in silence: in the CADETS
   adapter a `cid` outside `u32`, a port above 65535, a `startTimestampNanos`
   that is not an `i64`, and a `userId` that does not parse each read through a
   fallible parse whose failure becomes `None` — the same `None` an absent field
@@ -177,13 +178,24 @@ Stated here rather than discovered later.
   it produced is identical in nodes and edges to the run before the sentinel
   rule, because the rule changes what is COUNTED and never what is stored.
 
-  Three things this does not do. The count lives in `IndexCounts`, which is
-  printed and never serialized, so **a reader of a `.aetia` file still cannot
-  see it** — putting it in the snapshot would be a format change and is not
-  done here. It covers the four CADETS entity attributes named above and
-  nothing else; no equivalent audit has been made of the auditd adapter's
-  attributes. And a negative `cid` is still counted as a loss rather than read
-  as the same sentinel, because the E3 trace contained none and reclassifying
+  **A reader of a `.aetia` file can now see it.** The count was for a while in
+  `IndexCounts` alone, printed and never serialized, and putting it in the
+  snapshot was declined there as a format change. It is in the snapshot now, as
+  the `values_dropped` fidelity counter at format 7, and `aetia inspect` reports
+  it in text and in `--json`; the entry below on the three counters describes
+  what each one means.
+
+  Two things this does not do. The count covers the four CADETS entity
+  attributes named above and nothing else, which is a narrower claim than
+  "values the adapter discarded": a value the model has nowhere to put is not a
+  conversion failure and reaches no counter, as an event's
+  `predicateObjectPath` does when its target is not a `File`. The auditd
+  adapter's attribute writes were audited too, and its declared `values_dropped`
+  of 0 rests on that audit rather than on nobody having looked: an unusable
+  value there decides its group's fate and reaches a damage reason carrying its
+  own text, instead of being discarded quietly. And a negative `cid` is still
+  counted as a loss rather than read as the same sentinel, because the E3
+  trace contained none and reclassifying
   an unobserved case would be a guess dressed as a reading.
 
   One case is a value collision rather than a parse failure, and it is
@@ -363,9 +375,13 @@ Stated here rather than discovered later.
   confirmed is a text auditd log.
 - **A follow can reach a memory ceiling that a file read never could, and
   the report does not show it coming.** The grouper keeps a set of closed
-  serials that grows with every distinct serial, and the drop-reason map
-  grows with the number of distinct reasons. Both were accepted because a
-  file read keeps the whole input resident anyway. A follow can run
+  serials that grows with every distinct serial, the drop-reason map
+  grows with the number of distinct reasons, and the identity table keeps a set
+  of weakly keyed `EntityId`s that grows with every distinct path-keyed file —
+  the set `weakly_keyed_entities` is the size of, which must hold every id it
+  has issued for the count to mean distinct entities rather than fallback uses.
+  All three were accepted because a file read keeps the whole input resident
+  anyway. A follow can run
   indefinitely, since nothing in the input bounds it, so the ceiling is now
   reachable. The growth is not observable from the build report: it prints
   `reopened serials`, which counts reopen events, one per time a serial
