@@ -1125,6 +1125,24 @@ fn the_three_fidelity_counters_survive_a_round_trip_distinctly() {
     assert_eq!(r.weakly_keyed_entities, 1);
 }
 
+/// `unqualified()` is the one construction that asserts three zeros without
+/// an adapter behind them, and it is what every fixture freezes with. Nothing
+/// else pins what it reads back, so a reader that zeroed the slots, or a
+/// writer that left them uninitialised, would look identical to this on every
+/// other test in this file.
+#[test]
+fn an_unqualified_build_reads_back_as_three_zeros() {
+    let p = tmp("rt-fidelity-unqualified.aetia");
+    a_graph_frozen_with(Fidelity::unqualified())
+        .write_snapshot(&p)
+        .expect("write");
+    let re = Graph::open(&p).expect("open");
+    let r = re.report();
+    assert_eq!(r.values_dropped, 0);
+    assert_eq!(r.assumed_records, 0);
+    assert_eq!(r.weakly_keyed_entities, 0);
+}
+
 /// Strict by design: no migration path, and no reinterpretation of an
 /// older block as a newer one.
 #[test]

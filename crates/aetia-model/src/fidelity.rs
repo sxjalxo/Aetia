@@ -7,7 +7,14 @@ use std::fmt;
 /// not better or worse than a thousand dropped attributes. These are not
 /// summable, not comparable, and not a reliability score. There is
 /// deliberately no `total()`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+///
+/// **No `Default`, deliberately.** Every zero here is a claim an adapter made,
+/// and `Fidelity::default()` would be a way to produce three of them without
+/// making it -- the same silent-zeros hole that `Source::fidelity` having no
+/// default body exists to close. A caller that means three zeros says so with
+/// `unqualified()`, which is named for the assertion it makes. A struct that
+/// derives `Default` around this one will not compile, which is the point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fidelity {
     /// Source attribute values the adapter read, could not convert, and
     /// discarded, counted per VALUE in THIS build: two unusable ports on one
@@ -108,7 +115,14 @@ impl Fidelity {
     /// declare through `Source::fidelity`, which has no default body, so the
     /// adapter path cannot reach this by omission.
     pub fn unqualified() -> Self {
-        Self::default()
+        // Written out rather than derived from `Default`, so that the one
+        // construction allowed to produce three zeros is the one whose name
+        // says it is asserting them.
+        Self {
+            values_dropped: 0,
+            assumed_records: 0,
+            weakly_keyed_entities: 0,
+        }
     }
 
     /// The three counts, refusing any whose accumulation overflowed.
