@@ -55,8 +55,9 @@ pub(crate) enum Acct<'a> {
     /// The second field is the accounting's `overflowed` flag.
     Count(&'a mut u64, &'a mut bool),
     /// Deliberately not counted, carrying the reason it is not a loss.
-    /// Grepping `Acct::Exempt` yields the COMPLETE list of what the audit
-    /// omits, which is the property this enum exists to provide.
+    /// Grepping for constructions of `Acct::Exempt(` outside tests yields the
+    /// COMPLETE list of what the audit omits, which is the property this enum
+    /// exists to provide.
     Exempt(&'static str),
 }
 

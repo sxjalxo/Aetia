@@ -211,27 +211,31 @@ Stated here rather than discovered later.
   adapter rejects such a record outright. A source using it as a genuine uid
   would lose it, with no counter, unlike the attributes above. `NONE_U32` in
   `aetia-graph` carries the same note at its definition.
-- **The attribute audit has a boundary, and the compiler holds it.** A
+- **The attribute audit has a boundary, and the type system helps hold it.** A
   STRUCTURAL read decides a record's fate -- `uuid` and `type` -- and its
   failure is already counted as `unsupported`; counting it again as a dropped
   value would make a refused record indistinguishable from a kept one that
   lost a field. An ATTRIBUTE read fills a `NodeAttrs` slot, and a present
   value it cannot convert is counted. The two are different types:
-  `Attr::read` takes an `Acct`, so a new attribute cannot be read without
-  stating its accounting. Grepping `Acct::Exempt(` outside tests gives the
-  complete list of what the audit omits, which is one entry, an event's
-  `predicateObjectPath`, and it covers two cases. When the target is not a
-  `File`, nothing failed to convert and CDM gives the adapter nowhere to put
-  the value. And because the accounting is chosen before the target kind is
-  known, it also covers a present `predicateObjectPath` that is not a string,
-  which is a real conversion failure. Fields this adapter never reads at all
-  -- such as `predicateObject2`, `properties`, `threadId` and `programPoint`,
-  among the many CDM fields it ignores -- are outside the counter by design: a counter covering them would measure how
-  much of CDM Aetia models, not what a build lost. The event path has no
-  attribute counter at all: `AttrLoss` is pass-one only, so an event-path
-  attribute that is present but of the wrong type -- a `predicateObjectPath`
-  that is not a string -- reaches no counter and is counted nowhere. CDM's schema makes that case
-  unreachable.
+  `Attr::read` takes an `Acct`, so a read through `Attr` cannot leave its
+  accounting unstated. That is a guarantee about reads through `Attr`, not
+  about every read: the type cannot stop a new site from calling `field`
+  directly, which stays available for structural reads, and bypassing the
+  gate. Grepping for constructions of `Acct::Exempt(` outside tests gives the
+  complete list of what the audit omits, which is one construction, an
+  event's `predicateObjectPath`, and it covers two cases. When the target is
+  not a `File`, nothing failed to convert and CDM gives the adapter nowhere
+  to put the value. And because the accounting is chosen before the target
+  kind is known, it also covers a present `predicateObjectPath` that is not a
+  string, which is a real conversion failure. Fields this adapter never reads
+  at all -- such as `predicateObject2`, `properties`, `threadId` and
+  `programPoint`, among the many CDM fields it ignores -- are outside the
+  counter by design: a counter covering them would measure how much of CDM
+  Aetia models, not what a build lost. The event path has no attribute
+  counter at all: `AttrLoss` is pass-one only, so an event-path attribute
+  that is present but of the wrong type -- a `predicateObjectPath` that is
+  not a string -- reaches no counter and is counted nowhere. CDM's schema
+  makes that case unreachable.
 - **Live reading exists for auditd only, and a followed snapshot is a partial
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),
@@ -417,8 +421,9 @@ Stated here rather than discovered later.
 - **The three fidelity counters are three facts in three units, and are never
   summed.** A snapshot records `values_dropped` (source attribute values the
   adapter read, could not convert, and discarded, per value: for CADETS the
-  pass-one entity attributes `cid`, `startTimestampNanos`, a port and a
-  `userId`, not every value discarded), `assumed_records` (records read under
+  eight entity attributes its audit reaches -- `cid`, `startTimestampNanos`, a
+  port, a `userId`, `cmdLine`, `localAddress`, `remoteAddress` and `username`
+  -- and not every value discarded), `assumed_records` (records read under
   an explicit fallback assumption; for auditd, a `SYSCALL` with no `arch=`,
   read as x86_64) and `weakly_keyed_entities` (distinct entities whose identity
   used a weaker key than the source offered). Those are values, records and

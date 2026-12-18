@@ -679,7 +679,7 @@ mod tests {
         assert!(lost.total().overflowed, "which the total carries");
     }
 
-    /// The four counts can each be in range while their sum is not, so the
+    /// The eight counts can each be in range while their sum is not, so the
     /// sum is checked too and carries its own flag.
     #[test]
     fn a_total_that_does_not_fit_is_flagged_even_when_each_count_does() {
@@ -719,22 +719,24 @@ mod tests {
     /// report's total exceeds the sum of its parts.
     #[test]
     fn every_attr_loss_field_reaches_the_named_breakdown() {
-        let one_each: [fn(&mut AttrLoss); 8] = [
-            |l| l.pid = 1,
-            |l| l.start_ts = 1,
-            |l| l.port = 1,
-            |l| l.uid = 1,
-            |l| l.cmdline = 1,
-            |l| l.local_addr = 1,
-            |l| l.remote_addr = 1,
-            |l| l.username = 1,
+        type Setter = fn(&mut AttrLoss);
+        let one_each: [(&str, Setter); 8] = [
+            ("pid", |l| l.pid = 1),
+            ("start_ts", |l| l.start_ts = 1),
+            ("port", |l| l.port = 1),
+            ("uid", |l| l.uid = 1),
+            ("cmdline", |l| l.cmdline = 1),
+            ("local_addr", |l| l.local_addr = 1),
+            ("remote_addr", |l| l.remote_addr = 1),
+            ("username", |l| l.username = 1),
         ];
-        for (i, set) in one_each.iter().enumerate() {
+        for (label, set) in one_each.iter() {
             let mut l = AttrLoss::default();
             set(&mut l);
             let named = l.named();
-            assert_eq!(named.len(), 1, "field {i} is missing from named()");
-            assert_eq!(named[0].1, 1, "field {i} named with the wrong count");
+            assert_eq!(named.len(), 1, "{label} is missing from named()");
+            assert_eq!(named[0].0, *label, "{label} is named under another label");
+            assert_eq!(named[0].1, 1, "{label} named with the wrong count");
         }
     }
 
