@@ -6,7 +6,7 @@ use aetia_model::{EntityId, EntityRef, SourceError};
 
 use crate::entity::entity_from_record;
 use crate::reader::RecordStream;
-use crate::value::{as_i64, field, variant};
+use crate::value::{as_i64, as_str, attr, field, variant, Acct};
 
 /// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,9 +26,12 @@ pub struct IndexCounts {
     /// an error, so records after it were never seen and the index is partial.
     pub truncated: bool,
     /// Attributes dropped because a PRESENT value could not be used. Not a
-    /// record counter: the record itself mapped and kept its node, so this is
-    /// the one loss class that does not appear in `records`, `unsupported` or
-    /// `malformed`. See `AttrLoss`.
+    /// record counter: the record itself was read and used (an entity kept its
+    /// node, an event went on to pass two), so this is the one loss class that
+    /// does not appear in `records`, `unsupported` or `malformed`. The record
+    /// can still be in one of those for its own reason: an event whose path
+    /// counted here may be rejected in pass two, so this and `malformed` are
+    /// not counts of distinct records. See `AttrLoss`.
     pub attrs_lost: crate::entity::AttrLoss,
     /// Records whose UUID was already indexed. The first record for a UUID
     /// wins; each later one is dropped and counted here.
@@ -157,6 +160,19 @@ impl KindIndex {
                 {
                     span = Some((span.map_or(ts, |(f, _)| f), ts));
                 }
+                // The one attribute this adapter reads on the event path. Pass
+                // two reads it again, for use; this read exists only to account
+                // for a value that is present and cannot convert, which pass two
+                // cannot do because `AttrLoss` is pass one's. The value is
+                // dropped here: events stay pass two's job and pass one keeps no
+                // per-event state.
+                attr(record, "predicateObjectPath").read(
+                    Acct::Count(
+                        &mut self.counts.attrs_lost.event_path,
+                        &mut self.counts.attrs_lost.overflowed,
+                    ),
+                    as_str,
+                );
                 continue;
             }
 
@@ -615,5 +631,131 @@ mod tests {
             .unwrap()
             .unsupported_reasons()
             .is_empty());
+    }
+
+    /// A present `predicateObjectPath` that is not a string is a value the
+    /// event path read and could not convert. Pass one is the only pass
+    /// holding an `AttrLoss`, so it is counted here. Unreachable under CDM's
+    /// own schema, where the field is a `["null","string"]` union; reachable
+    /// through `build --schema`, which this permissive fixture stands in for.
+    #[test]
+    fn a_non_string_event_path_is_counted() {
+        let path = write(
+            "a_non_string_event_path_is_counted",
+            "badpath.bin",
+            &[datum(
+                "Event",
+                vec![
+                    ("uuid", uuid(50)),
+                    ("type", Value::String("EVENT_WRITE".into())),
+                    ("timestampNanos", Value::Long(10)),
+                    ("predicateObjectPath", Value::Long(7)),
+                ],
+            )],
+        );
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
+        assert_eq!(
+            idx.counts().attrs_lost.event_path,
+            1,
+            "the path was unusable"
+        );
+        assert_eq!(
+            idx.counts().attrs_lost.total().value,
+            1,
+            "and it reaches the total the fidelity counter reads"
+        );
+        assert_eq!(
+            idx.counts().unsupported,
+            0,
+            "an event is still neither indexed nor unsupported"
+        );
+    }
+
+    /// An absent path loses nothing. The distinction the counter exists for:
+    /// absence and an unusable value both reach the model as nothing.
+    #[test]
+    fn an_absent_event_path_is_not_counted() {
+        let path = write(
+            "an_absent_event_path_is_not_counted",
+            "nopath.bin",
+            &[datum(
+                "Event",
+                vec![
+                    ("uuid", uuid(50)),
+                    ("type", Value::String("EVENT_WRITE".into())),
+                    ("timestampNanos", Value::Long(10)),
+                ],
+            )],
+        );
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
+        assert_eq!(idx.counts().attrs_lost.event_path, 0);
+    }
+
+    /// A null path is absence written down. `field` unwraps Avro unions, so a
+    /// union-wrapped null arrives as `Some(&Value::Null)`; `Attr::read` filters
+    /// it before the converter runs, which is what keeps it out of the count.
+    #[test]
+    fn a_null_event_path_is_not_counted() {
+        let path = write(
+            "a_null_event_path_is_not_counted",
+            "nullpath.bin",
+            &[datum(
+                "Event",
+                vec![
+                    ("uuid", uuid(50)),
+                    ("type", Value::String("EVENT_WRITE".into())),
+                    ("timestampNanos", Value::Long(10)),
+                    ("predicateObjectPath", Value::Null),
+                ],
+            )],
+        );
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
+        assert_eq!(idx.counts().attrs_lost.event_path, 0);
+    }
+
+    /// A usable path converted. Whether pass two then has anywhere to put it
+    /// depends on the target's kind, which is pass two's business and not a
+    /// conversion failure either way.
+    #[test]
+    fn a_usable_event_path_is_not_counted() {
+        let path = write(
+            "a_usable_event_path_is_not_counted",
+            "goodpath.bin",
+            &[datum(
+                "Event",
+                vec![
+                    ("uuid", uuid(50)),
+                    ("type", Value::String("EVENT_WRITE".into())),
+                    ("timestampNanos", Value::Long(10)),
+                    ("predicateObjectPath", Value::String("/etc/passwd".into())),
+                ],
+            )],
+        );
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
+        assert_eq!(idx.counts().attrs_lost.event_path, 0);
+    }
+
+    /// Counted per VALUE, matching `values_dropped`'s documented rule: two
+    /// records carrying the same unusable path count twice.
+    #[test]
+    fn each_unusable_event_path_counts_again() {
+        let bad = |u: u8| {
+            datum(
+                "Event",
+                vec![
+                    ("uuid", uuid(u)),
+                    ("type", Value::String("EVENT_WRITE".into())),
+                    ("timestampNanos", Value::Long(10)),
+                    ("predicateObjectPath", Value::Long(7)),
+                ],
+            )
+        };
+        let path = write(
+            "each_unusable_event_path_counts_again",
+            "twobad.bin",
+            &[bad(50), bad(51)],
+        );
+        let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
+        assert_eq!(idx.counts().attrs_lost.event_path, 2);
     }
 }

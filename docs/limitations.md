@@ -148,7 +148,7 @@ Stated here rather than discovered later.
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
 - **An unusable ATTRIBUTE is counted per value, and the audit behind that count
-  covers eight CADETS attributes and no others.** Every other counter in the
+  covers nine CADETS attributes and no others.** Every other counter in the
   ingest report is per record. A record that maps but carries one value the
   adapter cannot use keeps its node
   and loses the value, and until recently it did so in silence: in the CADETS
@@ -164,9 +164,10 @@ Stated here rather than discovered later.
   count.
 
   The audit covers `cid`, `startTimestampNanos`, a port, a `userId`, `cmdLine`,
-  `localAddress`, `remoteAddress` and `username`; the first four are the ones
-  described above, and the last four were added later (see the boundary entry
-  below).
+  `localAddress`, `remoteAddress`, `username` and an event's
+  `predicateObjectPath`; the first four are the ones described above, the next
+  four were added later, and the ninth is the only audited attribute read
+  on the event path (see the boundary entry below).
 
   **What it cost nothing to learn: the loss on the E3 trace is zero.** Over
   13,911,713 records the adapter dropped no usable value at all. That is not
@@ -190,18 +191,18 @@ Stated here rather than discovered later.
   it in text and in `--json`; the entry below on the three counters describes
   what each one means.
 
-  Three things to read with this count. It covers the eight CADETS entity
-  attributes named above and nothing else, which is a narrower claim than
-  "values the adapter discarded": a value the model has nowhere to put is not a
-  conversion failure and reaches no counter, as an event's
-  `predicateObjectPath` does when its target is not a `File`. The auditd
-  adapter's attribute writes were audited too, and its declared `values_dropped`
-  of 0 rests on that audit rather than on nobody having looked: an unusable
-  value there decides its group's fate and reaches a damage reason carrying its
-  own text, instead of being discarded quietly. And a negative `cid` is still
-  counted as a loss rather than read as the same sentinel, because the E3
-  trace contained none and reclassifying
-  an unobserved case would be a guess dressed as a reading.
+  Three things to read with this count. It covers the nine CADETS attributes
+  named above -- eight an entity's, one an event's -- and nothing else, which
+  is a narrower claim than "values the adapter discarded": a value the model
+  has nowhere to put is not a conversion failure and reaches no counter, as an
+  event's `predicateObjectPath` does when it converted fine and its target is
+  not a `File`. The auditd adapter's attribute writes were audited too, and
+  its declared `values_dropped` of 0 rests on that audit rather than on nobody
+  having looked: an unusable value there decides its group's fate and reaches
+  a damage reason carrying its own text, instead of being discarded quietly.
+  And a negative `cid` is still counted as a loss rather than read as the same
+  sentinel, because the E3 trace contained none and reclassifying an
+  unobserved case would be a guess dressed as a reading.
 
   One case is a value collision rather than a parse failure, and it is
   unchanged. The absent-value sentinel in the `u32` attribute columns is
@@ -219,23 +220,28 @@ Stated here rather than discovered later.
   value it cannot convert is counted. The two are different types:
   `Attr::read` takes an `Acct`, so a read through `Attr` cannot leave its
   accounting unstated. That is a guarantee about reads through `Attr`, not
-  about every read: the type cannot stop a new site from calling `field`
-  directly, which stays available for structural reads, and bypassing the
-  gate. Grepping for constructions of `Acct::Exempt(` outside tests gives the
-  complete list of what the audit omits, which is one construction, an
-  event's `predicateObjectPath`, and it covers two cases. When the target is
-  not a `File`, nothing failed to convert and CDM gives the adapter nowhere
-  to put the value. And because the accounting is chosen before the target
-  kind is known, it also covers a present `predicateObjectPath` that is not a
-  string, which is a real conversion failure. Fields this adapter never reads
-  at all -- such as `predicateObject2`, `properties`, `threadId` and
-  `programPoint`, among the many CDM fields it ignores -- are outside the
-  counter by design: a counter covering them would measure how much of CDM
-  Aetia models, not what a build lost. The event path has no attribute
-  counter at all: `AttrLoss` is pass-one only, so an event-path attribute
-  that is present but of the wrong type -- a `predicateObjectPath` that is
-  not a string -- reaches no counter and is counted nowhere. CDM's schema
-  makes that case unreachable.
+  about every read: the type cannot stop a new site from bypassing the gate by
+  calling `field` directly, which stays available for structural reads.
+  Grepping for constructions of `Acct::Exempt(` outside tests gives the
+  complete list of reads the gate does not count, which is one construction,
+  an event's `predicateObjectPath`, and its reason is that pass one already
+  counted it: `Attr::read` consults the accounting only when conversion
+  fails, so a present non-string path is the only value that reaches the
+  exemption, and `event_path` has it. A valid path that finds no slot -- the
+  target is not a `File`, or it already has one -- never reaches the
+  exemption at all: it converted, so it is a successful read whose value is
+  discarded afterwards, and a value that converted is not a dropped value.
+  Fields this adapter never reads at all -- such as `predicateObject2`,
+  `properties`, `threadId` and `programPoint`, among the many CDM fields it
+  ignores -- are outside the counter by design: a counter covering them
+  would measure how much of CDM Aetia models, not what a build lost. This
+  entry used to say the event path had no counter at all because `AttrLoss`
+  is pass-one only. `AttrLoss` still is, and that was never the reason: pass
+  one visits every `Event` record and already read one of its attributes
+  there, the timestamp that bounds the trace span. The gap was real and the
+  cause given for it was not. CDM's own schema makes the case unreachable,
+  so the figure is zero on conformant input and the E3 rebuild measured
+  zero; a schema supplied through `build --schema` can reach it.
 - **Live reading exists for auditd only, and a followed snapshot is a partial
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),
@@ -421,18 +427,19 @@ Stated here rather than discovered later.
 - **The three fidelity counters are three facts in three units, and are never
   summed.** A snapshot records `values_dropped` (source attribute values the
   adapter read, could not convert, and discarded, per value: for CADETS the
-  eight entity attributes its audit reaches -- `cid`, `startTimestampNanos`, a
-  port, a `userId`, `cmdLine`, `localAddress`, `remoteAddress` and `username`
-  -- and not every value discarded), `assumed_records` (records read under
-  an explicit fallback assumption; for auditd, a `SYSCALL` with no `arch=`,
-  read as x86_64) and `weakly_keyed_entities` (distinct entities whose identity
-  used a weaker key than the source offered). Those are values, records and
-  entities. One weakly keyed entity is not better or worse than a thousand
-  dropped attributes, and there is deliberately no total, in the struct or in
-  any output, so the three cannot become an implicit quality score. Read each
-  against its own unit and its own source. CADETS declares the latter two as 0
-  positively: an undecodable UUID rejects its entity as `unsupported` and issues
-  no identity, and it makes no fallback assumption of the kind counted.
+  nine attributes its audit reaches -- `cid`, `startTimestampNanos`, a port, a
+  `userId`, `cmdLine`, `localAddress`, `remoteAddress`, `username` and an
+  event's `predicateObjectPath` -- and not every value discarded),
+  `assumed_records` (records read under an explicit fallback assumption; for
+  auditd, a `SYSCALL` with no `arch=`, read as x86_64) and
+  `weakly_keyed_entities` (distinct entities whose identity used a weaker key
+  than the source offered). Those are values, records and entities. One weakly
+  keyed entity is not better or worse than a thousand dropped attributes, and
+  there is deliberately no total, in the struct or in any output, so the three
+  cannot become an implicit quality score. Read each against its own unit and
+  its own source. CADETS declares the latter two as 0 positively: an
+  undecodable UUID rejects its entity as `unsupported` and issues no identity,
+  and it makes no fallback assumption of the kind counted.
 - **`weakly_keyed_entities` changed meaning, and no published figure moved.**
   It was the auditd `path-only files` count, of fallback uses, and now counts
   distinct issued identities. The capture in [the E3 run](e3-run.md) measured
