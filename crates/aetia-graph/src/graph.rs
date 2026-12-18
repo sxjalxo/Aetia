@@ -48,6 +48,7 @@ pub(crate) struct Columns {
     pub(crate) node_pid: Vec<u32>,
     pub(crate) node_ppid: Vec<u32>,
     pub(crate) node_uid: Vec<u32>,
+    pub(crate) node_gid: Vec<u32>,
     pub(crate) node_local_port: Vec<u32>,
     pub(crate) node_remote_port: Vec<u32>,
     pub(crate) node_path: Vec<u32>,
@@ -200,6 +201,7 @@ col!(node_entity_col, u128s, u128, NodeEntity, node_entity);
 col!(node_pid_col, u32s, u32, NodePid, node_pid);
 col!(node_ppid_col, u32s, u32, NodePpid, node_ppid);
 col!(node_uid_col, u32s, u32, NodeUid, node_uid);
+col!(node_gid_col, u32s, u32, NodeGid, node_gid);
 col!(
     node_local_port_col,
     u32s,
@@ -498,6 +500,12 @@ impl<'g> NodeView<'g> {
 
     pub fn uid(&self) -> Option<u32> {
         Graph::opt_u32(self.graph.node_uid_col()[self.i()])
+    }
+
+    /// The group identity a process was given by a `setgid` family call.
+    /// `None` is absence; gid 0 is root and is a value like any other.
+    pub fn gid(&self) -> Option<u32> {
+        Graph::opt_u32(self.graph.node_gid_col()[self.i()])
     }
 
     pub fn local_port(&self) -> Option<u16> {

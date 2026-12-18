@@ -1026,11 +1026,11 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
     let bytes = mapped.section_bytes().expect("a mapped graph has sections");
     // Every section the format requires is present and reported.
     // Every section the format requires is present and non-empty where the
-    // 38 is the number of sections the format declares, a bare literal because
+    // 39 is the number of sections the format declares, a bare literal because
     // `SectionId` is crate-private; adding a section deliberately fails this.
     assert_eq!(
         bytes.len(),
-        38,
+        39,
         "all declared sections are reported: {bytes:?}"
     );
     assert_eq!(
@@ -1496,5 +1496,48 @@ fn a_uid_equal_to_the_absent_sentinel_reads_back_as_absent() {
         // colliding and not the whole node losing its attributes.
         assert_eq!(proc.pid(), Some(7), "{store}");
         assert_eq!(proc.uid(), None, "{store}: u32::MAX must read as absent");
+    }
+}
+
+/// A gid survives a write and a read, and an absent one stays absent rather
+/// than arriving as zero -- gid 0 is root, so the sentinel and the value must
+/// never collapse into each other.
+#[test]
+fn a_group_nodes_gid_round_trips_and_absent_is_not_zero() {
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    let mut g1000 = EntityRef::new(EntityId(1), NodeKind::Group);
+    g1000.attrs.gid = Some(1000);
+    let mut g0 = EntityRef::new(EntityId(2), NodeKind::Group);
+    g0.attrs.gid = Some(0);
+    let gnone = EntityRef::new(EntityId(3), NodeKind::Group);
+    let mut p = EntityRef::new(EntityId(4), NodeKind::Process);
+    p.attrs.pid = Some(7);
+    for (i, g) in [g1000, g0, gnone].into_iter().enumerate() {
+        b.push(Event {
+            ts: Timestamp(1 + i as i64),
+            kind: EdgeKind::RunsAsGroup,
+            src: g,
+            dst: p.clone(),
+            source_offset: i as u64,
+        });
+    }
+    let built = b.freeze(Fidelity::unqualified());
+
+    let path = tmp("rt-gid.aetia");
+    built.write_snapshot(&path).expect("write");
+    let opened = Graph::open(&path).expect("open");
+
+    let gid_of = |g: &Graph, entity: u128| {
+        let n = (0..g.counts().nodes as u32)
+            .map(|i| g.node(NodeId(i)))
+            .find(|n| n.entity() == EntityId(entity))
+            .expect("node present");
+        assert_eq!(n.kind(), NodeKind::Group);
+        n.gid()
+    };
+    for (store, g) in [("built", &built), ("opened", &opened)] {
+        assert_eq!(gid_of(g, 1), Some(1000), "{store}");
+        assert_eq!(gid_of(g, 2), Some(0), "{store}: root is a value, not absence");
+        assert_eq!(gid_of(g, 3), None, "{store}: absent must not read as Some(0)");
     }
 }

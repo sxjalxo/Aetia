@@ -16,6 +16,7 @@ pub struct NodeAttrs {
     pub remote_addr: Option<String>,
     pub remote_port: Option<u16>,
     pub uid: Option<u32>,
+    pub gid: Option<u32>,
     pub username: Option<String>,
 }
 
@@ -45,6 +46,7 @@ impl NodeAttrs {
         merge_field!(conflicts, self, other, remote_addr);
         merge_field!(conflicts, self, other, remote_port);
         merge_field!(conflicts, self, other, uid);
+        merge_field!(conflicts, self, other, gid);
         merge_field!(conflicts, self, other, username);
         conflicts
     }
@@ -186,6 +188,7 @@ mod tests {
             remote_addr: Some("10.0.0.1".into()),
             remote_port: Some(443),
             uid: Some(0),
+            gid: Some(1000),
             username: Some("root".into()),
         };
         assert_eq!(empty.merge_from(&full), 0);

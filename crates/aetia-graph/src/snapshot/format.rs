@@ -5,7 +5,10 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// process that changes its group identity now has a node to point at, where
 /// before the adapter could only count the call as damage. Both per-kind
 /// arrays in `ReportBlock` grew by one slot, taking the block from 312 to 328
-/// bytes. Forward-only, as every bump before it.
+/// bytes. Format 8 also adds the `NodeGid` section, so a group node carries the gid
+/// it stands for; a format 7 snapshot has neither the section nor the wider
+/// arrays, and is rebuilt rather than converted. Forward-only, as every bump
+/// before it.
 ///
 /// Bumped to 7 for the three fidelity counters in `ReportBlock`:
 /// `values_dropped`, `assumed_records` and `weakly_keyed_entities`. What a
@@ -230,13 +233,14 @@ pub enum SectionId {
     SeveredNode = 71,
     SeveredReason = 72,
     Manifest = 80,
+    NodeGid = 90,
 }
 
 impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 38] = [
+    pub(crate) const ALL: [SectionId; 39] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -275,6 +279,7 @@ impl SectionId {
         SectionId::SeveredNode,
         SectionId::SeveredReason,
         SectionId::Manifest,
+        SectionId::NodeGid,
     ];
 
     /// The element width each section is cast to when it is read. The
@@ -290,6 +295,7 @@ impl SectionId {
             SectionId::NodePid
             | SectionId::NodePpid
             | SectionId::NodeUid
+            | SectionId::NodeGid
             | SectionId::NodeLocalPort
             | SectionId::NodeRemotePort
             | SectionId::NodePath
@@ -344,6 +350,7 @@ impl SectionId {
             | SectionId::NodePid
             | SectionId::NodePpid
             | SectionId::NodeUid
+            | SectionId::NodeGid
             | SectionId::NodeLocalPort
             | SectionId::NodeRemotePort
             | SectionId::NodePath

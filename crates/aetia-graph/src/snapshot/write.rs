@@ -36,6 +36,7 @@ impl Graph {
             section(SectionId::NodePid, self.node_pid_col()),
             section(SectionId::NodePpid, self.node_ppid_col()),
             section(SectionId::NodeUid, self.node_uid_col()),
+            section(SectionId::NodeGid, self.node_gid_col()),
             section(SectionId::NodeLocalPort, self.node_local_port_col()),
             section(SectionId::NodeRemotePort, self.node_remote_port_col()),
             section(SectionId::NodePath, self.node_path_col()),
