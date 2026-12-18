@@ -26,9 +26,9 @@ pub struct IndexCounts {
     /// an error, so records after it were never seen and the index is partial.
     pub truncated: bool,
     /// Attributes dropped because a PRESENT value could not be used. Not a
-    /// record counter: the record itself mapped and kept its node, so this is
-    /// the one loss class that does not appear in `records`, `unsupported` or
-    /// `malformed`. See `AttrLoss`.
+    /// record counter: the record itself was read and used (an entity kept its
+    /// node, an event went on to pass two), so this is the one loss class that
+    /// does not appear in `records`, `unsupported` or `malformed`. See `AttrLoss`.
     pub attrs_lost: crate::entity::AttrLoss,
     /// Records whose UUID was already indexed. The first record for a UUID
     /// wins; each later one is dropped and counted here.
