@@ -1,6 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 8 for the `Group` node kind and the `RunsAsGroup` edge kind: a
+/// process that changes its group identity now has a node to point at, where
+/// before the adapter could only count the call as damage. Both per-kind
+/// arrays in `ReportBlock` grew by one slot, taking the block from 312 to 328
+/// bytes. Forward-only, as every bump before it.
+///
 /// Bumped to 7 for the three fidelity counters in `ReportBlock`:
 /// `values_dropped`, `assumed_records` and `weakly_keyed_entities`. What a
 /// build discarded, assumed, or keyed weakly qualifies the graph and was
@@ -24,12 +30,6 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// Bumped to 4 for the input manifest section: a trace may be several files,
 /// so a `source_offset` ordinal is only resolvable alongside the ordered list
 /// of inputs and their record counts. Forward-only, as 3 and 2 were.
-///
-/// Format 8 widens the report block's two per-kind arrays: `NodeKind` gained
-/// `Group` and `EdgeKind` gained `RunsAsGroup`, so a process that changes its
-/// group identity has a node to point at. The block grew 312 -> 328. Format 8
-/// also adds the `NodeGid` section; a format 7 snapshot has neither and is
-/// rebuilt, not converted.
 ///
 /// Bumped to 3 for the `truncated` slot in `ReportBlock`: a read that stopped
 /// at a decode error is now a property of the snapshot, not only of the build

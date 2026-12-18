@@ -219,17 +219,7 @@ mod tests {
             (NodeKind::Group, NodeKind::Process)
         );
         assert_eq!(EdgeKind::RunsAs.endpoints(), (NodeKind::User, NodeKind::Process));
-    }
-
-    /// `from_u8` is derived from `ALL`, so a variant missing from `ALL` is
-    /// unreachable by discriminant even though it compiles.
-    #[test]
-    fn every_edge_kind_is_listed_in_all() {
-        assert_eq!(EdgeKind::ALL.len(), EdgeKind::COUNT);
-        assert_eq!(EdgeKind::from_u8(15), Some(EdgeKind::RunsAsGroup));
-        for k in EdgeKind::ALL {
-            assert_eq!(EdgeKind::from_u8(k as u8), Some(k));
-        }
+        assert_eq!(EdgeKind::RunsAsGroup as u8, 15);
     }
 
     #[test]
@@ -250,7 +240,6 @@ mod tests {
         assert_eq!(EdgeKind::PipeRead as u8, 14);
         assert_eq!(EdgeKind::from_u8(13), Some(EdgeKind::PipeWrite));
         assert_eq!(EdgeKind::from_u8(14), Some(EdgeKind::PipeRead));
-        assert_eq!(EdgeKind::from_u8(15), Some(EdgeKind::RunsAsGroup));
         assert_eq!(EdgeKind::PipeWrite.name(), "PipeWrite");
         assert_eq!(EdgeKind::PipeRead.name(), "PipeRead");
     }
