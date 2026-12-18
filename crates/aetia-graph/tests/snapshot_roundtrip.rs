@@ -1146,28 +1146,28 @@ fn an_unqualified_build_reads_back_as_three_zeros() {
 /// Strict by design: no migration path, and no reinterpretation of an
 /// older block as a newer one.
 #[test]
-fn a_snapshot_claiming_format_six_is_refused_by_version_not_misread() {
-    let p = tmp("rt-old-six.aetia");
+fn a_snapshot_claiming_format_seven_is_refused_by_version_not_misread() {
+    let p = tmp("rt-old-seven.aetia");
     a_graph_frozen_with(Fidelity::unqualified())
         .write_snapshot(&p)
         .expect("write");
     // Rewrite the header's version word, leaving every payload byte as
-    // format 7 wrote it: a reader that trusted the version would read 312
-    // bytes of block as 288 and silently shift the arrays after it.
+    // format 8 wrote it: a reader that trusted the version would read 328
+    // bytes of block as 312 and silently shift the arrays after it.
     let mut bytes = std::fs::read(&p).expect("read");
-    bytes[8..12].copy_from_slice(&6u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&7u32.to_le_bytes());
     std::fs::write(&p, &bytes).expect("rewrite");
     // The variant and both numbers, compared exactly as the rest of this
     // suite compares errors: a substring of the Debug output passes for any
     // error whose name happens to contain "ersion", and says nothing about
-    // WHICH version was found or expected. The 7 is spelled out rather than
+    // WHICH version was found or expected. The 8 is spelled out rather than
     // taken from `FORMAT_VERSION`, so the next bump fails here and the author
     // has to decide what this test should then be rewriting the header to.
     assert_eq!(
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
-            found: 6,
-            expected: 7
+            found: 7,
+            expected: 8
         }
     );
 }

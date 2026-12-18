@@ -8,6 +8,7 @@ pub enum NodeKind {
     NetworkEndpoint = 3,
     Pipe = 4,
     User = 5,
+    Group = 6,
 }
 
 /// Relationship kinds. Direction is causal influence: `src` influenced `dst`.
@@ -28,10 +29,11 @@ pub enum EdgeKind {
     RunsAs = 12,
     PipeWrite = 13,
     PipeRead = 14,
+    RunsAsGroup = 15,
 }
 
 impl NodeKind {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -41,6 +43,7 @@ impl NodeKind {
             NodeKind::NetworkEndpoint => "NetworkEndpoint",
             NodeKind::Pipe => "Pipe",
             NodeKind::User => "User",
+            NodeKind::Group => "Group",
         }
     }
 
@@ -51,13 +54,14 @@ impl NodeKind {
             3 => NodeKind::NetworkEndpoint,
             4 => NodeKind::Pipe,
             5 => NodeKind::User,
+            6 => NodeKind::Group,
             _ => return None,
         })
     }
 }
 
 impl EdgeKind {
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -76,6 +80,7 @@ impl EdgeKind {
             EdgeKind::RunsAs => "RunsAs",
             EdgeKind::PipeWrite => "PipeWrite",
             EdgeKind::PipeRead => "PipeRead",
+            EdgeKind::RunsAsGroup => "RunsAsGroup",
         }
     }
 
@@ -94,6 +99,7 @@ impl EdgeKind {
         EdgeKind::RunsAs,
         EdgeKind::PipeWrite,
         EdgeKind::PipeRead,
+        EdgeKind::RunsAsGroup,
     ];
 
     pub fn from_u8(v: u8) -> Option<Self> {
@@ -119,6 +125,7 @@ impl EdgeKind {
             RunsAs => (User, Process),
             PipeWrite => (Process, Pipe),
             PipeRead => (Pipe, Process),
+            RunsAsGroup => (Group, Process),
         }
     }
 }
@@ -149,6 +156,7 @@ mod tests {
             (RunsAs, User, Process),
             (PipeWrite, Process, Pipe),
             (PipeRead, Pipe, Process),
+            (RunsAsGroup, Group, Process),
         ];
         for (kind, src, dst) in expected {
             assert_eq!(kind.endpoints(), (src, dst), "wrong endpoints for {kind:?}");
@@ -170,18 +178,58 @@ mod tests {
             assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(EdgeKind::from_u8(0), None);
-        assert_eq!(EdgeKind::from_u8(15), None);
+        assert_eq!(EdgeKind::from_u8(16), None);
         for kind in [
             NodeKind::Process,
             NodeKind::File,
             NodeKind::NetworkEndpoint,
             NodeKind::Pipe,
             NodeKind::User,
+            NodeKind::Group,
         ] {
             assert_eq!(NodeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(NodeKind::from_u8(0), None);
-        assert_eq!(NodeKind::from_u8(6), None);
+        assert_eq!(NodeKind::from_u8(7), None);
+    }
+
+    /// Six is the new variant's discriminant and seven is nothing, which is
+    /// what makes this a round-trip test rather than a spelling test.
+    #[test]
+    fn the_group_kind_round_trips_through_its_discriminant() {
+        assert_eq!(NodeKind::from_u8(6), Some(NodeKind::Group));
+        assert_eq!(NodeKind::Group as u8, 6);
+        assert_eq!(NodeKind::from_u8(7), None);
+    }
+
+    /// The wire spelling is independent of the Rust variant name, so it is
+    /// pinned separately from the variant.
+    #[test]
+    fn the_group_kind_spells_itself_group() {
+        assert_eq!(NodeKind::Group.name(), "Group");
+    }
+
+    /// A group transition starts at a group and lands on a process. This is
+    /// the whole reason `RunsAsGroup` exists rather than a second endpoint
+    /// shape on `RunsAs`.
+    #[test]
+    fn runs_as_group_goes_from_a_group_to_a_process() {
+        assert_eq!(
+            EdgeKind::RunsAsGroup.endpoints(),
+            (NodeKind::Group, NodeKind::Process)
+        );
+        assert_eq!(EdgeKind::RunsAs.endpoints(), (NodeKind::User, NodeKind::Process));
+    }
+
+    /// `from_u8` is derived from `ALL`, so a variant missing from `ALL` is
+    /// unreachable by discriminant even though it compiles.
+    #[test]
+    fn every_edge_kind_is_listed_in_all() {
+        assert_eq!(EdgeKind::ALL.len(), EdgeKind::COUNT);
+        assert_eq!(EdgeKind::from_u8(15), Some(EdgeKind::RunsAsGroup));
+        for k in EdgeKind::ALL {
+            assert_eq!(EdgeKind::from_u8(k as u8), Some(k));
+        }
     }
 
     #[test]
@@ -202,7 +250,7 @@ mod tests {
         assert_eq!(EdgeKind::PipeRead as u8, 14);
         assert_eq!(EdgeKind::from_u8(13), Some(EdgeKind::PipeWrite));
         assert_eq!(EdgeKind::from_u8(14), Some(EdgeKind::PipeRead));
-        assert_eq!(EdgeKind::from_u8(15), None);
+        assert_eq!(EdgeKind::from_u8(15), Some(EdgeKind::RunsAsGroup));
         assert_eq!(EdgeKind::PipeWrite.name(), "PipeWrite");
         assert_eq!(EdgeKind::PipeRead.name(), "PipeRead");
     }

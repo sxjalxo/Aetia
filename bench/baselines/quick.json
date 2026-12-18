@@ -15,6 +15,7 @@
     "Read": 2500,
     "Recv": 0,
     "RunsAs": 0,
+    "RunsAsGroup": 0,
     "Send": 0,
     "Spawn": 49,
     "Write": 2500
@@ -22,6 +23,7 @@
   "nodes": 200,
   "nodes_by_kind": {
     "File": 150,
+    "Group": 0,
     "NetworkEndpoint": 0,
     "Pipe": 0,
     "Process": 50,
@@ -99,7 +101,7 @@
     "54": 3200,
     "55": 800,
     "6": 800,
-    "60": 312,
+    "60": 328,
     "7": 800,
     "70": 200,
     "71": 268,

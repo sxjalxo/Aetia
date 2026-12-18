@@ -25,6 +25,12 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// so a `source_offset` ordinal is only resolvable alongside the ordered list
 /// of inputs and their record counts. Forward-only, as 3 and 2 were.
 ///
+/// Format 8 widens the report block's two per-kind arrays: `NodeKind` gained
+/// `Group` and `EdgeKind` gained `RunsAsGroup`, so a process that changes its
+/// group identity has a node to point at. The block grew 312 -> 328. Format 8
+/// also adds the `NodeGid` section; a format 7 snapshot has neither and is
+/// rebuilt, not converted.
+///
 /// Bumped to 3 for the `truncated` slot in `ReportBlock`: a read that stopped
 /// at a decode error is now a property of the snapshot, not only of the build
 /// summary. As with 2, the break is forward-only: this version reads no older
@@ -38,7 +44,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 7;
+pub const FORMAT_VERSION: u32 = 8;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -106,8 +112,8 @@ pub struct ReportBlock {
     pub values_dropped: u64,
     pub assumed_records: u64,
     pub weakly_keyed_entities: u64,
-    pub nodes_by_kind: [u64; 5],
-    pub edges_by_kind: [u64; 14],
+    pub nodes_by_kind: [u64; 6],
+    pub edges_by_kind: [u64; 15],
 }
 
 /// The report block's serialized size, pinned.
@@ -135,6 +141,12 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 328 = source_name (4) + adapter_version (4) + nineteen u64 counters
+        // and flags (152) + nodes_by_kind [u64; 6] (48) + edges_by_kind
+        // [u64; 15] (120). Alignment is 8 and 328 is a multiple of it, so the
+        // struct carries no trailing pad either. Format 7's 312 is the same
+        // sum over the five node kinds and fourteen edge kinds it had.
+        //
         // 312 = source_name (4) + adapter_version (4) + nineteen u64 counters
         // and flags (152) + nodes_by_kind [u64; 5] (40) + edges_by_kind
         // [u64; 14] (112). Alignment is 8 and 312 is a multiple of it, so the
@@ -147,6 +159,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            8 => 328,
             7 => 312,
             6 => 288,
             v => panic!(
