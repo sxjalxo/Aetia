@@ -36,8 +36,8 @@ snapshots must be rebuilt rather than converted.
   rather than read as the same sentinel, since E3 showed no such record. (The
   other half of this note, that the audit covered four attributes and no
   others, is closed by the widening under **Changed**.) The count no longer
-  stops at the build report — the fidelity-counter entry under **Changed** persists it in
-  the snapshot as `values_dropped`.
+  stops at the build report — the fidelity-counter entry under **Changed**
+  persists it in the snapshot as `values_dropped`.
 
 - **A non-x86_64 auditd record is refused instead of mismapped.** The adapter's
   syscall numbers are x86_64's and `arch=` was never read, so an aarch64 or
@@ -124,10 +124,16 @@ snapshots must be rebuilt rather than converted.
   `remoteAddress` and `username` were read with `.and_then(as_str)` and
   reached no counter, so a present value of the wrong type was discarded in
   silence. Reading a field as an attribute now goes through `Attr::read`,
-  which takes an `Acct` that is either a counter or a named exemption; there
-  is no uncounted form. The one exemption is an event's
-  `predicateObjectPath` when the target is not a `File`, where nothing failed
-  to convert.
+  which takes an `Acct` that is either a counter or a named exemption, so a
+  read cannot leave its accounting unstated. That is a guarantee about the
+  signature, not about coverage: one read is still uncounted, by name. The
+  one exemption is an event's `predicateObjectPath`, and it covers two cases.
+  When the target is not a `File` the value has nowhere to go and nothing
+  failed to convert. And because the accounting is chosen before the target
+  kind is known, it also covers a `predicateObjectPath` that is present but
+  not a string, which is a real conversion failure that reaches no counter,
+  since the event path has no attribute counter. CDM's schema makes that case
+  unreachable.
 
   No schema version moves: `AttrLoss` is build-side and only its `total()`
   reaches the snapshot, as the `values_dropped` field that already exists at

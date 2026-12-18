@@ -218,16 +218,20 @@ Stated here rather than discovered later.
   lost a field. An ATTRIBUTE read fills a `NodeAttrs` slot, and a present
   value it cannot convert is counted. The two are different types:
   `Attr::read` takes an `Acct`, so a new attribute cannot be read without
-  stating its accounting. Grepping `Acct::Exempt` gives the complete list of
-  what the audit omits, which is one entry: an event's `predicateObjectPath`
-  when the target is not a `File`, where nothing failed to convert and CDM
-  gives the adapter nowhere to put the value. Fields this adapter never reads
-  at all -- `predicateObject2`, `properties`, `threadId`, `programPoint` --
-  are outside the counter by design: a counter covering them would measure how
+  stating its accounting. Grepping `Acct::Exempt(` outside tests gives the
+  complete list of what the audit omits, which is one entry, an event's
+  `predicateObjectPath`, and it covers two cases. When the target is not a
+  `File`, nothing failed to convert and CDM gives the adapter nowhere to put
+  the value. And because the accounting is chosen before the target kind is
+  known, it also covers a present `predicateObjectPath` that is not a string,
+  which is a real conversion failure. Fields this adapter never reads at all
+  -- such as `predicateObject2`, `properties`, `threadId` and `programPoint`,
+  among the many CDM fields it ignores -- are outside the counter by design: a counter covering them would measure how
   much of CDM Aetia models, not what a build lost. The event path has no
   attribute counter at all: `AttrLoss` is pass-one only, so an event-path
   attribute that is present but of the wrong type -- a `predicateObjectPath`
-  that is not a string -- reaches no counter and is counted nowhere.
+  that is not a string -- reaches no counter and is counted nowhere. CDM's schema makes that case
+  unreachable.
 - **Live reading exists for auditd only, and a followed snapshot is a partial
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),
