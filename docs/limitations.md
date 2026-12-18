@@ -148,7 +148,7 @@ Stated here rather than discovered later.
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
 - **An unusable ATTRIBUTE is counted per value, and the audit behind that count
-  covers four CADETS attributes and no others.** Every other counter in the
+  covers eight CADETS attributes and no others.** Every other counter in the
   ingest report is per record. A record that maps but carries one value the
   adapter cannot use keeps its node
   and loses the value, and until recently it did so in silence: in the CADETS
@@ -162,6 +162,11 @@ Stated here rather than discovered later.
   every CADETS build, either `attributes: every present value was usable (0
   dropped)` or an `ATTRIBUTES DROPPED` line naming each attribute and its
   count.
+
+  The audit covers `cid`, `startTimestampNanos`, a port, a `userId`, `cmdLine`,
+  `localAddress`, `remoteAddress` and `username`; the first four are the ones
+  described above, and the last four were added later (see the boundary entry
+  below).
 
   **What it cost nothing to learn: the loss on the E3 trace is zero.** Over
   13,911,713 records the adapter dropped no usable value at all. That is not
@@ -185,7 +190,7 @@ Stated here rather than discovered later.
   it in text and in `--json`; the entry below on the three counters describes
   what each one means.
 
-  Three things to read with this count. It covers the four CADETS entity
+  Three things to read with this count. It covers the eight CADETS entity
   attributes named above and nothing else, which is a narrower claim than
   "values the adapter discarded": a value the model has nowhere to put is not a
   conversion failure and reaches no counter, as an event's
@@ -206,7 +211,23 @@ Stated here rather than discovered later.
   adapter rejects such a record outright. A source using it as a genuine uid
   would lose it, with no counter, unlike the attributes above. `NONE_U32` in
   `aetia-graph` carries the same note at its definition.
-
+- **The attribute audit has a boundary, and the compiler holds it.** A
+  STRUCTURAL read decides a record's fate -- `uuid` and `type` -- and its
+  failure is already counted as `unsupported`; counting it again as a dropped
+  value would make a refused record indistinguishable from a kept one that
+  lost a field. An ATTRIBUTE read fills a `NodeAttrs` slot, and a present
+  value it cannot convert is counted. The two are different types:
+  `Attr::read` takes an `Acct`, so a new attribute cannot be read without
+  stating its accounting. Grepping `Acct::Exempt` gives the complete list of
+  what the audit omits, which is one entry: an event's `predicateObjectPath`
+  when the target is not a `File`, where nothing failed to convert and CDM
+  gives the adapter nowhere to put the value. Fields this adapter never reads
+  at all -- `predicateObject2`, `properties`, `threadId`, `programPoint` --
+  are outside the counter by design: a counter covering them would measure how
+  much of CDM Aetia models, not what a build lost. The event path has no
+  attribute counter at all: `AttrLoss` is pass-one only, so an event-path
+  attribute that is present but of the wrong type -- a `predicateObjectPath`
+  that is not a string -- reaches no counter and is counted nowhere.
 - **Live reading exists for auditd only, and a followed snapshot is a partial
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),

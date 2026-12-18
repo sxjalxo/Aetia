@@ -32,11 +32,11 @@ snapshots must be rebuilt rather than converted.
   `is_negative_sentinel` reads them so. A port above 65535 is still counted, as
   a real value the model cannot hold; E3 contained none.
 
-  Still open, in `docs/limitations.md`: the audit covers the four CADETS entity
-  attributes and no others, so a value the model has nowhere to put reaches no
-  counter; and a negative `cid` is still counted rather than read as the same
-  sentinel, since E3 showed no such record. The count no longer stops at the
-  build report — the fidelity-counter entry under **Changed** persists it in
+  Still open, in `docs/limitations.md`: a negative `cid` is still counted
+  rather than read as the same sentinel, since E3 showed no such record. (The
+  other half of this note, that the audit covered four attributes and no
+  others, is closed by the widening under **Changed**.) The count no longer
+  stops at the build report — the fidelity-counter entry under **Changed** persists it in
   the snapshot as `values_dropped`.
 
 - **A non-x86_64 auditd record is refused instead of mismapped.** The adapter's
@@ -118,6 +118,29 @@ snapshots must be rebuilt rather than converted.
   writes them out literally. Breaking for anything outside this repository
   that called `Fidelity::default()` or derived `Default` on a struct holding
   one; nothing in the workspace did. No schema version moves.
+
+- **The CADETS attribute audit widened from four attributes to eight, and the
+  boundary is now a compile error.** `cmdLine`, `localAddress`,
+  `remoteAddress` and `username` were read with `.and_then(as_str)` and
+  reached no counter, so a present value of the wrong type was discarded in
+  silence. Reading a field as an attribute now goes through `Attr::read`,
+  which takes an `Acct` that is either a counter or a named exemption; there
+  is no uncounted form. The one exemption is an event's
+  `predicateObjectPath` when the target is not a `File`, where nothing failed
+  to convert.
+
+  No schema version moves: `AttrLoss` is build-side and only its `total()`
+  reaches the snapshot, as the `values_dropped` field that already exists at
+  format 7.
+
+  The published E3 figure is unchanged. Under CDM's own schema the four new
+  counters cannot fire: `cmdLine` and `username` are `["null","string"]`
+  unions, and `localAddress` and `remoteAddress` are required `"string"`
+  fields, so none of the four can hold a present non-string value. The trace
+  was rebuilt from its three inputs to confirm it rather than argue it:
+  `attributes: every present value was usable (0 dropped)` over all
+  13,911,713 records. They are reachable through `build --schema`, where the
+  operator supplies the schema, which is why they are counted at all.
 
 ## 0.2.0 — 2026-12-13
 
