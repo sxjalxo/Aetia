@@ -270,6 +270,17 @@ check on all of them.
 taken against, built from the same three inputs on a different day. §8 asserts
 that property at fixture scale; this is it holding over 3.17 GB.
 
+**And it survived the format change.** The format 7 rebuild,
+`Data/tc-e3-work/e3-v7.aetia`, was built from the same three inputs in the
+same order on a later day. It is the same size as `e3-v6.aetia` to the byte,
+and 76 of those 159,871,472 bytes differ: the version field, the three
+fidelity counters, and the checksums covering them. The graph payload is
+bit-for-bit identical. `ReportBlock` grew 24 bytes and the file did not,
+which is `design.md` §5's padding argument holding at trace scale: section
+bodies round up to `SECTION_ALIGN`, and 288 and 312 round to the same 320.
+That section predicted this without re-measuring; this is the measurement,
+and it agrees.
+
 ### Bound order, measured
 
 The closure orders its frontier by time bound, widest first, when no depth
@@ -412,6 +423,14 @@ The depth-budget figures were measured with the release binary built at
 `6b6003d`, against the format 6 snapshot `e3-v6.aetia`; their before column
 was measured on `main` at `d08a858`, the code prior to the level-synchronous
 change.
+
+Both of those snapshots predate format 7 and can no longer be opened. The
+figures above stand as measured and were not re-measured; what has been
+checked against the format 7 rebuild is that it answers the same. On
+`e3-v7.aetia` the `--max-depth 19` row reproduces exactly —
+`nodes_in_result` 7,296 and `frontier_pops` 7,937 — and the rebuild's own
+build report reproduces every count this document opens with. Timings were not re-taken, and none here were
+measured on the rebuild.
 
 ## Edge deduplication, measured on the same trace
 

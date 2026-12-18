@@ -409,9 +409,14 @@ Stated here rather than discovered later.
   0, and zero uses is zero entities, so every published figure stays as
   measured and was not re-measured. The printed label `path-only files:` is
   unchanged.
-- **Every format-6 snapshot on disk is now unreadable, and they are not
-  rebuilt.** The format moved 6 to 7 and is checked with a strict `!=` with no
-  migration path. That strands the E3 build under `Data/tc-e3-work` and
-  `bench-work/bench.aetia`. Neither is rebuilt as part of this change.
-  `e3-plain.aetia` has been stranded at format 5 since before it, which is the
-  precedent: rebuild from the source log when one is next needed.
+- **The format moved 6 to 7, and every snapshot built before it stays
+  unreadable.** The check is a strict `!=` with no migration path. The E3
+  build has since been rebuilt from its three source inputs as
+  `Data/tc-e3-work/e3-v7.aetia`, which reproduces the build report in
+  [the E3 run](e3-run.md). `e3-v6.aetia` is still on disk and is
+  not readable; neither is `e3-plain.aetia`, stranded at format 5 since
+  before this. `bench-work/bench.aetia` needs no deliberate rebuild, because
+  it is scratch that any `aetia bench` run over its work directory
+  overwrites (`bench_cmd.rs`). Rebuilding from the source log, rather than
+  migrating, remains what this project does when a snapshot is next
+  needed.
