@@ -754,10 +754,10 @@ fn the_first_overlap_is_kept_when_several_exist() {
 }
 
 /// A path on an event whose object is a socket is dropped -- a NetFlowObject
-/// has no path slot -- and that is NOT a `values_dropped` loss: nothing failed
-/// to convert. CDM gives this adapter nowhere to put the value. The exemption
-/// at the read site is what keeps this out of the counter, and this test is
-/// what keeps the exemption honest.
+/// has no path slot. The path is a valid string, so the read succeeds and the
+/// drop happens afterwards, at the `kind == File` check. That drop reaches no
+/// counter, and this test pins it: nothing failed to convert, so
+/// `values_dropped` stays zero.
 #[test]
 fn a_non_file_object_path_is_dropped_without_counting_a_loss() {
     let path = write(
