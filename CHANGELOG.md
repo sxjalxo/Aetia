@@ -104,10 +104,11 @@ snapshots must be rebuilt rather than converted.
   `weakly_keyed_entities` counts distinct issued identities, where
   the auditd `path-only files` count counted fallback uses. The capture
   measured 0, so no published figure changes. The build report's `path-only
-  files:` label is unchanged. Every format-6 snapshot is now unreadable,
-  including the E3 build under `Data/tc-e3-work` and `bench-work/bench.aetia`;
-  they are stale by design and deliberately not rebuilt, with no migration
-  path.
+  files:` label is unchanged. Every snapshot built before this is unreadable,
+  with no migration path. The E3 build under `Data/tc-e3-work` has since been
+  rebuilt from its source inputs as `e3-v7.aetia`, reproducing the published
+  build report; `e3-v6.aetia` and the older formats beside it stay on disk and
+  unreadable. `bench-work/bench.aetia` is scratch any bench run overwrites.
 
 ## 0.2.0 — 2026-12-13
 
