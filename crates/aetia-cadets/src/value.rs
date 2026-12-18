@@ -29,11 +29,14 @@ pub(crate) fn field<'v>(v: &'v Value, name: &str) -> Option<&'v Value> {
 /// record's fate.
 ///
 /// The inner value is unreachable except through `read`, and that is the
-/// point. The attribute audit behind `values_dropped` was incomplete from the
-/// day it shipped -- four read sites used `.and_then(as_str)` and reached no
-/// counter -- and every test passed. Prose could not hold the boundary, so the
-/// type system holds it: a new attribute cannot be read without saying how a
-/// lost value is accounted for.
+/// point: an attribute read cannot be written without stating, in the same
+/// call, how a lost value is accounted for (`Acct::Count` or a named
+/// `Acct::Exempt`). Every attribute read in `entity.rs` goes through it.
+///
+/// What the type does NOT guarantee: it cannot stop a new site from calling
+/// `field` directly and bypassing the gate, since `field` stays available for
+/// structural reads. The guarantee is that reading through `Attr` is never
+/// silent, not that every read goes through `Attr`.
 pub(crate) struct Attr<'v>(Option<&'v Value>);
 
 /// Read a field as an attribute. A structural read calls `field` directly:

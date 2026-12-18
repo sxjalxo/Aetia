@@ -71,6 +71,27 @@ pub struct AttrLoss {
     pub port: u64,
     /// A `userId` that is not numeric on this platform.
     pub uid: u64,
+    /// A `cmdLine` that is not a string. Under CDM's own schema the field is a
+    /// `["null","string"]` union, so this cannot fire; it is reachable through
+    /// `build --schema`, where the operator supplies the schema. Counted
+    /// rather than assumed away, because the schema is not this project's to
+    /// guarantee.
+    pub cmdline: u64,
+    /// A `localAddress` that is not a string. CDM types this one as a plain
+    /// `"string"` -- required, not a union -- so under CDM's own schema it can
+    /// be neither absent, nor null, nor a non-string. Reachable only through
+    /// `build --schema`.
+    pub local_addr: u64,
+    /// A `remoteAddress` that is not a string. Same as `local_addr`: a
+    /// required `"string"` in CDM, not a union.
+    pub remote_addr: u64,
+    /// A `username` that is not a string. A `["null","string"]` union, as
+    /// `cmdline` is.
+    ///
+    /// Finer-grained than `port`, which counts `localPort` and `remotePort`
+    /// together: the two ports are the same kind of thing, while an address
+    /// and a name are distinct slots. The asymmetry is deliberate.
+    pub username: u64,
     /// Set when an increment above, or the sum of them, overflowed a `u64`.
     ///
     /// The counters are persisted as `values_dropped`, so a wrapped one would
@@ -82,14 +103,23 @@ pub struct AttrLoss {
 }
 
 impl AttrLoss {
-    /// The four counts as one, carrying the overflow flag of the increments
+    /// The eight counts as one, carrying the overflow flag of the increments
     /// that produced them and of this sum.
     pub fn total(&self) -> Counted {
         let mut t = Counted {
             value: 0,
             overflowed: self.overflowed,
         };
-        for n in [self.pid, self.start_ts, self.port, self.uid] {
+        for n in [
+            self.pid,
+            self.start_ts,
+            self.port,
+            self.uid,
+            self.cmdline,
+            self.local_addr,
+            self.remote_addr,
+            self.username,
+        ] {
             t.add(n);
         }
         t
@@ -102,6 +132,10 @@ impl AttrLoss {
             ("start_ts", self.start_ts),
             ("port", self.port),
             ("uid", self.uid),
+            ("cmdline", self.cmdline),
+            ("local_addr", self.local_addr),
+            ("remote_addr", self.remote_addr),
+            ("username", self.username),
         ]
         .into_iter()
         .filter(|(_, n)| *n > 0)
@@ -153,7 +187,10 @@ pub(crate) fn entity_from_record(
                     .read(Acct::Count(&mut lost.pid, &mut lost.overflowed), |v| {
                         as_i32(v).and_then(|n| u32::try_from(n).ok())
                     }),
-                cmdline: field(value, "cmdLine").and_then(as_str).map(str::to_string),
+                cmdline: attr(value, "cmdLine")
+                    .read(Acct::Count(&mut lost.cmdline, &mut lost.overflowed), |v| {
+                        as_str(v).map(str::to_string)
+                    }),
                 start_ts: attr(value, "startTimestampNanos")
                     .read(Acct::Count(&mut lost.start_ts, &mut lost.overflowed), |v| {
                         as_i64(v).map(Timestamp)
@@ -182,13 +219,15 @@ pub(crate) fn entity_from_record(
             let local_port = port("localPort", &mut lost.port, &mut lost.overflowed);
             let remote_port = port("remotePort", &mut lost.port, &mut lost.overflowed);
             let attrs = NodeAttrs {
-                local_addr: field(value, "localAddress")
-                    .and_then(as_str)
-                    .map(str::to_string),
+                local_addr: attr(value, "localAddress").read(
+                    Acct::Count(&mut lost.local_addr, &mut lost.overflowed),
+                    |v| as_str(v).map(str::to_string),
+                ),
                 local_port,
-                remote_addr: field(value, "remoteAddress")
-                    .and_then(as_str)
-                    .map(str::to_string),
+                remote_addr: attr(value, "remoteAddress").read(
+                    Acct::Count(&mut lost.remote_addr, &mut lost.overflowed),
+                    |v| as_str(v).map(str::to_string),
+                ),
                 remote_port,
                 ..NodeAttrs::default()
             };
@@ -211,9 +250,10 @@ pub(crate) fn entity_from_record(
                             as_str(v).and_then(|s| s.parse().ok())
                         })
                 },
-                username: field(value, "username")
-                    .and_then(as_str)
-                    .map(str::to_string),
+                username: attr(value, "username")
+                    .read(Acct::Count(&mut lost.username, &mut lost.overflowed), |v| {
+                        as_str(v).map(str::to_string)
+                    }),
                 ..NodeAttrs::default()
             };
             (NodeKind::User, attrs)
@@ -650,5 +690,159 @@ mod tests {
         };
         assert!(!lost.overflowed, "no increment overflowed");
         assert!(lost.total().overflowed, "but the sum of them does");
+    }
+
+    /// Each of the eight counters must reach `total()`. A field left out of
+    /// that array is never counted, and `values_dropped` is quietly wrong
+    /// while every other test still passes.
+    #[test]
+    fn every_attr_loss_field_reaches_the_total() {
+        let one_each: [fn(&mut AttrLoss); 8] = [
+            |l| l.pid = 1,
+            |l| l.start_ts = 1,
+            |l| l.port = 1,
+            |l| l.uid = 1,
+            |l| l.cmdline = 1,
+            |l| l.local_addr = 1,
+            |l| l.remote_addr = 1,
+            |l| l.username = 1,
+        ];
+        for (i, set) in one_each.iter().enumerate() {
+            let mut l = AttrLoss::default();
+            set(&mut l);
+            assert_eq!(l.total().value, 1, "field {i} is missing from total()");
+        }
+    }
+
+    /// And each must reach `named()`, which is a SECOND array. A field in
+    /// `total()` but not `named()` is counted and never named, so the build
+    /// report's total exceeds the sum of its parts.
+    #[test]
+    fn every_attr_loss_field_reaches_the_named_breakdown() {
+        let one_each: [fn(&mut AttrLoss); 8] = [
+            |l| l.pid = 1,
+            |l| l.start_ts = 1,
+            |l| l.port = 1,
+            |l| l.uid = 1,
+            |l| l.cmdline = 1,
+            |l| l.local_addr = 1,
+            |l| l.remote_addr = 1,
+            |l| l.username = 1,
+        ];
+        for (i, set) in one_each.iter().enumerate() {
+            let mut l = AttrLoss::default();
+            set(&mut l);
+            let named = l.named();
+            assert_eq!(named.len(), 1, "field {i} is missing from named()");
+            assert_eq!(named[0].1, 1, "field {i} named with the wrong count");
+        }
+    }
+
+    /// A present, non-null `cmdLine` that is not a string is a value this
+    /// model cannot hold. Unreachable under CDM's own schema, where the field
+    /// is a `["null","string"]` union, and reachable through `build --schema`
+    /// with an operator-supplied schema -- which is why it is counted rather
+    /// than assumed away.
+    #[test]
+    fn an_unusable_cmdline_is_counted_against_its_own_field() {
+        let mut lost = AttrLoss::default();
+        let r = rec(vec![
+            ("uuid", uuid(1)),
+            ("type", Value::Enum(0, "SUBJECT_PROCESS".into())),
+            ("cid", Value::Int(5)),
+            ("startTimestampNanos", Value::Long(1)),
+            ("cmdLine", Value::Long(7)),
+        ]);
+        entity_from_record("Subject", &r, &mut lost).expect("still maps");
+        assert_eq!(lost.cmdline, 1);
+        assert_eq!(lost.total().value, 1, "and nothing else moved");
+    }
+
+    #[test]
+    fn an_unusable_local_address_is_counted_against_its_own_field() {
+        let mut lost = AttrLoss::default();
+        let r = rec(vec![
+            ("uuid", uuid(1)),
+            ("localAddress", Value::Long(7)),
+            ("remoteAddress", Value::String("10.0.0.1".into())),
+            ("localPort", Value::Int(80)),
+            ("remotePort", Value::Int(443)),
+        ]);
+        entity_from_record("NetFlowObject", &r, &mut lost).expect("still maps");
+        assert_eq!(lost.local_addr, 1);
+        assert_eq!(lost.total().value, 1, "and nothing else moved");
+    }
+
+    #[test]
+    fn an_unusable_remote_address_is_counted_against_its_own_field() {
+        let mut lost = AttrLoss::default();
+        let r = rec(vec![
+            ("uuid", uuid(1)),
+            ("localAddress", Value::String("10.0.0.1".into())),
+            ("remoteAddress", Value::Long(7)),
+            ("localPort", Value::Int(80)),
+            ("remotePort", Value::Int(443)),
+        ]);
+        entity_from_record("NetFlowObject", &r, &mut lost).expect("still maps");
+        assert_eq!(lost.remote_addr, 1);
+        assert_eq!(lost.total().value, 1, "and nothing else moved");
+    }
+
+    #[test]
+    fn an_unusable_username_is_counted_against_its_own_field() {
+        let mut lost = AttrLoss::default();
+        let r = rec(vec![
+            ("uuid", uuid(1)),
+            ("userId", Value::String("0".into())),
+            ("username", Value::Long(7)),
+        ]);
+        entity_from_record("Principal", &r, &mut lost).expect("still maps");
+        assert_eq!(lost.username, 1);
+        assert_eq!(lost.total().value, 1, "and nothing else moved");
+    }
+
+    /// The same attribute unusable on two records is two lost values, not one
+    /// unusable attribute.
+    #[test]
+    fn the_same_attribute_unusable_twice_counts_twice() {
+        let mut lost = AttrLoss::default();
+        for n in 1..=2u8 {
+            let r = rec(vec![
+                ("uuid", uuid(n)),
+                ("type", Value::Enum(0, "SUBJECT_PROCESS".into())),
+                ("cid", Value::Int(5)),
+                ("startTimestampNanos", Value::Long(1)),
+                ("cmdLine", Value::Long(7)),
+            ]);
+            entity_from_record("Subject", &r, &mut lost).expect("still maps");
+        }
+        assert_eq!(lost.cmdline, 2);
+    }
+
+    /// Absence in both of its spellings, across the new attributes. Counting
+    /// an explicit CDM null as a loss would inflate the counter on real data,
+    /// where optional fields are written as null unions constantly.
+    #[test]
+    fn absent_and_null_new_attributes_are_not_counted() {
+        let mut lost = AttrLoss::default();
+
+        let absent = rec(vec![
+            ("uuid", uuid(1)),
+            ("type", Value::Enum(0, "SUBJECT_PROCESS".into())),
+            ("cid", Value::Int(5)),
+            ("startTimestampNanos", Value::Long(1)),
+        ]);
+        entity_from_record("Subject", &absent, &mut lost).expect("still maps");
+
+        let null = rec(vec![
+            ("uuid", uuid(2)),
+            ("type", Value::Enum(0, "SUBJECT_PROCESS".into())),
+            ("cid", Value::Int(5)),
+            ("startTimestampNanos", Value::Long(1)),
+            ("cmdLine", none()),
+        ]);
+        entity_from_record("Subject", &null, &mut lost).expect("still maps");
+
+        assert_eq!(lost.total().value, 0, "absence is not loss");
     }
 }
