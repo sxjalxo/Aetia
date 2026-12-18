@@ -699,7 +699,7 @@ mod tests {
         assert!(lost.total().overflowed, "which the total carries");
     }
 
-    /// The eight counts can each be in range while their sum is not, so the
+    /// The nine counts can each be in range while their sum is not, so the
     /// sum is checked too and carries its own flag.
     #[test]
     fn a_total_that_does_not_fit_is_flagged_even_when_each_count_does() {
@@ -712,7 +712,7 @@ mod tests {
         assert!(lost.total().overflowed, "but the sum of them does");
     }
 
-    /// Each of the eight counters must reach `total()`. A field left out of
+    /// Each of the nine counters must reach `total()`. A field left out of
     /// that array is never counted, and `values_dropped` is quietly wrong
     /// while every other test still passes.
     #[test]
