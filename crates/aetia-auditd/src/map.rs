@@ -1070,6 +1070,28 @@ mod tests {
         assert!(r.contains("aarch64"), "arch first, number second: {r}");
     }
 
+    /// Both absent at once: the assumption is applied for the missing `arch=`
+    /// and the group is then refused for the missing number. The arch-first
+    /// test cannot show this, because it STATES a foreign arch; this one
+    /// pins that an assumption counted on a record the mapping never used
+    /// still stands, and that the refusal names the number rather than the
+    /// architecture.
+    #[test]
+    fn a_group_with_neither_architecture_nor_syscall_number_counts_the_assumption() {
+        let mut ids = Identities::new();
+        let g = group(&["type=SYSCALL msg=audit(5.0:1): success=yes pid=10 ppid=1"]);
+        assert!(matches!(
+            map_group(&g, &mut ids),
+            Mapped::Unsupported { .. }
+        ));
+        assert_eq!(ids.assumed_records(), 1, "read under the x86_64 assumption");
+        let r = drop_reason(&["type=SYSCALL msg=audit(5.0:1): success=yes pid=10 ppid=1"]);
+        assert!(
+            !r.contains("aarch64"),
+            "no architecture was stated to complain about: {r}"
+        );
+    }
+
     /// A successful `setuid` changes the identity the process acts under, so
     /// it is a `RunsAs` from the new user to the process -- the same edge a
     /// login produces, because it is the same relationship. `a0` is the uid,

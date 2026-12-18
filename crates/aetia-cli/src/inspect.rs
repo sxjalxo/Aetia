@@ -188,10 +188,6 @@ mod tests {
         }
     }
 
-    fn render_text(r: &IngestReport) -> String {
-        fidelity_line(r)
-    }
-
     fn render_json(r: &IngestReport) -> serde_json::Value {
         json_value(Counts { nodes: 0, edges: 0 }, r)
     }
@@ -201,7 +197,7 @@ mod tests {
     /// asked" indistinguishable, and the measured zero is the useful answer.
     #[test]
     fn the_fidelity_line_states_three_zeros_rather_than_staying_silent() {
-        let s = render_text(&report_with(0, 0, 0));
+        let s = fidelity_line(&report_with(0, 0, 0));
         assert!(
             s.contains("fidelity: nothing dropped, assumed or weakly keyed"),
             "{s}"
@@ -217,7 +213,7 @@ mod tests {
     #[test]
     fn the_fidelity_line_names_each_unit_separately() {
         assert_eq!(
-            render_text(&report_with(7, 3, 1)),
+            fidelity_line(&report_with(7, 3, 1)),
             "fidelity: 7 values dropped, 3 records assumed, 1 entity weakly keyed \
              (three separate facts in three units, not a score)\n"
         );
