@@ -22,8 +22,9 @@ pub struct Fidelity {
     /// counts again.
     ///
     /// A CONVERSION failure, not every discard. CADETS declares
-    /// `AttrLoss::total()`, which covers its pass-one entity attributes --
-    /// `cid`, `startTimestampNanos`, a port, a `userId` -- and nothing else. A
+    /// `AttrLoss::total()`, which covers the eight attributes its audit
+    /// reaches -- `cid`, `startTimestampNanos`, a port, a `userId`, `cmdLine`,
+    /// `localAddress`, `remoteAddress`, `username` -- and nothing else. A
     /// value discarded because the model has nowhere to put it, such as an
     /// event's `predicateObjectPath` when the target is not a `File`, reaches
     /// no counter. Widening the counter to cover those would change what every

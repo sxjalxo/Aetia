@@ -8,7 +8,7 @@ use aetia_model::{
 use crate::events::edge_for;
 use crate::index::{IndexCounts, KindIndex};
 use crate::reader::RecordStream;
-use crate::value::{as_enum, as_i64, as_str, as_uuid, field, variant};
+use crate::value::{as_enum, as_i64, as_str, as_uuid, attr, field, variant, Acct};
 
 pub const ADAPTER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -440,9 +440,21 @@ impl EventIter<'_> {
         };
 
         // The object's path is the only route by which a file gets a name:
-        // CDM18's FileObject carries no path field at all.
-        // Only a file's path is meaningful; other object kinds are left alone.
-        if let Some(p) = field(record, "predicateObjectPath").and_then(as_str) {
+        // CDM18's FileObject carries no path field at all. When the target is
+        // not a File, or already has a path, a valid path is dropped after a
+        // successful read; nothing failed to convert, so it is not a dropped
+        // value. The exemption is chosen before the target kind is known, so
+        // it also covers a present path that is not a string. That is a real
+        // conversion failure, and it goes uncounted because the event path
+        // has no attribute counter. CDM's schema makes it unreachable.
+        let path = attr(record, "predicateObjectPath").read(
+            Acct::Exempt(
+                "a non-File target has no slot for the path; a non-string path is \
+                 uncounted too, as the event path has no attribute counter",
+            ),
+            as_str,
+        );
+        if let Some(p) = path {
             let target = if subject_is_src { &mut dst } else { &mut src };
             if target.kind == NodeKind::File && target.attrs.path.is_none() {
                 target.attrs.path = Some(p.to_string());
