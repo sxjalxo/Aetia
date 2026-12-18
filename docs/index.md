@@ -1,0 +1,31 @@
+# Aetia
+
+A provenance substrate for security telemetry. It builds a reproducible
+provenance graph from a supported source, answers five causal queries over
+it with evidence-carrying results, and measures its own behaviour through a
+benchmark harness.
+
+Two properties carry the project's weight, and both are enforced by tests
+rather than prose: **a traversal respects time**, and **a dropped record is
+counted, never silently discarded**.
+
+Source: [github.com/sxjalxo/Aetia](https://github.com/sxjalxo/Aetia)
+
+## Writing
+
+- [Why we refused CPR merging, and count dropped telemetry instead](why-we-refused-cpr-merging.md)
+  — where the line between lossless and lossy graph reduction sits, and what
+  replaces the reduction we declined.
+
+## Documents
+
+| | |
+|---|---|
+| [Using Aetia](usage.md) | The commands, what each does, and the crate layout |
+| [The real-dataset run](e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
+| [Limitations](limitations.md) | What has not been built, and what the published figures cannot be read as |
+| [Design](design.md) | The full design, including the deferred-checkpoint roadmap |
+
+`Limitations` is the one to read first if you are deciding whether to trust
+a number from this project. It is written to be read against the figures,
+not around them.

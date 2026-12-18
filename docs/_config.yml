@@ -1,0 +1,21 @@
+title: Aetia
+description: A provenance substrate for security telemetry.
+theme: jekyll-theme-primer
+
+# The documents in this folder were written as repository markdown and carry
+# no front matter. Without a default layout Jekyll copies them verbatim and a
+# browser is handed raw markdown, so set the layout here rather than editing
+# nine files to add a header each.
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+
+# Source schemas and the vendored consumer archive are repository artifacts,
+# not pages. Excluding them keeps the built site to documents a reader can
+# actually read; the files stay in the repository, reachable on github.com.
+exclude:
+  - CDM18.avdl
+  - TCCDMDatum.avsc
+  - ta3-java-consumer.tar.gz
