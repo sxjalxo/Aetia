@@ -94,14 +94,14 @@ snapshots must be rebuilt rather than converted.
   consequence is worth stating: an event whose `type` pass two cannot read is
   counted `malformed` there and has its path counted here, so a single record
   can reach two counters, which the three-facts-in-three-units rule already
-  allowed and no figure previously showed. Unreachable under CDM's own schema,
-  where the field is a `["null","string"]` union, and reachable through
-  `build --schema`. The E3 trace still reports every present value usable.
-  No schema version moves.
+  allowed and no figure previously showed. CDM's own schema makes the case
+  unreachable, since the field is a `["null","string"]` union, but a schema
+  supplied through `build --schema` can reach it. The E3 trace
+  still reports every present value usable. No schema version moves.
 - **A snapshot records what its build qualified: three fidelity counters, and
   the snapshot format moves 6 to 7.** The counters are `values_dropped`
   (source attribute values read, not convertible and discarded, in values:
-  CADETS pass-one entity-attribute conversion failures, not every value an
+  CADETS pass-one attribute conversion failures, not every value an
   adapter discards), `assumed_records`
   (records read under an explicit fallback assumption, in records) and
   `weakly_keyed_entities` (distinct entities identified by a weaker key than

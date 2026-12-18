@@ -118,8 +118,9 @@ pub struct IngestReport {
     /// fidelity counters are separate facts in three different units --
     /// values, records, entities -- and are never summed or compared.
     ///
-    /// Not every discarded value: CADETS declares its entity-attribute
-    /// conversion failures and nothing else, so a value dropped for having
+    /// Not every discarded value: CADETS declares the conversion failures its
+    /// attribute audit reaches -- eight of an entity's and one of an event's
+    /// -- and nothing else, so a value dropped for having
     /// nowhere to go in the model is absent from this number. `Fidelity` says
     /// which values each adapter counts.
     pub values_dropped: u64,
