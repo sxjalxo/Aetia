@@ -443,15 +443,11 @@ impl EventIter<'_> {
         // CDM18's FileObject carries no path field at all. When the target is
         // not a File, or already has a path, a valid path is dropped after a
         // successful read; nothing failed to convert, so it is not a dropped
-        // value. The exemption is chosen before the target kind is known, so
-        // it also covers a present path that is not a string. That is a real
-        // conversion failure, and it goes uncounted because the event path
-        // has no attribute counter. CDM's schema makes it unreachable.
+        // value. A path that is present and NOT a string is a conversion
+        // failure, and pass one counts it against `AttrLoss::event_path`, so
+        // this exemption no longer covers it.
         let path = attr(record, "predicateObjectPath").read(
-            Acct::Exempt(
-                "a non-File target has no slot for the path; a non-string path is \
-                 uncounted too, as the event path has no attribute counter",
-            ),
+            Acct::Exempt("a non-File target has no slot for the path; nothing failed to convert"),
             as_str,
         );
         if let Some(p) = path {

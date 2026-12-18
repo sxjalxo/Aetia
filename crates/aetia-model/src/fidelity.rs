@@ -22,13 +22,15 @@ pub struct Fidelity {
     /// counts again.
     ///
     /// A CONVERSION failure, not every discard. CADETS declares
-    /// `AttrLoss::total()`, which covers the eight attributes its audit
+    /// `AttrLoss::total()`, which covers the nine attributes its audit
     /// reaches -- `cid`, `startTimestampNanos`, a port, a `userId`, `cmdLine`,
-    /// `localAddress`, `remoteAddress`, `username` -- and nothing else. A
-    /// value discarded because the model has nowhere to put it, such as an
-    /// event's `predicateObjectPath` when the target is not a `File`, reaches
-    /// no counter. Widening the counter to cover those would change what every
-    /// published figure measured, so the counter stayed and this line narrowed.
+    /// `localAddress`, `remoteAddress`, `username`, and an event's
+    /// `predicateObjectPath` -- and nothing else. A value discarded because
+    /// the model has nowhere to put it, such as an event's
+    /// `predicateObjectPath` when the target is not a `File`, reaches no
+    /// counter: that path converted successfully. Widening the counter to
+    /// cover those would change what every published figure measured, so the
+    /// counter stayed and this line narrowed.
     pub values_dropped: u64,
     /// Records interpreted under an explicit fallback assumption, counted
     /// where the assumption was applied whether or not the record went on to

@@ -81,6 +81,23 @@ snapshots must be rebuilt rather than converted.
 
 ### Changed
 
+- **The CADETS attribute audit now covers the event path, and E3 still
+  measures zero.** The audit reached eight attributes, all of them an entity's;
+  a `predicateObjectPath` that was present and not a string was read, failed to
+  convert, and was discarded uncounted, which `limitations.md` named as the
+  one hole the type system could not close. Pass one already visits every
+  `Event` record holding the `AttrLoss`, so the ninth attribute is counted
+  there, and pass two's exemption narrows to the case that is genuinely no
+  loss: a valid path whose target is not a `File`, which CDM gives the adapter
+  nowhere to put. `values_dropped` keeps its meaning exactly -- a present value
+  the adapter read and could not convert -- and only its coverage widened. One
+  consequence is worth stating: an event whose `type` pass two cannot read is
+  counted `malformed` there and has its path counted here, so a single record
+  can reach two counters, which the three-facts-in-three-units rule already
+  allowed and no figure previously showed. Unreachable under CDM's own schema,
+  where the field is a `["null","string"]` union, and reachable through
+  `build --schema`. The E3 trace still reports every present value usable.
+  No schema version moves.
 - **A snapshot records what its build qualified: three fidelity counters, and
   the snapshot format moves 6 to 7.** The counters are `values_dropped`
   (source attribute values read, not convertible and discarded, in values:
