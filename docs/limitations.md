@@ -223,12 +223,15 @@ Stated here rather than discovered later.
   about every read: the type cannot stop a new site from bypassing the gate by
   calling `field` directly, which stays available for structural reads.
   Grepping for constructions of `Acct::Exempt(` outside tests gives the
-  complete list of what the audit omits, which is one construction, an
-  event's `predicateObjectPath`, and it covers one case: a valid path that
+  complete list of reads that gate does not count, which is one
+  construction, an event's `predicateObjectPath`, and its reason is that
+  pass one already counted it: `Attr::read` consults the accounting only
+  when conversion fails, so a present non-string path is the only value
+  that reaches the exemption, and `event_path` has it. A valid path that
   finds no slot -- the target is not a `File`, or it already has one --
-  where nothing failed to convert and the model has nowhere to put the
-  value. A present `predicateObjectPath` that is not a string is a conversion
-  failure and is counted, in pass one, against `event_path`. Fields this
+  never reaches the exemption at all: it converted, so it is a successful
+  read whose value is discarded afterwards, and a value that converted is
+  not a dropped value. Fields this
   adapter never reads at all -- such as `predicateObject2`, `properties`,
   `threadId` and `programPoint`, among the many CDM fields it ignores -- are
   outside the counter by design: a counter covering them would measure how

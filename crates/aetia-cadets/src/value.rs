@@ -54,10 +54,13 @@ pub(crate) enum Acct<'a> {
     /// Counted into this adapter's `AttrLoss`, reaching `values_dropped`.
     /// The second field is the accounting's `overflowed` flag.
     Count(&'a mut u64, &'a mut bool),
-    /// Deliberately not counted, carrying the reason it is not a loss.
+    /// Deliberately not counted here, carrying the reason that is not a loss.
     /// Grepping for constructions of `Acct::Exempt(` outside tests yields the
-    /// COMPLETE list of what the audit omits, which is the property this enum
-    /// exists to provide.
+    /// COMPLETE list of reads this gate does not count, each carrying why
+    /// that is not a loss at this site, which is the property this enum
+    /// exists to provide: no read goes unaccounted in silence. A site's
+    /// reason may be that the failure is counted elsewhere, as the event
+    /// path's is in pass one.
     Exempt(&'static str),
 }
 
