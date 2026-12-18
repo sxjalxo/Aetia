@@ -33,9 +33,11 @@ pub struct AuditdCounts {
     /// record with no `arch=`, read as x86_64. Not a bound: `--limit` never
     /// moves this.
     pub assumed_records: u64,
-    /// Distinct entities keyed more weakly than the input offered. Replaces a
-    /// count of fallback USES, which counted one file once per event that
-    /// named it.
+    /// Distinct entities keyed more weakly than the input offered: here, a
+    /// file identified by path because the record carried no inode. Counted
+    /// once per identity ISSUED, so a second event naming the same file adds
+    /// nothing -- counting uses instead would measure identity reuse rather
+    /// than identity strength.
     pub weakly_keyed_entities: u64,
     pub pid_generations: u64,
     /// Timestamp of the first and last group with a REPRESENTABLE header

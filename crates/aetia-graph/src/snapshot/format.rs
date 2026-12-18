@@ -100,8 +100,9 @@ pub struct ReportBlock {
     /// slot `truncated` took for the same reason.
     pub deduped: u64,
     /// The three fidelity counters, appended after `deduped` and before the
-    /// arrays, the slot `truncated` and `deduped` each took. Separate facts in
-    /// separate units; see `IngestReport` for what each counts.
+    /// arrays -- the same position `truncated` and `deduped` were each
+    /// appended at, for the same reason. Separate facts in separate units;
+    /// see `IngestReport` for what each counts.
     pub values_dropped: u64,
     pub assumed_records: u64,
     pub weakly_keyed_entities: u64,

@@ -522,6 +522,14 @@ mod tests {
             1,
             "the record with no uuid field"
         );
+        // The control for that 1: the other four records did map. Without
+        // this, a fixture that produced no entities at all would report the
+        // same single rejection and read as though the uuid were the cause.
+        assert_eq!(
+            s.index_counts().entities,
+            4,
+            "the four records carrying a uuid became entities"
+        );
         let f = s.fidelity().expect("in range");
         assert_eq!(f.values_dropped, unusable);
         assert_eq!(f.assumed_records, 0);
