@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use aetia_cli::{build, BudgetArgs, BuildOptions, Format, QueryKind, SourceKind};
 use aetia_graph::Graph;
 use aetia_model::EdgeId;
+use aetia_model::Fidelity;
 
 /// A directory unique per process and per call: tests run in parallel.
 fn temp(name: &str) -> PathBuf {
@@ -174,9 +175,9 @@ fn dedupe_preserves_every_scenario_fixture() {
         .into_iter()
         .zip(aetia_fixtures::builders())
     {
-        let a = plain.freeze();
+        let a = plain.freeze(Fidelity::unqualified());
         dd.dedupe_edges();
-        let b = dd.freeze();
+        let b = dd.freeze(Fidelity::unqualified());
 
         println!(
             "{name}: edges plain={} dedup={}",

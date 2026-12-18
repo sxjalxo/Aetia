@@ -1,4 +1,5 @@
 use aetia_graph::GraphBuilder;
+use aetia_model::Fidelity;
 use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
 /// Two distinct File entities share one filesystem path, as happens when a
@@ -39,7 +40,7 @@ fn graph() -> aetia_graph::Graph {
         dst: other,
         source_offset: 3,
     });
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 #[test]

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use aetia_auditd::{AuditdSource, ADAPTER_VERSION};
 use aetia_graph::{Graph, GraphBuilder};
-use aetia_model::{NodeId, Source, SourceError, Timestamp};
+use aetia_model::{Fidelity, NodeId, Source, SourceError, Timestamp};
 use aetia_query::{ancestors, default_observation_time, Budgets};
 
 const WORKER: &str = "/opt/app/worker";
@@ -45,7 +45,7 @@ fn build_graph() -> Graph {
             Err(_) => builder.record_malformed(),
         }
     }
-    let g = builder.freeze();
+    let g = builder.freeze(Fidelity::unqualified());
     let _ = std::fs::remove_dir_all(&dir);
     g
 }

@@ -106,7 +106,21 @@ pub fn ingest(inputs: &[PathBuf], snapshot_out: &Path) -> Result<Ingested, Sourc
     stage("decode_and_push", t);
 
     let t = Instant::now();
-    let graph = builder.freeze();
+    // The read above went through the real CADETS adapter, so the snapshot
+    // carries that adapter's own declaration rather than a claim that nothing
+    // was qualified. `tests/bench_parity.rs` compares the two reports as whole
+    // structs, which holds unconditionally only while both sides take fidelity
+    // from the same place; with `unqualified()` here it held only for inputs
+    // that dropped nothing.
+    //
+    // `SourceError::Io` is this crate's only general-purpose variant and
+    // already carries the snapshot writer's failures below, so the refusal of
+    // an overflowed counter travels out the same way.
+    let graph = builder.freeze(
+        source
+            .fidelity()
+            .map_err(|e| SourceError::Io(e.to_string()))?,
+    );
     stage("freeze", t);
 
     let t = Instant::now();

@@ -54,6 +54,43 @@ fn the_bench_loop_and_build_agree_on_the_graph_and_the_report() {
     assert_eq!(ingested.graph.report(), benched.report());
 }
 
+/// The bench opens a real `CadetsSource` and reads through it, so its snapshot
+/// must carry that adapter's own declaration. `Fidelity::unqualified()` there
+/// would be a false claim in the file -- three established zeros over a trace
+/// that dropped a value -- and the whole-report parity above would not catch
+/// it, because it passes whenever both sides happen to be zero.
+#[test]
+fn the_bench_snapshot_carries_the_adapters_declaration() {
+    let d = dir("the_bench_snapshot_carries_the_adapters_declaration");
+    // A Principal whose userId is a name: present, not numeric, and not the
+    // "-1" absence sentinel, so the adapter reads the value and discards it.
+    let input = d.join("in.bin");
+    aetia_cadets::write_ocf(
+        &input,
+        &[aetia_fixtures::datum(
+            "Principal",
+            vec![
+                ("uuid", aetia_fixtures::cdm_uuid(1)),
+                (
+                    "userId",
+                    apache_avro::types::Value::String("operator".into()),
+                ),
+            ],
+        )],
+        &aetia_fixtures::cdm_schema(),
+    )
+    .expect("write");
+
+    let out = d.join("bench.aetia");
+    aetia_bench::ingest::ingest(std::slice::from_ref(&input), &out).expect("bench ingest");
+    let g = Graph::open(&out).expect("open bench output");
+    assert_eq!(
+        g.report().values_dropped,
+        1,
+        "the bench must declare what its adapter accounted, not three zeros"
+    );
+}
+
 /// The default path, pinned against the benchmark's. The bench loop does not
 /// deduplicate and deliberately never will (spec section 4), so this is not a
 /// parity assertion -- a deduplicated graph cannot equal a plain one. What it

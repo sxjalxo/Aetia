@@ -1134,6 +1134,7 @@ mod tests {
     // ---- anchors in every direction ----------------------------------
 
     use aetia_graph::GraphBuilder;
+    use aetia_model::Fidelity;
     use aetia_model::{EdgeKind, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
 
     fn proc_ref(id: u128, pid: u32) -> EntityRef {
@@ -1197,7 +1198,7 @@ mod tests {
             proc_ref(7, 105),
             file_ref(6, "/tmp/g"),
         );
-        b.freeze()
+        b.freeze(Fidelity::unqualified())
     }
 
     fn anchored(kind: AnchorKind, anchor: &str, entities: Vec<Entity>) -> Labels {
@@ -1279,7 +1280,7 @@ mod tests {
         for (i, e) in ends.into_iter().enumerate() {
             push(&mut b, 1_000 + i as i64, EdgeKind::Recv, e, sink());
         }
-        b.freeze()
+        b.freeze(Fidelity::unqualified())
     }
 
     fn entities_of(g: &Graph, selector: &str) -> Vec<u128> {

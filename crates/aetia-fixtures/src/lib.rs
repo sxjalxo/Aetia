@@ -6,7 +6,8 @@
 
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
 use aetia_model::{
-    Attribution, EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Severed, Timestamp,
+    Attribution, EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeAttrs, NodeKind, Severed,
+    Timestamp,
 };
 
 pub mod auditd;
@@ -134,7 +135,7 @@ pub fn wget_drop_builder() -> GraphBuilder {
 /// The motivating scenario from the spec: an inbound connection reaches nginx,
 /// which spawns a shell, which spawns wget, which writes the dropped file.
 pub fn wget_drop() -> Graph {
-    wget_drop_builder().freeze()
+    wget_drop_builder().freeze(Fidelity::unqualified())
 }
 
 pub fn false_dependency_builder() -> GraphBuilder {
@@ -152,7 +153,7 @@ pub fn false_dependency_builder() -> GraphBuilder {
 /// reads /etc/shadow at t=5000. A time-respecting `why(/tmp/vUgefal)` must not
 /// contain the secret; a time-blind one will.
 pub fn false_dependency() -> Graph {
-    false_dependency_builder().freeze()
+    false_dependency_builder().freeze(Fidelity::unqualified())
 }
 
 pub fn recreated_path_builder() -> GraphBuilder {
@@ -171,7 +172,7 @@ pub fn recreated_path_builder() -> GraphBuilder {
 /// One filesystem path, two object identities, as happens when a path is
 /// deleted and re-created. Both must be explained, never collapsed.
 pub fn recreated_path() -> Graph {
-    recreated_path_builder().freeze()
+    recreated_path_builder().freeze(Fidelity::unqualified())
 }
 
 pub fn read_storm_builder() -> GraphBuilder {
@@ -192,7 +193,7 @@ pub fn read_storm_builder() -> GraphBuilder {
 /// Forty thousand reads of one file by one process. The graph keeps every
 /// edge; only the display layer may collapse them.
 pub fn read_storm() -> Graph {
-    read_storm_builder().freeze()
+    read_storm_builder().freeze(Fidelity::unqualified())
 }
 
 pub fn cycle_builder() -> GraphBuilder {
@@ -210,7 +211,7 @@ pub fn cycle_builder() -> GraphBuilder {
 /// Mutual influence: the process writes the file, later reads it back, writes
 /// again. A traversal must terminate and must not repeat a node.
 pub fn cycle() -> Graph {
-    cycle_builder().freeze()
+    cycle_builder().freeze(Fidelity::unqualified())
 }
 
 pub fn multi_root_builder() -> GraphBuilder {
@@ -238,7 +239,7 @@ pub fn multi_root_builder() -> GraphBuilder {
 /// Two independent entry points converge on one artifact. Both must be
 /// classified as roots and neither dropped.
 pub fn multi_root() -> Graph {
-    multi_root_builder().freeze()
+    multi_root_builder().freeze(Fidelity::unqualified())
 }
 
 pub fn widening_bound_builder() -> GraphBuilder {
@@ -280,7 +281,7 @@ pub fn widening_bound_builder() -> GraphBuilder {
 /// second-level bounds 15, 25 and 35. Bound order expands it once, at 35.
 /// The answer is the same either way.
 pub fn widening_bound() -> Graph {
-    widening_bound_builder().freeze()
+    widening_bound_builder().freeze(Fidelity::unqualified())
 }
 
 pub fn widening_bound_forward_builder() -> GraphBuilder {
@@ -319,7 +320,7 @@ pub fn widening_bound_forward_builder() -> GraphBuilder {
 /// tells them apart, and without it a forward key ordered the wrong way round
 /// would pass every other test in the suite.
 pub fn widening_bound_forward() -> Graph {
-    widening_bound_forward_builder().freeze()
+    widening_bound_forward_builder().freeze(Fidelity::unqualified())
 }
 
 pub fn severed_frontier_builder() -> GraphBuilder {
@@ -350,7 +351,7 @@ pub fn severed_frontier_builder() -> GraphBuilder {
 /// rather than read from CDM, so the rendered output can be pinned by golden
 /// without an adapter in the loop.
 pub fn severed_frontier() -> Graph {
-    severed_frontier_builder().freeze()
+    severed_frontier_builder().freeze(Fidelity::unqualified())
 }
 
 /// A route exists, and a node the search expands BEFORE reaching the target
@@ -371,7 +372,7 @@ pub fn path_severed_shallow() -> Graph {
         }],
         "an outbound edge of the start process was dropped",
     );
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 /// No route exists, and the node the search exhausts had its outbound edges
@@ -395,7 +396,7 @@ pub fn path_severed_frontier() -> Graph {
         }],
         "the onward edges of /tmp/mid were dropped",
     );
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 /// A route exists at level 1, and the only severance is DEEPER than the level
@@ -416,7 +417,7 @@ pub fn path_severed_deeper() -> Graph {
         }],
         "an outbound edge beyond the target was dropped",
     );
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 /// Two expanded nodes are severed outbound, and they enter the search's
@@ -447,7 +448,7 @@ pub fn path_severed_ordered() -> Graph {
         ],
         "the outbound edges of both start and mid were dropped",
     );
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 /// Two expanded nodes are severed outbound by two SEPARATE `note_drop` calls,
@@ -489,7 +490,7 @@ pub fn path_severed_two_reasons() -> Graph {
         }],
         "a write by the mid process named a file no record defines",
     );
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 /// A route exists, and a node the search expanded on the way has had its
@@ -513,7 +514,7 @@ pub fn path_severed_off_route() -> Graph {
         }],
         "the onward edges of /tmp/side were dropped",
     );
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 /// Every scenario as an unfrozen builder, so a caller can change how it is
@@ -555,7 +556,7 @@ pub fn dual_addressed_endpoint() -> Graph {
 
     push(&mut b, 1_000, EdgeKind::Recv, dual(), proc(), 1);
     push(&mut b, 2_000, EdgeKind::Recv, sibling(), proc(), 2);
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 pub fn builders() -> Vec<(&'static str, GraphBuilder)> {
@@ -573,7 +574,7 @@ pub fn builders() -> Vec<(&'static str, GraphBuilder)> {
 pub fn all() -> Vec<(&'static str, Graph)> {
     builders()
         .into_iter()
-        .map(|(name, b)| (name, b.freeze()))
+        .map(|(name, b)| (name, b.freeze(Fidelity::unqualified())))
         .collect()
 }
 

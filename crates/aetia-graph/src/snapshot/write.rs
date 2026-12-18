@@ -190,6 +190,9 @@ impl Graph {
             limit_present: u64::from(r.limit_applied.is_some()),
             truncated: u64::from(r.truncated),
             deduped: u64::from(r.deduped),
+            values_dropped: r.values_dropped,
+            assumed_records: r.assumed_records,
+            weakly_keyed_entities: r.weakly_keyed_entities,
             nodes_by_kind: r.nodes_by_kind,
             edges_by_kind: r.edges_by_kind,
         }

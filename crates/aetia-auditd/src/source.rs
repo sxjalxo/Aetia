@@ -9,7 +9,7 @@ use crate::follow::{FollowBounds, FollowEnd, FollowReader};
 use crate::group::{Group, Grouper, Push};
 use crate::identity::Identities;
 use crate::map::{group_ts, map_group, Mapped};
-use aetia_model::{Event, Source, SourceError, Timestamp};
+use aetia_model::{Event, Fidelity, FidelityError, Source, SourceError, Timestamp};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 
@@ -29,7 +29,14 @@ pub struct AuditdCounts {
     pub gap_groups: u64,
     pub unsupported_groups: u64,
     pub reopened_serials: u64,
-    pub path_only_files: u64,
+    /// Records read under an explicit fallback assumption -- here, a `SYSCALL`
+    /// record with no `arch=`, read as x86_64. Not a bound: `--limit` never
+    /// moves this.
+    pub assumed_records: u64,
+    /// Distinct entities keyed more weakly than the input offered. Replaces a
+    /// count of fallback USES, which counted one file once per event that
+    /// named it.
+    pub weakly_keyed_entities: u64,
     pub pid_generations: u64,
     /// Timestamp of the first and last group with a REPRESENTABLE header
     /// timestamp, in FILE order, not the minimum and maximum. A capture spans
@@ -215,7 +222,8 @@ impl AuditdSource {
             gap_groups: s.gaps,
             unsupported_groups: s.unsupported,
             reopened_serials: s.grouper.reopened_groups(),
-            path_only_files: s.ids.path_only_files(),
+            weakly_keyed_entities: s.ids.weakly_keyed_entities(),
+            assumed_records: s.ids.assumed_records(),
             pid_generations: s.ids.pid_generations(),
             first_ts: s.first_ts,
             last_ts: s.last_ts,
@@ -442,6 +450,20 @@ impl Source for AuditdSource {
             rejected,
         }
     }
+
+    fn fidelity(&self) -> Result<Fidelity, FidelityError> {
+        // Zero dropped values is established, not unexamined: an unusable
+        // value in this adapter decides its group's fate and reaches a damage
+        // reason with its own text, rather than being discarded quietly.
+        //
+        // Taken from the accounting rather than from `counts()`, because the
+        // assumed count is accumulated and so carries an overflow flag that
+        // the printed counts do not: `checked_from` refuses a flagged one and
+        // the build writes nothing. The weakly keyed count is a set's `len`
+        // and cannot overflow a `u64`.
+        let ids = &self.state.ids;
+        Fidelity::checked_from(0, ids.assumed_accounting(), ids.weakly_keyed_entities())
+    }
 }
 
 #[cfg(test)]
@@ -483,6 +505,29 @@ type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
             got.push(line.to_string());
         }
         assert_eq!(got, vec!["a", "b", "c"]);
+    }
+
+    /// The declaration must come from the adapter's own accounting, not from a
+    /// constant. A log with no `arch=` has an assumption to declare.
+    #[test]
+    fn the_auditd_source_declares_its_own_accounting() {
+        let p = write(
+            "fidelity.log",
+            "type=SYSCALL msg=audit(5.0:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"\n\
+             type=PATH msg=audit(5.0:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL\n\
+             type=SYSCALL msg=audit(6.0:2): syscall=257 success=yes a2=1 pid=10 ppid=1\n\
+             type=PATH msg=audit(6.0:2): item=0 name=\"/tmp/weak\" nametype=NORMAL\n",
+        );
+        let mut s = AuditdSource::open(&p).expect("open");
+        for e in s.events() {
+            let _ = e;
+        }
+        let f = s.fidelity().expect("in range");
+        // Two groups, each without `arch=`; one path with no inode or device.
+        // The expected values differ so a swapped pair of fields fails.
+        assert_eq!(f.assumed_records, 2, "the absent arch was declared twice");
+        assert_eq!(f.weakly_keyed_entities, 1, "one path-only file");
+        assert_eq!(f.values_dropped, 0, "auditd drops no value silently");
     }
 
     #[test]
@@ -728,8 +773,12 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
         for _ in s.events() {}
         let c = s.counts();
         assert_eq!(
-            c.path_only_files, 1,
+            c.weakly_keyed_entities, 1,
             "the exec PATH record carries no dev/inode"
+        );
+        assert_eq!(
+            c.assumed_records, 4,
+            "all four SYSCALL lines in the fixture lack arch="
         );
         assert_eq!(c.pid_generations, 1, "pid 20 is spawned twice");
         assert_eq!(c.reopened_serials, 1, "serial 1 returns after it closed");

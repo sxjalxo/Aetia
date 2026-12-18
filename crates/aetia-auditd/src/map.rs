@@ -341,8 +341,16 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
     // so the mapping would not fail: it would emit a confidently wrong
     // `Spawn` with a child pid read out of `exit`. A counted refusal is a
     // reading the report can be trusted on; a wrong edge is not.
-    if let Some(reason) = field(sys, "arch").and_then(foreign_architecture) {
-        return unsupported(reason, both(ids));
+    match field(sys, "arch") {
+        Some(arch) => {
+            if let Some(reason) = foreign_architecture(arch) {
+                return unsupported(reason, both(ids));
+            }
+        }
+        // Absent: read as x86_64, which is a legacy assumption and not a
+        // verified architecture. Recorded here, where the assumption is
+        // applied, so the snapshot can say the reading rested on it.
+        None => ids.note_assumption(),
     }
     let Some(nr) = u64_field(sys, "syscall") else {
         return unsupported("SYSCALL record has no syscall number", both(ids));
@@ -745,7 +753,7 @@ mod tests {
             panic!("expected events");
         };
         assert_eq!(e.len(), 2);
-        assert_eq!(ids.path_only_files(), 1);
+        assert_eq!(ids.weakly_keyed_entities(), 1);
     }
 
     /// 2,655 real opens had O_DIRECTORY. A directory is not a File node here,
@@ -1005,6 +1013,49 @@ mod tests {
         ]);
         assert_eq!(e.len(), 1, "an absent arch still maps");
         assert_eq!(e[0].kind, EdgeKind::Exec);
+    }
+
+    /// The gap the architecture guard left open: a record with no `arch=` is
+    /// read as x86_64, and the snapshot must be able to say the reading rested
+    /// on that.
+    #[test]
+    fn a_record_with_no_arch_counts_as_one_assumed_record() {
+        let mut ids = Identities::new();
+        let g = group(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=59 success=yes pid=10 ppid=1 exe=\"/bin/sh\"",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametype=NORMAL",
+        ]);
+        assert!(matches!(map_group(&g, &mut ids), Mapped::Events(_)));
+        assert_eq!(ids.assumed_records(), 1);
+    }
+
+    /// An architecture that is STATED is never assumed, whichever it is: the
+    /// x86_64 record is read on evidence, and the aarch64 one is refused
+    /// rather than interpreted.
+    #[test]
+    fn a_stated_architecture_is_never_an_assumption() {
+        let mut ids = Identities::new();
+        for arch in ["c000003e", "c00000b7"] {
+            let line = format!(
+                "type=SYSCALL msg=audit(5.0:1): arch={arch} syscall=59 success=yes pid=10 ppid=1"
+            );
+            let _ = map_group(&group(&[&line]), &mut ids);
+        }
+        assert_eq!(ids.assumed_records(), 0);
+    }
+
+    /// The assumption is counted where it is applied, so a group the mapping
+    /// later refuses still counts: being unable to use a record does not mean
+    /// it was not read under the assumption.
+    #[test]
+    fn a_refused_group_still_counts_the_assumption_it_was_read_under() {
+        let mut ids = Identities::new();
+        let g = group(&["type=SYSCALL msg=audit(5.0:1): syscall=44 success=yes pid=10 ppid=1"]);
+        assert!(matches!(
+            map_group(&g, &mut ids),
+            Mapped::Unsupported { .. }
+        ));
+        assert_eq!(ids.assumed_records(), 1);
     }
 
     /// The check runs BEFORE the syscall number is read, so a foreign number
@@ -1348,7 +1399,33 @@ mod tests {
             panic!("expected events");
         };
         assert_eq!(e.len(), 2);
-        assert_eq!(ids.path_only_files(), 1);
+        assert_eq!(ids.weakly_keyed_entities(), 1);
+    }
+
+    /// The same path reached through DIFFERENT event kinds is one weakly keyed
+    /// entity. Driven through `map_group` and two separate groups, because a
+    /// direct double call to `Identities::file` cannot show that two record
+    /// kinds resolve to one `EntityId`. The PATH records are `nametype=NORMAL`
+    /// with no `dev`/`inode`: `target_path` accepts only NORMAL and CREATE, so
+    /// that is the shape that genuinely reaches the weak-key fallback.
+    #[test]
+    fn one_path_reached_through_open_and_execve_is_one_weakly_keyed_entity() {
+        let mut ids = Identities::new();
+        let open = group(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2=0 pid=10 ppid=1",
+            "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/shared\" nametype=NORMAL",
+        ]);
+        let exec = group(&[
+            "type=SYSCALL msg=audit(6.0:2): syscall=59 success=yes pid=10 ppid=1 exe=\"/tmp/shared\"",
+            "type=PATH msg=audit(6.0:2): item=0 name=\"/tmp/shared\" nametype=NORMAL",
+        ]);
+        assert!(matches!(map_group(&open, &mut ids), Mapped::Events(_)));
+        assert!(matches!(map_group(&exec, &mut ids), Mapped::Events(_)));
+        assert_eq!(
+            ids.weakly_keyed_entities(),
+            1,
+            "one path, two record kinds, one entity"
+        );
     }
 
     /// A read-only open also resolves its file exactly once.
@@ -1360,7 +1437,7 @@ mod tests {
             "type=PATH msg=audit(5.0:1): item=0 name=\"/tmp/r\" nametype=NORMAL",
         ]);
         assert!(matches!(map_group(&g, &mut ids), Mapped::Events(_)));
-        assert_eq!(ids.path_only_files(), 1);
+        assert_eq!(ids.weakly_keyed_entities(), 1);
     }
 
     /// O_TMPFILE (0o20200000) contains the O_DIRECTORY bit but is a file.

@@ -152,7 +152,11 @@ fn ingest_and_write<S: Source>(
 
     let reasons = ingest(source.events(), &mut builder, strict)?;
 
-    let graph = builder.freeze();
+    let graph = builder.freeze(
+        source
+            .fidelity()
+            .map_err(|e| CliError::Ingest(e.to_string()))?,
+    );
     graph.write_snapshot(out)?;
     Ok((graph, reasons))
 }
@@ -250,7 +254,7 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
 /// loss" indistinguishable and make a measured zero unquotable.
 fn render_attr_loss(l: &AttrLoss) -> String {
     let mut s = String::new();
-    if l.total() == 0 {
+    if l.total().value == 0 {
         let _ = writeln!(s, "attributes: every present value was usable (0 dropped)");
         return s;
     }
@@ -265,7 +269,7 @@ fn render_attr_loss(l: &AttrLoss) -> String {
          still mapped and kept its node, so these losses appear in NO record counter \
          above: only the value is gone. An absent field, or one the producer wrote as \
          null, is not counted here.",
-        l.total(),
+        l.total().value,
         named.join(", ")
     );
     s
@@ -366,7 +370,7 @@ fn render_auditd_counts(a: AuditdCounts) -> String {
     let _ = writeln!(
         s,
         "path-only files: {}   pid generations: {}",
-        a.path_only_files, a.pid_generations
+        a.weakly_keyed_entities, a.pid_generations
     );
     match (a.first_ts, a.last_ts) {
         (Some(first), Some(last)) => {
@@ -639,7 +643,9 @@ fn ingest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aetia_model::{EdgeKind, EntityId, EntityRef, NodeKind, Timestamp};
+    use aetia_model::{
+        EdgeKind, EntityId, EntityRef, Fidelity, FidelityError, NodeKind, Timestamp,
+    };
 
     /// Dozens of call sites say `BuildOptions::default()` and mean "the
     /// plain build", so the default is a contract, not a convenience. Were
@@ -709,6 +715,10 @@ mod tests {
 
         fn events(&mut self) -> Self::Events<'_> {
             self.items.drain(..)
+        }
+
+        fn fidelity(&self) -> Result<Fidelity, FidelityError> {
+            Ok(Fidelity::unqualified())
         }
     }
 
@@ -1031,7 +1041,8 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             gap_groups: 1,
             unsupported_groups: 0,
             reopened_serials: 0,
-            path_only_files: 0,
+            assumed_records: 0,
+            weakly_keyed_entities: 0,
             pid_generations: 0,
             first_ts: None,
             last_ts: None,

@@ -1,4 +1,4 @@
-use aetia_model::IngestReport;
+use aetia_model::{Fidelity, IngestReport};
 
 use crate::builder::{BuilderEdge, GraphBuilder, SEVERED_IN, SEVERED_OUT};
 use crate::graph::{Columns, Graph, Store, NONE_U32};
@@ -45,7 +45,8 @@ fn offsets_from(edges: &[BuilderEdge], node_count: usize, by_source: bool) -> Ve
 impl GraphBuilder {
     /// One-way transition from construction to query representation. After
     /// this returns, every identifier, index, and adjacency list is stable.
-    pub fn freeze(mut self) -> Graph {
+    pub fn freeze(mut self, fidelity: Fidelity) -> Graph {
+        self.set_fidelity(fidelity);
         self.resolve_deferred();
         let GraphBuilder { nodes, edges, .. } = &self;
         let node_count = nodes.len();
@@ -211,6 +212,7 @@ fn count_duplicates(edges: &[BuilderEdge]) -> u64 {
 #[cfg(test)]
 mod tests {
     use crate::{GraphBuilder, PushOutcome};
+    use aetia_model::Fidelity;
     use aetia_model::{EdgeId, EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
     /// p1 -Write-> f2 at t=30, then t=10, then p1 -Spawn-> p3 at t=20.
@@ -255,14 +257,14 @@ mod tests {
 
     #[test]
     fn counts_survive_the_freeze() {
-        let g = sample().freeze();
+        let g = sample().freeze(Fidelity::unqualified());
         assert_eq!(g.counts().nodes, 3);
         assert_eq!(g.counts().edges, 3);
     }
 
     #[test]
     fn node_views_expose_kind_entity_and_activity_window() {
-        let g = sample().freeze();
+        let g = sample().freeze(Fidelity::unqualified());
         let n = g.node(NodeId(0));
         assert_eq!(n.kind(), NodeKind::Process);
         assert_eq!(n.entity(), EntityId(1));
@@ -272,7 +274,7 @@ mod tests {
 
     #[test]
     fn edge_table_keeps_source_offsets_intact() {
-        let g = sample().freeze();
+        let g = sample().freeze(Fidelity::unqualified());
         let offsets: Vec<u64> = (0..3)
             .map(|i| {
                 g.edge(EdgeId(i))
@@ -289,7 +291,7 @@ mod tests {
 
     #[test]
     fn outgoing_adjacency_is_grouped_by_node_and_sorted_by_timestamp() {
-        let g = sample().freeze();
+        let g = sample().freeze(Fidelity::unqualified());
         let ts: Vec<i64> = g
             .outgoing(NodeId(0), Timestamp(i64::MIN))
             .map(|e| e.ts().0)
@@ -300,7 +302,7 @@ mod tests {
 
     #[test]
     fn incoming_adjacency_is_grouped_by_node_and_sorted_by_timestamp() {
-        let g = sample().freeze();
+        let g = sample().freeze(Fidelity::unqualified());
         let ts: Vec<i64> = g
             .incoming(NodeId(1), Timestamp(i64::MAX))
             .map(|e| e.ts().0)
@@ -311,7 +313,7 @@ mod tests {
 
     #[test]
     fn every_edge_appears_exactly_once_in_each_direction() {
-        let g = sample().freeze();
+        let g = sample().freeze(Fidelity::unqualified());
         let mut out: Vec<u32> = (0..3)
             .flat_map(|n| {
                 g.outgoing(NodeId(n), Timestamp(i64::MIN))
@@ -334,7 +336,7 @@ mod tests {
 
     #[test]
     fn duplicate_edges_are_counted_but_never_merged() {
-        let g = sample().freeze();
+        let g = sample().freeze(Fidelity::unqualified());
         // Two Write edges share (src, dst, kind); one of them is a duplicate.
         assert_eq!(g.report().duplicate_edges, 1);
         assert_eq!(g.counts().edges, 3, "duplicates are kept, not merged");
@@ -356,7 +358,7 @@ mod tests {
             source_offset: 0,
         });
 
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         assert_eq!(g.node(NodeId(0)).pid(), Some(4991));
         assert_eq!(g.node(NodeId(0)).cmdline(), Some("wget http://host/x"));
         assert_eq!(g.node(NodeId(0)).path(), None);

@@ -275,6 +275,7 @@ fn impact_renders_every_node_it_influenced_not_only_the_sink() {
 // ---- review round 3 ------------------------------------------------------
 
 use aetia_graph::GraphBuilder;
+use aetia_model::Fidelity;
 use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
 
 fn proc_ref(id: u128, pid: u32) -> EntityRef {
@@ -313,7 +314,9 @@ fn custom(name: &str, build: impl FnOnce(&mut GraphBuilder)) -> std::path::PathB
     let path = dir.join(format!("{name}.aetia"));
     let mut b = GraphBuilder::new("test", name);
     build(&mut b);
-    b.freeze().write_snapshot(&path).unwrap();
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .unwrap();
     path
 }
 

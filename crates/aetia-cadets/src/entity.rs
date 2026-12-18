@@ -1,4 +1,4 @@
-use aetia_model::{EntityId, EntityRef, NodeAttrs, NodeKind, Timestamp};
+use aetia_model::{Counted, EntityId, EntityRef, NodeAttrs, NodeKind, Timestamp};
 use apache_avro::types::Value;
 
 use crate::value::{as_enum, as_i32, as_i64, as_str, as_uuid, field};
@@ -71,11 +71,28 @@ pub struct AttrLoss {
     pub port: u64,
     /// A `userId` that is not numeric on this platform.
     pub uid: u64,
+    /// Set when an increment above, or the sum of them, overflowed a `u64`.
+    ///
+    /// The counters are persisted as `values_dropped`, so a wrapped one would
+    /// be a stored lie. `Fidelity::checked_from` refuses a flagged accounting
+    /// and the build writes no snapshot. Unreachable at any real trace size --
+    /// E3 is 13.9M records against a 2^64 ceiling -- and checked anyway,
+    /// because the persisted number cannot be allowed to be wrong.
+    pub overflowed: bool,
 }
 
 impl AttrLoss {
-    pub fn total(&self) -> u64 {
-        self.pid + self.start_ts + self.port + self.uid
+    /// The four counts as one, carrying the overflow flag of the increments
+    /// that produced them and of this sum.
+    pub fn total(&self) -> Counted {
+        let mut t = Counted {
+            value: 0,
+            overflowed: self.overflowed,
+        };
+        for n in [self.pid, self.start_ts, self.port, self.uid] {
+            t.add(n);
+        }
+        t
     }
 
     /// Every non-zero attribute, for a report that names what was lost.
@@ -120,11 +137,23 @@ fn is_negative_sentinel(v: &Value) -> bool {
 /// back as `Some(&Value::Null)` by documented design, and a producer writing
 /// null is SAYING the value is absent. Counting those would report a loss on
 /// almost every record and make the total meaningless.
-fn kept<T>(v: Option<&Value>, n: &mut u64, f: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
+///
+/// The increment is checked. `over` is `AttrLoss::overflowed`, passed
+/// alongside the field being counted rather than inferred afterwards, because
+/// the wrap it guards against leaves nothing behind to infer from.
+fn kept<T>(
+    v: Option<&Value>,
+    n: &mut u64,
+    over: &mut bool,
+    f: impl FnOnce(&Value) -> Option<T>,
+) -> Option<T> {
     let v = v.filter(|v| !matches!(v, Value::Null))?;
     let out = f(v);
     if out.is_none() {
-        *n += 1;
+        match n.checked_add(1) {
+            Some(next) => *n = next,
+            None => *over = true,
+        }
     }
     out
 }
@@ -149,13 +178,17 @@ pub(crate) fn entity_from_record(
             // as a Spawn edge from the fork event — which is the telemetry
             // fact rather than a convenience derived from it.
             let attrs = NodeAttrs {
-                pid: kept(field(value, "cid"), &mut lost.pid, |v| {
-                    as_i32(v).and_then(|n| u32::try_from(n).ok())
-                }),
+                pid: kept(
+                    field(value, "cid"),
+                    &mut lost.pid,
+                    &mut lost.overflowed,
+                    |v| as_i32(v).and_then(|n| u32::try_from(n).ok()),
+                ),
                 cmdline: field(value, "cmdLine").and_then(as_str).map(str::to_string),
                 start_ts: kept(
                     field(value, "startTimestampNanos"),
                     &mut lost.start_ts,
+                    &mut lost.overflowed,
                     |v| as_i64(v).map(Timestamp),
                 ),
                 ..NodeAttrs::default()
@@ -171,16 +204,16 @@ pub(crate) fn entity_from_record(
             // 65535 is the opposite case: a real value this model cannot hold,
             // which is counted. E3 contained the first 9,739 times and the
             // second never.
-            let port = |f: &str, n: &mut u64| {
+            let port = |f: &str, n: &mut u64, over: &mut bool| {
                 if field(value, f).is_some_and(is_negative_sentinel) {
                     return None;
                 }
-                kept(field(value, f), n, |v| {
+                kept(field(value, f), n, over, |v| {
                     as_i32(v).and_then(|k| u16::try_from(k).ok())
                 })
             };
-            let local_port = port("localPort", &mut lost.port);
-            let remote_port = port("remotePort", &mut lost.port);
+            let local_port = port("localPort", &mut lost.port, &mut lost.overflowed);
+            let remote_port = port("remotePort", &mut lost.port, &mut lost.overflowed);
             let attrs = NodeAttrs {
                 local_addr: field(value, "localAddress")
                     .and_then(as_str)
@@ -206,9 +239,12 @@ pub(crate) fn entity_from_record(
                     // counted.
                     None
                 } else {
-                    kept(field(value, "userId"), &mut lost.uid, |v| {
-                        as_str(v).and_then(|s| s.parse().ok())
-                    })
+                    kept(
+                        field(value, "userId"),
+                        &mut lost.uid,
+                        &mut lost.overflowed,
+                        |v| as_str(v).and_then(|s| s.parse().ok()),
+                    )
                 },
                 username: field(value, "username")
                     .and_then(as_str)
@@ -437,7 +473,7 @@ mod tests {
         ]);
         entity_from_record("Subject", &missing, &mut absent).expect("still maps");
         assert_eq!(absent.pid, 0, "an absent field lost nothing");
-        assert_eq!(absent.total(), 0);
+        assert_eq!(absent.total().value, 0);
     }
 
     #[test]
@@ -587,7 +623,67 @@ mod tests {
             entity_from_record("Principal", &r, &mut lost).expect("still maps");
         }
         assert_eq!(lost.uid, 3);
-        assert_eq!(lost.total(), 3);
+        assert_eq!(lost.total().value, 3);
         assert_eq!(lost.named(), vec![("uid", 3)]);
+    }
+
+    /// An entity with an undecodable UUID is rejected (`None`) and does not
+    /// count a lost attribute. That it is then tallied as `unsupported` happens
+    /// in `index.rs`; the end-to-end consequence for `Fidelity` is pinned by
+    /// `the_cadets_source_declares_its_own_accounting` in `source.rs`.
+    #[test]
+    fn an_undecodable_uuid_rejects_the_entity_without_counting_a_lost_attribute() {
+        let mut lost = AttrLoss::default();
+        // A uuid that is not sixteen bytes wide fails `as_uuid`.
+        let v = rec(vec![
+            ("uuid", Value::Fixed(8, vec![0u8; 8])),
+            ("type", Value::Enum(0, "SUBJECT_PROCESS".into())),
+            ("cid", Value::Int(1)),
+            ("startTimestampNanos", Value::Long(1)),
+            ("cmdLine", none()),
+        ]);
+        assert!(
+            entity_from_record("Subject", &v, &mut lost).is_none(),
+            "the entity is rejected"
+        );
+        assert_eq!(
+            lost.total().value,
+            0,
+            "a rejection is not an attribute loss"
+        );
+    }
+
+    /// The increment is checked, and the flag is what says so. A plain `+`
+    /// would wrap to 0 and the snapshot would persist "no value was dropped"
+    /// for a build that dropped every one of them. Reaching this from input is
+    /// impossible at any trace size, so the brink is set directly.
+    #[test]
+    fn an_increment_past_the_ceiling_flags_the_accounting_rather_than_wrapping() {
+        let mut lost = AttrLoss {
+            uid: u64::MAX,
+            ..AttrLoss::default()
+        };
+        let r = rec(vec![
+            ("uuid", uuid(1)),
+            ("userId", Value::String("root".into())),
+            ("username", none()),
+        ]);
+        entity_from_record("Principal", &r, &mut lost).expect("still maps");
+        assert_eq!(lost.uid, u64::MAX, "the count stops rather than wrapping");
+        assert!(lost.overflowed, "and says that it stopped");
+        assert!(lost.total().overflowed, "which the total carries");
+    }
+
+    /// The four counts can each be in range while their sum is not, so the
+    /// sum is checked too and carries its own flag.
+    #[test]
+    fn a_total_that_does_not_fit_is_flagged_even_when_each_count_does() {
+        let lost = AttrLoss {
+            pid: u64::MAX,
+            uid: 1,
+            ..AttrLoss::default()
+        };
+        assert!(!lost.overflowed, "no increment overflowed");
+        assert!(lost.total().overflowed, "but the sum of them does");
     }
 }

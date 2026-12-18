@@ -1,4 +1,5 @@
 use aetia_graph::{GraphBuilder, PushOutcome};
+use aetia_model::Fidelity;
 use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeId, NodeKind, Timestamp};
 
 /// A process that writes a file at t=10, 20, 30 and reads a second file at t=40.
@@ -30,7 +31,7 @@ fn graph() -> aetia_graph::Graph {
         }),
         PushOutcome::Accepted(_)
     ));
-    b.freeze()
+    b.freeze(Fidelity::unqualified())
 }
 
 fn incoming_ts(g: &aetia_graph::Graph, n: u32, at: i64) -> Vec<i64> {

@@ -32,10 +32,12 @@ snapshots must be rebuilt rather than converted.
   `is_negative_sentinel` reads them so. A port above 65535 is still counted, as
   a real value the model cannot hold; E3 contained none.
 
-  Still open, in `docs/limitations.md`: the count is not in the snapshot, so a
-  reader of a `.aetia` file cannot see it; the audit covers the four CADETS
-  entity attributes and no others; and a negative `cid` is still counted rather
-  than read as the same sentinel, since E3 showed no such record.
+  Still open, in `docs/limitations.md`: the audit covers the four CADETS entity
+  attributes and no others, so a value the model has nowhere to put reaches no
+  counter; and a negative `cid` is still counted rather than read as the same
+  sentinel, since E3 showed no such record. The count no longer stops at the
+  build report — the fidelity-counter entry under **Changed** persists it in
+  the snapshot as `values_dropped`.
 
 - **A non-x86_64 auditd record is refused instead of mismapped.** The adapter's
   syscall numbers are x86_64's and `arch=` was never read, so an aarch64 or
@@ -76,6 +78,36 @@ snapshots must be rebuilt rather than converted.
   records that and why rounding the cap to a group boundary was refused. This
   closes the last named item in the wider-auditd-coverage entry of
   `docs/design.md` §11 that was not a new format or a new architecture.
+
+### Changed
+
+- **A snapshot records what its build qualified: three fidelity counters, and
+  the snapshot format moves 6 to 7.** The counters are `values_dropped`
+  (source attribute values read, not convertible and discarded, in values:
+  CADETS pass-one entity-attribute conversion failures, not every value an
+  adapter discards), `assumed_records`
+  (records read under an explicit fallback assumption, in records) and
+  `weakly_keyed_entities` (distinct entities identified by a weaker key than
+  the source offered, in entities). They are not summable or comparable and no
+  output totals them. `Source::fidelity()` is required with no default and
+  `GraphBuilder::freeze` takes a `Fidelity`, so no build yields a snapshot
+  without declaring one.
+
+  Two of the six versions moved. The **snapshot format** went 6 to 7: this
+  build cannot read a format-6 file, and an older build refuses a format-7 file,
+  under the strict `!=` check. The **inspect JSON** went 4 to 5: a schema-4
+  document has no `fidelity` group, so it cannot say what the build discarded,
+  assumed or keyed weakly. The auditd `path-only files` count was only ever in
+  the build report, never in this document.
+  The query, bench, eval and label-file versions did not move.
+
+  `weakly_keyed_entities` counts distinct issued identities, where
+  the auditd `path-only files` count counted fallback uses. The capture
+  measured 0, so no published figure changes. The build report's `path-only
+  files:` label is unchanged. Every format-6 snapshot is now unreadable,
+  including the E3 build under `Data/tc-e3-work` and `bench-work/bench.aetia`;
+  they are stale by design and deliberately not rebuilt, with no migration
+  path.
 
 ## 0.2.0 — 2026-12-13
 

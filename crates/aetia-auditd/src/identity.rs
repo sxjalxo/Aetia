@@ -2,7 +2,7 @@
 //! synthesised. That is the point of this adapter: CDM hands the other one a
 //! uuid per entity, so the identity abstraction has never been tested.
 
-use aetia_model::EntityId;
+use aetia_model::{Counted, EntityId};
 use std::collections::{HashMap, HashSet};
 
 /// auditd writes an unset login uid as `u32::MAX`.
@@ -37,7 +37,24 @@ fn hash128(domain: &str, parts: &[&[u8]]) -> u128 {
 pub struct Identities {
     generation: HashMap<u32, u32>,
     seen: HashSet<u32>,
-    path_only: u64,
+    /// Weakly keyed ids already ISSUED, so a second reference to one adds
+    /// nothing. Counting fallback-branch executions instead would count a file
+    /// once per event that named it, which measures identity reuse rather
+    /// than identity strength.
+    ///
+    /// No overflow flag, and none is possible: the count is this set's `len`,
+    /// which cannot exceed `usize::MAX` and so cannot exceed what a `u64`
+    /// holds. Nothing is accumulated, so there is no `checked_add` to fail.
+    weak: HashSet<EntityId>,
+    /// Records interpreted under an explicit fallback assumption. Counted
+    /// where the assumption is APPLIED, so a group refused later still counts:
+    /// the outcome does not retract the assumption.
+    ///
+    /// Accumulated one record at a time, so unlike `weak` it can in principle
+    /// overflow and carries its own flag. `Fidelity::checked_from` refuses a
+    /// flagged count and the build writes no snapshot, rather than persisting
+    /// a wrapped one.
+    assumed: Counted,
     generations: u64,
 }
 
@@ -72,11 +89,12 @@ impl Identities {
                 // 0.5% of real PATH records lack these: 172 of 36,167, and all
                 // 172 are nametype=UNKNOWN. `target_path` accepts only NORMAL
                 // and CREATE, so on the measured capture this branch was never
-                // taken and `path-only files` printed 0. Counted because a
-                // reader deserves to know WHETHER any of the graph used the
-                // weaker key -- and the record-level 0.5% is not that number.
-                self.path_only += 1;
-                EntityId(hash128("path", &[name.as_bytes()]))
+                // taken and the count printed 0. Recorded because a reader
+                // deserves to know WHETHER any of the graph used the weaker
+                // key -- and the record-level 0.5% is not that number.
+                let id = EntityId(hash128("path", &[name.as_bytes()]));
+                self.weak.insert(id);
+                id
             }
         }
     }
@@ -94,8 +112,31 @@ impl Identities {
         EntityId(hash128("user", &[&uid.to_be_bytes()]))
     }
 
-    pub fn path_only_files(&self) -> u64 {
-        self.path_only
+    /// Distinct entities whose identity used a weaker key than the input
+    /// offered. Counts issued identities, not references to them.
+    ///
+    /// A `len`, not an accumulation, so there is nothing here to overflow: a
+    /// `HashSet` holds at most `usize::MAX` entries and this crate is built
+    /// for no target where that exceeds `u64::MAX`.
+    pub fn weakly_keyed_entities(&self) -> u64 {
+        self.weak.len() as u64
+    }
+
+    /// One record was interpreted under an explicit fallback assumption.
+    pub fn note_assumption(&mut self) {
+        self.assumed.add(1);
+    }
+
+    pub fn assumed_records(&self) -> u64 {
+        self.assumed.value
+    }
+
+    /// The assumed count as accounted, overflow flag and all, for the
+    /// declaration this adapter makes. `assumed_records` above is the number
+    /// the build report prints; this is the number the snapshot would persist,
+    /// and it carries whether it can be trusted.
+    pub fn assumed_accounting(&self) -> Counted {
+        self.assumed
     }
 
     pub fn pid_generations(&self) -> u64 {
@@ -142,7 +183,71 @@ mod tests {
         let other = ids.file(Some("08:01"), Some(8), "/tmp/a");
         assert_eq!(a, same, "one inode is one file whatever it is called");
         assert_ne!(a, other, "a different inode is a different file");
-        assert_eq!(ids.path_only_files(), 0);
+        assert_eq!(ids.weakly_keyed_entities(), 0);
+    }
+
+    /// The invariant: DISTINCT issued identities, not fallback-branch
+    /// executions. A second reference to an identity already issued adds
+    /// nothing, because nothing new was keyed weakly.
+    #[test]
+    fn three_uses_of_one_weak_path_are_one_weakly_keyed_entity() {
+        let mut ids = Identities::new();
+        let a = ids.file(None, None, "/tmp/unknown");
+        assert_eq!(ids.file(None, None, "/tmp/unknown"), a);
+        assert_eq!(ids.file(None, None, "/tmp/unknown"), a);
+        assert_eq!(ids.weakly_keyed_entities(), 1, "one entity, three uses");
+    }
+
+    #[test]
+    fn two_weak_paths_used_twice_each_are_two_weakly_keyed_entities() {
+        let mut ids = Identities::new();
+        for _ in 0..2 {
+            ids.file(None, None, "/tmp/one");
+            ids.file(None, None, "/tmp/two");
+        }
+        assert_eq!(ids.weakly_keyed_entities(), 2);
+    }
+
+    /// A strongly keyed file never counts, however often it is named.
+    #[test]
+    fn a_file_keyed_by_inode_is_never_weakly_keyed() {
+        let mut ids = Identities::new();
+        ids.file(Some("08:01"), Some(7), "/tmp/a");
+        ids.file(Some("08:01"), Some(7), "/tmp/a");
+        assert_eq!(ids.weakly_keyed_entities(), 0);
+    }
+
+    #[test]
+    fn an_assumption_is_counted_once_per_application() {
+        let mut ids = Identities::new();
+        assert_eq!(ids.assumed_records(), 0, "zero is established, not absent");
+        ids.note_assumption();
+        ids.note_assumption();
+        assert_eq!(ids.assumed_records(), 2);
+        assert!(
+            !ids.assumed_accounting().overflowed,
+            "and it is trustworthy"
+        );
+    }
+
+    /// The accumulation is checked, and the flag is what says so. A plain `+`
+    /// would wrap to 0 and the snapshot would claim no record was read under
+    /// an assumption when every one of them was. Unreachable from any log --
+    /// this would need 2^64 `SYSCALL` records -- so the brink is set directly.
+    #[test]
+    fn an_assumption_past_the_ceiling_flags_the_accounting_rather_than_wrapping() {
+        let mut ids = Identities::new();
+        ids.assumed = Counted::exact(u64::MAX);
+        ids.note_assumption();
+        assert_eq!(
+            ids.assumed_records(),
+            u64::MAX,
+            "the count stops rather than wrapping"
+        );
+        assert!(
+            ids.assumed_accounting().overflowed,
+            "and says that it stopped"
+        );
     }
 
     #[test]
@@ -151,7 +256,12 @@ mod tests {
         let a = ids.file(None, None, "/tmp/unknown");
         assert_eq!(ids.file(None, None, "/tmp/unknown"), a);
         assert_ne!(ids.file(None, None, "/tmp/other"), a);
-        assert_eq!(ids.path_only_files(), 3, "every fallback use is counted");
+        assert_eq!(
+            ids.weakly_keyed_entities(),
+            2,
+            "two distinct paths were keyed weakly; the repeat of the first is \
+             the same entity named twice"
+        );
     }
 
     /// A file keyed by inode and one keyed by path are different entities for

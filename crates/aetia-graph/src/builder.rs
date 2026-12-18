@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use aetia_model::{
-    Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid, IngestReport, InputRecord,
-    NodeAttrs, NodeId, NodeKind, Severed, Timestamp,
+    Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid, Fidelity, IngestReport,
+    InputRecord, NodeAttrs, NodeId, NodeKind, Severed, Timestamp,
 };
 
 /// Severance bits on a node, packed into one byte per node in the snapshot.
@@ -106,6 +106,15 @@ impl GraphBuilder {
     /// passes the fact across the same way it passes `limit`.
     pub fn mark_truncated(&mut self) {
         self.report.truncated = true;
+    }
+
+    /// Record what the source qualified about its own output. Called by
+    /// `freeze`, which takes the `Fidelity` from its caller so no build can
+    /// reach a snapshot without one.
+    pub(crate) fn set_fidelity(&mut self, f: Fidelity) {
+        self.report.values_dropped = f.values_dropped;
+        self.report.assumed_records = f.assumed_records;
+        self.report.weakly_keyed_entities = f.weakly_keyed_entities;
     }
 
     /// Collapse edges identical in `(src, dst, kind, ts)` at freeze, keeping
@@ -426,7 +435,7 @@ mod tests {
         });
         b.push(wget_writes_file(10, 1));
 
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         assert_eq!(g.report().events_dropped, 1);
         assert_eq!(g.report().unattributable_drops, 0, "both ends are known");
         let node = |e: u128| {
@@ -700,7 +709,7 @@ mod tests {
             "early drop",
         );
         b.push(wget_writes_file(10, 0));
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         assert_eq!(g.report().unattributable_drops, 0);
         let n = (0..g.counts().nodes as u32)
             .map(|i| g.node(NodeId(i)))
@@ -750,7 +759,7 @@ mod tests {
             "dangling",
         );
         b.push(wget_writes_file(10, 0));
-        let g = b.freeze();
+        let g = b.freeze(Fidelity::unqualified());
         assert_eq!(g.report().unattributable_drops, 1);
     }
 

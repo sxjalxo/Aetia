@@ -1659,3 +1659,54 @@ fn asking_for_both_dedupe_and_no_dedupe_is_a_usage_error() {
     );
     assert!(!out.exists(), "a refused build writes nothing");
 }
+
+/// One Principal whose `userId` is `user_id`, written as an OCF trace.
+fn write_ocf_with_principal_user_id(test: &str, user_id: &str) -> std::path::PathBuf {
+    let records = vec![datum(
+        "Principal",
+        vec![("uuid", uuid(1)), ("userId", Value::String(user_id.into()))],
+    )];
+    let path = fresh(test).join("in.bin");
+    aetia_cadets::write_ocf(&path, &records, &schema()).expect("write");
+    path
+}
+
+fn inspect_text(snapshot: &std::path::Path) -> String {
+    aetia_cli::inspect(snapshot, false, aetia_cli::InspectFormat::Text).expect("inspect")
+}
+
+fn inspect_json(snapshot: &std::path::Path) -> serde_json::Value {
+    let s = aetia_cli::inspect(snapshot, false, aetia_cli::InspectFormat::Json).expect("inspect");
+    serde_json::from_str(&s).expect("json")
+}
+
+/// Persistence and presentation verified together, over the PRODUCTION build
+/// path. A round trip proves the number survives; it does not prove the number
+/// was ever taken. This fails if anyone wires `Fidelity::unqualified()` into
+/// the adapter path, or an adapter's `fidelity()` stops consulting its
+/// accounting, where a round-trip test would still pass.
+#[test]
+fn a_dropped_attribute_reaches_the_snapshot_and_both_inspect_outputs() {
+    // A Principal whose userId is a name: present, not numeric, and not the
+    // "-1" sentinel, so it is a genuine lost value.
+    let input = write_ocf_with_principal_user_id(
+        "a_dropped_attribute_reaches_the_snapshot_and_both_inspect_outputs",
+        "operator",
+    );
+    let out = input.with_file_name("o.aetia");
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Cadets,
+        BuildOptions::default(),
+    )
+    .expect("build");
+    assert!(summary.contains("ATTRIBUTES DROPPED: 1"), "{summary}");
+
+    let g = Graph::open(&out).expect("open");
+    assert_eq!(g.report().values_dropped, 1, "it reached the snapshot");
+
+    let text = inspect_text(&out);
+    assert!(text.contains("1 values dropped"), "{text}");
+    assert_eq!(inspect_json(&out)["fidelity"]["values_dropped"], 1);
+}

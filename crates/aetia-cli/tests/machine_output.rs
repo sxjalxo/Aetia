@@ -649,7 +649,8 @@ fn a_complete_route_reports_complete_and_an_empty_severed_at_in_json() {
 fn severed_at_is_the_sorted_deduplicated_union_across_pairs() {
     use aetia_graph::GraphBuilder;
     use aetia_model::{
-        Attribution, EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Severed, Timestamp,
+        Attribution, EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeAttrs, NodeKind, Severed,
+        Timestamp,
     };
     fn proc_ref(id: u128, pid: u32) -> EntityRef {
         let mut r = EntityRef::new(EntityId(id), NodeKind::Process);
@@ -703,7 +704,7 @@ fn severed_at_is_the_sorted_deduplicated_union_across_pairs() {
         ],
         "outbound edges dropped",
     );
-    let p = write_fixture("json-union", b.freeze());
+    let p = write_fixture("json-union", b.freeze(Fidelity::unqualified()));
     let (out, _) =
         run_path_query(&p, "path:/tmp/s", "pid:99", "0", Format::Json, false).expect("query");
     let v: serde_json::Value = serde_json::from_str(&out).expect("json");

@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use aetia_model::{
-    Attribution, EntityId, Event, NodeKind, Severed, Source, SourceError, Timestamp,
+    Attribution, EntityId, Event, Fidelity, FidelityError, NodeKind, Severed, Source, SourceError,
+    Timestamp,
 };
 
 use crate::events::edge_for;
@@ -93,6 +94,17 @@ impl Source for CadetsSource {
             stream: None,
             opened: None,
         }
+    }
+
+    fn fidelity(&self) -> Result<Fidelity, FidelityError> {
+        // Both zeros are established, not unexamined. An undecodable UUID
+        // rejects the entity and is counted `unsupported`, so no identity is
+        // issued and nothing is keyed weakly; and this adapter makes no
+        // fallback assumption of the kind `assumed_records` counts. Neither
+        // is accumulated, so neither can overflow; the dropped values are,
+        // and `AttrLoss::total` hands its overflow flag on for
+        // `checked_from` to refuse.
+        Fidelity::checked_from(self.index_counts().attrs_lost.total(), 0, 0)
     }
 }
 
@@ -450,6 +462,74 @@ impl EventIter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `attrs_lost` -> `values_dropped` wiring, end to end. A `userId` that
+    /// is a non-numeric NAME is an unusable value; `"-1"` is the absence
+    /// sentinel and is deliberately not a loss. A record carrying no `uuid` at
+    /// all is rejected before its attributes are read, so it adds nothing to
+    /// `values_dropped` and, issuing no identity, nothing to
+    /// `weakly_keyed_entities`. Absent and undecodable are one case to
+    /// `entity_from_record` -- both fail `as_uuid` and reach the same
+    /// `with an undecodable uuid` reason -- and absent is the one a record
+    /// written against the CDM fixture schema can express.
+    #[test]
+    fn the_cadets_source_declares_its_own_accounting() {
+        use aetia_fixtures::{cdm_uuid, datum};
+        use apache_avro::types::Value;
+
+        let schema = apache_avro::Schema::parse_str(
+            r#"{"type":"map","values":{"type":"map","values":["null","string","long",
+               {"type":"fixed","name":"UUID","size":16}]}}"#,
+        )
+        .expect("fixture schema");
+        let principal = |n: u8, user: &str| {
+            datum(
+                "Principal",
+                vec![
+                    ("uuid", cdm_uuid(n)),
+                    ("userId", Value::String(user.into())),
+                ],
+            )
+        };
+        // Unusable present values: two non-numeric names, plus one local port
+        // outside u16. Not losses: the "-1" sentinel and the last record,
+        // which carries no `uuid` field at all and is rejected for it.
+        let unusable: u64 = 2 + 1;
+        let records = [
+            principal(1, "daemon"),
+            principal(2, "nobody"),
+            principal(3, "-1"),
+            datum(
+                "NetFlowObject",
+                vec![
+                    ("uuid", cdm_uuid(4)),
+                    ("localPort", Value::Long(70_000)),
+                    ("remotePort", Value::Long(80)),
+                ],
+            ),
+            datum("Principal", vec![("userId", Value::String("ghost".into()))]),
+        ];
+        let dir = std::env::temp_dir()
+            .join("aetia-cadets-source")
+            .join("the_cadets_source_declares_its_own_accounting");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("a.bin");
+        crate::write_ocf(&path, &records, &schema).expect("write");
+
+        let s = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+        assert_eq!(
+            s.index_counts().unsupported,
+            1,
+            "the record with no uuid field"
+        );
+        let f = s.fidelity().expect("in range");
+        assert_eq!(f.values_dropped, unusable);
+        assert_eq!(f.assumed_records, 0);
+        assert_eq!(
+            f.weakly_keyed_entities, 0,
+            "a rejected entity is never a weak key"
+        );
+    }
 
     /// A dropped event names the entities it would have joined, and which side
     /// each one lost. An event type implies a direction even when the model

@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use aetia_graph::{Graph, FORMAT_VERSION};
+use aetia_graph::{Counts, Graph, FORMAT_VERSION};
+use aetia_model::IngestReport;
 
 use crate::cli::{CliError, InspectFormat};
 
@@ -74,6 +75,7 @@ fn text(g: &Graph, verified: bool) -> String {
     } else {
         out.push_str("read: complete\n");
     }
+    out.push_str(&fidelity_line(r));
     if !r.inputs.is_empty() {
         out.push_str(&format!("inputs: {}\n", r.inputs.len()));
         for (i, input) in r.inputs.iter().enumerate() {
@@ -92,10 +94,43 @@ fn text(g: &Graph, verified: bool) -> String {
 }
 
 fn json(g: &Graph) -> String {
-    let c = g.counts();
-    let r = g.report();
-    let v = serde_json::json!({
-        "schema_version": 4,
+    let v = json_value(g.counts(), g.report());
+    format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
+}
+
+/// Three units, three nouns, one line, and never a total: values, records
+/// and entities are not addable, and a reader given one number will read
+/// it as a score.
+fn fidelity_line(r: &IngestReport) -> String {
+    if (r.values_dropped, r.assumed_records, r.weakly_keyed_entities) == (0, 0, 0) {
+        // "this build declared", not "the adapter established": this line is
+        // printed over every snapshot, and a fixture or test helper freezes
+        // with `Fidelity::unqualified()`, where no adapter examined anything.
+        // The distinction the line exists to draw is still drawn -- a declared
+        // zero against no answer at all -- and it is now one the artifact
+        // itself can support.
+        "fidelity: nothing dropped, assumed or weakly keyed (this build \
+         declared each of these; it did not decline to say)\n"
+            .to_string()
+    } else {
+        format!(
+            "fidelity: {} values dropped, {} records assumed, {} {} weakly keyed \
+             (three separate facts in three units, not a score)\n",
+            r.values_dropped,
+            r.assumed_records,
+            r.weakly_keyed_entities,
+            if r.weakly_keyed_entities == 1 {
+                "entity"
+            } else {
+                "entities"
+            }
+        )
+    }
+}
+
+fn json_value(c: Counts, r: &IngestReport) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": 5,
         "graph": {
             "format_version": FORMAT_VERSION,
             "node_count": c.nodes,
@@ -128,10 +163,72 @@ fn json(g: &Graph) -> String {
         "read": {
             "truncated": r.truncated,
         },
+        "fidelity": {
+            "values_dropped": r.values_dropped,
+            "assumed_records": r.assumed_records,
+            "weakly_keyed_entities": r.weakly_keyed_entities,
+        },
         "inputs": r.inputs.iter().map(|i| serde_json::json!({
             "name": i.name,
             "records": i.records,
         })).collect::<Vec<_>>(),
-    });
-    format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report_with(a: u64, b: u64, c: u64) -> IngestReport {
+        IngestReport {
+            values_dropped: a,
+            assumed_records: b,
+            weakly_keyed_entities: c,
+            ..IngestReport::default()
+        }
+    }
+
+    fn render_text(r: &IngestReport) -> String {
+        fidelity_line(r)
+    }
+
+    fn render_json(r: &IngestReport) -> serde_json::Value {
+        json_value(Counts { nodes: 0, edges: 0 }, r)
+    }
+
+    /// Printed even when every counter is zero, like the build report's
+    /// attribute line: silence would leave "nothing was qualified" and "nobody
+    /// asked" indistinguishable, and the measured zero is the useful answer.
+    #[test]
+    fn the_fidelity_line_states_three_zeros_rather_than_staying_silent() {
+        let s = render_text(&report_with(0, 0, 0));
+        assert!(
+            s.contains("fidelity: nothing dropped, assumed or weakly keyed"),
+            "{s}"
+        );
+    }
+
+    /// Each unit gets its own noun, pinned as the whole line: three numbers
+    /// cannot read as one quantity. This pins the fidelity line alone, not the
+    /// output around it.
+    /// Spelling the line out is what rules a total out -- the earlier
+    /// `!contains("11")` ruled out the single sum 7+3+1 and would have broken
+    /// on any build whose own counter happened to read 11.
+    #[test]
+    fn the_fidelity_line_names_each_unit_separately() {
+        assert_eq!(
+            render_text(&report_with(7, 3, 1)),
+            "fidelity: 7 values dropped, 3 records assumed, 1 entity weakly keyed \
+             (three separate facts in three units, not a score)\n"
+        );
+    }
+
+    #[test]
+    fn the_json_carries_the_three_counters_and_schema_five() {
+        let v = render_json(&report_with(7, 3, 1));
+        assert_eq!(v["schema_version"], 5);
+        assert_eq!(v["fidelity"]["values_dropped"], 7);
+        assert_eq!(v["fidelity"]["assumed_records"], 3);
+        assert_eq!(v["fidelity"]["weakly_keyed_entities"], 1);
+    }
 }
