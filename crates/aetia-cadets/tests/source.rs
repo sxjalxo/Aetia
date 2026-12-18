@@ -752,3 +752,42 @@ fn the_first_overlap_is_kept_when_several_exist() {
         "the first overlap is kept; a later one does not replace it"
     );
 }
+
+/// A path on an event whose object is a socket is dropped -- a NetFlowObject
+/// has no path slot -- and that is NOT a `values_dropped` loss: nothing failed
+/// to convert. CDM gives this adapter nowhere to put the value. The exemption
+/// at the read site is what keeps this out of the counter, and this test is
+/// what keeps the exemption honest.
+#[test]
+fn a_non_file_object_path_is_dropped_without_counting_a_loss() {
+    let path = write(
+        "exempt-path.bin",
+        &[
+            process(1, 4991),
+            datum(
+                "NetFlowObject",
+                vec![
+                    ("uuid", uuid(2)),
+                    ("localAddress", Value::String("127.0.0.1".into())),
+                ],
+            ),
+            event("EVENT_WRITE", 1, 2, 4000, Some("/tmp/not-a-file")),
+        ],
+    );
+
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+    let events: Vec<_> = src.events().collect();
+    assert_eq!(events.len(), 1);
+    let e = events[0].as_ref().expect("mapped");
+    assert_eq!(e.dst.kind, NodeKind::NetworkEndpoint);
+    assert_eq!(
+        e.dst.attrs.path, None,
+        "a socket has no path slot, so the value is dropped"
+    );
+
+    let f = src.fidelity().expect("CADETS declares its accounting");
+    assert_eq!(
+        f.values_dropped, 0,
+        "nothing failed to convert, so nothing was a dropped value"
+    );
+}

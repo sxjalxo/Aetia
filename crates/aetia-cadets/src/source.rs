@@ -8,7 +8,7 @@ use aetia_model::{
 use crate::events::edge_for;
 use crate::index::{IndexCounts, KindIndex};
 use crate::reader::RecordStream;
-use crate::value::{as_enum, as_i64, as_str, as_uuid, field, variant};
+use crate::value::{as_enum, as_i64, as_str, as_uuid, attr, field, variant, Acct};
 
 pub const ADAPTER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -440,9 +440,17 @@ impl EventIter<'_> {
         };
 
         // The object's path is the only route by which a file gets a name:
-        // CDM18's FileObject carries no path field at all.
-        // Only a file's path is meaningful; other object kinds are left alone.
-        if let Some(p) = field(record, "predicateObjectPath").and_then(as_str) {
+        // CDM18's FileObject carries no path field at all. When the target is
+        // not a File, or already has a path, the value is dropped -- and it is
+        // NOT a dropped value in the `values_dropped` sense, because nothing
+        // failed to convert. CDM simply gives this adapter nowhere to put it.
+        let path = attr(record, "predicateObjectPath").read(
+            Acct::Exempt(
+                "CDM carries a file's name only here; a non-File target has no slot for it",
+            ),
+            as_str,
+        );
+        if let Some(p) = path {
             let target = if subject_is_src { &mut dst } else { &mut src };
             if target.kind == NodeKind::File && target.attrs.path.is_none() {
                 target.attrs.path = Some(p.to_string());

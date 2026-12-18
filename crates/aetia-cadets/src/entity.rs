@@ -1,7 +1,7 @@
 use aetia_model::{Counted, EntityId, EntityRef, NodeAttrs, NodeKind, Timestamp};
 use apache_avro::types::Value;
 
-use crate::value::{as_enum, as_i32, as_i64, as_str, as_uuid, field};
+use crate::value::{as_enum, as_i32, as_i64, as_str, as_uuid, attr, field, Acct};
 
 /// The CDM record types `entity_from_record` maps. Kept beside the mapper and
 /// pinned to it by `the_mapped_types_list_agrees_with_the_mapper`, because a
@@ -129,35 +129,6 @@ fn is_negative_sentinel(v: &Value) -> bool {
         .is_some_and(|n| n < 0)
 }
 
-/// `f` applied to a field that is there, counting a conversion failure as one
-/// lost attribute.
-///
-/// An absent field is not a loss and is not counted. Nor is an explicit CDM
-/// null: every optional field in CDM is a union with `null`, `field` hands one
-/// back as `Some(&Value::Null)` by documented design, and a producer writing
-/// null is SAYING the value is absent. Counting those would report a loss on
-/// almost every record and make the total meaningless.
-///
-/// The increment is checked. `over` is `AttrLoss::overflowed`, passed
-/// alongside the field being counted rather than inferred afterwards, because
-/// the wrap it guards against leaves nothing behind to infer from.
-fn kept<T>(
-    v: Option<&Value>,
-    n: &mut u64,
-    over: &mut bool,
-    f: impl FnOnce(&Value) -> Option<T>,
-) -> Option<T> {
-    let v = v.filter(|v| !matches!(v, Value::Null))?;
-    let out = f(v);
-    if out.is_none() {
-        match n.checked_add(1) {
-            Some(next) => *n = next,
-            None => *over = true,
-        }
-    }
-    out
-}
-
 pub(crate) fn entity_from_record(
     name: &str,
     value: &Value,
@@ -178,19 +149,15 @@ pub(crate) fn entity_from_record(
             // as a Spawn edge from the fork event — which is the telemetry
             // fact rather than a convenience derived from it.
             let attrs = NodeAttrs {
-                pid: kept(
-                    field(value, "cid"),
-                    &mut lost.pid,
-                    &mut lost.overflowed,
-                    |v| as_i32(v).and_then(|n| u32::try_from(n).ok()),
-                ),
+                pid: attr(value, "cid")
+                    .read(Acct::Count(&mut lost.pid, &mut lost.overflowed), |v| {
+                        as_i32(v).and_then(|n| u32::try_from(n).ok())
+                    }),
                 cmdline: field(value, "cmdLine").and_then(as_str).map(str::to_string),
-                start_ts: kept(
-                    field(value, "startTimestampNanos"),
-                    &mut lost.start_ts,
-                    &mut lost.overflowed,
-                    |v| as_i64(v).map(Timestamp),
-                ),
+                start_ts: attr(value, "startTimestampNanos")
+                    .read(Acct::Count(&mut lost.start_ts, &mut lost.overflowed), |v| {
+                        as_i64(v).map(Timestamp)
+                    }),
                 ..NodeAttrs::default()
             };
             (NodeKind::Process, attrs)
@@ -208,7 +175,7 @@ pub(crate) fn entity_from_record(
                 if field(value, f).is_some_and(is_negative_sentinel) {
                     return None;
                 }
-                kept(field(value, f), n, over, |v| {
+                attr(value, f).read(Acct::Count(n, over), |v| {
                     as_i32(v).and_then(|k| u16::try_from(k).ok())
                 })
             };
@@ -239,12 +206,10 @@ pub(crate) fn entity_from_record(
                     // counted.
                     None
                 } else {
-                    kept(
-                        field(value, "userId"),
-                        &mut lost.uid,
-                        &mut lost.overflowed,
-                        |v| as_str(v).and_then(|s| s.parse().ok()),
-                    )
+                    attr(value, "userId")
+                        .read(Acct::Count(&mut lost.uid, &mut lost.overflowed), |v| {
+                            as_str(v).and_then(|s| s.parse().ok())
+                        })
                 },
                 username: field(value, "username")
                     .and_then(as_str)

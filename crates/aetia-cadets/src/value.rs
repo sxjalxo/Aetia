@@ -24,6 +24,70 @@ pub(crate) fn field<'v>(v: &'v Value, name: &str) -> Option<&'v Value> {
     }
 }
 
+/// A record field being read AS AN ATTRIBUTE: something that fills a
+/// `NodeAttrs` slot, as opposed to a STRUCTURAL read that decides the
+/// record's fate.
+///
+/// The inner value is unreachable except through `read`, and that is the
+/// point. The attribute audit behind `values_dropped` was incomplete from the
+/// day it shipped -- four read sites used `.and_then(as_str)` and reached no
+/// counter -- and every test passed. Prose could not hold the boundary, so the
+/// type system holds it: a new attribute cannot be read without saying how a
+/// lost value is accounted for.
+pub(crate) struct Attr<'v>(Option<&'v Value>);
+
+/// Read a field as an attribute. A structural read calls `field` directly:
+/// `uuid` and `type` decide whether the record maps at all, and their failures
+/// are already counted as `unsupported`. Counting those as dropped values
+/// would make a refused record indistinguishable from a kept one that lost a
+/// field.
+pub(crate) fn attr<'v>(v: &'v Value, name: &str) -> Attr<'v> {
+    Attr(field(v, name))
+}
+
+/// How an attribute read is accounted for. No `Default`, and no third
+/// variant: every call site states one of these.
+pub(crate) enum Acct<'a> {
+    /// Counted into this adapter's `AttrLoss`, reaching `values_dropped`.
+    /// The second field is the accounting's `overflowed` flag.
+    Count(&'a mut u64, &'a mut bool),
+    /// Deliberately not counted, carrying the reason it is not a loss.
+    /// Grepping `Acct::Exempt` yields the COMPLETE list of what the audit
+    /// omits, which is the property this enum exists to provide.
+    Exempt(&'static str),
+}
+
+impl<'v> Attr<'v> {
+    /// Absent or explicitly null is not a loss and never counts -- `field`
+    /// unwraps unions, so a union-wrapped null arrives as `Some(&Value::Null)`
+    /// and is filtered here, before `f` runs. A present, non-null value that
+    /// `f` cannot convert is a dropped value, accounted for as `acct` says.
+    pub(crate) fn read<T>(
+        self,
+        acct: Acct<'_>,
+        f: impl FnOnce(&'v Value) -> Option<T>,
+    ) -> Option<T> {
+        let v = self.0.filter(|v| !matches!(v, Value::Null))?;
+        let out = f(v);
+        if out.is_none() {
+            match acct {
+                Acct::Count(n, over) => match n.checked_add(1) {
+                    Some(next) => *n = next,
+                    None => *over = true,
+                },
+                // An exemption must say why the value is not a loss. An empty
+                // reason is an undocumented drop wearing the exemption's name,
+                // and this catches it at every site in debug and test builds.
+                Acct::Exempt(reason) => debug_assert!(
+                    !reason.is_empty(),
+                    "an exemption must state why the value is not a loss"
+                ),
+            }
+        }
+        out
+    }
+}
+
 /// A CDM `UUID` is `fixed(16)`. Sixteen bytes big-endian is exactly a `u128`,
 /// which is what `EntityId` holds — so this conversion is lossless, and a
 /// width other than sixteen is a decode failure rather than something to pad.
@@ -292,5 +356,86 @@ mod tests {
         assert_eq!(at("NetFlowObject"), Some(8));
         assert_eq!(at("Event"), Some(11));
         assert_eq!(at("EndMarker"), Some(15));
+    }
+
+    /// Absence is not loss, in either of its two spellings: a field the record
+    /// omits, and a field the producer wrote as null. `field` unwraps unions,
+    /// so a union-wrapped null arrives here as `Some(&Value::Null)` and must
+    /// be filtered before the converter ever runs.
+    #[test]
+    fn an_absent_or_null_attribute_is_not_counted() {
+        let mut n = 0u64;
+        let mut over = false;
+        let r = rec(vec![("cmdLine", Value::Union(0, Box::new(Value::Null)))]);
+
+        assert_eq!(
+            attr(&r, "cmdLine").read(Acct::Count(&mut n, &mut over), as_str),
+            None
+        );
+        assert_eq!(n, 0, "an explicit null is absence, not loss");
+
+        assert_eq!(
+            attr(&r, "noSuchField").read(Acct::Count(&mut n, &mut over), as_str),
+            None
+        );
+        assert_eq!(n, 0, "an absent field is absence, not loss");
+        assert!(!over);
+    }
+
+    /// A present, non-null value the converter cannot use is the one case that
+    /// counts, and it counts once per read.
+    #[test]
+    fn a_present_unconvertible_attribute_counts_once_per_read() {
+        let mut n = 0u64;
+        let mut over = false;
+        let r = rec(vec![("cmdLine", Value::Long(7))]);
+
+        assert_eq!(
+            attr(&r, "cmdLine").read(Acct::Count(&mut n, &mut over), as_str),
+            None
+        );
+        assert_eq!(n, 1);
+
+        assert_eq!(
+            attr(&r, "cmdLine").read(Acct::Count(&mut n, &mut over), as_str),
+            None
+        );
+        assert_eq!(n, 2, "each read of an unusable value is its own loss");
+    }
+
+    /// A value that converts is not a loss.
+    #[test]
+    fn a_usable_attribute_counts_nothing() {
+        let mut n = 0u64;
+        let mut over = false;
+        let r = rec(vec![("cmdLine", Value::String("wget".into()))]);
+        assert_eq!(
+            attr(&r, "cmdLine").read(Acct::Count(&mut n, &mut over), as_str),
+            Some("wget")
+        );
+        assert_eq!(n, 0);
+    }
+
+    /// An exemption touches no counter, which is the whole of what it does.
+    /// It has no counter to touch, so this pins the value is still dropped.
+    #[test]
+    fn an_exempt_attribute_is_dropped_without_counting() {
+        let r = rec(vec![("cmdLine", Value::Long(7))]);
+        assert_eq!(
+            attr(&r, "cmdLine").read(Acct::Exempt("test reason"), as_str),
+            None
+        );
+    }
+
+    /// The ceiling is the adapter's own, not a sentinel: an increment that
+    /// cannot fit sets the flag instead of wrapping.
+    #[test]
+    fn an_increment_that_cannot_fit_sets_the_flag() {
+        let mut n = u64::MAX;
+        let mut over = false;
+        let r = rec(vec![("cmdLine", Value::Long(7))]);
+        let _ = attr(&r, "cmdLine").read(Acct::Count(&mut n, &mut over), as_str);
+        assert!(over, "a wrapped count would be a stored lie");
+        assert_eq!(n, u64::MAX, "the value is left alone, not wrapped");
     }
 }
