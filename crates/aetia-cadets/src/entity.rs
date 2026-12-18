@@ -56,6 +56,11 @@ pub(crate) fn unsupported_reason(name: &str, value: &Value) -> String {
 /// Per RECORD, not per entity: a duplicate record whose attribute is unusable
 /// counts here even though the index drops the entity, the same way `records`
 /// and `unsupported` count attempts rather than survivors.
+///
+/// Eight of the nine are entity attributes, read in pass one as the index is
+/// built. The ninth, `event_path`, is read on the event path -- also in pass
+/// one, which visits every `Event` record -- and its record keeps no node at
+/// all, so "per RECORD" above is what makes one struct hold both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AttrLoss {
     /// A `cid` that is not a `u32`, so a process has no pid. Since CDM types
@@ -92,6 +97,19 @@ pub struct AttrLoss {
     /// together: the two ports are the same kind of thing, while an address
     /// and a name are distinct slots. The asymmetry is deliberate.
     pub username: u64,
+    /// A `predicateObjectPath` that is not a string. The only attribute this
+    /// adapter reads on the EVENT path, and the only counted one whose record
+    /// keeps no node: an event is a relationship, not an entity.
+    ///
+    /// Counted in pass one, which already visits every `Event` record and is
+    /// the only pass holding an `AttrLoss`. Pass two reads the field again for
+    /// use and accounts for its own discard as an exemption, because a valid
+    /// path dropped for a non-`File` target converted successfully and is no
+    /// loss.
+    ///
+    /// A `["null","string"]` union in CDM, as `cmdline` is, so this cannot
+    /// fire under CDM's own schema; it is reachable through `build --schema`.
+    pub event_path: u64,
     /// Set when an increment above, or the sum of them, overflowed a `u64`.
     ///
     /// The counters are persisted as `values_dropped`, so a wrapped one would
@@ -103,7 +121,7 @@ pub struct AttrLoss {
 }
 
 impl AttrLoss {
-    /// The eight counts as one, carrying the overflow flag of the increments
+    /// The nine counts as one, carrying the overflow flag of the increments
     /// that produced them and of this sum.
     pub fn total(&self) -> Counted {
         let mut t = Counted {
@@ -119,6 +137,7 @@ impl AttrLoss {
             self.local_addr,
             self.remote_addr,
             self.username,
+            self.event_path,
         ] {
             t.add(n);
         }
@@ -136,6 +155,7 @@ impl AttrLoss {
             ("local_addr", self.local_addr),
             ("remote_addr", self.remote_addr),
             ("username", self.username),
+            ("event_path", self.event_path),
         ]
         .into_iter()
         .filter(|(_, n)| *n > 0)
@@ -697,7 +717,7 @@ mod tests {
     /// while every other test still passes.
     #[test]
     fn every_attr_loss_field_reaches_the_total() {
-        let one_each: [fn(&mut AttrLoss); 8] = [
+        let one_each: [fn(&mut AttrLoss); 9] = [
             |l| l.pid = 1,
             |l| l.start_ts = 1,
             |l| l.port = 1,
@@ -706,6 +726,7 @@ mod tests {
             |l| l.local_addr = 1,
             |l| l.remote_addr = 1,
             |l| l.username = 1,
+            |l| l.event_path = 1,
         ];
         for (i, set) in one_each.iter().enumerate() {
             let mut l = AttrLoss::default();
@@ -720,7 +741,7 @@ mod tests {
     #[test]
     fn every_attr_loss_field_reaches_the_named_breakdown() {
         type Setter = fn(&mut AttrLoss);
-        let one_each: [(&str, Setter); 8] = [
+        let one_each: [(&str, Setter); 9] = [
             ("pid", |l| l.pid = 1),
             ("start_ts", |l| l.start_ts = 1),
             ("port", |l| l.port = 1),
@@ -729,6 +750,7 @@ mod tests {
             ("local_addr", |l| l.local_addr = 1),
             ("remote_addr", |l| l.remote_addr = 1),
             ("username", |l| l.username = 1),
+            ("event_path", |l| l.event_path = 1),
         ];
         for (label, set) in one_each.iter() {
             let mut l = AttrLoss::default();
