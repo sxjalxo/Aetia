@@ -440,14 +440,15 @@ impl EventIter<'_> {
         };
 
         // The object's path is the only route by which a file gets a name:
-        // CDM18's FileObject carries no path field at all. When the target is
-        // not a File, or already has a path, a valid path is dropped after a
-        // successful read; nothing failed to convert, so it is not a dropped
-        // value. A path that is present and NOT a string is a conversion
-        // failure, and pass one counts it against `AttrLoss::event_path`, so
-        // this exemption no longer covers it.
+        // CDM18's FileObject carries no path field at all. `Attr::read`
+        // consults the accounting only when conversion fails, so this
+        // exemption is reached only by a present non-string path, which pass
+        // one already counted against `AttrLoss::event_path`. A valid path
+        // dropped because the target is not a `File`, or already has one, is
+        // a successful read discarded below, outside the gate, and so never
+        // reaches the accounting at all.
         let path = attr(record, "predicateObjectPath").read(
-            Acct::Exempt("a non-File target has no slot for the path; nothing failed to convert"),
+            Acct::Exempt("a present non-string path is already counted in pass one, against AttrLoss::event_path"),
             as_str,
         );
         if let Some(p) = path {
@@ -616,6 +617,67 @@ mod tests {
         assert_eq!(
             attribution_for("EVENT_WRITE", EntityId(1), EntityId(2)).len(),
             2
+        );
+    }
+
+    /// The end-to-end pin for a non-string `predicateObjectPath`. The field is
+    /// read on BOTH passes -- counted in pass one, read for use in pass two --
+    /// and this drains `events()` through the public `Source` API to show the
+    /// two agree: the path is counted once, and pass two's exempt read of the
+    /// same value adds nothing to it. The permissive schema stands in for
+    /// `build --schema`, the only way a non-string path can be admitted.
+    #[test]
+    fn a_non_string_event_path_is_counted_once_end_to_end() {
+        use aetia_fixtures::{cdm_uuid, datum};
+        use apache_avro::types::Value;
+
+        let schema = apache_avro::Schema::parse_str(
+            r#"{"type":"map","values":{"type":"map","values":["null","string","long",
+               {"type":"fixed","name":"UUID","size":16}]}}"#,
+        )
+        .expect("fixture schema");
+        let records = [
+            datum(
+                "Subject",
+                vec![
+                    ("uuid", cdm_uuid(1)),
+                    ("type", Value::String("SUBJECT_PROCESS".into())),
+                    ("cid", Value::Long(1)),
+                    ("startTimestampNanos", Value::Long(1)),
+                ],
+            ),
+            datum("FileObject", vec![("uuid", cdm_uuid(2))]),
+            datum(
+                "Event",
+                vec![
+                    ("uuid", cdm_uuid(3)),
+                    ("type", Value::String("EVENT_WRITE".into())),
+                    ("subject", cdm_uuid(1)),
+                    ("predicateObject", cdm_uuid(2)),
+                    ("timestampNanos", Value::Long(10)),
+                    ("predicateObjectPath", Value::Long(7)),
+                ],
+            ),
+        ];
+        let dir = std::env::temp_dir()
+            .join("aetia-cadets-source")
+            .join("a_non_string_event_path_is_counted_once_end_to_end");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("a.bin");
+        crate::write_ocf(&path, &records, &schema).expect("write");
+
+        let mut s = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+        let items: Vec<_> = s.events().collect();
+        assert_eq!(items.len(), 1, "the one event record");
+        assert!(
+            items[0].is_ok(),
+            "an unusable path does not reject the event: {:?}",
+            items[0]
+        );
+        assert_eq!(
+            s.fidelity().expect("in range").values_dropped,
+            1,
+            "counted once, by pass one, and not again by pass two's read"
         );
     }
 }

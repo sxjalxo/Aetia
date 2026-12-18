@@ -120,9 +120,9 @@ pub struct IngestReport {
     ///
     /// Not every discarded value: CADETS declares the conversion failures its
     /// attribute audit reaches -- eight of an entity's and one of an event's
-    /// -- and nothing else, so a value dropped for having
-    /// nowhere to go in the model is absent from this number. `Fidelity` says
-    /// which values each adapter counts.
+    /// -- and nothing else, so a value dropped for having nowhere to go in
+    /// the model is absent from this number. `Fidelity` says which values
+    /// each adapter counts.
     pub values_dropped: u64,
     /// Records interpreted under an explicit fallback assumption, counted
     /// where it was applied whether or not the record went on to map. A read

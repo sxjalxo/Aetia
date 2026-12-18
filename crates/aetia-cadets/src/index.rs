@@ -28,7 +28,10 @@ pub struct IndexCounts {
     /// Attributes dropped because a PRESENT value could not be used. Not a
     /// record counter: the record itself was read and used (an entity kept its
     /// node, an event went on to pass two), so this is the one loss class that
-    /// does not appear in `records`, `unsupported` or `malformed`. See `AttrLoss`.
+    /// does not appear in `records`, `unsupported` or `malformed`. The record
+    /// can still be in one of those for its own reason: an event whose path
+    /// counted here may be rejected in pass two, so this and `malformed` are
+    /// not counts of distinct records. See `AttrLoss`.
     pub attrs_lost: crate::entity::AttrLoss,
     /// Records whose UUID was already indexed. The first record for a UUID
     /// wins; each later one is dropped and counted here.

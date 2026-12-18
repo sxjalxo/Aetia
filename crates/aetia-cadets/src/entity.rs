@@ -44,9 +44,6 @@ pub(crate) fn unsupported_reason(name: &str, value: &Value) -> String {
     format!("{name} that could not be mapped")
 }
 
-/// A CDM entity record as an `EntityRef`, or `None` when this adapter does not
-/// map that record type. `None` is the caller's signal to count an unsupported
-/// record rather than to skip silently.
 /// Attributes this adapter had to discard, by attribute.
 ///
 /// Counted only when the field was PRESENT and could not be used. An absent
@@ -183,6 +180,9 @@ fn is_negative_sentinel(v: &Value) -> bool {
         .is_some_and(|n| n < 0)
 }
 
+/// A CDM entity record as an `EntityRef`, or `None` when this adapter does not
+/// map that record type. `None` is the caller's signal to count an unsupported
+/// record rather than to skip silently.
 pub(crate) fn entity_from_record(
     name: &str,
     value: &Value,

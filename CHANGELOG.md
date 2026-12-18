@@ -82,22 +82,26 @@ snapshots must be rebuilt rather than converted.
 ### Changed
 
 - **The CADETS attribute audit now covers the event path, and E3 still
-  measures zero.** The audit reached eight attributes, all of them an entity's;
-  a `predicateObjectPath` that was present and not a string was read, failed to
-  convert, and was discarded uncounted, which `limitations.md` named as the
-  one hole the type system could not close. Pass one already visits every
-  `Event` record holding the `AttrLoss`, so the ninth attribute is counted
-  there, and pass two's exemption narrows to the case that is genuinely no
-  loss: a valid path whose target is not a `File`, which CDM gives the adapter
-  nowhere to put. `values_dropped` keeps its meaning exactly -- a present value
-  the adapter read and could not convert -- and only its coverage widened. One
-  consequence is worth stating: an event whose `type` pass two cannot read is
-  counted `malformed` there and has its path counted here, so a single record
-  can reach two counters, which the three-facts-in-three-units rule already
-  allowed and no figure previously showed. CDM's own schema makes the case
-  unreachable, since the field is a `["null","string"]` union, but a schema
-  supplied through `build --schema` can reach it. The E3 trace
-  still reports every present value usable. No schema version moves.
+  measures zero.** The audit reached eight attributes, all of them an
+  entity's; a `predicateObjectPath` that was present and not a string was
+  read, failed to convert, and was discarded uncounted, which `limitations.md`
+  named as the one hole the type system could not close. Pass one, which holds
+  the `AttrLoss`, already visits every `Event` record, so the ninth attribute
+  is counted there. Pass two still reads the path for use, and its exemption
+  now names only that already-counted case; a valid path with no slot to land
+  in is a successful read discarded outside the accounting, which is no loss.
+  `values_dropped` keeps its meaning exactly -- a present value the adapter
+  read and could not convert -- and only its coverage widened. One consequence
+  is worth stating: an event that pass two rejects, for any reason -- an
+  unreadable `type`, an unresolved subject, an unmodelled edge, a non-positive
+  timestamp -- is counted `malformed` or `unsupported` there and has its path
+  counted here, so a single record can reach two counters. The
+  three-facts-in-three-units rule allows that, and an entity record already
+  showed it: a duplicate whose attribute is unusable counts in `attrs_lost`
+  and in `duplicates`. CDM's own schema makes the case unreachable, since the
+  field is a `["null","string"]` union, but a schema supplied through `build
+  --schema` can reach it. The E3 trace still reports every present value
+  usable. No schema version moves.
 - **A snapshot records what its build qualified: three fidelity counters, and
   the snapshot format moves 6 to 7.** The counters are `values_dropped`
   (source attribute values read, not convertible and discarded, in values:
@@ -144,13 +148,13 @@ snapshots must be rebuilt rather than converted.
   which takes an `Acct` that is either a counter or a named exemption, so a
   read cannot leave its accounting unstated. That is a guarantee about the
   signature, not about coverage: one read is still uncounted, by name. The
-  one exemption is an event's `predicateObjectPath`, and it covers two cases.
-  When the target is not a `File` the value has nowhere to go and nothing
-  failed to convert. And because the accounting is chosen before the target
-  kind is known, it also covers a `predicateObjectPath` that is present but
-  not a string, which is a real conversion failure that reaches no counter,
-  since the event path has no attribute counter. CDM's schema makes that case
-  unreachable.
+  one exemption is an event's `predicateObjectPath`. When the target is not a
+  `File` the value has nowhere to go and nothing failed to convert. It also
+  used to cover a `predicateObjectPath` that is present but not a string,
+  because the accounting is chosen before the target kind is known: a real
+  conversion failure that reached no counter, since the event path had no
+  attribute counter. The first entry under Changed above now counts it. CDM's
+  schema makes that case unreachable.
 
   No schema version moves: `AttrLoss` is build-side and only its `total()`
   reaches the snapshot, as the `values_dropped` field that already exists at

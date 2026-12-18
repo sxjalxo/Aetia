@@ -227,21 +227,19 @@ Stated here rather than discovered later.
   event's `predicateObjectPath`, and it covers one case: a valid path that
   finds no slot -- the target is not a `File`, or it already has one --
   where nothing failed to convert and the model has nowhere to put the
-  value. A present `predicateObjectPath` that is
-  not a string is a conversion failure and is counted, in pass one, against
-  `event_path`. Fields this adapter never reads
-  at all -- such as `predicateObject2`, `properties`, `threadId` and
-  `programPoint`, among the many CDM fields it ignores -- are outside the
-  counter by design: a counter covering them would measure how much of CDM
-  Aetia models, not what a build lost. The event path's one audited attribute
-  is counted in pass one. This entry used to say the event path had no
-  counter at all because `AttrLoss` is pass-one only. `AttrLoss` still is,
-  and that was never the reason: pass one visits every `Event` record and
-  already read one of its attributes there, the timestamp that bounds the
-  trace span. The gap was real and the cause given for it was not. CDM's
-  own schema makes the case unreachable, so the figure is zero on
-  conformant input and the E3 rebuild measured zero; a schema supplied
-  through `build --schema` can reach it.
+  value. A present `predicateObjectPath` that is not a string is a conversion
+  failure and is counted, in pass one, against `event_path`. Fields this
+  adapter never reads at all -- such as `predicateObject2`, `properties`,
+  `threadId` and `programPoint`, among the many CDM fields it ignores -- are
+  outside the counter by design: a counter covering them would measure how
+  much of CDM Aetia models, not what a build lost. This entry used to say the
+  event path had no counter at all because `AttrLoss` is pass-one only.
+  `AttrLoss` still is, and that was never the reason: pass one visits every
+  `Event` record and already read one of its attributes there, the timestamp
+  that bounds the trace span. The gap was real and the cause given for it was
+  not. CDM's own schema makes the case unreachable, so the figure is zero on
+  conformant input and the E3 rebuild measured zero; a schema supplied through
+  `build --schema` can reach it.
 - **Live reading exists for auditd only, and a followed snapshot is a partial
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),
