@@ -104,6 +104,7 @@ explains the one surprising line in that report.
 
 | | |
 |---|---|
+| [Why we refused CPR merging](docs/why-we-refused-cpr-merging.md) | Where lossless and lossy graph reduction divide, and what the fidelity counters replace it with |
 | [Using Aetia](docs/usage.md) | The commands, what each one does, and the crate layout |
 | [The real-dataset run](docs/e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
 | [Limitations](docs/limitations.md) | What has not been built, and what the published figures cannot be read as |
