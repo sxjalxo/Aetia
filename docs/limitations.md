@@ -223,26 +223,25 @@ Stated here rather than discovered later.
   about every read: the type cannot stop a new site from bypassing the gate by
   calling `field` directly, which stays available for structural reads.
   Grepping for constructions of `Acct::Exempt(` outside tests gives the
-  complete list of reads that gate does not count, which is one
-  construction, an event's `predicateObjectPath`, and its reason is that
-  pass one already counted it: `Attr::read` consults the accounting only
-  when conversion fails, so a present non-string path is the only value
-  that reaches the exemption, and `event_path` has it. A valid path that
-  finds no slot -- the target is not a `File`, or it already has one --
-  never reaches the exemption at all: it converted, so it is a successful
-  read whose value is discarded afterwards, and a value that converted is
-  not a dropped value. Fields this
-  adapter never reads at all -- such as `predicateObject2`, `properties`,
-  `threadId` and `programPoint`, among the many CDM fields it ignores -- are
-  outside the counter by design: a counter covering them would measure how
-  much of CDM Aetia models, not what a build lost. This entry used to say the
-  event path had no counter at all because `AttrLoss` is pass-one only.
-  `AttrLoss` still is, and that was never the reason: pass one visits every
-  `Event` record and already read one of its attributes there, the timestamp
-  that bounds the trace span. The gap was real and the cause given for it was
-  not. CDM's own schema makes the case unreachable, so the figure is zero on
-  conformant input and the E3 rebuild measured zero; a schema supplied through
-  `build --schema` can reach it.
+  complete list of reads the gate does not count, which is one construction,
+  an event's `predicateObjectPath`, and its reason is that pass one already
+  counted it: `Attr::read` consults the accounting only when conversion
+  fails, so a present non-string path is the only value that reaches the
+  exemption, and `event_path` has it. A valid path that finds no slot -- the
+  target is not a `File`, or it already has one -- never reaches the
+  exemption at all: it converted, so it is a successful read whose value is
+  discarded afterwards, and a value that converted is not a dropped value.
+  Fields this adapter never reads at all -- such as `predicateObject2`,
+  `properties`, `threadId` and `programPoint`, among the many CDM fields it
+  ignores -- are outside the counter by design: a counter covering them
+  would measure how much of CDM Aetia models, not what a build lost. This
+  entry used to say the event path had no counter at all because `AttrLoss`
+  is pass-one only. `AttrLoss` still is, and that was never the reason: pass
+  one visits every `Event` record and already read one of its attributes
+  there, the timestamp that bounds the trace span. The gap was real and the
+  cause given for it was not. CDM's own schema makes the case unreachable,
+  so the figure is zero on conformant input and the E3 rebuild measured
+  zero; a schema supplied through `build --schema` can reach it.
 - **Live reading exists for auditd only, and a followed snapshot is a partial
   read by construction.** `build --source auditd --follow` tails a log that is
   still being written. It stops at the first of: a record limit (`--limit`),
