@@ -110,6 +110,15 @@ snapshots must be rebuilt rather than converted.
   build report; `e3-v6.aetia` and the older formats beside it stay on disk and
   unreadable. `bench-work/bench.aetia` is scratch any bench run overwrites.
 
+- **`Fidelity` no longer derives `Default`.** A zero in these three counters
+  means an adapter established it, so a constructor that produces three of
+  them without a claim behind it is the hole the design closes elsewhere --
+  `Source::fidelity` deliberately has no default body for the same reason.
+  `Fidelity::unqualified()` is the supported way to assert three zeros and now
+  writes them out literally. Breaking for anything outside this repository
+  that called `Fidelity::default()` or derived `Default` on a struct holding
+  one; nothing in the workspace did. No schema version moves.
+
 ## 0.2.0 — 2026-12-13
 
 `v0.1.0` was tagged before the repository had any of its public documentation:

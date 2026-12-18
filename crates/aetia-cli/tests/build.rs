@@ -1706,7 +1706,22 @@ fn a_dropped_attribute_reaches_the_snapshot_and_both_inspect_outputs() {
     let g = Graph::open(&out).expect("open");
     assert_eq!(g.report().values_dropped, 1, "it reached the snapshot");
 
+    // The other two are pinned at 0 on the same build, because an established
+    // zero is a claim this adapter makes and not an absent answer: CADETS
+    // reports no fallback assumption and issues no weak key. Asserting only
+    // the counter this input moves would let the adapter write anything into
+    // the other two slots and still pass.
+    assert_eq!(g.report().assumed_records, 0, "CADETS declares this zero");
+    assert_eq!(
+        g.report().weakly_keyed_entities,
+        0,
+        "CADETS declares this zero"
+    );
+
     let text = inspect_text(&out);
     assert!(text.contains("1 values dropped"), "{text}");
-    assert_eq!(inspect_json(&out)["fidelity"]["values_dropped"], 1);
+    let json = inspect_json(&out);
+    assert_eq!(json["fidelity"]["values_dropped"], 1);
+    assert_eq!(json["fidelity"]["assumed_records"], 0);
+    assert_eq!(json["fidelity"]["weakly_keyed_entities"], 0);
 }
