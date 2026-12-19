@@ -125,7 +125,13 @@ fn non_test_code(text: &str, name: &str) -> Result<String, String> {
         let after = at + "#[cfg(test)]".len();
         let rest = text[after..].trim_start();
         let is_mod = rest.starts_with("mod ") || rest.starts_with("pub mod ");
-        match (is_mod, text[after..].find('{')) {
+        // `{` first is an inline module. `;` first is the external-file form
+        // (`mod tests;`), which has no body here; the next `{` in the file
+        // belongs to some other item and must not be consumed.
+        let inline_brace = text[after..]
+            .find(['{', ';'])
+            .filter(|i| text.as_bytes()[after + i] == b'{');
+        match (is_mod, inline_brace) {
             (true, Some(brace)) => {
                 out.push_str(&text[from..at]);
                 from = after_balanced_block(b, after + brace).ok_or_else(|| {
@@ -253,4 +259,20 @@ fn an_unterminated_test_module_fails_loudly_and_names_the_file() {
     // An unterminated string inside the module is the same failure.
     let e = non_test_code("#[cfg(test)]\nmod t { let s = \"oops; }\n", "str.rs").unwrap_err();
     assert!(e.contains("str.rs"), "{e}");
+}
+
+/// `mod tests;` has no body in this file. Treating the next `{` as its body
+/// silently removed an unrelated production item from the scan, and the block
+/// was balanced, so nothing failed.
+#[test]
+fn an_external_test_module_does_not_swallow_the_next_item() {
+    let src = "#[cfg(test)]\nmod tests;\nfn production() { serde_json::to_string_pretty(&v); }\n";
+    let code = scanned(src, "external.rs");
+    assert!(
+        code.contains("serde_json::to_string_pretty(&v)"),
+        "the production fn was hidden: {code}"
+    );
+    // Same with `pub mod` and an attribute between.
+    let src = "#[cfg(test)]\npub mod tests;\nfn p() { x(); }\n";
+    assert!(scanned(src, "e2.rs").contains("fn p()"));
 }
