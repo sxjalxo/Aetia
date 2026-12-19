@@ -88,8 +88,9 @@ const REASON_VALUE_MAX: usize = 32;
 /// reaches the log as `ffffffff`. The number is `u32::MAX`, which is also the
 /// snapshot's absent-attribute sentinel and the kernel's unset login uid
 /// (`AUID_UNSET`); those are three unrelated meanings of one value, so this
-/// carries its own name rather than borrowing one of theirs.
-const UID_UNCHANGED: u32 = u32::MAX;
+/// carries its own name rather than borrowing one of theirs. It is the same
+/// sentinel for the uid and the gid arguments.
+const ID_UNCHANGED: u32 = u32::MAX;
 
 /// `AUDIT_ARCH_*` in `linux/audit.h` is an ELF machine number OR'd with flags
 /// for word size and endianness. Composed here rather than written as a single
@@ -431,7 +432,7 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
                     lost(ids, pid, Severed::Inbound),
                 );
             };
-            if uid == UID_UNCHANGED {
+            if uid == ID_UNCHANGED {
                 // Nothing was lost: the call succeeded and deliberately left
                 // this id alone, so there is no transition to record.
                 return gap(format!(
@@ -463,7 +464,7 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
                     lost(ids, pid, Severed::Inbound),
                 );
             };
-            if gid == UID_UNCHANGED {
+            if gid == ID_UNCHANGED {
                 // Nothing was lost: the call succeeded and deliberately left
                 // this id alone, so there is no transition to record.
                 return gap(format!(
@@ -936,6 +937,13 @@ mod tests {
     fn a_unix_connect_is_unsupported_and_attributed_outbound() {
         let r = connect_drop("01002F746D702F73");
         assert!(r.contains("family 1"), "{r}");
+        // Recognised and unrepresentable, not ignored. The gid transition
+        // carried this assertion until it became a `RunsAsGroup` edge, and
+        // an AF_UNIX connect is now the clearest case of the distinction.
+        assert!(
+            !r.contains("unmapped"),
+            "an AF_UNIX connect is recognised, not unmapped: {r}"
+        );
     }
 
     #[test]
