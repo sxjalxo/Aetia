@@ -76,14 +76,6 @@ fn gap(reason: impl Into<String>) -> Mapped {
 /// Longest input-derived value allowed inside a drop reason.
 const REASON_VALUE_MAX: usize = 32;
 
-/// An input-derived value, bounded for interpolation into a drop reason.
-///
-/// A reason becomes a key in `AuditdSource::reasons()`, which lives for the
-/// source's lifetime and is printed verbatim into the ingest report, so a token
-/// lifted out of a record must not carry its length in with it: a 4,096-byte
-/// `res` value produced a 4,121-byte map key. The real capture's longest reason
-/// is 52 bytes in total, so 32 bytes of value loses nothing that matters, and
-/// the marker says the value was cut rather than being that short.
 /// `-1` in a `setre*`/`setres*` argument means "leave this id alone", and it
 /// reaches the log as `ffffffff`. The number is `u32::MAX`, which is also the
 /// snapshot's absent-attribute sentinel and the kernel's unset login uid
@@ -141,6 +133,14 @@ fn foreign_architecture(arch: &str) -> Option<String> {
     }
 }
 
+/// An input-derived value, bounded for interpolation into a drop reason.
+///
+/// A reason becomes a key in `AuditdSource::reasons()`, which lives for the
+/// source's lifetime and is printed verbatim into the ingest report, so a token
+/// lifted out of a record must not carry its length in with it: a 4,096-byte
+/// `res` value produced a 4,121-byte map key. The real capture's longest reason
+/// is 52 bytes in total, so 32 bytes of value loses nothing that matters, and
+/// the marker says the value was cut rather than being that short.
 fn bounded(v: &str) -> String {
     if v.len() <= REASON_VALUE_MAX {
         return v.to_string();
