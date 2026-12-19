@@ -90,8 +90,8 @@ snapshots must be rebuilt rather than converted.
   per-kind arrays in the report block grow by one slot, and a new `NodeGid`
   section carries the gid a group node stands for. Format 7 snapshots are
   rebuilt, not converted: the format is checked with a strict `!=` and has no
-  migration path. The E3 rebuild at format 8 has the same 503,726 nodes and
-  1,761,817 edges as at format 6, so the change moved bytes and no ingest. The
+  migration path. The E3 rebuild has the same 503,726 nodes and 1,761,817
+  edges across formats 6, 7 and 8, so the change moved bytes and no ingest. The
   query, inspect and bench JSON versions did not move.
 
 - **The CADETS attribute audit now covers the event path, and E3 still
