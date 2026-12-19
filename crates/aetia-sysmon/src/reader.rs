@@ -53,6 +53,11 @@ fn classify(e: EvtxError) -> RecordError {
     }
 }
 
+/// The one place the parser configuration is chosen, so a test can pin it.
+fn parser_settings() -> ParserSettings {
+    ParserSettings::default().separate_json_attributes(true)
+}
+
 /// Records as JSON values, in file order.
 ///
 /// `separate_json_attributes(true)` keeps XML attributes addressable rather
@@ -70,7 +75,7 @@ fn classify(e: EvtxError) -> RecordError {
 pub fn records(
     path: &std::path::Path,
 ) -> Result<impl Iterator<Item = Result<serde_json::Value, RecordError>>, OpenError> {
-    let settings = ParserSettings::default().separate_json_attributes(true);
+    let settings = parser_settings();
     let parser = EvtxParser::from_path(path)
         .map_err(|e| OpenError::NotReadable(e.to_string()))?
         .with_configuration(settings.clone());
@@ -157,6 +162,19 @@ pub fn write_damaged_evtx(path: &std::path::Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `events` reads `EventID` as a bare number and the record time from
+    /// `TimeCreated_attributes`; both shapes exist only when attributes are
+    /// separated. Merged, `EventID` becomes an object and every record would
+    /// map as having no event id.
+    #[test]
+    fn attributes_are_separated_so_the_event_id_pointer_reads_a_number() {
+        assert_eq!(
+            parser_settings(),
+            ParserSettings::default().separate_json_attributes(true)
+        );
+        assert_ne!(parser_settings(), ParserSettings::default());
+    }
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("aetia-sysmon-{}", std::process::id()));

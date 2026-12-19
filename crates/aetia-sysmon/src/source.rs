@@ -1,8 +1,11 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use aetia_model::{Event, Fidelity, FidelityError, Source, SourceError};
 
-use crate::reader::{self, OpenError};
+use crate::entity::Identities;
+use crate::events::{map_record, record_id, Mapped};
+use crate::reader::{self, OpenError, RecordError};
 
 pub const ADAPTER_VERSION: &str = "sysmon-0.1";
 
@@ -25,12 +28,78 @@ pub struct InputCount {
     pub unreadable: u64,
 }
 
-/// The `Source::Events` type. Public because `events()` returns it; empty
-/// until event mapping lands.
-pub type EventIter = std::iter::Empty<Result<Event, SourceError>>;
+type Records = Box<dyn Iterator<Item = Result<serde_json::Value, RecordError>>>;
+
+/// The `Source::Events` type. Public because `events()` returns it.
+///
+/// Walks the inputs in the order given, one record at a time, so memory stays
+/// bounded by what one record maps to.
+pub struct EventIter<'a> {
+    paths: std::slice::Iter<'a, PathBuf>,
+    current: Option<Records>,
+    ids: &'a mut Identities,
+    pending: VecDeque<Result<Event, SourceError>>,
+}
+
+impl Iterator for EventIter<'_> {
+    type Item = Result<Event, SourceError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(item) = self.pending.pop_front() {
+                return Some(item);
+            }
+            let Some(records) = self.current.as_mut() else {
+                let path = self.paths.next()?;
+                match reader::records(path) {
+                    Ok(r) => self.current = Some(Box::new(r)),
+                    Err(e) => {
+                        return Some(Err(SourceError::Io(format!("{}: {e}", path.display()))))
+                    }
+                }
+                continue;
+            };
+            let Some(rec) = records.next() else {
+                self.current = None;
+                continue;
+            };
+            match rec {
+                Err(e) => {
+                    let offset = match &e {
+                        RecordError::Unreadable { record_id, .. } => *record_id,
+                        RecordError::Unlocated { .. } => 0,
+                    };
+                    return Some(Err(SourceError::Malformed {
+                        offset,
+                        reason: e.to_string(),
+                    }));
+                }
+                Ok(v) => match map_record(&v, self.ids) {
+                    Mapped::Events(evs) => self.pending.extend(evs.into_iter().map(Ok)),
+                    // A lifetime fact: no edge, and not a loss.
+                    Mapped::Lifetime { .. } => {}
+                    Mapped::Unsupported { event_id } => {
+                        return Some(Err(SourceError::UnsupportedRecord {
+                            kind: format!("sysmon event {event_id}"),
+                            touched: Vec::new(),
+                        }))
+                    }
+                    Mapped::Malformed { reason } => {
+                        return Some(Err(SourceError::Malformed {
+                            offset: record_id(&v),
+                            reason,
+                        }))
+                    }
+                },
+            }
+        }
+    }
+}
 
 pub struct SysmonSource {
+    paths: Vec<PathBuf>,
     counts: Vec<InputCount>,
+    ids: Identities,
 }
 
 impl SysmonSource {
@@ -41,7 +110,11 @@ impl SysmonSource {
         for path in paths {
             counts.push(count(path)?);
         }
-        Ok(SysmonSource { counts })
+        Ok(SysmonSource {
+            paths: paths.to_vec(),
+            counts,
+            ids: Identities::new(),
+        })
     }
 
     /// Per-input counts, in the order the paths were given.
@@ -51,7 +124,11 @@ impl SysmonSource {
 
     #[cfg(test)]
     fn empty_for_test() -> Self {
-        SysmonSource { counts: Vec::new() }
+        SysmonSource {
+            paths: Vec::new(),
+            counts: Vec::new(),
+            ids: Identities::new(),
+        }
     }
 }
 
@@ -71,22 +148,36 @@ fn count(path: &Path) -> Result<InputCount, SysmonError> {
 }
 
 impl Source for SysmonSource {
-    type Events<'a> = EventIter;
+    type Events<'a> = EventIter<'a>;
 
     fn name(&self) -> &'static str {
         "sysmon"
     }
 
     fn events(&mut self) -> Self::Events<'_> {
-        std::iter::empty()
+        // Counters belong to one pass over the inputs. Identities are pure
+        // hashes, so starting afresh changes no id, and a second call does
+        // not count the same drops twice.
+        self.ids = Identities::new();
+        EventIter {
+            paths: self.paths.iter(),
+            current: None,
+            ids: &mut self.ids,
+            pending: VecDeque::new(),
+        }
     }
 
     fn fidelity(&self) -> Result<Fidelity, FidelityError> {
-        // No event is mapped yet, so there is nothing that could have been
-        // dropped, assumed or weakly keyed: three zeros is the established
-        // answer, not an inherited one. Event mapping replaces this with
-        // counters derived from state.
-        Ok(Fidelity::unqualified())
+        // All three come from the identity state the mapping wrote into, so
+        // a drop counted while mapping is the drop declared here. Dropped and
+        // assumed are accumulated and carry overflow flags that
+        // `checked_from` refuses; the weakly keyed count is a set's `len`.
+        let ids = &self.ids;
+        Fidelity::checked_from(
+            ids.dropped_accounting(),
+            ids.assumed_accounting(),
+            ids.weakly_keyed_entities(),
+        )
     }
 }
 
@@ -101,6 +192,63 @@ mod tests {
         assert_eq!(f.values_dropped, 0);
         assert_eq!(f.assumed_records, 0);
         assert_eq!(f.weakly_keyed_entities, 0);
+    }
+
+    fn data_record(id: u64, data: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({ "Event": {
+            "System": { "EventID": id, "TimeCreated_attributes": { "SystemTime": "2026-01-01T00:00:00Z" } },
+            "EventData": data
+        }})
+    }
+
+    /// The test Task 1 could not write: it fails against a literal
+    /// `Fidelity::unqualified()`, because the three counts are different
+    /// non-zero numbers and each is produced by mapping a real record.
+    #[test]
+    fn fidelity_reports_what_mapping_counted_and_each_counter_is_its_own() {
+        let mut s = SysmonSource::empty_for_test();
+        // A port outside u16: one dropped value, and an endpoint keyed
+        // without its port, so one weakly keyed entity.
+        let _ = crate::map_record(
+            &data_record(
+                3,
+                serde_json::json!({
+                    "UtcTime": "2026-01-01 00:00:01.000",
+                    "ProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000001}",
+                    "DestinationIp": "10.0.0.9",
+                    "DestinationPort": 70000
+                }),
+            ),
+            &mut s.ids,
+        );
+        // An unparseable UtcTime: a second dropped value, and one assumed
+        // record because SystemTime stood in.
+        let _ = crate::map_record(
+            &data_record(
+                5,
+                serde_json::json!({
+                    "UtcTime": "garbage",
+                    "ProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000001}"
+                }),
+            ),
+            &mut s.ids,
+        );
+        let f = s.fidelity().expect("in range");
+        assert_eq!(f.values_dropped, 2);
+        assert_eq!(f.assumed_records, 1);
+        assert_eq!(f.weakly_keyed_entities, 1);
+    }
+
+    #[test]
+    fn a_second_pass_does_not_inherit_the_first_passes_counts() {
+        let d = std::env::temp_dir().join(format!("aetia-sysmon-src-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("empty-again.evtx");
+        crate::write_empty_evtx(&p).unwrap();
+        let mut s = SysmonSource::new(&[p]).expect("opens");
+        s.ids.note_dropped();
+        assert_eq!(s.events().count(), 0);
+        assert_eq!(s.fidelity().unwrap().values_dropped, 0);
     }
 
     #[test]
