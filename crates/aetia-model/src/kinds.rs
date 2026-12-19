@@ -218,7 +218,10 @@ mod tests {
             EdgeKind::RunsAsGroup.endpoints(),
             (NodeKind::Group, NodeKind::Process)
         );
-        assert_eq!(EdgeKind::RunsAs.endpoints(), (NodeKind::User, NodeKind::Process));
+        assert_eq!(
+            EdgeKind::RunsAs.endpoints(),
+            (NodeKind::User, NodeKind::Process)
+        );
         assert_eq!(EdgeKind::RunsAsGroup as u8, 15);
     }
 

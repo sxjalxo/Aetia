@@ -42,7 +42,9 @@ pub fn describe_node(g: &Graph, id: NodeId) -> String {
         NodeKind::User => format!("User {}", n.username().unwrap_or("(unnamed)")),
         NodeKind::Group => format!(
             "Group {}",
-            n.gid().map(|g| g.to_string()).unwrap_or_else(|| "(unknown)".into())
+            n.gid()
+                .map(|g| g.to_string())
+                .unwrap_or_else(|| "(unknown)".into())
         ),
     }
 }

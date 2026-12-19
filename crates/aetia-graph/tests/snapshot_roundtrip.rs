@@ -1537,7 +1537,15 @@ fn a_group_nodes_gid_round_trips_and_absent_is_not_zero() {
     };
     for (store, g) in [("built", &built), ("opened", &opened)] {
         assert_eq!(gid_of(g, 1), Some(1000), "{store}");
-        assert_eq!(gid_of(g, 2), Some(0), "{store}: root is a value, not absence");
-        assert_eq!(gid_of(g, 3), None, "{store}: absent must not read as Some(0)");
+        assert_eq!(
+            gid_of(g, 2),
+            Some(0),
+            "{store}: root is a value, not absence"
+        );
+        assert_eq!(
+            gid_of(g, 3),
+            None,
+            "{store}: absent must not read as Some(0)"
+        );
     }
 }
