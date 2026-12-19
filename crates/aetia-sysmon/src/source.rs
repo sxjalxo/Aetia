@@ -76,8 +76,6 @@ impl Iterator for EventIter<'_> {
                 }
                 Ok(v) => match map_record(&v, self.ids) {
                     Mapped::Events(evs) => self.pending.extend(evs.into_iter().map(Ok)),
-                    // A lifetime fact: no edge, and not a loss.
-                    Mapped::Lifetime { .. } => {}
                     Mapped::Unsupported { event_id } => {
                         return Some(Err(SourceError::UnsupportedRecord {
                             kind: format!("sysmon event {event_id}"),
@@ -215,8 +213,23 @@ mod tests {
                 serde_json::json!({
                     "UtcTime": "2026-01-01 00:00:01.000",
                     "ProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000001}",
+                    "Initiated": true,
                     "DestinationIp": "10.0.0.9",
                     "DestinationPort": 70000
+                }),
+            ),
+            &mut s.ids,
+        );
+        // A second portless address: two distinct weakly keyed entities, so
+        // `weakly_keyed_entities` cannot be cross-wired to `assumed_records`.
+        let _ = crate::map_record(
+            &data_record(
+                3,
+                serde_json::json!({
+                    "UtcTime": "2026-01-01 00:00:02.000",
+                    "ProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000001}",
+                    "Initiated": true,
+                    "DestinationIp": "10.0.0.10"
                 }),
             ),
             &mut s.ids,
@@ -225,10 +238,13 @@ mod tests {
         // record because SystemTime stood in.
         let _ = crate::map_record(
             &data_record(
-                5,
+                1,
                 serde_json::json!({
                     "UtcTime": "garbage",
-                    "ProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000001}"
+                    "ProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000001}",
+                    "ParentProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000002}",
+                    "Image": "C:\\a.exe",
+                    "User": "CORP\\a"
                 }),
             ),
             &mut s.ids,
@@ -236,7 +252,7 @@ mod tests {
         let f = s.fidelity().expect("in range");
         assert_eq!(f.values_dropped, 2);
         assert_eq!(f.assumed_records, 1);
-        assert_eq!(f.weakly_keyed_entities, 1);
+        assert_eq!(f.weakly_keyed_entities, 2);
     }
 
     #[test]

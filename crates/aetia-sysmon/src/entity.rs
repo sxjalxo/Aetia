@@ -53,12 +53,15 @@ impl Identities {
         EntityId(hash128("process", &[guid.to_ascii_lowercase().as_bytes()]))
     }
 
+    /// Windows paths and account names are case-insensitive, so case is
+    /// folded in the KEY only; the caller keeps the original spelling in the
+    /// node's attributes.
     pub fn file(path: &str) -> EntityId {
-        EntityId(hash128("file", &[path.as_bytes()]))
+        EntityId(hash128("file", &[path.to_ascii_lowercase().as_bytes()]))
     }
 
     pub fn user(name: &str) -> EntityId {
-        EntityId(hash128("user", &[name.as_bytes()]))
+        EntityId(hash128("user", &[name.to_ascii_lowercase().as_bytes()]))
     }
 
     /// An endpoint is address and port. With no usable port the id is keyed on

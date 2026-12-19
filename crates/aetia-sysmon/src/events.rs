@@ -14,13 +14,10 @@ use crate::entity::Identities;
 #[derive(Debug)]
 pub enum Mapped {
     Events(Vec<Event>),
-    /// A process ended. A fact about a lifetime, not a relation, so it has no
-    /// edge and is NOT a drop; it carries when, for the node's extent.
-    Lifetime {
-        process: aetia_model::EntityId,
-        ts: Timestamp,
-    },
-    /// An event id this adapter does not map.
+    /// An event id this adapter does not map. Includes event 5: a process
+    /// terminating is a lifetime fact the model's edge-shaped `Event` cannot
+    /// carry, so it is recognised and declared unrepresentable rather than
+    /// vanishing.
     Unsupported {
         event_id: u64,
     },
@@ -163,27 +160,34 @@ pub fn map_record(r: &Value, ids: &mut Identities) -> Mapped {
     let Some(id) = event_id(r) else {
         return malformed("record has no numeric EventID");
     };
-    if !matches!(id, 1 | 3 | 5) {
+    if !matches!(id, 1 | 3) {
         return Mapped::Unsupported { event_id: id };
     }
     let Some(data) = r.pointer("/Event/EventData").filter(|d| d.is_object()) else {
         return malformed(format!("event {id} has no EventData"));
     };
-    let Some(ts) = event_time(r, data, ids) else {
-        return malformed(format!("event {id} has no usable UtcTime or SystemTime"));
-    };
     let offset = record_id(r);
     let result = match id {
-        1 => map_create(data, ts, offset, ids),
-        3 => map_connect(data, ts, offset, ids),
-        _ => map_terminate(data, ts),
+        1 => map_create(r, data, offset, ids),
+        _ => map_connect(r, data, offset, ids),
     };
     result.unwrap_or_else(|m| m)
 }
 
+/// `Initiated` as Sysmon writes it: a bool or the string `true`/`false`.
+/// Anything else is unrecognised, and no direction is guessed.
+fn initiated(data: &Value) -> Option<bool> {
+    match data.get("Initiated")? {
+        Value::Bool(b) => Some(*b),
+        Value::String(s) if s == "true" => Some(true),
+        Value::String(s) if s == "false" => Some(false),
+        _ => None,
+    }
+}
+
 fn map_create(
+    r: &Value,
     data: &Value,
-    ts: Timestamp,
     offset: u64,
     ids: &mut Identities,
 ) -> Result<Mapped, Mapped> {
@@ -191,6 +195,10 @@ fn map_create(
     let parent_guid = required(data, "ParentProcessGuid", 1)?;
     let image = required(data, "Image", 1)?;
     let user = required(data, "User", 1)?;
+    // Required fields first: a record that is refused must not also have
+    // bumped a counter.
+    let ts = event_time(r, data, ids)
+        .ok_or_else(|| malformed("event 1 has no usable UtcTime or SystemTime"))?;
     let pid = counted_number::<u32>(data, "ProcessId", ids);
     let ppid = counted_number::<u32>(data, "ParentProcessId", ids);
 
@@ -219,15 +227,27 @@ fn map_create(
 }
 
 fn map_connect(
+    r: &Value,
     data: &Value,
-    ts: Timestamp,
     offset: u64,
     ids: &mut Identities,
 ) -> Result<Mapped, Mapped> {
     let guid = required(data, "ProcessGuid", 3)?;
-    let addr = required(data, "DestinationIp", 3)?;
+    let outbound = initiated(data).ok_or_else(|| {
+        malformed("event 3 has no recognisable Initiated, so its direction is unknown")
+    })?;
+    // For an inbound connection the Destination fields are the local side;
+    // the peer is the Source.
+    let (addr_field, port_field) = if outbound {
+        ("DestinationIp", "DestinationPort")
+    } else {
+        ("SourceIp", "SourcePort")
+    };
+    let addr = required(data, addr_field, 3)?;
+    let ts = event_time(r, data, ids)
+        .ok_or_else(|| malformed("event 3 has no usable UtcTime or SystemTime"))?;
     let pid = counted_number::<u32>(data, "ProcessId", ids);
-    let port = counted_number::<u16>(data, "DestinationPort", ids);
+    let port = counted_number::<u16>(data, port_field, ids);
 
     let proc = process_ref(guid, pid, text(data, "Image"));
     let mut ep = EntityRef::new(ids.endpoint(addr, port), NodeKind::NetworkEndpoint);
@@ -236,21 +256,18 @@ fn map_connect(
         remote_port: port,
         ..NodeAttrs::default()
     };
+    let (kind, src, dst) = if outbound {
+        (EdgeKind::Connect, proc, ep)
+    } else {
+        (EdgeKind::Accept, ep, proc)
+    };
     Ok(Mapped::Events(vec![Event {
         ts,
-        kind: EdgeKind::Connect,
-        src: proc,
-        dst: ep,
+        kind,
+        src,
+        dst,
         source_offset: offset,
     }]))
-}
-
-fn map_terminate(data: &Value, ts: Timestamp) -> Result<Mapped, Mapped> {
-    let guid = required(data, "ProcessGuid", 5)?;
-    Ok(Mapped::Lifetime {
-        process: Identities::process(guid),
-        ts,
-    })
 }
 
 #[cfg(test)]
@@ -270,7 +287,6 @@ mod tests {
     fn mapped_events(r: &serde_json::Value, ids: &mut Identities) -> Vec<Event> {
         match map_record(r, ids) {
             Mapped::Events(e) => e,
-            Mapped::Lifetime { .. } => Vec::new(),
             other => panic!("expected events, got {other:?}"),
         }
     }
@@ -303,6 +319,7 @@ mod tests {
                 "ProcessGuid": GUID,
                 "ProcessId": 1000,
                 "Image": "C:\\Windows\\System32\\cmd.exe",
+                "Initiated": true,
                 "DestinationIp": "10.0.0.9",
                 "DestinationPort": port
             }),
@@ -375,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn a_process_terminate_emits_no_edge_and_counts_no_drop() {
+    fn a_process_terminate_emits_no_edge_counts_no_drop_and_is_declared_unsupported() {
         let r = record(
             5,
             serde_json::json!({
@@ -386,20 +403,129 @@ mod tests {
             }),
         );
         let mut ids = Identities::new();
-        let evs = mapped_events(&r, &mut ids);
-        assert!(
-            evs.is_empty(),
-            "a terminate is a lifetime fact, not a relation: {evs:?}"
+        // Recognised and unrepresentable: the accounting stays closed.
+        match map_record(&r, &mut ids) {
+            Mapped::Unsupported { event_id } => assert_eq!(event_id, 5),
+            other => panic!("a terminate has no edge to give, got {other:?}"),
+        }
+        assert_eq!(ids.values_dropped(), 0, "nothing was lost");
+        assert_eq!(ids.assumed_records(), 0);
+    }
+
+    fn inbound(initiated: serde_json::Value) -> serde_json::Value {
+        record(
+            3,
+            serde_json::json!({
+                "UtcTime": "2026-01-01 00:00:01.000",
+                "ProcessGuid": GUID,
+                "ProcessId": 1000,
+                "Image": "C:\\x.exe",
+                "Initiated": initiated,
+                "SourceIp": "192.0.2.7",
+                "SourcePort": 51000,
+                "DestinationIp": "10.0.0.9",
+                "DestinationPort": 445
+            }),
+        )
+    }
+
+    #[test]
+    fn an_inbound_connection_is_an_accept_from_the_peer_to_the_process() {
+        for flag in [serde_json::json!(false), serde_json::json!("false")] {
+            let mut ids = Identities::new();
+            let evs = mapped_events(&inbound(flag), &mut ids);
+            assert_eq!(evs.len(), 1);
+            let e = &evs[0];
+            assert_eq!(e.kind, EdgeKind::Accept);
+            e.validate().expect("endpoint to process");
+            assert_eq!(e.src.attrs.remote_addr.as_deref(), Some("192.0.2.7"));
+            assert_eq!(e.src.attrs.remote_port, Some(51000));
+        }
+        for flag in [serde_json::json!(true), serde_json::json!("true")] {
+            let mut ids = Identities::new();
+            let evs = mapped_events(&inbound(flag), &mut ids);
+            assert_eq!(evs[0].kind, EdgeKind::Connect);
+            assert_eq!(evs[0].dst.attrs.remote_addr.as_deref(), Some("10.0.0.9"));
+        }
+    }
+
+    #[test]
+    fn a_connection_with_no_recognisable_direction_is_refused_and_counts_nothing() {
+        for flag in [serde_json::json!("maybe"), serde_json::json!(1)] {
+            let mut ids = Identities::new();
+            assert!(matches!(
+                map_record(&inbound(flag), &mut ids),
+                Mapped::Malformed { .. }
+            ));
+            assert_eq!(ids.values_dropped(), 0);
+        }
+        let mut r = inbound(serde_json::json!(true));
+        r["Event"]["EventData"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Initiated");
+        let mut ids = Identities::new();
+        assert!(matches!(map_record(&r, &mut ids), Mapped::Malformed { .. }));
+    }
+
+    #[test]
+    fn a_refused_record_bumps_no_counter() {
+        let mut r = create(GUID, 1000);
+        let d = r["Event"]["EventData"].as_object_mut().unwrap();
+        d.insert("UtcTime".into(), serde_json::json!("garbage"));
+        d.insert("ProcessId".into(), serde_json::json!(-5));
+        d.remove("Image");
+        let mut ids = Identities::new();
+        assert!(matches!(map_record(&r, &mut ids), Mapped::Malformed { .. }));
+        assert_eq!(ids.values_dropped(), 0);
+        assert_eq!(ids.assumed_records(), 0);
+    }
+
+    #[test]
+    fn two_casings_of_a_path_or_user_are_one_entity_and_the_spelling_is_kept() {
+        assert_eq!(
+            Identities::file("C:\\Windows\\System32\\cmd.exe"),
+            Identities::file("c:\\windows\\system32\\CMD.EXE")
         );
         assert_eq!(
-            ids.values_dropped(),
-            0,
-            "nothing was lost, so nothing may be counted as lost"
+            Identities::user("CORP\\Alice"),
+            Identities::user("corp\\alice")
         );
-        match map_record(&r, &mut ids) {
-            Mapped::Lifetime { ts, .. } => assert_eq!(ts.0, 1_767_225_605_000_000_000),
-            other => panic!("a terminate is a lifetime fact, got {other:?}"),
+        let mut r = create(GUID, 1000);
+        r["Event"]["EventData"]["Image"] = serde_json::json!("C:\\Windows\\System32\\CMD.EXE");
+        let mut ids = Identities::new();
+        let evs = mapped_events(&r, &mut ids);
+        let exec = evs.iter().find(|e| e.kind == EdgeKind::Exec).unwrap();
+        assert_eq!(
+            exec.src.attrs.path.as_deref(),
+            Some("C:\\Windows\\System32\\CMD.EXE")
+        );
+        let plain = mapped_events(&create(GUID, 1000), &mut Identities::new());
+        let plain_exec = plain.iter().find(|e| e.kind == EdgeKind::Exec).unwrap();
+        assert_eq!(exec.src.id, plain_exec.src.id);
+    }
+
+    #[test]
+    fn an_endpoint_without_a_port_never_merges_with_a_port_keyed_one() {
+        let mut ids = Identities::new();
+        let none = ids.endpoint("10.0.0.9", None);
+        for p in [0u16, 80, 443, u16::MAX] {
+            assert_ne!(none, ids.endpoint("10.0.0.9", Some(p)));
         }
+    }
+
+    #[test]
+    fn an_absent_port_is_weak_but_nothing_was_dropped() {
+        let mut r = connect(serde_json::json!(1));
+        r["Event"]["EventData"]
+            .as_object_mut()
+            .unwrap()
+            .remove("DestinationPort");
+        let mut ids = Identities::new();
+        let evs = mapped_events(&r, &mut ids);
+        assert_eq!(evs.len(), 1);
+        assert_eq!(ids.values_dropped(), 0, "nothing was read and discarded");
+        assert_eq!(ids.weakly_keyed_entities(), 1);
     }
 
     #[test]
