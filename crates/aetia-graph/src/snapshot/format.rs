@@ -210,6 +210,7 @@ pub enum SectionId {
     NodeUsername = 13,
     NodeLocalAddr = 14,
     NodeRemoteAddr = 15,
+    NodeGid = 16,
     EdgeSrc = 20,
     EdgeDst = 21,
     EdgeKind = 22,
@@ -233,7 +234,6 @@ pub enum SectionId {
     SeveredNode = 71,
     SeveredReason = 72,
     Manifest = 80,
-    NodeGid = 90,
 }
 
 impl SectionId {
@@ -248,6 +248,7 @@ impl SectionId {
         SectionId::NodePid,
         SectionId::NodePpid,
         SectionId::NodeUid,
+        SectionId::NodeGid,
         SectionId::NodeLocalPort,
         SectionId::NodeRemotePort,
         SectionId::NodePath,
@@ -279,7 +280,6 @@ impl SectionId {
         SectionId::SeveredNode,
         SectionId::SeveredReason,
         SectionId::Manifest,
-        SectionId::NodeGid,
     ];
 
     /// The element width each section is cast to when it is read. The
