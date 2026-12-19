@@ -2045,7 +2045,7 @@ are measured rather than idle. The baseline also moved from 300 nodes to 200
 `duplicate_edge_ratio_millionths` rose from 379,283 to 896,613, because a
 process making many events over a few files repeats pairs constantly, as real
 telemetry does; and `degree_p50` went from 13 to 24 and `degree_p99` from 260 to
-468. Only three of fourteen edge kinds and two of five node kinds occur.
+468. Only three of fifteen edge kinds and two of six node kinds occur.
 
 **What is still unproven.** The neighbourhood width, the working-set sizes and
 the window lengths were picked and then measured; none is derived from real
@@ -2789,9 +2789,16 @@ set, because blessing there would overwrite the gate instead of running it. `res
 machine-dependent figures are inspectable without gating anything.
 
 Platform status: **not currently observed.** `bench/baselines/quick.json` was
-re-blessed at commit `5c6eb2b` for snapshot format 7, whose report block gained
-the three fidelity counters: `section_bytes.60` moved from 288 to 312. That is
-the only metric that moved.
+re-blessed for snapshot format 8, which added the group identity node, the last
+step landing at commit `30b8381`. Three metrics moved: `section_bytes.60` from
+312 to 328, because both per-kind arrays in `ReportBlock` grew one slot; a new
+`section_bytes."16"` of 800 bytes, the `NodeGid` column, which is 200 nodes of
+4 bytes in the quick workload; and two new keys, `nodes_by_kind.Group` and
+`edges_by_kind.RunsAsGroup`, both zero, because the synthetic workload emits
+neither kind and the per-kind maps are keyed by kind name, so a kind appears as
+soon as it exists. Before that the baseline was re-blessed at commit `5c6eb2b`
+for snapshot format 7, whose report block gained the three fidelity counters:
+`section_bytes.60` moved from 288 to 312. That is the only metric that moved.
 The observations described below were made against superseded baselines and do
 not transfer. The format 6 re-bless added a `deduped: u64`, moving
 `section_bytes.60` from 280 to 288, and that was the only metric that moved
