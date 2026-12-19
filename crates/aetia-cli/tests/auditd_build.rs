@@ -38,8 +38,8 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
         "the auditd counts are reported: {summary}"
     );
     // The range is pinned as a RENDERED DATE, not as an integer. The fixture's
-    // headers read 100.000 and 105.000, so under the nanosecond unit the model
-    // documents this is 00:01:40 .. 00:01:45 on the epoch day. Pinned as a
+    // headers read 100.000 and 106.000, so under the nanosecond unit the model
+    // documents this is 00:01:40 .. 00:01:46 on the epoch day. Pinned as a
     // bare integer the same line read as plausible for four tasks while the
     // adapter built milliseconds: a date is self-checking, an integer with no
     // unit is not.
@@ -47,7 +47,7 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
         line(&summary, "timestamp range:"),
         concat!(
             "timestamp range: 1970-01-01T00:01:40.000000000Z .. ",
-            "1970-01-01T00:01:45.000000000Z (file order, not min and max; a reversed range ",
+            "1970-01-01T00:01:46.000000000Z (file order, not min and max; a reversed range ",
             "means rotated files were concatenated newest-first)"
         ),
         "the range is a date, so a wrong scale is visible: {summary}"
@@ -76,16 +76,16 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
 /// conservation identities. C.6 publishes both as what an operator reads
 /// first, so they are a contract.
 const AUDITD_SUMMARY_TAIL: &str = concat!(
-    "nodes: 7   edges: 7\n",
-    "node kinds: Process 2   File 3   NetworkEndpoint 1   User 1\n",
-    "edge kinds: Exec 1   Spawn 1   Write 1   Read 1   Create 1   Connect 1   RunsAs 1\n",
-    "auditd: lines: 11   unparseable: 0   grouped: 11\n",
-    "groups: 6   mapped: 6   gaps: 0   damaged: 0   reopened serials: 0\n",
+    "nodes: 8   edges: 8\n",
+    "node kinds: Process 2   File 3   NetworkEndpoint 1   User 1   Group 1\n",
+    "edge kinds: Exec 1   Spawn 1   Write 1   Read 1   Create 1   Connect 1   RunsAs 1   RunsAsGroup 1\n",
+    "auditd: lines: 12   unparseable: 0   grouped: 12\n",
+    "groups: 7   mapped: 7   gaps: 0   damaged: 0   reopened serials: 0\n",
     "path-only files: 0   pid generations: 0\n",
-    "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:45.000000000Z ",
+    "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:46.000000000Z ",
     "(file order, not min and max; a reversed range means rotated files were concatenated ",
     "newest-first)\n",
-    "events seen: 7   mapped: 7   dropped: 0   malformed: 0   unsupported: 0\n",
+    "events seen: 8   mapped: 8   dropped: 0   malformed: 0   unsupported: 0\n",
     "attribute conflicts: 0   kind collisions: 0   duplicate edges: 0\n",
     "severed nodes: 0 (inbound 0, outbound 0; a node both ways is counted once here and in ",
     "each direction)\n",
@@ -117,21 +117,21 @@ fn the_whole_auditd_summary_is_pinned_byte_for_byte() {
     );
 }
 
-/// A bare `aetia build` on the same trace. Nothing collapses here (seven edges
-/// of seven distinct kinds), so the summary differs from the plain one by
+/// A bare `aetia build` on the same trace. Nothing collapses here (eight edges
+/// of eight distinct kinds), so the summary differs from the plain one by
 /// exactly the `EDGES DEDUPLICATED` line, which sits after the graph report's
 /// `unattributable drops` line and before the closing `note:`.
 const AUDITD_DEFAULT_SUMMARY_TAIL: &str = concat!(
-    "nodes: 7   edges: 7\n",
-    "node kinds: Process 2   File 3   NetworkEndpoint 1   User 1\n",
-    "edge kinds: Exec 1   Spawn 1   Write 1   Read 1   Create 1   Connect 1   RunsAs 1\n",
-    "auditd: lines: 11   unparseable: 0   grouped: 11\n",
-    "groups: 6   mapped: 6   gaps: 0   damaged: 0   reopened serials: 0\n",
+    "nodes: 8   edges: 8\n",
+    "node kinds: Process 2   File 3   NetworkEndpoint 1   User 1   Group 1\n",
+    "edge kinds: Exec 1   Spawn 1   Write 1   Read 1   Create 1   Connect 1   RunsAs 1   RunsAsGroup 1\n",
+    "auditd: lines: 12   unparseable: 0   grouped: 12\n",
+    "groups: 7   mapped: 7   gaps: 0   damaged: 0   reopened serials: 0\n",
     "path-only files: 0   pid generations: 0\n",
-    "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:45.000000000Z ",
+    "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:46.000000000Z ",
     "(file order, not min and max; a reversed range means rotated files were concatenated ",
     "newest-first)\n",
-    "events seen: 7   mapped: 7   dropped: 0   malformed: 0   unsupported: 0\n",
+    "events seen: 8   mapped: 8   dropped: 0   malformed: 0   unsupported: 0\n",
     "attribute conflicts: 0   kind collisions: 0   duplicate edges: 0\n",
     "severed nodes: 0 (inbound 0, outbound 0; a node both ways is counted once here and in ",
     "each direction)\n",

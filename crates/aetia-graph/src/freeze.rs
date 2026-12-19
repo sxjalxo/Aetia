@@ -77,6 +77,7 @@ impl GraphBuilder {
             cols.node_pid.push(n.attrs.pid.unwrap_or(NONE_U32));
             cols.node_ppid.push(n.attrs.ppid.unwrap_or(NONE_U32));
             cols.node_uid.push(n.attrs.uid.unwrap_or(NONE_U32));
+            cols.node_gid.push(n.attrs.gid.unwrap_or(NONE_U32));
             cols.node_local_port
                 .push(n.attrs.local_port.map_or(NONE_U32, u32::from));
             cols.node_remote_port

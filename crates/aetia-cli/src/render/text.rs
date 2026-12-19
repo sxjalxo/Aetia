@@ -40,6 +40,12 @@ pub fn describe_node(g: &Graph, id: NodeId) -> String {
         ),
         NodeKind::Pipe => "Pipe".to_string(),
         NodeKind::User => format!("User {}", n.username().unwrap_or("(unnamed)")),
+        NodeKind::Group => format!(
+            "Group {}",
+            n.gid()
+                .map(|g| g.to_string())
+                .unwrap_or_else(|| "(unknown)".into())
+        ),
     }
 }
 

@@ -346,29 +346,43 @@ Stated here rather than discovered later.
   assumption was made. Requiring the field was rejected for this change
   alone, not on principle.
 
-- **A group-identity change is recognised and cannot be represented.**
-  `setgid`, `setregid` and `setresgid` are real privilege transitions, and the
-  model has no node for what they change: §4's `NodeKind` is a closed, persisted
-  enum carrying `Process`, `File`, `NetworkEndpoint`, `Pipe` and `User`, with no
-  group. The adapter therefore counts them as damage with a reason naming the
-  missing node kind, rather than leaving them in the `unmapped syscall` bucket,
-  so a reader can tell "this adapter ignores it" from "this model has no node
-  for it" — the same distinction a unix-socket `connect` already carries. The
-  consequence is that a process which drops only its group privileges shows no
-  transition at all, and a `RunsAs` from the uid-side `User` node would be worse
-  than silence, since it would assert a uid the process never held. Adding a
-  group node is a `NodeKind` variant, which the snapshot persists, so it is a
-  format change and its own design pass; §11 records it as what the gid half is
-  waiting on. `setfsuid` and `setfsgid` are a different case and stay unmapped
-  with the long tail: they change the identity used for file-access checks
-  alone, not the identity the process acts under.
+- **A group-identity change is represented, and the mapping has never run on
+  real telemetry.** `setgid`, `setregid` and `setresgid` map to a
+  `RunsAsGroup` edge from a `Group` node to the process, the gid half of what
+  `setuid`, `setreuid` and `setresuid` already did for the uid. This was once
+  a limitation of the model: §4's `NodeKind` carried `User` and no group, so
+  the adapter counted these calls as damage with a reason naming the missing
+  node kind, and a process that dropped only its group privileges showed no
+  transition at all. Adding the node was a `NodeKind` variant, which the
+  snapshot persists, so it was a format change (7 to 8), and format 7
+  snapshots are rebuilt rather than converted. The effective gid is the
+  identity, read from `a0` for `setgid` and `a1` for the other two, and a `-1`
+  argument is a gap rather than damage, exactly as for the uid. `setfsgid` and
+  `setgroups` remain out, unmapped with the long tail. `setfsgid` changes the
+  identity used for file-access checks alone, not the identity the process
+  acts under. `setgroups` replaces the supplementary group list, which is
+  membership and not a gid the process runs as; see the entry on
+  `Principal.groupIds` below for why membership has no edge.
 
   Also unmeasured: the mapping has never run on real telemetry. C.7's capture
   is private and uncommitted, but its damage taxonomy names `sendto` as the
   only unmapped syscall it contained, so it held no transition of either kind
   — which is also why C.7's published counts are unaffected by this and did
-  not need re-running. What exists is unit tests over synthetic groups, which
-  is implementation evidence and not a measurement.
+  not need re-running, and why the shipped uid half is equally unmeasured.
+  What exists is unit tests over synthetic groups, which is implementation
+  evidence and not a measurement. The E3 rebuild at format 8 shows the new
+  kind and section moved nothing in ingest; it exercises no gid transition,
+  because the CADETS adapter reads none.
+- **CDM group membership is unread, not unrepresentable.** `Principal` in
+  `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
+  CADETS adapter reads none of it, so a `Group` node is only ever created by
+  an auditd gid transition. Membership is a timeless fact and every edge in
+  this model carries a timestamp, so it has no natural edge here: a
+  `Group`-to-`User` edge would have to invent a time, or be stamped with the
+  moment the principal record was read, which says nothing about when the
+  membership began. It is left unread rather than modelled badly. Reading it
+  would be its own design pass, and probably an attribute or a section and not
+  an edge.
 - **`--limit` cuts an auditd read at a line, not at an event boundary, and
   the group it lands in is kept.** The cap counts framed lines, on the read
   path and the followed one alike, because one audit event spans several lines
@@ -446,14 +460,25 @@ Stated here rather than discovered later.
   0, and zero uses is zero entities, so every published figure stays as
   measured and was not re-measured. The printed label `path-only files:` is
   unchanged.
-- **The format moved 6 to 7, and every snapshot built before it stays
-  unreadable.** The check is a strict `!=` with no migration path. The E3
-  build has since been rebuilt from its three source inputs as
-  `Data/tc-e3-work/e3-v7.aetia`, which reproduces the build report in
-  [the E3 run](e3-run.md). `e3-v6.aetia` is still on disk and is
-  not readable; neither is `e3-plain.aetia`, stranded at format 5 since
-  before this. `bench-work/bench.aetia` needs no deliberate rebuild, because
-  it is scratch that any `aetia bench` run over its work directory
-  overwrites (`bench_cmd.rs`). Rebuilding from the source log, rather than
-  migrating, remains what this project does when a snapshot is next
-  needed.
+- **The format moved 7 to 8, and every snapshot built before it stays
+  unreadable.** The check is a strict `!=` with no migration path. The 6 to 7
+  change left an entry here saying so rather than a stale one, and this replaces
+  it for the same reason. `Data/tc-e3-work/e3-v7.aetia` has now joined
+  `e3-v6.aetia` and `e3-plain.aetia` (stranded at format 5 since before either)
+  as a file the current binary refuses; the E3 build is not kept at format 8 on
+  disk, and the figures in [the E3 run](e3-run.md) stand as measured against the
+  snapshots they were taken on. `bench-work/bench.aetia` needs no deliberate
+  rebuild, because it is scratch that any `aetia bench` run over its work
+  directory overwrites (`bench_cmd.rs`). Rebuilding from the source log, rather
+  than migrating, remains what this project does when a snapshot is next needed.
+- **A `Group` node's gid is absent from the query JSON.** `aetia why`,
+  `descendants` and `impact` with `--format json` render a `Group` node with
+  every typed attribute null, because `node_json` (`render/json.rs`) has no
+  `gid` key. The text and dot renderers both show it, as `Group 1000`, so the
+  same query reads differently by format, and `Group` is the only node kind
+  whose sole attribute has no JSON key. This is deliberate and deferred, not an
+  oversight: adding the key changes the shape of the query document, which moves
+  its `schema_version` (4), and the change that introduced the node kind had to
+  leave every schema version where it was. The key is therefore added by the
+  next change that moves that version anyway, and until then a consumer of the
+  JSON that needs the gid reads it from the text output.

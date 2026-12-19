@@ -1,6 +1,15 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 8 for the `Group` node kind and the `RunsAsGroup` edge kind: a
+/// process that changes its group identity now has a node to point at, where
+/// before the adapter could only count the call as damage. Both per-kind
+/// arrays in `ReportBlock` grew by one slot, taking the block from 312 to 328
+/// bytes. Format 8 also adds the `NodeGid` section, so a group node carries
+/// the gid it stands for; a format 7 snapshot has neither the section nor the
+/// wider arrays, and is rebuilt rather than converted. Forward-only, as every
+/// bump before it.
+///
 /// Bumped to 7 for the three fidelity counters in `ReportBlock`:
 /// `values_dropped`, `assumed_records` and `weakly_keyed_entities`. What a
 /// build discarded, assumed, or keyed weakly qualifies the graph and was
@@ -38,7 +47,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 7;
+pub const FORMAT_VERSION: u32 = 8;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -106,8 +115,8 @@ pub struct ReportBlock {
     pub values_dropped: u64,
     pub assumed_records: u64,
     pub weakly_keyed_entities: u64,
-    pub nodes_by_kind: [u64; 5],
-    pub edges_by_kind: [u64; 14],
+    pub nodes_by_kind: [u64; 6],
+    pub edges_by_kind: [u64; 15],
 }
 
 /// The report block's serialized size, pinned.
@@ -135,6 +144,12 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 328 = source_name (4) + adapter_version (4) + nineteen u64 counters
+        // and flags (152) + nodes_by_kind [u64; 6] (48) + edges_by_kind
+        // [u64; 15] (120). Alignment is 8 and 328 is a multiple of it, so the
+        // struct carries no trailing pad either. Format 7's 312 is the same
+        // sum over the five node kinds and fourteen edge kinds it had.
+        //
         // 312 = source_name (4) + adapter_version (4) + nineteen u64 counters
         // and flags (152) + nodes_by_kind [u64; 5] (40) + edges_by_kind
         // [u64; 14] (112). Alignment is 8 and 312 is a multiple of it, so the
@@ -147,6 +162,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            8 => 328,
             7 => 312,
             6 => 288,
             v => panic!(
@@ -194,6 +210,7 @@ pub enum SectionId {
     NodeUsername = 13,
     NodeLocalAddr = 14,
     NodeRemoteAddr = 15,
+    NodeGid = 16,
     EdgeSrc = 20,
     EdgeDst = 21,
     EdgeKind = 22,
@@ -223,7 +240,7 @@ impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 38] = [
+    pub(crate) const ALL: [SectionId; 39] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -231,6 +248,7 @@ impl SectionId {
         SectionId::NodePid,
         SectionId::NodePpid,
         SectionId::NodeUid,
+        SectionId::NodeGid,
         SectionId::NodeLocalPort,
         SectionId::NodeRemotePort,
         SectionId::NodePath,
@@ -277,6 +295,7 @@ impl SectionId {
             SectionId::NodePid
             | SectionId::NodePpid
             | SectionId::NodeUid
+            | SectionId::NodeGid
             | SectionId::NodeLocalPort
             | SectionId::NodeRemotePort
             | SectionId::NodePath
@@ -331,6 +350,7 @@ impl SectionId {
             | SectionId::NodePid
             | SectionId::NodePpid
             | SectionId::NodeUid
+            | SectionId::NodeGid
             | SectionId::NodeLocalPort
             | SectionId::NodeRemotePort
             | SectionId::NodePath

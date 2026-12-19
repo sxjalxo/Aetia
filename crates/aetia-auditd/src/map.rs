@@ -76,20 +76,13 @@ fn gap(reason: impl Into<String>) -> Mapped {
 /// Longest input-derived value allowed inside a drop reason.
 const REASON_VALUE_MAX: usize = 32;
 
-/// An input-derived value, bounded for interpolation into a drop reason.
-///
-/// A reason becomes a key in `AuditdSource::reasons()`, which lives for the
-/// source's lifetime and is printed verbatim into the ingest report, so a token
-/// lifted out of a record must not carry its length in with it: a 4,096-byte
-/// `res` value produced a 4,121-byte map key. The real capture's longest reason
-/// is 52 bytes in total, so 32 bytes of value loses nothing that matters, and
-/// the marker says the value was cut rather than being that short.
 /// `-1` in a `setre*`/`setres*` argument means "leave this id alone", and it
 /// reaches the log as `ffffffff`. The number is `u32::MAX`, which is also the
 /// snapshot's absent-attribute sentinel and the kernel's unset login uid
 /// (`AUID_UNSET`); those are three unrelated meanings of one value, so this
-/// carries its own name rather than borrowing one of theirs.
-const UID_UNCHANGED: u32 = u32::MAX;
+/// carries its own name rather than borrowing one of theirs. It is the same
+/// sentinel for the uid and the gid arguments.
+const ID_UNCHANGED: u32 = u32::MAX;
 
 /// `AUDIT_ARCH_*` in `linux/audit.h` is an ELF machine number OR'd with flags
 /// for word size and endianness. Composed here rather than written as a single
@@ -140,6 +133,14 @@ fn foreign_architecture(arch: &str) -> Option<String> {
     }
 }
 
+/// An input-derived value, bounded for interpolation into a drop reason.
+///
+/// A reason becomes a key in `AuditdSource::reasons()`, which lives for the
+/// source's lifetime and is printed verbatim into the ingest report, so a token
+/// lifted out of a record must not carry its length in with it: a 4,096-byte
+/// `res` value produced a 4,121-byte map key. The real capture's longest reason
+/// is 52 bytes in total, so 32 bytes of value loses nothing that matters, and
+/// the marker says the value was cut rather than being that short.
 fn bounded(v: &str) -> String {
     if v.len() <= REASON_VALUE_MAX {
         return v.to_string();
@@ -431,7 +432,7 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
                     lost(ids, pid, Severed::Inbound),
                 );
             };
-            if uid == UID_UNCHANGED {
+            if uid == ID_UNCHANGED {
                 // Nothing was lost: the call succeeded and deliberately left
                 // this id alone, so there is no transition to record.
                 return gap(format!(
@@ -447,15 +448,38 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
             let proc = process_ref(ids, pid);
             Mapped::Events(vec![ev(EdgeKind::RunsAs, user, proc)])
         }
-        SYS_SETGID | SYS_SETREGID | SYS_SETRESGID => unsupported(
-            // Recognised and unrepresentable, which is a different fact from
-            // unmapped, exactly as a unix-socket connect is. `NodeKind` is a
-            // closed enum carrying `User` and no group, so a `RunsAs` has
-            // nothing to start from. Giving it the `User` node for the gid
-            // would claim a uid the process never held.
-            format!("syscall {nr} changes group identity, and the model has no group node kind"),
-            lost(ids, pid, Severed::Inbound),
-        ),
+        SYS_SETGID | SYS_SETREGID | SYS_SETRESGID => {
+            // The effective gid is the identity the process acts under, the
+            // same choice the uid arm above makes and for the same reason.
+            let reg = if nr == SYS_SETGID { "a0" } else { "a1" };
+            let Some(raw) = hex_field(sys, reg) else {
+                return unsupported(
+                    format!("privilege transition syscall {nr} has no {reg}"),
+                    lost(ids, pid, Severed::Inbound),
+                );
+            };
+            let Ok(gid) = u32::try_from(raw) else {
+                return unsupported(
+                    format!("privilege transition syscall {nr} has a {reg} outside u32"),
+                    lost(ids, pid, Severed::Inbound),
+                );
+            };
+            if gid == ID_UNCHANGED {
+                // Nothing was lost: the call succeeded and deliberately left
+                // this id alone, so there is no transition to record.
+                return gap(format!(
+                    "syscall {nr} left the effective gid unchanged ({reg} = -1)"
+                ));
+            }
+            let mut group = EntityRef::new(Identities::group(gid), NodeKind::Group);
+            group.attrs.gid = Some(gid);
+            // Deliberately nothing on the process, for the reason the uid arm
+            // gives above: changing the id is what the call IS, and writing
+            // it as a process attribute would make every privilege drop
+            // collide with the id the process held before.
+            let proc = process_ref(ids, pid);
+            Mapped::Events(vec![ev(EdgeKind::RunsAsGroup, group, proc)])
+        }
         SYS_OPEN | SYS_OPENAT => map_open(g, sys, nr, pid, ids, &ev),
         SYS_CONNECT => {
             let Some(saddr) = g.first("SOCKADDR").and_then(|s| field(s, "saddr")) else {
@@ -913,6 +937,13 @@ mod tests {
     fn a_unix_connect_is_unsupported_and_attributed_outbound() {
         let r = connect_drop("01002F746D702F73");
         assert!(r.contains("family 1"), "{r}");
+        // Recognised and unrepresentable, not ignored. The gid transition
+        // carried this assertion until it became a `RunsAsGroup` edge, and
+        // an AF_UNIX connect is now the clearest case of the distinction.
+        assert!(
+            !r.contains("unmapped"),
+            "an AF_UNIX connect is recognised, not unmapped: {r}"
+        );
     }
 
     #[test]
@@ -1155,28 +1186,59 @@ mod tests {
         assert_eq!(e[0].dst.attrs.uid, None, "the edge carries the change");
     }
 
-    /// A gid transition is real and unrepresentable: `NodeKind` is a closed
-    /// enum with no group identity, so there is nothing for a `RunsAs` to
-    /// start from. Named rather than left in the `unmapped syscall` bucket,
-    /// the way an unrepresentable connect is named, because a reader has to
-    /// be able to tell "this adapter ignores it" from "this model has no
-    /// node for it".
+    /// The gid twin of the setuid test. A successful `setgid` changes the
+    /// identity the process acts under, so it is an edge, not damage.
     #[test]
-    fn a_group_id_transition_is_named_rather_than_left_unmapped() {
-        for nr in [106, 114, 119] {
-            let line = format!(
-                "type=SYSCALL msg=audit(5.0:1): syscall={nr} success=yes a0=3e8 pid=10 ppid=1"
-            );
-            let r = drop_reason(&[&line]);
-            assert!(
-                r.contains("group"),
-                "syscall {nr} must say why it cannot map: {r}"
-            );
-            assert!(
-                !r.contains("unmapped"),
-                "syscall {nr} is recognised, not unmapped: {r}"
-            );
+    fn a_setgid_is_a_runs_as_group_edge_to_the_new_effective_group() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=106 success=yes a0=3e8 pid=10 ppid=1",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::RunsAsGroup);
+        assert_eq!(e[0].src.kind, NodeKind::Group);
+        assert_eq!(e[0].src.attrs.gid, Some(1000));
+        assert_eq!(e[0].src.attrs.uid, None);
+        assert_eq!(e[0].dst.kind, NodeKind::Process);
+        assert_eq!(e[0].dst.attrs.pid, Some(10));
+        assert_eq!(e[0].dst.attrs.gid, None, "the edge carries the change");
+    }
+
+    /// `setregid` and `setresgid` can change several ids at once and only the
+    /// effective one is the identity the process acts under. A real gid in
+    /// `a0` that must NOT be chosen, so the test fails against an
+    /// implementation reading either register.
+    #[test]
+    fn setresgid_takes_its_identity_from_the_effective_gid_not_the_real_one() {
+        for line in [
+            "type=SYSCALL msg=audit(5.0:1): syscall=119 success=yes a0=7b a1=3e8 a2=0 pid=10 ppid=1",
+            "type=SYSCALL msg=audit(5.0:1): syscall=114 success=yes a0=7b a1=3e8 pid=10 ppid=1",
+        ] {
+            let e = events(&[line]);
+            assert_eq!(e.len(), 1, "{line}");
+            assert_eq!(e[0].kind, EdgeKind::RunsAsGroup, "{line}");
+            assert_eq!(e[0].src.attrs.gid, Some(1000), "{line}: egid, not rgid");
         }
+    }
+
+    /// -1 means "leave this id alone", so nothing was lost and there is no
+    /// transition to record.
+    #[test]
+    fn a_setregid_that_leaves_the_effective_gid_alone_is_a_gap_not_an_edge() {
+        let lines =
+            ["type=SYSCALL msg=audit(5.0:1): syscall=114 success=yes a0=7b a1=ffffffff pid=10 ppid=1"];
+        assert!(is_gap(&lines), "{}", drop_reason(&lines));
+        assert!(
+            drop_reason(&lines).contains("effective gid"),
+            "the reason says which id was unchanged: {}",
+            drop_reason(&lines)
+        );
+    }
+
+    /// The domain tag is the only thing keeping these apart. Without this
+    /// test a refactor could collapse them and nothing else would fail.
+    #[test]
+    fn a_gid_and_a_uid_of_the_same_number_are_different_entities() {
+        assert_ne!(Identities::group(1000), Identities::user(1000));
     }
 
     /// A uid names an account, so the user a transition reaches and the user

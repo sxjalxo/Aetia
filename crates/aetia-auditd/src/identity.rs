@@ -112,6 +112,12 @@ impl Identities {
         EntityId(hash128("user", &[&uid.to_be_bytes()]))
     }
 
+    /// A unix group. The `"group"` tag is what keeps gid 5 and uid 5 apart;
+    /// without it they would hash to the same entity.
+    pub fn group(gid: u32) -> EntityId {
+        EntityId(hash128("group", &[&gid.to_be_bytes()]))
+    }
+
     /// Distinct entities whose identity used a weaker key than the input
     /// offered. Counts issued identities, not references to them.
     ///

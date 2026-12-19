@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// The clean trace, RAW format. Six groups covering all seven mapped edge kinds.
+/// The clean trace, RAW format. Seven groups covering eight mapped edge kinds.
 const CLEAN: &[&str] = &[
     r#"type=USER_START msg=audit(100.000:1): pid=200 uid=0 auid=1000 res=success"#,
     r#"type=SYSCALL msg=audit(101.000:2): arch=c000003e syscall=56 success=yes exit=201 a0=1200011 items=0 ppid=1 pid=200 auid=1000 uid=0 comm="worker" exe="/opt/app/worker""#,
@@ -16,6 +16,7 @@ const CLEAN: &[&str] = &[
     r#"type=PATH msg=audit(104.000:5): item=1 name="/var/cache/render/out.html" inode=4031 dev=08:01 nametype=CREATE"#,
     r#"type=SYSCALL msg=audit(105.000:6): arch=c000003e syscall=42 success=yes exit=0 a0=5 a1=7f0000000300 a2=10 items=0 ppid=200 pid=201 auid=1000 uid=0 comm="render" exe="/opt/app/render""#,
     r#"type=SOCKADDR msg=audit(105.000:6): saddr=020001BBC000020A0000000000000000"#,
+    r#"type=SYSCALL msg=audit(106.000:7): arch=c000003e syscall=106 success=yes exit=0 a0=3e8 items=0 ppid=200 pid=201 auid=1000 uid=0 comm="render" exe="/opt/app/render""#,
 ];
 
 /// The enriched tail for one RAW line: the Group Separator, then resolved
@@ -49,7 +50,7 @@ fn write_lines(dir: &Path, name: &str, lines: &[&str]) -> std::io::Result<PathBu
     Ok(path)
 }
 
-/// Six groups exercising all seven mapped edge kinds once, in order.
+/// Seven groups exercising eight mapped edge kinds once, in order.
 pub fn auditd_clean_trace(dir: &Path) -> std::io::Result<PathBuf> {
     write_lines(dir, "auditd_clean.log", CLEAN)
 }
@@ -133,7 +134,7 @@ mod tests {
         (evs, s)
     }
 
-    /// The clean trace is built so that each of the seven mapped edge kinds
+    /// The clean trace is built so that each of the eight mapped edge kinds
     /// occurs exactly once, in this order. Asserting the ordered sequence
     /// rather than a deduped set also pins that a log adapter emits its edges
     /// in log order.
@@ -152,23 +153,24 @@ mod tests {
                 EdgeKind::Create,
                 EdgeKind::Write,
                 EdgeKind::Connect,
+                EdgeKind::RunsAsGroup,
             ]
         );
         // §4: `source_offset` is mandatory on every edge and must not be
         // compromised for space, and for auditd it is the audit SERIAL — what
         // correlates the several lines of one logical event, and so what a
-        // reader would search the log for. The trace's serials are 1..6 in
+        // reader would search the log for. The trace's serials are 1..7 in
         // order, and group 5 emits two edges, so `Create` and `Write` share
         // serial 5. Without this, every auditd edge could ship with a
         // constant provenance pointer and nothing would notice.
         assert_eq!(
             evs.iter().map(|e| e.source_offset).collect::<Vec<u64>>(),
-            vec![1, 2, 3, 4, 5, 5, 6],
+            vec![1, 2, 3, 4, 5, 5, 6, 7],
             "each edge points back at the serial of the group that produced it"
         );
         let c = s.counts();
-        assert_eq!(c.groups, 6);
-        assert_eq!(c.mapped_groups, 6);
+        assert_eq!(c.groups, 7);
+        assert_eq!(c.mapped_groups, 7);
         assert_eq!(c.gap_groups, 0);
         assert_eq!(c.unsupported_groups, 0);
         assert_eq!(c.unparseable_lines, 0);
@@ -200,7 +202,7 @@ mod tests {
         let text = std::fs::read_to_string(&p).expect("read");
         assert_eq!(
             text.matches('\u{1d}').count(),
-            11,
+            12,
             "one separator on every record of the clean trace"
         );
         let plain =
