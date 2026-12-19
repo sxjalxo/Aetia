@@ -15,12 +15,14 @@ pub enum Format {
 }
 
 /// Which adapter reads the input. `cadets` is the DARPA TC CDM18 Avro reader;
-/// `auditd` is the Linux audit log reader.
+/// `auditd` is the Linux audit log reader; `sysmon` is the Windows Sysmon
+/// reader over native `.evtx` files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum SourceKind {
     #[default]
     Cadets,
     Auditd,
+    Sysmon,
 }
 
 /// `inspect` reports counts and provenance of construction, which has no

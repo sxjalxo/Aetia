@@ -8,6 +8,7 @@ pub mod inspect;
 pub mod query_cmd;
 pub mod render;
 pub mod selector;
+mod sorted_json;
 pub mod time;
 
 pub use bench_cmd::{run_bench, BenchWhat};
