@@ -16,6 +16,9 @@ Source: [github.com/sxjalxo/Aetia](https://github.com/sxjalxo/Aetia)
 - [Why we refused CPR merging, and count dropped telemetry instead](why-we-refused-cpr-merging.md)
   — where the line between lossless and lossy graph reduction sits, and what
   replaces the reduction we declined.
+- [Why adding one node kind breaks the snapshot format](why-adding-one-node-kind-breaks-the-format.md)
+  — the model could not represent a group identity, so a privilege drop was
+  counted as damage. What the format break cost, and what it buys.
 
 ## Documents
 
