@@ -1699,7 +1699,7 @@ TEST-NET-1 (192.0.2.0/24): nothing from a real capture reaches the repository.
 
 | Fixture | Pins |
 |---|---|
-| `auditd_clean_trace` | six groups producing all seven mapped edge kinds exactly once, in log order |
+| `auditd_clean_trace` | seven groups producing all eight mapped edge kinds exactly once, in log order |
 | `auditd_clean_enriched_trace` | the same trace in `ENRICHED` format, asserted **indistinguishable** from the RAW one: identical events, identical entity ids, identical counts |
 | `auditd_false_dependency_trace` | the decisive property, carried to a second adapter and proven by a walk (§12.0) |
 | `auditd_damaged_trace` | one case per drop class: a gap, an attributed damage, an unparseable line, an unattributed damage |
