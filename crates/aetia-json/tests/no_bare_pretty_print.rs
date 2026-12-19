@@ -35,7 +35,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Index just past the `}` that closes the `{` at `open`, skipping braces
 /// inside comments, string literals (raw ones included) and char literals.
-fn after_balanced_block(b: &[u8], open: usize) -> usize {
+fn after_balanced_block(b: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut i = open;
     while i < b.len() {
@@ -65,7 +65,7 @@ fn after_balanced_block(b: &[u8], open: usize) -> usize {
                     j += 1;
                     loop {
                         if j >= b.len() {
-                            return b.len();
+                            return None;
                         }
                         if b[j] == b'"' && b[j + 1..].iter().take(hashes).all(|c| *c == b'#') {
                             j += 1 + hashes;
@@ -98,14 +98,16 @@ fn after_balanced_block(b: &[u8], open: usize) -> usize {
             b'}' => {
                 depth -= 1;
                 if depth == 0 {
-                    return i + 1;
+                    return Some(i + 1);
                 }
             }
             _ => {}
         }
         i += 1;
     }
-    b.len()
+    // Reached the end of the file without closing the block. Returning here
+    // would drop the rest of the file from the scan without a word.
+    None
 }
 
 /// The file with each `#[cfg(test)] mod name { ... }` block removed, however
@@ -114,7 +116,7 @@ fn after_balanced_block(b: &[u8], open: usize) -> usize {
 /// code after it is still scanned. Truncating at the first match instead hid
 /// everything below an inner attribute, which is how the snapshot format
 /// module and this branch's own source file went unscanned.
-fn non_test_code(text: &str) -> String {
+fn non_test_code(text: &str, name: &str) -> Result<String, String> {
     let b = text.as_bytes();
     let mut out = String::new();
     let mut from = 0;
@@ -126,7 +128,12 @@ fn non_test_code(text: &str) -> String {
         match (is_mod, text[after..].find('{')) {
             (true, Some(brace)) => {
                 out.push_str(&text[from..at]);
-                from = after_balanced_block(b, after + brace);
+                from = after_balanced_block(b, after + brace).ok_or_else(|| {
+                    format!(
+                        "{name}: a #[cfg(test)] mod at byte {at} never closes; the scanner \
+                         cannot tell where test code ends, so it refuses to guess"
+                    )
+                })?;
             }
             _ => {
                 out.push_str(&text[from..after]);
@@ -135,7 +142,12 @@ fn non_test_code(text: &str) -> String {
         }
     }
     out.push_str(&text[from..]);
-    out
+    Ok(out)
+}
+
+/// `non_test_code`, failing the test with the file's name if it cannot tell.
+fn scanned(text: &str, name: &str) -> String {
+    non_test_code(text, name).unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[test]
@@ -152,7 +164,7 @@ fn no_crate_pretty_prints_a_value_without_the_sorting_helper() {
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
             for pat in BARE {
-                let code = non_test_code(&text);
+                let code = scanned(&text, &f.display().to_string());
                 for (i, _) in code.match_indices(pat) {
                     let rest = &code[i + pat.len()..];
                     let arg: String = rest
@@ -183,7 +195,7 @@ fn the_lint_sees_what_it_claims_to() {
     let hits = files
         .iter()
         .map(|f| std::fs::read_to_string(f).unwrap())
-        .filter(|t| non_test_code(t).contains("serde_json::to_string_pretty("))
+        .filter(|t| scanned(t, "aetia-cli").contains("serde_json::to_string_pretty("))
         .count();
     assert_eq!(hits, 2, "expected the bench and eval typed-struct calls");
 }
@@ -204,7 +216,7 @@ fn the_scanner_reads_past_a_mid_file_cfg_test() {
             .join("format.rs"),
     )
     .unwrap();
-    let code = non_test_code(&format);
+    let code = scanned(&format, "format.rs");
     assert!(code.contains("pub enum SectionId"), "scanner stopped early");
     assert!(
         !code.contains("mod report_block_size"),
@@ -214,7 +226,7 @@ fn the_scanner_reads_past_a_mid_file_cfg_test() {
     // An inner `#[cfg(test)]` on a method, then production code below it.
     let source =
         std::fs::read_to_string(crates.join("aetia-sysmon").join("src").join("source.rs")).unwrap();
-    let code = non_test_code(&source);
+    let code = scanned(&source, "source.rs");
     assert!(
         code.contains("impl Source for SysmonSource"),
         "scanner stopped early"
@@ -224,9 +236,21 @@ fn the_scanner_reads_past_a_mid_file_cfg_test() {
     // Braces inside strings and comments in a test module must not end it early.
     let synthetic =
         "fn a() {}\n#[cfg(test)]\nmod t {\n let s = \"}\"; // }\n fn x() {}\n}\nfn after() {}\n";
-    let code = non_test_code(synthetic);
+    let code = scanned(synthetic, "synthetic.rs");
     assert!(
         code.contains("fn after()") && !code.contains("fn x()"),
         "{code}"
     );
+}
+
+/// A guard that goes blind in silence is the failure it exists to prevent, so
+/// a test module the scanner cannot close is an error naming the file.
+#[test]
+fn an_unterminated_test_module_fails_loudly_and_names_the_file() {
+    let e = non_test_code("fn a() {}\n#[cfg(test)]\nmod t {\n fn x() {\n", "broken.rs")
+        .expect_err("must not silently drop the tail");
+    assert!(e.contains("broken.rs"), "{e}");
+    // An unterminated string inside the module is the same failure.
+    let e = non_test_code("#[cfg(test)]\nmod t { let s = \"oops; }\n", "str.rs").unwrap_err();
+    assert!(e.contains("str.rs"), "{e}");
 }

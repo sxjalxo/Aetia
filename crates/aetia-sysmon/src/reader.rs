@@ -207,12 +207,18 @@ mod tests {
 
     #[derive(Debug, thiserror::Error)]
     #[error("outer failure")]
-    struct Outer(#[source] std::io::Error);
+    struct Outer(#[source] Middle);
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("middle failure")]
+    struct Middle(#[source] std::io::Error);
 
     #[test]
     fn full_chain_joins_the_error_and_every_cause_beneath_it() {
-        let e = Outer(std::io::Error::other("inner cause"));
-        assert_eq!(full_chain(&e), "outer failure: inner cause");
+        // Three levels, so a version that appends only the first `source()`
+        // instead of looping to the end of the chain is caught.
+        let e = Outer(Middle(std::io::Error::other("inner cause")));
+        assert_eq!(full_chain(&e), "outer failure: middle failure: inner cause");
         // No cause: just the message.
         assert_eq!(full_chain(&std::io::Error::other("alone")), "alone");
     }
