@@ -2,8 +2,9 @@
 //!
 //! Records arrive with `separate_json_attributes(true)`, so an element's
 //! attributes sit in a sibling `<Name>_attributes` key and `EventID` is a bare
-//! number. Field names for events 1, 3 and 5 are confirmed (spec 5.1); events
-//! 11, 23 and 26 are not mapped here.
+//! number. Field names for events 1, 3, 5 and 11 are confirmed (spec 5.1).
+//! File delete (23, 26) is not mapped: its field names are unconfirmed, and a
+//! wrong name reads absent without firing any counter.
 
 use aetia_model::{EdgeKind, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
 use serde_json::Value;
@@ -160,7 +161,7 @@ pub fn map_record(r: &Value, ids: &mut Identities) -> Mapped {
     let Some(id) = event_id(r) else {
         return malformed("record has no numeric EventID");
     };
-    if !matches!(id, 1 | 3) {
+    if !matches!(id, 1 | 3 | 11) {
         return Mapped::Unsupported { event_id: id };
     }
     let Some(data) = r.pointer("/Event/EventData").filter(|d| d.is_object()) else {
@@ -169,7 +170,8 @@ pub fn map_record(r: &Value, ids: &mut Identities) -> Mapped {
     let offset = record_id(r);
     let result = match id {
         1 => map_create(r, data, offset, ids),
-        _ => map_connect(r, data, offset, ids),
+        3 => map_connect(r, data, offset, ids),
+        _ => map_file_create(r, data, offset, ids),
     };
     result.unwrap_or_else(|m| m)
 }
@@ -266,6 +268,30 @@ fn map_connect(
         kind,
         src,
         dst,
+        source_offset: offset,
+    }]))
+}
+
+fn map_file_create(
+    r: &Value,
+    data: &Value,
+    offset: u64,
+    ids: &mut Identities,
+) -> Result<Mapped, Mapped> {
+    let guid = required(data, "ProcessGuid", 11)?;
+    let target = required(data, "TargetFilename", 11)?;
+    let ts = event_time(r, data, ids)
+        .ok_or_else(|| malformed("event 11 has no usable UtcTime or SystemTime"))?;
+    let pid = counted_number::<u32>(data, "ProcessId", ids);
+
+    let proc = process_ref(guid, pid, text(data, "Image"));
+    let mut file = EntityRef::new(Identities::file(target), NodeKind::File);
+    file.attrs.path = Some(target.to_owned());
+    Ok(Mapped::Events(vec![Event {
+        ts,
+        kind: EdgeKind::Create,
+        src: proc,
+        dst: file,
         source_offset: offset,
     }]))
 }
@@ -597,11 +623,93 @@ mod tests {
         }
     }
 
+    fn file_create(target: serde_json::Value) -> serde_json::Value {
+        record(
+            11,
+            serde_json::json!({
+                "UtcTime": "2026-01-01 00:00:02.250",
+                "ProcessGuid": GUID,
+                "ProcessId": 1000,
+                "Image": "C:\\Windows\\System32\\cmd.exe",
+                "TargetFilename": target
+            }),
+        )
+    }
+
+    #[test]
+    fn a_file_create_runs_from_the_process_to_the_file() {
+        let mut ids = Identities::new();
+        let r = file_create(serde_json::json!("C:\\Users\\alice\\a.txt"));
+        let evs = mapped_events(&r, &mut ids);
+        assert_eq!(evs.len(), 1);
+        let e = &evs[0];
+        assert_eq!(e.kind, EdgeKind::Create);
+        e.validate().expect("process to file");
+        assert_eq!(e.src.id, Identities::process(GUID));
+        assert_eq!(e.src.attrs.pid, Some(1000));
+        assert_eq!(e.dst.id, Identities::file("C:\\Users\\alice\\a.txt"));
+        assert_eq!(e.dst.attrs.path.as_deref(), Some("C:\\Users\\alice\\a.txt"));
+        assert_eq!(e.ts.0, 1_767_225_602_250_000_000);
+        assert_eq!(ids.values_dropped(), 0);
+        assert_eq!(ids.assumed_records(), 0);
+    }
+
+    #[test]
+    fn a_file_create_without_a_target_is_refused_and_counts_nothing() {
+        for bad in [serde_json::Value::Null, serde_json::json!("")] {
+            let mut r = file_create(bad);
+            let d = r["Event"]["EventData"].as_object_mut().unwrap();
+            // Every counter-bumping input is present and unusable, so a
+            // mapper that converted before checking would count them.
+            d.insert("UtcTime".into(), serde_json::json!("garbage"));
+            d.insert("ProcessId".into(), serde_json::json!(-5));
+            let mut ids = Identities::new();
+            match map_record(&r, &mut ids) {
+                Mapped::Malformed { reason } => {
+                    assert!(reason.contains("TargetFilename"), "{reason}")
+                }
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(ids.values_dropped(), 0);
+            assert_eq!(ids.assumed_records(), 0);
+        }
+        let mut r = file_create(serde_json::json!("x"));
+        r["Event"]["EventData"]
+            .as_object_mut()
+            .unwrap()
+            .remove("TargetFilename");
+        let mut ids = Identities::new();
+        assert!(matches!(map_record(&r, &mut ids), Mapped::Malformed { .. }));
+        assert_eq!(ids.values_dropped(), 0);
+    }
+
+    #[test]
+    fn two_casings_of_a_created_path_are_one_file_and_the_spelling_is_kept() {
+        let mut ids = Identities::new();
+        let a = mapped_events(
+            &file_create(serde_json::json!("C:\\Temp\\Payload.EXE")),
+            &mut ids,
+        );
+        let b = mapped_events(
+            &file_create(serde_json::json!("c:\\temp\\payload.exe")),
+            &mut ids,
+        );
+        assert_eq!(a[0].dst.id, b[0].dst.id);
+        assert_eq!(
+            a[0].dst.attrs.path.as_deref(),
+            Some("C:\\Temp\\Payload.EXE")
+        );
+        assert_eq!(
+            b[0].dst.attrs.path.as_deref(),
+            Some("c:\\temp\\payload.exe")
+        );
+    }
+
     #[test]
     fn an_event_id_this_task_does_not_map_is_unsupported() {
         let mut ids = Identities::new();
-        match map_record(&record(11, serde_json::json!({})), &mut ids) {
-            Mapped::Unsupported { event_id } => assert_eq!(event_id, 11),
+        match map_record(&record(7, serde_json::json!({})), &mut ids) {
+            Mapped::Unsupported { event_id } => assert_eq!(event_id, 7),
             other => panic!("{other:?}"),
         }
     }
