@@ -471,3 +471,14 @@ Stated here rather than discovered later.
   rebuild, because it is scratch that any `aetia bench` run over its work
   directory overwrites (`bench_cmd.rs`). Rebuilding from the source log, rather
   than migrating, remains what this project does when a snapshot is next needed.
+- **A `Group` node's gid is absent from the query JSON.** `aetia why`,
+  `descendants` and `impact` with `--format json` render a `Group` node with
+  every typed attribute null, because `node_json` (`render/json.rs`) has no
+  `gid` key. The text and dot renderers both show it, as `Group 1000`, so the
+  same query reads differently by format, and `Group` is the only node kind
+  whose sole attribute has no JSON key. This is deliberate and deferred, not an
+  oversight: adding the key changes the shape of the query document, which moves
+  its `schema_version` (4), and the change that introduced the node kind had to
+  leave every schema version where it was. The key is therefore added by the
+  next change that moves that version anyway, and until then a consumer of the
+  JSON that needs the gid reads it from the text output.

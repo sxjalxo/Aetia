@@ -1,5 +1,6 @@
 mod common;
 use aetia_cli::cli::BudgetArgs;
+use aetia_cli::render::text::describe_node;
 use aetia_cli::{run_closure_query, run_path_query, ExitCode, Format, QueryKind};
 use common::snapshot;
 
@@ -276,7 +277,7 @@ fn impact_renders_every_node_it_influenced_not_only_the_sink() {
 
 use aetia_graph::GraphBuilder;
 use aetia_model::Fidelity;
-use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
+use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeId, NodeKind, Timestamp};
 
 fn proc_ref(id: u128, pid: u32) -> EntityRef {
     let mut r = EntityRef::new(EntityId(id), NodeKind::Process);
@@ -858,4 +859,41 @@ fn each_severed_node_reports_its_own_drop_reason_in_text() {
         ]),
         "two reasons, each beside the node it belongs to"
     );
+}
+
+/// `describe_node`'s `Group` arm. The gid is the node's only attribute, so the
+/// label is the one place an operator reads it in the text and dot renderers,
+/// and an absent gid reads `(unknown)`, never `0`: gid 0 is root's group and a
+/// real value.
+#[test]
+fn a_group_node_is_described_by_its_gid_and_an_absent_gid_is_unknown_not_zero() {
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    let mut g1000 = EntityRef::new(EntityId(1), NodeKind::Group);
+    g1000.attrs.gid = Some(1000);
+    let mut g0 = EntityRef::new(EntityId(2), NodeKind::Group);
+    g0.attrs.gid = Some(0);
+    let gnone = EntityRef::new(EntityId(3), NodeKind::Group);
+    let mut p = EntityRef::new(EntityId(4), NodeKind::Process);
+    p.attrs.pid = Some(7);
+    for (i, g) in [g1000, g0, gnone].into_iter().enumerate() {
+        b.push(Event {
+            ts: Timestamp(1 + i as i64),
+            kind: EdgeKind::RunsAsGroup,
+            src: g,
+            dst: p.clone(),
+            source_offset: i as u64,
+        });
+    }
+    let g = b.freeze(Fidelity::unqualified());
+
+    let label = |entity: u128| {
+        let id = (0..g.counts().nodes as u32)
+            .map(NodeId)
+            .find(|id| g.node(*id).entity() == EntityId(entity))
+            .expect("node present");
+        describe_node(&g, id)
+    };
+    assert_eq!(label(1), "Group 1000");
+    assert_eq!(label(2), "Group 0", "root's group is a value, not absence");
+    assert_eq!(label(3), "Group (unknown)");
 }
