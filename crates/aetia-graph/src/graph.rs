@@ -502,8 +502,8 @@ impl<'g> NodeView<'g> {
         Graph::opt_u32(self.graph.node_uid_col()[self.i()])
     }
 
-    /// The group identity a process was given by a `setgid` family call.
-    /// `None` is absence; gid 0 is root and is a value like any other.
+    /// The gid a `Group` node stands for. `None` is absence; gid 0 is root
+    /// and is a value like any other.
     pub fn gid(&self) -> Option<u32> {
         Graph::opt_u32(self.graph.node_gid_col()[self.i()])
     }

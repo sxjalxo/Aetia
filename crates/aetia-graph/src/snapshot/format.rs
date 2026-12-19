@@ -5,10 +5,10 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// process that changes its group identity now has a node to point at, where
 /// before the adapter could only count the call as damage. Both per-kind
 /// arrays in `ReportBlock` grew by one slot, taking the block from 312 to 328
-/// bytes. Format 8 also adds the `NodeGid` section, so a group node carries the gid
-/// it stands for; a format 7 snapshot has neither the section nor the wider
-/// arrays, and is rebuilt rather than converted. Forward-only, as every bump
-/// before it.
+/// bytes. Format 8 also adds the `NodeGid` section, so a group node carries
+/// the gid it stands for; a format 7 snapshot has neither the section nor the
+/// wider arrays, and is rebuilt rather than converted. Forward-only, as every
+/// bump before it.
 ///
 /// Bumped to 7 for the three fidelity counters in `ReportBlock`:
 /// `values_dropped`, `assumed_records` and `weakly_keyed_entities`. What a
