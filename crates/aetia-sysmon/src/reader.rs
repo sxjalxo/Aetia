@@ -204,4 +204,16 @@ mod tests {
             }
         }
     }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("outer failure")]
+    struct Outer(#[source] std::io::Error);
+
+    #[test]
+    fn full_chain_joins_the_error_and_every_cause_beneath_it() {
+        let e = Outer(std::io::Error::other("inner cause"));
+        assert_eq!(full_chain(&e), "outer failure: inner cause");
+        // No cause: just the message.
+        assert_eq!(full_chain(&std::io::Error::other("alone")), "alone");
+    }
 }

@@ -11,8 +11,10 @@
 //! other need it (`aetia-cli` for query and inspect output, `aetia-bench` for
 //! the committed baseline), and `aetia-model` is reserved for data contracts.
 //! `tests/no_bare_pretty_print.rs` fails if any other crate pretty-prints a
-//! `Value` without going through here. Typed structs are unaffected either way: their field order
-//! comes from the declaration.
+//! `Value` without going through here.
+//!
+//! Typed structs are unaffected either way: their field order comes from the
+//! declaration.
 
 use serde_json::{Map, Value};
 
