@@ -5,7 +5,13 @@
 //! feature is on. That feature is switched on workspace-wide by any crate that
 //! asks for it, and `evtx` does, so the ordering was an accident of the
 //! dependency graph. Rendering through here makes it a property of this
-//! crate instead. Typed structs are unaffected either way: their field order
+//! crate instead.
+//!
+//! This lives in its own small crate because two crates that cannot see each
+//! other need it (`aetia-cli` for query and inspect output, `aetia-bench` for
+//! the committed baseline), and `aetia-model` is reserved for data contracts.
+//! `tests/no_bare_pretty_print.rs` fails if any other crate pretty-prints a
+//! `Value` without going through here. Typed structs are unaffected either way: their field order
 //! comes from the declaration.
 
 use serde_json::{Map, Value};
@@ -28,7 +34,7 @@ fn sorted(v: &Value) -> Value {
 
 /// Pretty JSON with every object's keys in sorted order, whatever the
 /// `serde_json` feature set.
-pub(crate) fn to_string_pretty_sorted(v: &Value) -> String {
+pub fn to_string_pretty_sorted(v: &Value) -> String {
     serde_json::to_string_pretty(&sorted(v)).expect("json")
 }
 
@@ -36,8 +42,10 @@ pub(crate) fn to_string_pretty_sorted(v: &Value) -> String {
 mod tests {
     use super::*;
 
-    /// Fails if key order ever depends on the feature set again: the keys go
-    /// in deliberately out of order, at two depths and inside an array.
+    /// Pins the helper's behaviour, not the feature: whatever order keys were
+    /// inserted in, at two depths and inside an array, they render sorted.
+    /// Whether an UNPROTECTED site exists is the job of the lint test in
+    /// `tests/no_bare_pretty_print.rs`.
     #[test]
     fn keys_render_sorted_however_they_were_inserted() {
         let mut inner = Map::new();

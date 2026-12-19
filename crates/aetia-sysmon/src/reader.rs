@@ -22,6 +22,20 @@ pub enum OpenError {
     NotReadable(String),
 }
 
+/// The error and every cause beneath it. thiserror's top-level message for a
+/// wrapper such as `FailedToReadRecordAt` omits its inner cause, which is the
+/// part that says why the record was bad.
+fn full_chain(e: &dyn std::error::Error) -> String {
+    let mut s = e.to_string();
+    let mut cur = e.source();
+    while let Some(c) = cur {
+        s.push_str(": ");
+        s.push_str(&c.to_string());
+        cur = c.source();
+    }
+    s
+}
+
 fn classify(e: EvtxError) -> RecordError {
     match e {
         EvtxError::FailedToParseRecord { record_id, source } => RecordError::Unreadable {
@@ -34,7 +48,7 @@ fn classify(e: EvtxError) -> RecordError {
             detail: format!("unimplemented: {name}"),
         },
         other => RecordError::Unlocated {
-            detail: other.to_string(),
+            detail: full_chain(&other),
         },
     }
 }
@@ -48,6 +62,11 @@ fn classify(e: EvtxError) -> RecordError {
 /// from here. This walks the parser's owned chunk iterator instead and holds
 /// one chunk's records at a time (a chunk is 64 KiB), so memory stays bounded
 /// by the chunk rather than by the file.
+///
+/// A failure at chunk level (a chunk that will not load or parse) yields ONE
+/// error for the whole chunk, which may have held many records. Callers that
+/// count errors therefore count failures, not lost records: `unreadable` is a
+/// lower bound on the records lost.
 pub fn records(
     path: &std::path::Path,
 ) -> Result<impl Iterator<Item = Result<serde_json::Value, RecordError>>, OpenError> {

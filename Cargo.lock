@@ -22,6 +22,7 @@ dependencies = [
  "aetia-cadets",
  "aetia-fixtures",
  "aetia-graph",
+ "aetia-json",
  "aetia-model",
  "aetia-query",
  "serde",
@@ -49,6 +50,7 @@ dependencies = [
  "aetia-eval",
  "aetia-fixtures",
  "aetia-graph",
+ "aetia-json",
  "aetia-model",
  "aetia-query",
  "aetia-sysmon",
@@ -94,6 +96,13 @@ dependencies = [
  "memmap2",
  "proptest",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "aetia-json"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

@@ -95,7 +95,7 @@ fn text(g: &Graph, verified: bool) -> String {
 
 fn json(g: &Graph) -> String {
     let v = json_value(g.counts(), g.report());
-    format!("{}\n", crate::sorted_json::to_string_pretty_sorted(&v))
+    format!("{}\n", aetia_json::to_string_pretty_sorted(&v))
 }
 
 /// Three units, three nouns, one line, and never a total: values, records

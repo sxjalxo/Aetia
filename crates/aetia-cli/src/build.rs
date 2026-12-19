@@ -1382,4 +1382,42 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             "{summary}"
         );
     }
+
+    #[test]
+    fn limit_for_sysmon_is_refused_rather_than_silently_unbounded() {
+        let d = tmp("sysmon_limit");
+        let log = d.join("in.evtx");
+        aetia_sysmon::write_empty_evtx(&log).expect("fixture");
+        let err = build(
+            &[log],
+            &d.join("out.aetia"),
+            SourceKind::Sysmon,
+            BuildOptions {
+                limit: Some(10),
+                ..BuildOptions::default()
+            },
+        )
+        .expect_err("--limit is not implemented for sysmon");
+        assert!(err.to_string().contains("--limit"), "{err}");
+        assert!(!d.join("out.aetia").exists());
+    }
+
+    #[test]
+    fn schema_for_sysmon_is_refused_because_an_evtx_file_is_not_an_avro_stream() {
+        let d = tmp("sysmon_schema");
+        let log = d.join("in.evtx");
+        aetia_sysmon::write_empty_evtx(&log).expect("fixture");
+        let schema = d.join("s.avsc");
+        let err = build(
+            &[log],
+            &d.join("out.aetia"),
+            SourceKind::Sysmon,
+            BuildOptions {
+                schema: Some(schema.as_path()),
+                ..BuildOptions::default()
+            },
+        )
+        .expect_err("--schema has no meaning for sysmon");
+        assert!(err.to_string().contains("--schema"), "{err}");
+    }
 }

@@ -85,7 +85,7 @@ fn compare_or_bless_with(
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let mut pretty = serde_json::to_string_pretty(&actual_tree).map_err(Error::other)?;
+            let mut pretty = aetia_json::to_string_pretty_sorted(&actual_tree);
             pretty.push('\n');
             std::fs::write(path, pretty)?;
             return Ok(BaselineOutcome::Blessed);
@@ -299,5 +299,31 @@ mod tests {
         std::fs::write(&p, "not json").unwrap();
         assert!(compare_or_bless_with(&sample(), &p, false).is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "not json");
+    }
+
+    /// The baseline is committed in sorted key order, and `section_bytes` keys
+    /// are strings, so they sort as strings ("1" < "10" < "2"). Blessing must
+    /// reproduce that, not follow struct declaration order (`nodes`, `edges`,
+    /// ...), or a bless from any binary that enables serde_json's
+    /// `preserve_order` would move the committed file with identical values.
+    /// Writes to a temp path; never touches the real baseline.
+    #[test]
+    fn a_blessed_baseline_has_sorted_keys_not_declaration_order() {
+        let p = dir("a_blessed_baseline_has_sorted_keys_not_declaration_order").join("b.json");
+        let mut d = sample();
+        for k in [2u16, 10, 1] {
+            d.section_bytes.insert(k, 5);
+        }
+        compare_or_bless_with(&d, &p, true).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let at = |k: &str| {
+            text.find(&format!("\"{k}\""))
+                .unwrap_or_else(|| panic!("{k}"))
+        };
+        assert!(
+            at("degree_p50") < at("edges") && at("edges") < at("nodes"),
+            "{text}"
+        );
+        assert!(at("1") < at("10") && at("10") < at("2"), "{text}");
     }
 }
