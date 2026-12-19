@@ -61,11 +61,15 @@ snapshots must be rebuilt rather than converted.
   gap rather than damage. A uid names an account, so a transition and a login
   for the same uid are one `User` node.
 
-  The **gid** half of that §11 item did not ship and cannot as the model
-  stands: `NodeKind` is closed and persisted, with `User` and no group, so
-  `setgid`, `setregid` and `setresgid` are recognised and counted as damage
-  with a reason naming the missing node kind instead of being left in the
-  `unmapped syscall` bucket. `docs/limitations.md` records what that costs.
+  The **gid** half of that §11 item ships as well. `setgid`, `setregid` and
+  `setresgid` map to a `RunsAsGroup` edge from a new `Group` node to the
+  process, on the same reading: the effective gid is `a0` for `setgid` and `a1`
+  for the other two, and a `-1` leaves the id alone, so it is a gap rather than
+  damage. A gid names a group, so every transition to the same gid is one
+  `Group` node. `setfsgid` and `setgroups` stay unmapped. The format change
+  this needed is under Changed below. Neither half has run on real telemetry:
+  the one capture held no transition of either kind, and `docs/limitations.md`
+  says so.
 
 - **A finished auditd log can be read bounded.** `--limit` is no longer refused
   for `--source auditd` without `--follow`. It means a cap on framed lines on
@@ -80,6 +84,15 @@ snapshots must be rebuilt rather than converted.
   `docs/design.md` §11 that was not a new format or a new architecture.
 
 ### Changed
+
+- **The snapshot format moves 7 to 8: a group identity is a node.** `NodeKind`
+  gains `Group` and `EdgeKind` gains `RunsAsGroup` (`Group` to `Process`), the
+  per-kind arrays in the report block grow by one slot, and a new `NodeGid`
+  section carries the gid a group node stands for. Format 7 snapshots are
+  rebuilt, not converted: the format is checked with a strict `!=` and has no
+  migration path. The E3 rebuild at format 8 has the same 503,726 nodes and
+  1,761,817 edges as at format 6, so the change moved bytes and no ingest. The
+  query, inspect and bench JSON versions did not move.
 
 - **The CADETS attribute audit now covers the event path, and E3 still
   measures zero.** The audit reached eight attributes, all of them an

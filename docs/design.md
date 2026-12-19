@@ -186,6 +186,7 @@ No graph library, no database, no async runtime.
 | `NetworkEndpoint` | netflow UUID | local/remote address and port |
 | `Pipe` | pipe UUID | — |
 | `User` | principal UUID | uid, username |
+| `Group` | gid (auditd only) | gid |
 
 The enum is closed deliberately. Source record types that do not map are
 **dropped and counted**, never silently absorbed. `IngestReport` carries
@@ -221,6 +222,7 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `Recv` | NetworkEndpoint → Process | inbound data |
 | `Mmap` | File → Process | mapped content |
 | `RunsAs` | User → Process | authority |
+| `RunsAsGroup` | Group → Process | authority |
 | `PipeWrite` | Process → Pipe | process content into pipe |
 | `PipeRead` | Pipe → Process | pipe content into process |
 
@@ -592,10 +594,14 @@ Sections (each 64-byte aligned):
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` is **7**, and a mismatch is a hard error. No migrations in
-  v0.1. Each bump is forward-only: version 7 reads no version 6 file, and a
-  binary built for an older version refuses a version 7 file by the
+- `format_version` is **8**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 8 reads no version 7 file, and a
+  binary built for an older version refuses a version 8 file by the
   magic-and-version check rather than misreading a shorter report block.
+  Version 8 broke for the `Group` node kind and the `RunsAsGroup` edge kind,
+  which grew both per-kind arrays in the report block by one slot, and for the
+  `NodeGid` section that carries the gid a group node stands for; a version 7
+  snapshot is rebuilt, not converted.
   Version 7 broke for the three fidelity counters, which record what the build
   qualified (values dropped, records assumed, entities weakly keyed); version 6
   broke for the `deduped` flag below, which records whether the edge
@@ -1367,7 +1373,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 7, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 8, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1439,7 +1445,7 @@ in sorted order, which is how they are shown here:
 {
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
-  "graph":     { "edge_count": 0, "format_version": 7, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 8, "node_count": 0 },
   "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
   "report":    { "adapter_version": "", "attr_conflicts": 0, "deduped": false,
@@ -3073,12 +3079,12 @@ Deliberately excluded from v0.1. Each requires its own design pass.
 - Wider auditd coverage: the `ausearch` and `auparse` formats, and syscall
   tables for architectures other than x86_64. **uid** privilege transitions
   were on this list and have shipped: `setuid`, `setreuid` and `setresuid` map
-  to `RunsAs` from the new effective user, per C.4. The **gid** half did not,
-  and cannot as the model stands: `NodeKind` is a closed, persisted enum
-  carrying `User` and no group, so `setgid`, `setregid` and `setresgid` are
-  recognised and named unrepresentable instead. Adding a group identity node is
-  its own design pass and a format change, and it is what that half is waiting
-  on.
+  to `RunsAs` from the new effective user, per C.4. The **gid** half
+  waited on a node kind and has since shipped as well: `NodeKind` gained
+  `Group`, the snapshot moved to format 8, and `setgid`, `setregid` and
+  `setresgid` map to `RunsAsGroup` from the new effective group, per C.4.
+  Until then they were recognised and named unrepresentable, because the enum
+  was closed and persisted with `User` and no group.
   A bounded (`--limit`) auditd build of a log read once was on this list and
   has shipped: the cap means framed lines on both of the adapter's paths, and a
   cap that cuts the input marks the snapshot a partial read while one the input
@@ -4176,6 +4182,7 @@ domain string and the key parts. §12.3 records what that cost.
 | `File`, fallback | `hash128("path", name)`, reported as `path-only files`, which printed **0** on the capture: the only `PATH` records missing `dev`/`inode` are `nametype=UNKNOWN`, and `target_path` never returns one. The count is of DISTINCT file identities issued from a path, not of the times the branch ran — a file named by twenty events is one — and it is the number persisted as `weakly_keyed_entities`. On a capture that took the branch 0 times the two readings coincide at 0, which is why no published figure moved. The 0.5% in C.1 is a count of records, not of file nodes |
 | `NetworkEndpoint` | `hash128("net", addr, port)`, from the decoded hex `saddr` |
 | `User` | `hash128("user", auid)`, excluding the unset sentinel `4294967295` |
+| `Group` | `hash128("group", gid)` |
 
 **`(pid, generation)`.** A generation advances when a `clone` group creates a pid
 the adapter has already seen; a pid's first creation is not reuse. 102 generations
@@ -4211,9 +4218,10 @@ architecture is refused rather than read against this table; a record with no
 | `openat`, `open` | `O_CREAT` **and** the `PATH` record says `nametype=CREATE` | `Create` | process → file |
 | `connect` | INET family, and success or `EINPROGRESS` | `Connect` | process → endpoint |
 | `setuid`, `setreuid`, `setresuid` | success, and the effective uid is not `-1` | `RunsAs` | user → process |
+| `setgid`, `setregid`, `setresgid` | success, and the effective gid is not `-1` | `RunsAsGroup` | group → process |
 | any record type beginning `USER_` — the capture carries `USER_START` (17), `USER_ACCT` (17), `USER_END` (17), `USER_CMD` (15), `USER_AUTH` (1) | no `SYSCALL` record in the group, `auid` set, and the inner `msg` not a refusal | `RunsAs` | user → process |
 
-**The effective uid is the identity, and `setgid` has no row.** `setuid(uid)`
+**The effective id is the identity, for the uid and the gid alike.** `setuid(uid)`
 carries it in `a0`; `setreuid(ruid, euid)` and `setresuid(ruid, euid, suid)`
 carry it in `a1`, because `a0` is the REAL uid and does not govern privilege —
 reading `a0` would name the wrong identity on exactly the calls that drop
@@ -4222,10 +4230,12 @@ reaches the log as `ffffffff`; where the effective uid is unchanged nothing was
 lost, so the group is a gap rather than damage. The transition is the edge and
 never an attribute on the process: a process that changes uid is what
 `attr_conflicts` exists to catch, which is the same reason `exe_path` is written
-only at exec. `setgid`, `setregid` and `setresgid` are recognised and
-unrepresentable — §4's `NodeKind` is closed and carries `User` with no group —
-so they are named as such rather than left in the `unmapped syscall` bucket, on
-the same principle as a unix-socket `connect`. `setfsuid` and `setfsgid` stay
+only at exec. `setgid`, `setregid` and `setresgid` take the same reading:
+`a0` for `setgid` and `a1` for the other two, `-1` a gap, and the edge is a
+`RunsAsGroup` from a `Group` node. They were recognised and unrepresentable
+while §4's `NodeKind` carried `User` with no group, and were named as such
+rather than left in the `unmapped syscall` bucket, on the same principle as a
+unix-socket `connect`. `setfsuid` and `setfsgid` stay
 unmapped with every other syscall: they change the identity used for file-access
 checks alone, not the identity the process acts under, so a `RunsAs` would
 overstate them.
