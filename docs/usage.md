@@ -182,6 +182,45 @@ than ignored. Only event IDs 1, 3 and 11 are mapped; every other ID is counted
 as unsupported and named in the build summary, and `docs/limitations.md` says
 why for each. For development, `aetia-fixtures` generates CDM and auditd traces programmatically,
 including the scalable synthetic one used above.
+## Reading attribute conflicts
+
+When two records describe one entity and disagree about an attribute, the
+builder keeps the first value and counts the disagreement. The count has always
+been in the build report and in `aetia inspect`; both now also say *which*
+attributes disagreed and show a sample of what was discarded.
+
+`inspect` prints the count line with named counts on it, ordered by count
+descending and then by attribute declaration order, naming only attributes whose
+count is non-zero:
+
+```
+attribute conflicts: 2 (exe_path 1, path 1)
+```
+
+Below it comes one indented row per sampled conflict: the node index, the
+attribute name, and the **discarded** value. The kept value is not repeated
+because it survives on the node. The sample holds at most four conflicts per
+attribute, so a conflict beyond the cap is counted but not located. When an
+attribute's sample was cut short, a note follows its rows, reading
+`(showing N of TOTAL for <attr>)`; N is the number of rows the snapshot actually
+holds, not the cap.
+
+`inspect --format json` carries the same information under `report`, beside
+`attr_conflicts`, which is unchanged in name and value: `attr_conflicts_by_field`
+is an object of counts with zero-valued attributes omitted, and
+`attr_conflict_samples` is an array of `{node, field, discarded}`. The elision
+note is **text-mode only**. The JSON carries the histogram and the rows, so a
+consumer compares the two counts itself.
+
+**Compatibility.** With no conflicts the build report line is byte-identical to
+what it has always printed (`attribute conflicts: 0   kind collisions: 0 ...`),
+so a parser of the quiet case did not move. A populated build is different: the
+line gains a trailing parenthesis group, so a parser that matches
+`attribute conflicts: <integer>` through to end-of-line **will break** on it.
+That is the one compatibility break in this change. The snapshot format is now 9
+and `inspect --json` `schema_version` is 6; a format 8 snapshot is refused
+rather than misread, and must be rebuilt.
+
 ## The crates
 
 | Crate | Responsibility |

@@ -609,10 +609,14 @@ Sections (each 64-byte aligned):
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` is **8**, and a mismatch is a hard error. No migrations in
-  v0.1. Each bump is forward-only: version 8 reads no version 7 file, and a
-  binary built for an older version refuses a version 8 file by the
+- `format_version` is **9**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 9 reads no version 8 file, and a
+  binary built for an older version refuses a version 9 file by the
   magic-and-version check rather than misreading a shorter report block.
+  Version 9 broke for the attribute-conflict histogram and the located sample:
+  the report block grew from 328 to 432 bytes for a 13-slot per-attribute
+  count, and a new section (id 90, 12-byte rows) carries the sample, capped at
+  four conflicts per attribute; a version 8 snapshot is rebuilt, not converted.
   Version 8 broke for the `Group` node kind and the `RunsAsGroup` edge kind,
   which grew both per-kind arrays in the report block by one slot, and for the
   `NodeGid` section that carries the gid a group node stands for; a version 7
@@ -1388,7 +1392,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 8, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 9, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1452,7 +1456,7 @@ The count is not pluralised, so a one-record input reads `(1 records)`. A
 snapshot with no manifest, which an auditd build is, prints no `inputs:` line.
 
 `inspect --format json` is a **separate document with its own
-`schema_version`**, currently **5**. It is six top-level groups beside that
+`schema_version`**, currently **6**. It is six top-level groups beside that
 version — `fidelity`, `graph`, `inputs`, `read`, `report` and `severance`. Keys are emitted
 in sorted order, which is how they are shown here:
 
@@ -1460,16 +1464,20 @@ in sorted order, which is how they are shown here:
 {
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
-  "graph":     { "edge_count": 0, "format_version": 8, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 9, "node_count": 0 },
   "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
-  "report":    { "adapter_version": "", "attr_conflicts": 0, "deduped": false,
+  "report":    { "adapter_version": "",
+                 "attr_conflict_samples": [ { "node": 0, "field": "",
+                                              "discarded": "" } ],
+                 "attr_conflicts": 0, "attr_conflicts_by_field": { "": 0 },
+                 "deduped": false,
                  "duplicate_edges": 0,
                  "events_dropped": 0, "events_malformed": 0, "events_mapped": 0,
                  "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
                  "limit_applied": null, "source_name": "",
                  "unattributable_drops": 0 },
-  "schema_version": 5,
+  "schema_version": 6,
   "severance": { "inbound": 0, "nodes": 0, "outbound": 0 }
 }
 ```
@@ -1487,6 +1495,8 @@ carries no such collision. `schema_version` moved
 from 1 to 2 when `read` was added, from 2 to 3 when `inputs` was added, and
 from 3 to 4 when `report` gained `deduped`, and from 4 to 5 when `fidelity`
 was added, carrying the three counters of what the build qualified,
+and from 5 to 6 when `report` gained `attr_conflicts_by_field` and
+`attr_conflict_samples`, which say which attributes disagreed and show where,
 since this object is a documented contract and each was a new key. The
 other JSON documents version independently: the query document above, now at
 `schema_version` 4 (2 when it gained its own `provenance` block, 3 when

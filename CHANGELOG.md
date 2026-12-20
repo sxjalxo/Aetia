@@ -14,6 +14,20 @@ snapshots must be rebuilt rather than converted.
 
 ### Added
 
+- **Attribute conflicts say which attribute disagreed, and where.** The builder
+  already counted a conflict when two records gave one entity different values
+  for an attribute; it could not say which attribute, so the count could not be
+  acted on. `merge_from` now returns a 13-bit mask of the attributes that
+  disagreed, and `count_ones()` of it reproduces the old count exactly, so
+  `attr_conflicts` keeps its published meaning. The builder keeps a
+  per-attribute histogram and a sample of located conflicts, capped at four per
+  attribute, storing the **discarded** value because the kept one survives on the
+  node. A conflict beyond the cap is counted but not located. `inspect` and the
+  build report name the attributes and show the sample; with no conflicts the
+  build line is byte-identical to before, but a populated build gains a trailing
+  parenthesis group, so a parser matching `attribute conflicts: <integer>` to
+  end-of-line breaks on it. `docs/usage.md` documents the output.
+
 - **A Windows Sysmon adapter, and with it the project's first new dependency
   since the Avro reader.** `aetia build --source sysmon` reads native `.evtx`
   files into a snapshot. **The new dependency is the `evtx` crate (0.17, default
@@ -128,6 +142,18 @@ snapshots must be rebuilt rather than converted.
   `docs/design.md` §11 that was not a new format or a new architecture.
 
 ### Changed
+
+- **The snapshot format moves 8 to 9, and `inspect --json` moves 5 to 6.**
+  Format 9 appends a `[u64; 13]` per-attribute histogram to `ReportBlock` (328 to
+  432 bytes) and adds a section, id 90, of 12-byte rows holding the sample.
+  Format 8 snapshots are refused rather than misread, by the strict `!=` check;
+  they are rebuilt, not converted. `inspect --json` gains
+  `report.attr_conflicts_by_field` and `report.attr_conflict_samples`, which is
+  new keys on a documented contract, so `schema_version` is 6. The query, bench,
+  eval and label-file versions did not move: query 4, bench 3, eval 3, label 2.
+  `bench/baselines/quick.json` was re-blessed with the format change, and exactly
+  two values moved: `section_bytes.60` 328 to 432, and a new `section_bytes.90`
+  at 0, since the quick fixture has no conflicts and so an empty sample.
 
 - **The snapshot format moves 7 to 8: a group identity is a node.** `NodeKind`
   gains `Group` and `EdgeKind` gains `RunsAsGroup` (`Group` to `Process`), the
