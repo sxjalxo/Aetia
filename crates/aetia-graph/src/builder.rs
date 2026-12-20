@@ -470,6 +470,16 @@ mod tests {
             4,
             "the cap bounds the sample, never the count"
         );
+        // WHICH rows survive, not just how many: the first four in push order.
+        // The snapshot's bytes depend on this choice -- the discarded values
+        // are interned into the string blob, so keeping the last four instead
+        // would change the blob, its offsets and `section_bytes`.
+        let kept: Vec<&str> = r
+            .attr_conflict_samples
+            .iter()
+            .map(|s| s.discarded.as_str())
+            .collect();
+        assert_eq!(kept, ["2", "3", "4", "5"]);
     }
 
     #[test]

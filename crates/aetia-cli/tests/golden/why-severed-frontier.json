@@ -34,7 +34,7 @@
       ],
       "graph": {
         "edge_count": 2,
-        "format_version": 8,
+        "format_version": 9,
         "node_count": 3,
         "source": "fixture"
       },

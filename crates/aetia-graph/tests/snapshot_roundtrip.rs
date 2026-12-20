@@ -1026,11 +1026,11 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
     let bytes = mapped.section_bytes().expect("a mapped graph has sections");
     // Every section the format requires is present and reported.
     // Every section the format requires is present and non-empty where the
-    // 39 is the number of sections the format declares, a bare literal because
+    // 40 is the number of sections the format declares, a bare literal because
     // `SectionId` is crate-private; adding a section deliberately fails this.
     assert_eq!(
         bytes.len(),
-        39,
+        40,
         "all declared sections are reported: {bytes:?}"
     );
     assert_eq!(
@@ -1167,9 +1167,88 @@ fn a_snapshot_claiming_format_seven_is_refused_by_version_not_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 7,
-            expected: 8
+            expected: 9
         }
     );
+}
+
+/// The refusal this format bump exists to guarantee: format 8 wrote a 328-byte
+/// report block, and reading it under format 9's 432-byte layout would run 104
+/// bytes past it into the next section.
+#[test]
+fn a_format_eight_snapshot_is_refused_rather_than_misread() {
+    let p = tmp("rt-old-eight.aetia");
+    a_graph_frozen_with(Fidelity::unqualified())
+        .write_snapshot(&p)
+        .expect("write");
+    let mut bytes = std::fs::read(&p).expect("read");
+    bytes[8..12].copy_from_slice(&8u32.to_le_bytes());
+    std::fs::write(&p, &bytes).expect("rewrite");
+    assert_eq!(
+        Graph::open(&p).expect_err("refused"),
+        SnapshotError::UnsupportedVersion {
+            found: 8,
+            expected: 9
+        }
+    );
+}
+
+/// The empty case, explicitly: a graph with no conflicts writes a zero-row
+/// AttrConflict section, which the loader must accept and read back as empty.
+/// The quick bench fixture has no conflicts either, so this is the only test
+/// that names it.
+#[test]
+fn a_snapshot_with_no_conflicts_round_trips_an_empty_sample() {
+    let p = tmp("rt-attr-conflicts-empty.aetia");
+    sample().write_snapshot(&p).expect("write");
+    let r = Graph::open(&p).expect("open").report().clone();
+    assert_eq!(r.attr_conflicts, 0);
+    assert_eq!(r.conflicts_by_attr, [0; aetia_model::AttrField::COUNT]);
+    assert!(r.attr_conflict_samples.is_empty());
+}
+
+/// Node 0 conflicts on pid and on exe_path, and node 1 on path, so the sample
+/// carries more than one attribute and more than one node: a reader that
+/// dropped the node column or collapsed the attribute would still pass a
+/// single-row test.
+#[test]
+fn a_snapshot_round_trips_the_histogram_and_the_sample() {
+    let view = |pid: u32, exe: &str, path: &str, off: u64| {
+        let mut p = EntityRef::new(EntityId(1), NodeKind::Process);
+        p.attrs.pid = Some(pid);
+        p.attrs.exe_path = Some(exe.into());
+        let mut f = EntityRef::new(EntityId(2), NodeKind::File);
+        f.attrs.path = Some(path.into());
+        Event {
+            ts: Timestamp(off as i64),
+            kind: EdgeKind::Write,
+            src: p,
+            dst: f,
+            source_offset: off,
+        }
+    };
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    b.push(view(1, "/bin/a", "/tmp/x", 0));
+    b.push(view(2, "/bin/b", "/tmp/y", 1));
+    b.push(view(3, "/bin/b", "/tmp/y", 2));
+    let g = b.freeze(Fidelity::unqualified());
+    let before = g.report().clone();
+    assert!(before.attr_conflicts > 0, "the fixture must conflict");
+    assert!(before.attr_conflict_samples.len() >= 3);
+    let nodes: std::collections::BTreeSet<u32> = before
+        .attr_conflict_samples
+        .iter()
+        .map(|s| s.node)
+        .collect();
+    assert!(nodes.len() >= 2, "more than one node must be located");
+
+    let p = tmp("rt-attr-conflicts.aetia");
+    g.write_snapshot(&p).expect("write");
+    let after = Graph::open(&p).expect("open").report().clone();
+
+    assert_eq!(after.attr_conflicts, before.attr_conflicts);
+    assert_eq!(after.conflicts_by_attr, before.conflicts_by_attr);
+    assert_eq!(after.attr_conflict_samples, before.attr_conflict_samples);
 }
 
 #[test]

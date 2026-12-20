@@ -78,6 +78,7 @@ impl Graph {
             section(SectionId::SeveredNode, self.severed_node_col()),
             section(SectionId::SeveredReason, self.severed_reason_col()),
             section(SectionId::Manifest, &self.manifest_col()),
+            section(SectionId::AttrConflict, &self.attr_conflict_col()),
         ];
 
         let mut cursor = HEADER_LEN + sections.len() * ENTRY_LEN;
@@ -166,6 +167,21 @@ impl Graph {
             .collect()
     }
 
+    /// The sampled attribute conflicts as fixed-size rows. The discarded values
+    /// are already interned by `freeze()`, so they are looked up, not appended.
+    /// Empty when nothing conflicted.
+    fn attr_conflict_col(&self) -> Vec<AttrConflictEntry> {
+        self.report
+            .attr_conflict_samples
+            .iter()
+            .map(|s| AttrConflictEntry {
+                node: s.node,
+                attr: s.field.as_index() as u32,
+                discarded: self.find_string(&s.discarded),
+            })
+            .collect()
+    }
+
     pub(crate) fn report_block(&self) -> ReportBlock {
         let r = &self.report;
         // Source and adapter names are already interned in the string blob by
@@ -196,6 +212,7 @@ impl Graph {
             weakly_keyed_entities: r.weakly_keyed_entities,
             nodes_by_kind: r.nodes_by_kind,
             edges_by_kind: r.edges_by_kind,
+            conflicts_by_attr: r.conflicts_by_attr,
         }
     }
 }
