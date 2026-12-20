@@ -182,6 +182,7 @@ than ignored. Only event IDs 1, 3 and 11 are mapped; every other ID is counted
 as unsupported and named in the build summary, and `docs/limitations.md` says
 why for each. For development, `aetia-fixtures` generates CDM and auditd traces programmatically,
 including the scalable synthetic one used above.
+
 ## Reading attribute conflicts
 
 When two records describe one entity and disagree about an attribute, the
@@ -191,7 +192,7 @@ attributes disagreed and show a sample of what was discarded.
 
 `inspect` prints the count line with named counts on it, ordered by count
 descending and then by attribute declaration order, naming only attributes whose
-count is non-zero:
+count is non-zero. For example (illustrative, not measured output):
 
 ```
 attribute conflicts: 2 (exe_path 1, path 1)

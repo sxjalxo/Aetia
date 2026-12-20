@@ -148,7 +148,7 @@ snapshots must be rebuilt rather than converted.
   432 bytes) and adds a section, id 90, of 12-byte rows holding the sample.
   Format 8 snapshots are refused rather than misread, by the strict `!=` check;
   they are rebuilt, not converted. `inspect --json` gains
-  `report.attr_conflicts_by_field` and `report.attr_conflict_samples`, which is
+  `report.attr_conflicts_by_field` and `report.attr_conflict_samples`, which are
   new keys on a documented contract, so `schema_version` is 6. The query, bench,
   eval and label-file versions did not move: query 4, bench 3, eval 3, label 2.
   `bench/baselines/quick.json` was re-blessed with the format change, and exactly

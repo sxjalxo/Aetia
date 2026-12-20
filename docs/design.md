@@ -606,6 +606,7 @@ Sections (each 64-byte aligned):
   ingest_report            (typed binary, see below)
   node_severed, severed_node, severed_reason   (the severance sections)
   manifest                 (one ManifestEntry per input, section id 80)
+  attr_conflict_sample     (one AttrConflictEntry per sampled attribute conflict, 12-byte rows, section id 90)
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
