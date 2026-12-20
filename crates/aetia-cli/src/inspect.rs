@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use aetia_graph::{Counts, Graph, CONFLICT_SAMPLES_PER_ATTR, FORMAT_VERSION};
-use aetia_model::{AttrField, IngestReport};
+use aetia_graph::{Counts, Graph, FORMAT_VERSION};
+use aetia_model::{AttrConflictSample, AttrField, IngestReport};
 
 use crate::cli::{CliError, InspectFormat};
 
@@ -44,7 +44,7 @@ fn text(g: &Graph, verified: bool) -> String {
             s.discarded
         ));
     }
-    for note in elision_notes(&r.conflicts_by_attr) {
+    for note in elision_notes(&r.conflicts_by_attr, &r.attr_conflict_samples) {
         out.push_str(&format!("  {note}\n"));
     }
     out.push_str(&format!("kind collisions: {}\n", r.kind_collisions));
@@ -130,15 +130,20 @@ pub(crate) fn conflict_line(total: u64, by_attr: &[u64; AttrField::COUNT]) -> St
     format!("attribute conflicts: {total} ({})", detail.join(", "))
 }
 
-/// One note per attribute whose sample was cut short by the cap. Empty when
-/// nothing was elided, so the output never implies a list is partial when it
-/// is complete.
-pub(crate) fn elision_notes(by_attr: &[u64; AttrField::COUNT]) -> Vec<String> {
+/// One note per attribute whose stored sample is shorter than its count.
+/// `kept` is counted from the rows the snapshot actually holds, never derived
+/// from the cap this build was compiled with: the cap may differ from the one
+/// the snapshot was written under. Empty when nothing was elided, so the
+/// output never implies a list is partial when it is complete.
+pub(crate) fn elision_notes(
+    by_attr: &[u64; AttrField::COUNT],
+    samples: &[AttrConflictSample],
+) -> Vec<String> {
     AttrField::ALL
         .into_iter()
         .filter_map(|f| {
             let total = by_attr[f.as_index()];
-            let kept = total.min(CONFLICT_SAMPLES_PER_ATTR);
+            let kept = samples.iter().filter(|s| s.field == f).count() as u64;
             (total > kept).then(|| format!("(showing {kept} of {total} for {})", f.name()))
         })
         .collect()
@@ -323,16 +328,59 @@ mod tests {
         );
     }
 
+    fn rows(f: AttrField, n: usize) -> Vec<AttrConflictSample> {
+        (0..n)
+            .map(|i| AttrConflictSample {
+                node: i as u32,
+                field: f,
+                discarded: format!("v{i}"),
+            })
+            .collect()
+    }
+
     #[test]
     fn the_elision_note_appears_only_when_the_cap_actually_elided() {
-        // 3 conflicts under the cap of 4: nothing elided, no note.
-        assert!(elision_notes(&counts_of(&[(AttrField::Path, 3)])).is_empty());
-        // 180112 conflicts: elided, and the note says both numbers.
-        let notes = elision_notes(&counts_of(&[(AttrField::ExePath, 180_112)]));
+        // 3 conflicts, 3 rows stored: nothing elided, no note.
+        assert!(elision_notes(
+            &counts_of(&[(AttrField::Path, 3)]),
+            &rows(AttrField::Path, 3)
+        )
+        .is_empty());
+        // 180112 conflicts, 4 rows: elided, and the note says both numbers.
+        let notes = elision_notes(
+            &counts_of(&[(AttrField::ExePath, 180_112)]),
+            &rows(AttrField::ExePath, 4),
+        );
         assert_eq!(
             notes,
             vec!["(showing 4 of 180112 for exe_path)".to_string()]
         );
+    }
+
+    #[test]
+    fn the_elision_boundary_is_exact() {
+        assert!(elision_notes(
+            &counts_of(&[(AttrField::Path, 4)]),
+            &rows(AttrField::Path, 4)
+        )
+        .is_empty());
+        assert_eq!(
+            elision_notes(
+                &counts_of(&[(AttrField::Path, 5)]),
+                &rows(AttrField::Path, 4)
+            ),
+            vec!["(showing 4 of 5 for path)".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_note_counts_stored_rows_not_the_compiled_cap() {
+        // A snapshot written under a smaller cap: 10 conflicts, 2 rows held.
+        let notes = elision_notes(
+            &counts_of(&[(AttrField::Uid, 10)]),
+            &rows(AttrField::Uid, 2),
+        );
+        assert_eq!(notes, vec!["(showing 2 of 10 for uid)".to_string()]);
     }
 
     #[test]
