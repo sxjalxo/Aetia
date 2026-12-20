@@ -194,7 +194,7 @@ fn render_graph_report(graph: &Graph) -> String {
     let r = graph.report();
     let mut s = format!(
         "events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
-         attribute conflicts: {}   kind collisions: {}   duplicate edges: {}\n\
+         {}   kind collisions: {}   duplicate edges: {}\n\
          severed nodes: {} (inbound {}, outbound {}; a node both ways is counted once here \
          and in each direction)\n\
          unattributable drops: {} (attributions naming an entity no mapped edge ever named, \
@@ -204,7 +204,7 @@ fn render_graph_report(graph: &Graph) -> String {
         r.events_dropped,
         r.events_malformed,
         r.events_unsupported,
-        r.attr_conflicts,
+        crate::inspect::conflict_line(r.attr_conflicts, &r.conflicts_by_attr),
         r.kind_collisions,
         r.duplicate_edges,
         r.severed_nodes,

@@ -7,7 +7,7 @@ mod index;
 mod snapshot;
 mod strings;
 
-pub use builder::{EdgeIndex, GraphBuilder, PushOutcome, RejectReason};
+pub use builder::{EdgeIndex, GraphBuilder, PushOutcome, RejectReason, CONFLICT_SAMPLES_PER_ATTR};
 pub use graph::{Counts, EdgeView, Graph, NodeView};
 pub use snapshot::{SnapshotError, FORMAT_VERSION, MAGIC};
 // Not public. `StringId` is an index into the physical string blob and
