@@ -20,8 +20,8 @@ aetia eval     --snapshot S --labels L [--out P] [--format text|json]
 `--source auditd`, or Windows Sysmon `.evtx` files with `--source sysmon`, into a snapshot — an mmap-backed file whose adjacency is read
 without parsing anything at query time. A CDM18 trace may be split across
 several files: name them in stream order and they are read as one logical trace
-(auditd takes a single log; Sysmon takes one or more `.evtx` files in order). Record ordinals then run continuously across the
-whole trace, and the snapshot stores the inputs it was built from — each file
+(auditd takes a single log; Sysmon takes one or more `.evtx` files in order). For CDM, record ordinals then run continuously across the
+whole trace (a Sysmon `source_offset` is the log's own per-file `EventRecordID` and does not), and the snapshot stores the inputs it was built from — each file
 name with the number of records read from it — so an ordinal can be resolved
 back to a file without knowing what was on the command line. `aetia inspect`
 prints that list. The build summary is the drop-accounting report, and it is

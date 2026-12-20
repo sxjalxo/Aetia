@@ -90,7 +90,8 @@ pub fn build(
             "--follow is only supported for --source auditd: the CADETS and Sysmon readers need \
              the whole input before they can map it (CADETS indexes every entity first; an evtx \
              file is a chunked binary container, not an appendable text stream), so a tail would \
-             misreport what is not there yet. Read the finished file without --follow"
+             misreport what is not there yet. Read the finished file without --follow, or bound a \
+             CADETS read with --limit"
                 .to_string(),
         ));
     }

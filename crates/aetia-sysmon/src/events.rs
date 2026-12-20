@@ -72,7 +72,11 @@ pub(crate) fn parse_time(s: &str) -> Option<i64> {
     let h: i64 = t.next()?.parse().ok()?;
     let m: i64 = t.next()?.parse().ok()?;
     let sec: i64 = t.next()?.parse().ok()?;
-    if t.next().is_some() || h > 23 || m > 59 || sec > 59 {
+    if t.next().is_some()
+        || !(0..=23).contains(&h)
+        || !(0..=59).contains(&m)
+        || !(0..=59).contains(&sec)
+    {
         return None;
     }
     if frac.len() > 9 || !frac.bytes().all(|b| b.is_ascii_digit()) {
@@ -679,8 +683,14 @@ mod tests {
             .unwrap()
             .remove("TargetFilename");
         let mut ids = Identities::new();
-        assert!(matches!(map_record(&r, &mut ids), Mapped::Malformed { .. }));
+        match map_record(&r, &mut ids) {
+            Mapped::Malformed { reason } => {
+                assert!(reason.contains("TargetFilename"), "{reason}")
+            }
+            other => panic!("{other:?}"),
+        }
         assert_eq!(ids.values_dropped(), 0);
+        assert_eq!(ids.assumed_records(), 0);
     }
 
     #[test]
@@ -706,11 +716,15 @@ mod tests {
     }
 
     #[test]
-    fn an_event_id_this_task_does_not_map_is_unsupported() {
+    fn an_unmapped_event_id_is_unsupported() {
         let mut ids = Identities::new();
-        match map_record(&record(7, serde_json::json!({})), &mut ids) {
-            Mapped::Unsupported { event_id } => assert_eq!(event_id, 7),
-            other => panic!("{other:?}"),
+        // 23 and 26 (file delete) are cut on purpose: their field names are
+        // unconfirmed, so a guessed arm would fail silently. Pin the refusal.
+        for id in [7u64, 23, 26] {
+            match map_record(&record(id, serde_json::json!({})), &mut ids) {
+                Mapped::Unsupported { event_id } => assert_eq!(event_id, id),
+                other => panic!("{other:?}"),
+            }
         }
     }
 
@@ -724,5 +738,13 @@ mod tests {
         assert_eq!(parse_time("2026-02-30 00:00:00.000"), None);
         assert_eq!(parse_time("2026-01-01 24:00:00.000"), None);
         assert_eq!(parse_time(""), None);
+    }
+
+    #[test]
+    fn a_negative_hour_minute_or_second_is_not_a_time() {
+        assert_eq!(parse_time("2026-01-01 -1:00:00.000"), None);
+        assert_eq!(parse_time("2026-01-01 00:-1:00.000"), None);
+        assert_eq!(parse_time("2026-01-01 00:00:-1.000"), None);
+        assert!(parse_time("2026-01-01 00:00:00.000").is_some());
     }
 }

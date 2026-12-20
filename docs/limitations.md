@@ -276,8 +276,8 @@ Stated here rather than discovered later.
   structurally unalike adapters: an Avro container of typed CDM records with a
   uuid per entity, a text log with no entity ids at all, and a binary EVTX file
   with a unique key for processes only. `design.md` §12 is the evidence for the
-  first two, and says why the third is weaker evidence; the Sysmon deferral §11
-  carried is resolved, and Appendix D is the adapter.
+  first two, and says why the third is weaker evidence; the deferral §11
+  carried for Sysmon is resolved, and Appendix D is the adapter.
 - **A followed build and a read build decode UTF-8 differently.** A read build
   decodes the whole file at once, so one invalid byte rejects every line. A
   followed build validates per line, so one invalid line is rejected and
@@ -539,11 +539,23 @@ Stated here rather than discovered later.
   inbound listening port. That is a modelling choice and not a dropped value,
   since `values_dropped` counts values the adapter read and could not convert and
   the local side is never read.
-- **Sysmon path identity folds ASCII case, so it can raise the attribute-conflict
-  count.** Two casings of one Windows path merge into one `File` node whose
-  `path` attributes differ, and the conflict is recorded instead of silently
-  resolved. The real run went from 1 to 2 conflicts when file-create events
-  began producing File nodes. That is correct and visible, and a later rise on
-  case-varied data is not a regression. The report gives the count and does not
-  name the node or attribute, so the mechanism is consistent with the
-  observation and not proven by it.
+- **The Sysmon attribute-conflict count rose from 1 to 2 and the cause is
+  unresolved.** The rise coincided with file-create events producing File nodes
+  and re-asserting `Image` on processes. It was not a File-node merge: File nodes
+  went 5 to 10 over exactly five event-11 records, one new node each, where a
+  merge would have given 9. Process stayed at 10, so those processes were
+  already known from event 1; event 11 re-asserts their `exe_path`, and a casing
+  difference there would conflict, which the path case fold does not touch. That
+  is a candidate and not a finding. The report gives the count and cannot name
+  the node or attribute, so a later rise should be investigated, not dismissed.
+- **Sysmon severance figures are always zero.** The adapter reports no
+  attributions (the `Source` contract permits this), so `severed nodes` and
+  `unattributable drops` read 0 on every Sysmon snapshot and are not evidence
+  that no edge was lost. In the one real run 37 of 50 records were unsupported.
+- **A Sysmon `source_offset` is a per-file `EventRecordID`, and the input
+  manifest cannot resolve it.** The manifest walks inputs subtracting each one's
+  record count, which assumes ordinals that run on across files; `EventRecordID`
+  restarts at 1 in each `.evtx`. Over several inputs offsets also collide, so a
+  deduplicated edge's `rec#` (the smallest offset in its list) may name a
+  different record than a `--no-dedupe` build names for the same edge. Within
+  one file the offsets are the log's own record numbers and resolve exactly.

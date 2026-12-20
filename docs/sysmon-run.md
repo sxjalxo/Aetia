@@ -63,8 +63,9 @@ rather than declining to say. Counters that exist and read zero on real data is
 the claim this adapter makes. It is a measurement over 13 mapped records, not a
 property of Sysmon logs.
 
-**The path case fold adds an attribute conflict, and that is correct.** The
-same file was built before event 11 was mapped, at `532bad9`, and again after:
+**The attribute-conflict count rose from 1 to 2, and the cause is unresolved.**
+The same file was built before event 11 was mapped, at `532bad9`, and again
+after:
 
 | | before (`532bad9`) | after (`80e1ccf`) |
 |---|---|---|
@@ -77,19 +78,23 @@ same file was built before event 11 was mapped, at `532bad9`, and again after:
 Every row reconciles: the five event-11 records left the unsupported bucket and
 became five Create edges and five File nodes, and no other count moved.
 
-The conflict rose by one. Identity for a File folds the path's ASCII case, so a
-path Windows wrote in two casings is one File node. Before event 11 a file
-could appear only as an event-1 `Image`; now the same file can also appear as an
-event-11 `TargetFilename` in a different casing, the two merge into one node,
-and the node's `path` attribute then holds two spellings. That is recorded as a
-conflict instead of being silently resolved to one of them. **A later rise in
-attribute conflicts on case-varied data is this, and is not a regression.**
+The rise coincided with event 11 producing File nodes and re-asserting `Image`.
+The File-node count rules out a File-node merge: five event-11 records added
+exactly five File nodes (5 to 10), one new node each, where a merge would have
+given 9. Process nodes stayed at 10, so every event-11 process was already known
+from event 1. Event 11 re-asserts `exe_path` from its `Image` on those existing
+nodes, and attribute merging compares strings exactly, so an `Image` that
+differs in casing from the one event 1 recorded would conflict there; the path
+case fold does not touch process attributes. That is a candidate consistent with
+the figures, not a finding. `inspect` reports the conflict *count* and cannot
+name the node or the attribute, so the cause is unresolved, and a later rise in
+conflicts should be investigated and not dismissed.
 
-State the limit of that explanation. `inspect` reports the conflict *count* and
-does not name the node or the attribute, so the mechanism is consistent with the
-observation (1 to 2, exactly when event 11 began producing File nodes) and is not
-proven by it. Proving it needs a report that names the conflicting node, which
-does not exist.
+**The severance figures are not evidence.** `severed nodes: 0` and
+`unattributable drops: 0` are structural zeros: the adapter reports no
+attributions, so they read 0 on every Sysmon snapshot, here with 37 of 50 records
+unsupported. Unlike the fidelity line, which was declared, these must not be read
+as a measurement that no edge was lost.
 
 ## What it does not establish
 

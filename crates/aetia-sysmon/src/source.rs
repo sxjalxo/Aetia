@@ -220,20 +220,22 @@ mod tests {
             ),
             &mut s.ids,
         );
-        // A second portless address: two distinct weakly keyed entities, so
-        // `weakly_keyed_entities` cannot be cross-wired to `assumed_records`.
-        let _ = crate::map_record(
-            &data_record(
-                3,
-                serde_json::json!({
-                    "UtcTime": "2026-01-01 00:00:02.000",
-                    "ProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000001}",
-                    "Initiated": true,
-                    "DestinationIp": "10.0.0.10"
-                }),
-            ),
-            &mut s.ids,
-        );
+        // Two more portless addresses: three distinct weakly keyed entities,
+        // so `weakly_keyed_entities` is neither of the other two counts.
+        for (sec, ip) in [("02", "10.0.0.10"), ("03", "10.0.0.11")] {
+            let _ = crate::map_record(
+                &data_record(
+                    3,
+                    serde_json::json!({
+                        "UtcTime": format!("2026-01-01 00:00:{sec}.000"),
+                        "ProcessGuid": "{aaaaaaaa-0000-0000-0000-000000000001}",
+                        "Initiated": true,
+                        "DestinationIp": ip
+                    }),
+                ),
+                &mut s.ids,
+            );
+        }
         // An unparseable UtcTime: a second dropped value, and one assumed
         // record because SystemTime stood in.
         let _ = crate::map_record(
@@ -252,7 +254,7 @@ mod tests {
         let f = s.fidelity().expect("in range");
         assert_eq!(f.values_dropped, 2);
         assert_eq!(f.assumed_records, 1);
-        assert_eq!(f.weakly_keyed_entities, 2);
+        assert_eq!(f.weakly_keyed_entities, 3);
     }
 
     #[test]

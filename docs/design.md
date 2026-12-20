@@ -264,8 +264,12 @@ publish that finds the origin record again, and never a byte offset. CADETS uses
 the record's ordinal (the Nth record of the logical trace), because Avro records
 are variable-length and the container reader does not expose byte positions.
 auditd uses the **audit serial**, which is what correlates the several lines of
-one logical event and so is what a reader would search the log for. Either way
-it yields an unbroken chain: query result → causal edge → canonical event →
+one logical event and so is what a reader would search the log for. Sysmon uses
+the log's own **`EventRecordID`**, the record number the Windows channel stamped
+on the event. That number is per file: it starts again at 1 in each `.evtx`, so
+across several inputs it neither runs on continuously nor stays distinct, and
+the manifest below cannot resolve it (limitations.md names the consequence).
+Either way it yields an unbroken chain: query result → causal edge → canonical event →
 original telemetry record. It is mandatory on every edge and must not be
 compromised for space.
 
@@ -295,8 +299,10 @@ its first element, typed
 offset index, and a record ordinal is the one thing this crate may not invent.
 
 **An adapter is expected to emit ordinals that do not decrease with push
-order**, and both do: CADETS counts records as it reads them, and an auditd
-serial rises through the log. Nothing in the graph enforces it and nothing
+order**, and two of the three do: CADETS counts records as it reads them, and an
+auditd serial rises through the log. Sysmon is the exception across several
+files: each file's `EventRecordID` restarts at 1, so a second input's offsets
+fall back below the first's. Within one file they rise. Nothing in the graph enforces it and nothing
 breaks structurally without it, but the `rec#` a renderer prints would stop
 agreeing between a plain and a deduplicated build of the same trace. A
 deduplicated edge names the smallest offset in its list as `rec#`, whereas on a
@@ -1486,9 +1492,11 @@ other JSON documents version independently: the query document above, now at
 `schema_version` 4 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
 list of every record behind the edge, 4 when `provenance` gained `deduped`),
-`aetia bench --out`, now at **2**, and `aetia eval --out`, now at **2** (1 → 2
+`aetia bench --out`, now at **3** (2 → 3 when the benchmark could measure
+telemetry already on disk), and `aetia eval --out`, now at **3** (1 → 2
 when a scenario gained the two coverage statuses and the aggregate the two
-counts that go with them, §9). Adding the manifest here touched none of them, adding
+counts that go with them, §9; 2 → 3 when the evaluation document recorded the
+bound every closure ran under). Adding the manifest here touched none of them, adding
 `deduped` to the snapshot moved the first two for their own reasons and left
 bench alone, and
 the four versions must never be moved together — they are separate contracts
@@ -4592,22 +4600,22 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
 ## Appendix D. The Windows Sysmon adapter
 
 The operational runbook and the binding record for `aetia-sysmon`, kept here for
-the reason Appendices A and C are. Â§12 is what the second adapter established
+the reason Appendices A and C are. §12 is what the second adapter established
 about the substrate; this appendix is the third adapter, and
 [`sysmon-run.md`](sysmon-run.md) is its one real-data run.
 
 ### D.1 Evidence base, and the dependency decision
 
 The adapter reads native `.evtx` files, the finished Windows event log a Sysmon
-installation writes. It does not read a live channel; streaming is Â§11.
+installation writes. It does not read a live channel; streaming is §11.
 
 It evaluates against one file of the EVTX-ATTACK-SAMPLES corpus (50 records),
 which is third-party, GPL-licensed and gitignored, so no `.evtx` is committed
-and the reader has no fixture of real data. The 60 files of the corpus were
-inventoried for event IDs; that inventory is why the event-ID scope below is what
+and the reader has no fixture of real data. The 60 files of the corpus that were
+inventoried (it is 278 on disk) were checked for event IDs; that inventory is why the event-ID scope below is what
 it is (D.5).
 
-**The dependency gate in Â§11 is resolved by the rule Â§3 already stated, not by
+**The dependency gate in §11 is resolved by the rule §3 already stated, not by
 an exception to it.** `aetia-cadets` depends on `apache-avro` to read CDM;
 `aetia-auditd` depends on nothing and hand-parses text. The split is by format
 shape: a binary structured format gets a parser and line-oriented text does not.
@@ -4624,10 +4632,10 @@ So the adapter takes **`evtx` 0.17 with `default-features = false`**, and the
 claim worth checking is how much that costs:
 
     aetia-sysmon v0.2.0
-    â”œâ”€â”€ aetia-model v0.2.0
-    â”œâ”€â”€ evtx v0.17.0
-    â”œâ”€â”€ serde_json v1.0.151
-    â””â”€â”€ thiserror v2.0.20
+    ├── aetia-model v0.2.0
+    ├── evtx v0.17.0
+    ├── serde_json v1.0.151
+    └── thiserror v2.0.20
 
 `serde_json` and `thiserror` were already workspace dependencies, so `evtx` is
 the one new direct dependency. It is not a small one: `aetia-sysmon`'s normal
@@ -4653,16 +4661,20 @@ unchanged.
 ### D.2 Reading
 
 `reader.rs` opens each file and yields one JSON value per record. A record the
-parser cannot read is counted as `unreadable` and the iterator continues, so one
-damaged record costs one record. A file that cannot be opened at all is refused
+parser cannot read is counted as `unreadable` and the iterator continues. That
+count is a **lower bound** on records lost: a chunk-level failure yields one
+error for a whole chunk that may have held many records. A file that cannot be opened at all is refused
 before anything is read. `--strict` makes any unreadable record fail the build.
 
 An empty file builds an empty graph with its fidelity declared, and a damaged
 file is counted, not skipped. Those two cases are the reader's **only** test
 coverage (D.8, limit 6).
 
-Fields are addressed by JSON pointer, and `EventID` is read both as a bare
-number and as the `{"#text": n}` form some records use.
+Fields are addressed by JSON pointer. The reader pins
+`separate_json_attributes(true)`, which is required: with attributes merged,
+`EventID` becomes an object (`{"#text": n}`) and not a number. `EventID` is read
+only as a bare number, so a merged-attribute export is refused, every record of
+it becoming `Malformed`, and not read in a second shape.
 
 ### D.3 Identity
 
@@ -4673,7 +4685,7 @@ number and as the `{"#text": n}` form some records use.
 | `User` | the account name, ASCII-lowercased |
 | `NetworkEndpoint` | address and port; address alone if the port is absent or unusable |
 
-`ProcessGuid` is a unique process key, so unlike auditd (Â§12.3) a process id here
+`ProcessGuid` is a unique process key, so unlike auditd (§12.3) a process id here
 is not synthesised from a pid and a guess about reuse. Files and users have no
 id in the source and are keyed by name. Windows paths are case-insensitive, so
 the fold is deliberate, and it has one visible consequence (D.8, limit 5).
@@ -4703,10 +4715,13 @@ keys its endpoint on `DestinationIp` and `DestinationPort`; an inbound one on
 is missing or is neither `true` nor `false` is refused as `Malformed`, since the
 direction is unknown and none is guessed.
 
-Required fields are checked before any counter moves, so a refused record never
-also bumps one. An event time is `UtcTime`; if that is absent or unusable,
+Required fields are checked before any counter moves, so a record refused for a
+**missing required field** never also bumps one. An event time is `UtcTime`; if that is absent or unusable,
 `TimeCreated/SystemTime` stands in and the record is counted as **assumed**. A
-`UtcTime` that is present and unusable is also a dropped value. A numeric field
+`UtcTime` that is present and unusable is also a dropped value. That is the one
+exception to the sentence above: `values_dropped` counts values read and not
+convertible, so a record refused because *both* `UtcTime` and `SystemTime` are
+unusable has already counted the dropped value before it is refused. A numeric field
 that cannot be converted (`ProcessId`, `ParentProcessId`, a port) is a dropped
 value and the node is kept without it.
 
@@ -4748,18 +4763,23 @@ has its own reason.**
 
     aetia build path/to/Sysmon.evtx --source sysmon -o sysmon.aetia
 
-Several files may be named; they are read in the order given and their record
-ordinals run on continuously, as for CDM. `--follow` is refused, since the
+Several files may be named; they are read in the order given. Their record
+ordinals do **not** run on continuously, unlike CDM: each `source_offset` is the
+file's own `EventRecordID`, which restarts in every file, so the input manifest
+cannot resolve it back to a file. `--follow` is refused, since the
 reader is not a tail. `--schema` is refused, since an EVTX file is not an Avro
 datum stream. `--limit` is refused rather than ignored, because a cap that is
 accepted and not applied would let a caller believe the build was bounded.
 `--strict` fails on any unreadable record.
 
 The summary is the drop-accounting report, read the same way as the other two
-(Â§5). Its `unsupported:` line names each unsupported event ID with its count.
+(§5). Its `unsupported:` line names each unsupported event ID with its count.
 The snapshot's source is `sysmon`, its adapter version `sysmon-0.1`, and the
 fidelity line is declared, so a zero on it is a measurement and not a gap in
-what was reported.
+what was reported. The `severed nodes` and `unattributable drops` figures are
+different: the adapter reports no attributions (its `touched` list is always
+empty, which the `Source` contract permits), so both are always zero on a Sysmon
+snapshot and are not evidence that no edge was lost.
 
 ### D.7 The real run
 
@@ -4797,13 +4817,16 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    and not the local socket. It is **not** a dropped value: `values_dropped`
    counts values the adapter read and could not convert, and the local side is
    never read.
-5. **The case fold can add attribute conflicts.** Two casings of one path merge
-   into one File node whose `path` attributes differ, so the conflict is recorded
-   and not silently resolved. The real run saw exactly this, 1 to 2. It is
-   correct and visible behaviour, and a rise on case-varied data is not a
-   regression. The report gives the conflict count and does not name the node or
-   attribute, so the mechanism is consistent with the observation and not
-   proven by it.
+5. **The attribute-conflict count rose from 1 to 2 and its cause is
+   unresolved.** The rise coincided with event 11 producing File nodes. It was
+   not a File-node merge: File nodes went 5 to 10 over exactly five event-11
+   records, one new node each, where a merge would have given 9. Process stayed
+   at 10, so every event-11 process was already known from event 1, and event 11
+   re-asserts `exe_path` from `Image` on that existing node; a casing difference
+   between that `Image` and event 1's `ParentImage` would conflict there, and the
+   case fold does not touch it. That is a candidate and not a finding: `inspect`
+   reports the count and cannot name the node or attribute, so the cause is
+   unresolved. A later rise should be investigated, not dismissed.
 6. **The reader has thin test coverage.** `write_empty_evtx` and
    `write_damaged_evtx` are its only exercise, because no `.evtx` may be
    committed (D.1). Its behaviour on a real file rests on one run.
@@ -4814,3 +4837,7 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    records of the real file are 74% of its records. A graph built from this
    adapter is the process, file-create and network subset of what happened,
    and says so in its `unsupported:` line.
+9. **The severance figures are structurally zero.** The adapter reports no
+   attributions, so `severed nodes` and `unattributable drops` read 0 on every
+   Sysmon snapshot, whatever was lost. They must not be read as evidence that no
+   edge was lost; 37 of the real run's 50 records were unsupported.
