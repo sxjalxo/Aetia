@@ -1,9 +1,19 @@
 use std::collections::HashMap;
 
 use aetia_model::{
-    Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid, Fidelity, IngestReport,
-    InputRecord, NodeAttrs, NodeId, NodeKind, Severed, Timestamp,
+    AttrConflictSample, AttrField, Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid,
+    Fidelity, IngestReport, InputRecord, NodeAttrs, NodeId, NodeKind, Severed, Timestamp,
 };
+
+/// How many located examples are kept per attribute. Four is enough to show a
+/// pattern and small enough that the section stays O(1) in trace size: 13
+/// attributes give at most 52 rows. The count in `conflicts_by_attr` is never
+/// capped, so raising or lowering this changes only how much detail a snapshot
+/// carries, never a published figure.
+///
+/// Public because `aetia-cli` needs the same number to say how many rows a
+/// sample elided. One cap, declared once: two copies would drift.
+pub const CONFLICT_SAMPLES_PER_ATTR: u64 = 4;
 
 /// Severance bits on a node, packed into one byte per node in the snapshot.
 pub const SEVERED_IN: u8 = 1;
@@ -285,10 +295,13 @@ impl GraphBuilder {
                 if node.kind != r.kind {
                     self.report.kind_collisions += 1;
                 }
-                self.report.attr_conflicts +=
-                    u64::from(node.attrs.merge_from(&r.attrs).count_ones());
+                let mask = node.attrs.merge_from(&r.attrs);
+                self.report.attr_conflicts += u64::from(mask.count_ones());
                 node.first_ts = node.first_ts.min(ts);
                 node.last_ts = node.last_ts.max(ts);
+                if mask != 0 {
+                    self.note_attr_conflicts(id, mask, &r.attrs);
+                }
                 id
             }
             None => {
@@ -308,6 +321,29 @@ impl GraphBuilder {
             }
         }
     }
+
+    /// Record which attributes disagreed on `id`, and keep a bounded sample of
+    /// the values the merge discarded. `incoming` is the losing side: the
+    /// winning value stays on the node and is readable there, so only this one
+    /// needs storing.
+    fn note_attr_conflicts(&mut self, id: NodeId, mask: u16, incoming: &NodeAttrs) {
+        for field in AttrField::ALL {
+            if mask & (1u16 << field.as_index()) == 0 {
+                continue;
+            }
+            let seen = &mut self.report.conflicts_by_attr[field.as_index()];
+            *seen += 1;
+            if *seen <= CONFLICT_SAMPLES_PER_ATTR {
+                if let Some(discarded) = incoming.attr_as_string(field) {
+                    self.report.attr_conflict_samples.push(AttrConflictSample {
+                        node: id.0,
+                        field,
+                        discarded,
+                    });
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -316,6 +352,30 @@ mod tests {
     use aetia_model::{
         Attribution, EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Severed, Timestamp,
     };
+
+    /// One event whose source process (entity 1) carries the given pid and uid.
+    fn view(pid: u32, uid: Option<u32>, offset: u64) -> Event {
+        let mut e = wget_writes_file(10, offset);
+        e.src.attrs.pid = Some(pid);
+        e.src.attrs.uid = uid;
+        e
+    }
+
+    /// Two events naming the same entity, the second disagreeing on pid when
+    /// `second` differs from `first`. Offsets stay unique across repeated calls.
+    fn push_two_pid_views(b: &mut GraphBuilder, first: u32, second: u32) {
+        let o = b.report().events_seen * 2;
+        b.push(view(first, None, o));
+        b.push(view(second, None, o + 1));
+    }
+
+    /// Two events naming the same entity, the second disagreeing on both pid
+    /// and uid with the value `v`; the first always says 1 for both.
+    fn push_conflicting_pid_and_uid(b: &mut GraphBuilder, v: u32) {
+        let o = b.report().events_seen * 2;
+        b.push(view(1, Some(1), o));
+        b.push(view(v, Some(v), o + 1));
+    }
 
     fn wget_writes_file(ts: i64, offset: u64) -> Event {
         let mut src = EntityRef::new(EntityId(1), NodeKind::Process);
@@ -380,6 +440,62 @@ mod tests {
 
         assert_eq!(b.nodes[0].first_ts, Timestamp(10));
         assert_eq!(b.nodes[0].last_ts, Timestamp(30));
+    }
+
+    #[test]
+    fn a_conflict_is_counted_against_its_own_attribute() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        push_two_pid_views(&mut b, 1, 2);
+        let r = b.report();
+        assert_eq!(r.attr_conflicts, 1);
+        assert_eq!(r.conflicts_by_attr[AttrField::Pid.as_index()], 1);
+        assert_eq!(r.conflicts_by_attr[AttrField::Uid.as_index()], 0);
+        assert_eq!(r.attr_conflict_samples.len(), 1);
+        let s = &r.attr_conflict_samples[0];
+        assert_eq!(s.field, AttrField::Pid);
+        assert_eq!(s.discarded, "2", "the DISCARDED value, not the kept one");
+    }
+
+    #[test]
+    fn the_sample_caps_at_four_per_attribute_but_the_count_keeps_rising() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        // One entity, ten further views each disagreeing on pid.
+        for pid in 2..=11u32 {
+            push_two_pid_views(&mut b, 1, pid);
+        }
+        let r = b.report();
+        assert_eq!(r.conflicts_by_attr[AttrField::Pid.as_index()], 10);
+        assert_eq!(
+            r.attr_conflict_samples.len(),
+            4,
+            "the cap bounds the sample, never the count"
+        );
+    }
+
+    #[test]
+    fn the_cap_is_per_attribute_not_global() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        for v in 2..=11u32 {
+            push_conflicting_pid_and_uid(&mut b, v);
+        }
+        let r = b.report();
+        assert_eq!(r.conflicts_by_attr[AttrField::Pid.as_index()], 10);
+        assert_eq!(r.conflicts_by_attr[AttrField::Uid.as_index()], 10);
+        assert_eq!(
+            r.attr_conflict_samples.len(),
+            8,
+            "four per attribute across two attributes is eight, not four"
+        );
+    }
+
+    #[test]
+    fn a_graph_with_no_conflicts_samples_nothing() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        push_two_pid_views(&mut b, 1, 1);
+        let r = b.report();
+        assert_eq!(r.attr_conflicts, 0);
+        assert_eq!(r.conflicts_by_attr, [0; AttrField::COUNT]);
+        assert!(r.attr_conflict_samples.is_empty());
     }
 
     #[test]
