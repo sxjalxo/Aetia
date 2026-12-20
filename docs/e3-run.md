@@ -85,9 +85,9 @@ conflicts come from one pathological node or from hundreds of thousands of
 nodes; it shows only that node 103 is one of them. The histogram gives the total
 and the sample gives one mechanism, and neither gives the spread, which is
 unmeasured. Reading the sample as representative of all 583,836 would draw a
-conclusion the data does not support. An earlier version of this document
-published a mechanism for this count that was derived by reasoning and that the
-data later refuted; this is why the claim stops at node 103.
+conclusion the data does not support. The Sysmon adapter's run published an
+explanation of its own attribute conflicts that its File-node count then
+refuted ([Sysmon run](sysmon-run.md)); this is why the claim stops at node 103.
 
 **The published count did not move.** `attr_conflicts` was 583,836 before this
 change and is 583,836 after, over the same 12,915,596 events and 6,336,441
