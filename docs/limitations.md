@@ -270,11 +270,14 @@ Stated here rather than discovered later.
   The auditd adapter has no such first pass, which is why it can follow.
 
   What the wider axis still lacks: the live reader is a polling file tail
-  (100 ms, not configurable). Nothing receives pushed records, and Sysmon,
-  Falco and Tetragon sources are recorded in §11. `Source` carries two
-  structurally unalike adapters, an Avro container of typed CDM records with a
-  uuid per entity and a text log with no entity ids at all, and `design.md`
-  §12 is the evidence for that.
+  (100 ms, not configurable). Nothing receives pushed records, and Falco and
+  Tetragon sources are recorded in §11, as is live reading of Sysmon (the
+  Sysmon adapter reads finished `.evtx` files only). `Source` carries three
+  structurally unalike adapters: an Avro container of typed CDM records with a
+  uuid per entity, a text log with no entity ids at all, and a binary EVTX file
+  with a unique key for processes only. `design.md` §12 is the evidence for the
+  first two, and says why the third is weaker evidence; the Sysmon deferral §11
+  carried is resolved, and Appendix D is the adapter.
 - **A followed build and a read build decode UTF-8 differently.** A read build
   decodes the whole file at once, so one invalid byte rejects every line. A
   followed build validates per line, so one invalid line is rejected and
@@ -482,3 +485,65 @@ Stated here rather than discovered later.
   leave every schema version where it was. The key is therefore added by the
   next change that moves that version anyway, and until then a consumer of the
   JSON that needs the gid reads it from the text output.
+- **`EdgeKind::Delete` is never emitted by the Sysmon adapter, and that is a
+  scope reduction.** Sysmon events 23 and 26 (file delete) were cut from the
+  branch. Their field names are unconfirmed: the only source was a community fork
+  of the Sysmon manifest, not Microsoft's schema. A wrong JSON pointer reads
+  `None` forever and fires no counter, so a guess fails silently, and a test
+  written from the same guess passes and catches nothing. Neither ID appears in
+  any of the 60 corpus files inventoried, so the names could be neither read nor
+  checked. A Sysmon graph therefore records no file removal, and the absence of a
+  `Delete` edge is not evidence a file survived. Event 5 (process terminate) is
+  also unsupported: the model's `Event` is an edge, and there is no edge for a
+  process's lifetime ending.
+- **Sysmon registry events (12, 13, 14) are unsupported: there is no `Registry`
+  node kind.** On the one real file they are 34 of 50 records. A graph built from
+  Sysmon says nothing about registry persistence, which is much of what the
+  telemetry exists to show. Adding the kind is a model change and a snapshot
+  format change, so it is its own design pass.
+- **Sysmon WMI events (19, 20, 21) are unsupported: no node kind fits a WMI
+  filter, consumer or binding.** Mapping them onto an existing kind would assert
+  an entity the record does not describe.
+- **Sysmon DNS events (22) are unsupported, because a name resolution is not a
+  connection.** Forcing it into `Connect` would make a lookup indistinguishable
+  from a socket, so the graph would claim a network connection that never
+  happened.
+- **Sysmon named-pipe events (17, 18) are unsupported, and this is the one that
+  looks mappable.** `Pipe` exists as a node kind, but the only pipe edges are
+  `PipeWrite` and `PipeRead`, and both assert the direction of data flow. Sysmon
+  17 is *Pipe Created* and 18 is *Pipe Connected*: neither is a read or a write,
+  and there is no `(Process, Pipe)` creation edge. Mapping creation onto
+  `PipeWrite` would assert flow the record does not report. Events 7, 8 and 10
+  (image load, remote thread, process access) are deferred, not refused.
+- **The Sysmon reader has no committed test against a real file.** No `.evtx` may
+  be committed: the corpus is GPL and this repository is Apache-2.0. The reader's
+  only tests are `write_empty_evtx` and `write_damaged_evtx`, an empty file and a
+  damaged one, so its behaviour on real data rests on one documented run, over
+  one 50-record file ([the Sysmon run](sysmon-run.md)). That run produces no
+  recall or precision figure, because the corpus has technique names and no
+  ground-truth entity labels, and it does not close the second-dataset roadmap
+  item.
+- **The Sysmon `Accept` path is unverified against real data, and one way it can
+  go wrong is silent.** No inbound event-3 record was available. `SourceIp`,
+  `SourcePort` and the assumption that Sysmon puts the peer in `Source*` when
+  `Initiated=false` come from documentation. A wrong `SourcePort` name is not
+  refused and is not counted: the lookup returns `None`, the endpoint keys on
+  address alone, every port of that peer merges into one node, and the edge still
+  emits with the right direction. The only signal is an unexpectedly high
+  `weakly_keyed_entities`, indistinguishable from a port that was genuinely
+  absent. A wrong `SourceIp` fails loudly, as `Malformed`. Likewise the
+  `TimeCreated/SystemTime` fallback has never fired, since every real record had
+  a usable `UtcTime`.
+- **A Sysmon connection records the peer and discards the local socket.**
+  `Connect` ignores `Source*` and `Accept` ignores `Destination*`, including an
+  inbound listening port. That is a modelling choice and not a dropped value,
+  since `values_dropped` counts values the adapter read and could not convert and
+  the local side is never read.
+- **Sysmon path identity folds ASCII case, so it can raise the attribute-conflict
+  count.** Two casings of one Windows path merge into one `File` node whose
+  `path` attributes differ, and the conflict is recorded instead of silently
+  resolved. The real run went from 1 to 2 conflicts when file-create events
+  began producing File nodes. That is correct and visible, and a later rise on
+  case-varied data is not a regression. The report gives the count and does not
+  name the node or attribute, so the mechanism is consistent with the
+  observation and not proven by it.

@@ -14,6 +14,50 @@ snapshots must be rebuilt rather than converted.
 
 ### Added
 
+- **A Windows Sysmon adapter, and with it the project's first new dependency
+  since the Avro reader.** `aetia build --source sysmon` reads native `.evtx`
+  files into a snapshot. **The new dependency is the `evtx` crate (0.17, default
+  features off), used only by the new `aetia-sysmon` crate.** The reason is the
+  rule the project already followed: `apache-avro` is taken for the binary CDM
+  format and nothing for the text auditd one, so a binary structured format gets a
+  parser and text does not. Hand-rolling EVTX would risk a silently wrong graph,
+  and reading an XML export makes the input depend on export flags the adapter
+  never sees. `aetia-sysmon` has 53 crates in its normal dependency graph
+  (measured on Windows) against 13 for `aetia-auditd`, almost all of it `evtx`'s
+  tree. `design.md` §11 had gated Sysmon on this decision; it is resolved there,
+  with Appendix D documenting the adapter.
+
+  Three event IDs are mapped: 1 (process create, as `Spawn`, `Exec` and
+  `RunsAs`), 3 (network connection, as `Connect` or, when `Initiated` is false,
+  `Accept`) and 11 (file create, as `Create`). Every other ID is counted as
+  unsupported and named in the build summary, and `docs/limitations.md` gives each
+  reason. **`EdgeKind::Delete` is never emitted: events 23 and 26 (file delete)
+  were cut, because their field names are unconfirmed and a wrong JSON pointer
+  fails silently.** Registry, named-pipe, WMI and DNS events are unsupported
+  because no node kind or edge kind means what they report.
+
+  **No schema version moves**: snapshot 8, inspect 5, query 4, bench 3, eval 3,
+  label 2. The adapter needed no change to `aetia-model`, `aetia-graph` or
+  `aetia-query`.
+
+  `docs/sysmon-run.md` records the one real run: a 50-record file from the
+  EVTX-ATTACK-SAMPLES corpus, 22 nodes and 29 edges, nothing dropped or
+  malformed, 37 records unsupported by declaration. It checks parsing and mapping
+  against real records and gives **no recall or precision figure**, because the
+  corpus has technique names and no ground-truth entity labels. It does not close
+  the second-dataset roadmap item. Known limits: the `Accept` path and the
+  `SystemTime` fallback have never run on real data, a wrong `SourcePort` name
+  fails silently where a wrong `SourceIp` fails loudly, and the reader's only
+  committed tests are an empty and a damaged file.
+
+- **`aetia-json`: JSON key order no longer depends on feature unification.**
+  `evtx` enables `serde_json`'s `preserve_order`, which Cargo applies to the whole
+  workspace, so the alphabetical key order of query and inspect JSON and of the
+  bench baseline had become an accident of the dependency graph. Those documents
+  now render through `aetia_json::to_string_pretty_sorted`, and a test fails if
+  another crate pretty-prints a `Value` without it. The emitted documents are
+  unchanged.
+
 - **An unusable CADETS attribute now reaches a counter, and the loss on E3
   measures zero.** A record that mapped but carried one value the adapter could
   not use kept its node and dropped the value in silence, because every other

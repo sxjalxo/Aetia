@@ -5,7 +5,7 @@ Back to the [README](../README.md).
 ## The commands
 
 ```
-aetia build    <input>... -o snapshot.aetia [--source cadets|auditd] [--strict] [--limit N] [--schema S] [--no-dedupe]
+aetia build    <input>... -o snapshot.aetia [--source cadets|auditd|sysmon] [--strict] [--limit N] [--schema S] [--no-dedupe]
                [--follow [--follow-idle MS]]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
@@ -16,11 +16,11 @@ aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N]
 aetia eval     --snapshot S --labels L [--out P] [--format text|json]
 ```
 
-`aetia build` ingests a CDM18 Avro trace, or a Linux audit log with
-`--source auditd`, into a snapshot — an mmap-backed file whose adjacency is read
+`aetia build` ingests a CDM18 Avro trace, a Linux audit log with
+`--source auditd`, or Windows Sysmon `.evtx` files with `--source sysmon`, into a snapshot — an mmap-backed file whose adjacency is read
 without parsing anything at query time. A CDM18 trace may be split across
 several files: name them in stream order and they are read as one logical trace
-(auditd takes a single log). Record ordinals then run continuously across the
+(auditd takes a single log; Sysmon takes one or more `.evtx` files in order). Record ordinals then run continuously across the
 whole trace, and the snapshot stores the inputs it was built from — each file
 name with the number of records read from it — so an ordinal can be resolved
 back to a file without knowing what was on the command line. `aetia inspect`
@@ -171,8 +171,16 @@ use would have continued it. `complete: false` means this answer stops somewhere
 it should not — never merely that the input had drops.
 
 For real data, `design.md` Appendix A is the runbook for DARPA TC E3 and
-Appendix C is the same for a Linux audit log you capture yourself. For
-development, `aetia-fixtures` generates CDM and auditd traces programmatically,
+Appendix C is the same for a Linux audit log you capture yourself. Appendix D
+documents the Sysmon adapter, and [the Sysmon run](sysmon-run.md) is its one real
+run:
+
+    aetia build --source sysmon path/to/Sysmon.evtx -o sysmon.aetia
+
+`--follow`, `--schema` and `--limit` are refused for `--source sysmon` rather
+than ignored. Only event IDs 1, 3 and 11 are mapped; every other ID is counted
+as unsupported and named in the build summary, and `docs/limitations.md` says
+why for each. For development, `aetia-fixtures` generates CDM and auditd traces programmatically,
 including the scalable synthetic one used above.
 ## The crates
 
@@ -183,6 +191,8 @@ including the scalable synthetic one used above.
 | `aetia-query` | Traversal: `why`, `impact`, `ancestors`, `descendants`, `path`, with budgets |
 | `aetia-cadets` | The DARPA TC CDM18 adapter, in two passes over the input |
 | `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs, grouped by audit serial, with every entity id synthesised |
+| `aetia-sysmon` | The Windows Sysmon adapter over native `.evtx` files (event IDs 1, 3 and 11); the only crate that depends on the `evtx` parser |
+| `aetia-json` | Key-sorted JSON rendering for query and inspect output and the bench baseline, so key order does not depend on `serde_json` feature unification |
 | `aetia-fixtures` | Scenario, CDM and auditd trace fixtures, including a seeded synthetic generator |
 | `aetia-cli` | The `aetia` binary |
 | `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate. `--input` points the same loop at telemetry already on disk, which is how the real-trace figures in [the real-dataset run](e3-run.md) were taken |

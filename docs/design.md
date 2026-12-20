@@ -2,7 +2,7 @@
 
 Date: 2026-08-30
 Status: Design frozen. Every crate in section 3 is implemented and tested,
-including two adapters — `aetia-cadets` and `aetia-auditd` — the benchmark
+including three adapters — `aetia-cadets`, `aetia-auditd` and `aetia-sysmon` — the benchmark
 harness and the evaluation harness. The real-dataset gates in section 10 and
 Appendix C are manual, and **both have now been executed**: Appendix C's is
 recorded in C.7, and section 10's ground-truth evaluation ran on 2026-12-05
@@ -11,7 +11,8 @@ scenarios** — section 3.1, labelled-entity recall **7 of 7** — and reported 
 other three `NOT EVALUATED`, because the attack paths they anchor on are absent
 from the published trace. Section 10 records the run; section 9 states what it
 does and does not establish. Section 11 lists what is deliberately deferred past
-v0.1; section 12 records what a second adapter established about the model.
+v0.1; section 12 records what a second adapter established about the model, and
+Appendix D documents the third.
 
 ## 1. Purpose and Scope
 
@@ -152,6 +153,14 @@ and parallelism is introduced only where `aetia-bench` demonstrates it matters.
 
 A second adapter added nothing to that list: auditd's log is line-oriented text,
 so `aetia-auditd` needs `aetia-model` and the standard library only.
+
+A third added one entry, `evtx` (with default features off), for the Sysmon
+adapter, because EVTX is binary structured data and not text. The rule that
+decided it is the one already operating: `aetia-cadets` takes `apache-avro` for
+a binary format and `aetia-auditd` takes nothing for a text one, so a binary
+structured format gets a parser and line-oriented text does not. Appendix D.1
+has the alternatives rejected and the measured dependency footprint. The parser
+is named in one module of one crate.
 
 No graph library, no database, no async runtime.
 
@@ -3098,8 +3107,16 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   never reaches does not. What it does NOT do is round the cap to a group
   boundary: the group open where the cap lands is flushed from the lines it
   got, which `limitations.md` records.
-- Sysmon/EVTX, the next structurally distant direction, gated on the
-  no-new-dependency decision: EVTX is binary and its XML export needs a parser.
+- ~~Sysmon/EVTX, gated on the no-new-dependency decision.~~ **Resolved:** the
+  Sysmon adapter shipped (Appendix D). The gate was resolved by applying the
+  rule §3 already held, not by waiving it: a binary structured format gets a
+  parser and line-oriented text does not, as `apache-avro` is taken for CDM and
+  nothing for auditd. EVTX is chunked binary XML with templates and
+  substitution arrays, so it takes `evtx`; the alternatives were an exported
+  XML or JSON file, whose fidelity depends on export flags the adapter never
+  sees, and a hand-rolled parser, where a bug is a silently wrong graph. What
+  stays deferred is the rest of Sysmon: live reading, and the event IDs
+  Appendix D.5 declares unsupported, each with its reason.
 - Graph reduction: CPR-style merging and redundant-dependency elimination.
   Duplicate-edge collapse has shipped, and is now what `aetia build` does by
   default (§5), and is not this: it discards nothing, since every
@@ -3398,6 +3415,36 @@ the missing `\` continuation that had broken the CADETS note's wrapping in every
 summary the project has ever printed: a whole-text assertion sees that, and a
 reader does not — the Task 7 round read straight past it and pinned it as
 expected output.
+
+### What a third adapter does to this argument
+
+The Sysmon adapter (Appendix D) is a third structurally distinct source, and it
+**qualifies** this section's argument more than it strengthens it. It does not
+count as a third independent confirmation, for three reasons.
+
+It did not need the model or `Source` to move. `aetia-model`, `aetia-graph` and
+`aetia-query` are byte-identical on the branch that added it. That is consistent
+with §12.1 and §12.4, and it is the cheap half of the test: it shows the seam
+was not CADETS-shaped any more, not that it would survive a source that
+strains it.
+
+The identity it strains least is the one §12.3 measured as hardest. The source
+hands the adapter a real unique key for processes (`ProcessGuid`), so process
+identity is the CADETS case again and not the auditd one. Files, users and
+endpoints are synthesised from names, and the only weak key is an endpoint
+with no usable port.
+
+And its evidence is thin. It has one real file of 50 records, no `Accept`
+record, and a reader tested against nothing but an empty and a damaged file.
+§12.0's non-circular false-dependency test was not repeated for it; the claim
+that the time filter holds over three formats is a claim about two, with a
+third that maps cleanly. Treat the two-adapter argument above as unchanged and
+the third adapter as evidence about breadth of coverage, not about the model.
+
+What it did add to the testing findings is §12.5's point restated: the failure
+that matters is the one that fires no counter. A wrong JSON pointer reads
+`None` forever (Appendix D.5, and limit 1), and it is why two event IDs were cut
+rather than guessed.
 
 ---
 
@@ -4539,3 +4586,231 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
     the two adapters' graphs will look.
 11. **`--schema` is refused, not ignored**, and `--limit` is refused for a log
     read once; under `--follow` it bounds the records read. Stated in §7.
+
+---
+
+## Appendix D. The Windows Sysmon adapter
+
+The operational runbook and the binding record for `aetia-sysmon`, kept here for
+the reason Appendices A and C are. Â§12 is what the second adapter established
+about the substrate; this appendix is the third adapter, and
+[`sysmon-run.md`](sysmon-run.md) is its one real-data run.
+
+### D.1 Evidence base, and the dependency decision
+
+The adapter reads native `.evtx` files, the finished Windows event log a Sysmon
+installation writes. It does not read a live channel; streaming is Â§11.
+
+It evaluates against one file of the EVTX-ATTACK-SAMPLES corpus (50 records),
+which is third-party, GPL-licensed and gitignored, so no `.evtx` is committed
+and the reader has no fixture of real data. The 60 files of the corpus were
+inventoried for event IDs; that inventory is why the event-ID scope below is what
+it is (D.5).
+
+**The dependency gate in Â§11 is resolved by the rule Â§3 already stated, not by
+an exception to it.** `aetia-cadets` depends on `apache-avro` to read CDM;
+`aetia-auditd` depends on nothing and hand-parses text. The split is by format
+shape: a binary structured format gets a parser and line-oriented text does not.
+EVTX is chunked binary XML with template definitions and substitution arrays, a
+format and not a file that can be scanned. Two alternatives were weighed and
+rejected. Reading an XML or JSON *export* needs no dependency, but then the
+input is a derived artifact whose fidelity depends on export flags the adapter
+never sees, and a provenance tool that cannot say what happened between the log
+and its input argues against itself. Hand-rolling the parser means chunk
+headers, template expansion and checksum validation, where a parsing bug is a
+silently wrong graph and not a loud refusal, the wrong failure mode here.
+
+So the adapter takes **`evtx` 0.17 with `default-features = false`**, and the
+claim worth checking is how much that costs:
+
+    aetia-sysmon v0.2.0
+    â”œâ”€â”€ aetia-model v0.2.0
+    â”œâ”€â”€ evtx v0.17.0
+    â”œâ”€â”€ serde_json v1.0.151
+    â””â”€â”€ thiserror v2.0.20
+
+`serde_json` and `thiserror` were already workspace dependencies, so `evtx` is
+the one new direct dependency. It is not a small one: `aetia-sysmon`'s normal
+dependency graph is 53 crates including itself and `aetia-model`, against 13
+for `aetia-auditd`, and the difference is `evtx`'s own tree (a SIMD JSON
+serializer, a time library, a text-decoding crate and their dependencies). The
+count is from a Windows host and includes Windows-only crates, so it is a bound
+and not a portable figure. `reader.rs` is the only module that names `evtx`, so
+the dependency stays behind one seam, and the rest of the adapter works on
+`serde_json::Value`.
+
+`evtx` enables `serde_json`'s `preserve_order` feature, and Cargo unifies
+features across the workspace, so adding it changed the key order of every
+`Value`-based JSON document the CLI prints, which had been alphabetical only as
+an accident of the dependency graph. That is why `aetia-json` exists: query and
+inspect output and the bench baseline render through it, and a test fails if any
+other crate pretty-prints a `Value` without it. No emitted document changed.
+
+No change was needed to `aetia-model`, `aetia-graph` or `aetia-query`. The
+adapter is `Source`, `Event`, `EntityRef` and the declared fidelity counters,
+unchanged.
+
+### D.2 Reading
+
+`reader.rs` opens each file and yields one JSON value per record. A record the
+parser cannot read is counted as `unreadable` and the iterator continues, so one
+damaged record costs one record. A file that cannot be opened at all is refused
+before anything is read. `--strict` makes any unreadable record fail the build.
+
+An empty file builds an empty graph with its fidelity declared, and a damaged
+file is counted, not skipped. Those two cases are the reader's **only** test
+coverage (D.8, limit 6).
+
+Fields are addressed by JSON pointer, and `EventID` is read both as a bare
+number and as the `{"#text": n}` form some records use.
+
+### D.3 Identity
+
+| Kind | Key |
+|---|---|
+| `Process` | `ProcessGuid` |
+| `File` | the path, ASCII-lowercased |
+| `User` | the account name, ASCII-lowercased |
+| `NetworkEndpoint` | address and port; address alone if the port is absent or unusable |
+
+`ProcessGuid` is a unique process key, so unlike auditd (Â§12.3) a process id here
+is not synthesised from a pid and a guess about reuse. Files and users have no
+id in the source and are keyed by name. Windows paths are case-insensitive, so
+the fold is deliberate, and it has one visible consequence (D.8, limit 5).
+
+An endpoint with no usable port is the one weak key. It is recorded as weakly
+keyed instead of being passed off as the full key, because every port of that
+address merges into one node. **The spec's claim that this adapter has zero
+weakly keyed entities does not hold as stated.** It holds for processes only:
+every process is keyed by its GUID. An endpoint can be weakly keyed.
+
+### D.4 The mapping
+
+| Event | Edge | Direction |
+|---|---|---|
+| 1, process create | `Spawn`, `Exec`, `RunsAs` | parent to child; image `File` to child; `User` to child |
+| 3, network connection, `Initiated=true` | `Connect` | process to the destination endpoint |
+| 3, network connection, `Initiated=false` | `Accept` | source endpoint to process |
+| 11, file create | `Create` | process to file |
+
+One event-1 record is three edges, so `events seen` in the build report counts
+events and not records.
+
+Event 3 models the **peer**, never the local socket. An outbound connection
+keys its endpoint on `DestinationIp` and `DestinationPort`; an inbound one on
+`SourceIp` and `SourcePort`, on the assumption that Sysmon puts the peer in
+`Source*` when `Initiated=false` (D.8, limit 2). A record whose `Initiated`
+is missing or is neither `true` nor `false` is refused as `Malformed`, since the
+direction is unknown and none is guessed.
+
+Required fields are checked before any counter moves, so a refused record never
+also bumps one. An event time is `UtcTime`; if that is absent or unusable,
+`TimeCreated/SystemTime` stands in and the record is counted as **assumed**. A
+`UtcTime` that is present and unusable is also a dropped value. A numeric field
+that cannot be converted (`ProcessId`, `ParentProcessId`, a port) is a dropped
+value and the node is kept without it.
+
+### D.5 Declared unsupported, and why
+
+An event ID the adapter does not map is counted `unsupported` and named in the
+report by ID; none is silently skipped. **Every ID below is deliberate, and each
+has its own reason.**
+
+- **Events 23 and 26 (file delete) are cut from this branch, and
+  `EdgeKind::Delete` is never emitted by this adapter.** This is a scope
+  reduction. The field names of those events are unconfirmed: the only source
+  was a community fork of the Sysmon manifest, not Microsoft's schema. A wrong
+  JSON pointer here reads `None` forever and fires no counter, so a guess would
+  fail silently, and a test written from the same guess would pass and catch
+  nothing. Neither ID appears anywhere in the 60 inventoried corpus files, so
+  the names could be neither read nor checked. They return when a real record
+  makes them readable.
+- **Event 5 (process terminate).** The model's `Event` is an edge. A process
+  ending is a fact about a process's lifetime, and there is no edge to carry it.
+  It does not move any node's `last_ts`: a node has no mutable state to move.
+- **Events 12, 13 and 14 (registry).** There is no `Registry` node kind.
+  (Events 12 and 13 are the bulk of the one real file, 34 of its 37 unsupported
+  records.)
+- **Events 17 and 18 (named pipes).** The only pipe edges are `PipeWrite` and
+  `PipeRead`, and both assert the direction of data flow. Sysmon's 17 is *Pipe
+  Created* and 18 is *Pipe Connected*; neither is a read or a write, and there
+  is no `(Process, Pipe)` creation edge. Mapping creation onto `PipeWrite` would
+  assert flow the record does not report.
+- **Events 19, 20 and 21 (WMI).** No node kind fits a WMI filter, consumer or
+  binding.
+- **Event 22 (DNS query).** A name resolution is not a connection. Forcing it
+  onto `Connect` would make a lookup indistinguishable from a socket.
+- **Events 7, 8 and 10 (image load, remote thread, process access).** Real, and
+  representable in principle. Deferred, to keep the adapter to one reviewable
+  shape. Event 10 appears in the real run, three times.
+
+### D.6 Running it
+
+    aetia build path/to/Sysmon.evtx --source sysmon -o sysmon.aetia
+
+Several files may be named; they are read in the order given and their record
+ordinals run on continuously, as for CDM. `--follow` is refused, since the
+reader is not a tail. `--schema` is refused, since an EVTX file is not an Avro
+datum stream. `--limit` is refused rather than ignored, because a cap that is
+accepted and not applied would let a caller believe the build was bounded.
+`--strict` fails on any unreadable record.
+
+The summary is the drop-accounting report, read the same way as the other two
+(Â§5). Its `unsupported:` line names each unsupported event ID with its count.
+The snapshot's source is `sysmon`, its adapter version `sysmon-0.1`, and the
+fidelity line is declared, so a zero on it is a measurement and not a gap in
+what was reported.
+
+### D.7 The real run
+
+[`sysmon-run.md`](sysmon-run.md) has the figures. In short: one file, 50
+records, 22 nodes and 29 edges, nothing dropped, malformed or unreadable, 37
+records unsupported by declaration, fidelity zero on every axis. It confirms the
+event-11 `TargetFilename` field name and the event-1 field names against real
+records, and shows the case fold adding an attribute conflict.
+
+It does **not** give recall or precision, because the corpus has technique
+names and no ground-truth entity labels, and it does **not** close the "second
+dataset family" roadmap item for the same reason. What it validates is parsing
+and mapping against a real corpus.
+
+### Known limits of this adapter
+
+None of these is a defect. All of them would mislead a reader if left unsaid.
+
+1. **A wrong `SourcePort` field name on the `Accept` path fails silently, and
+   a wrong `SourceIp` fails loudly.** The port lookup returns `None` for an
+   absent key, so there is no drop and no refusal: the endpoint keys on address
+   alone, every port of that peer merges into one node, and the edge still
+   emits with the right direction. The only signal is an unexpectedly high
+   `weakly_keyed_entities`, and that cannot be told apart from a port that was
+   genuinely absent. A wrong `SourceIp` is a *required* field, so it is refused
+   as `Malformed`. The two directions fail in opposite ways.
+2. **The `Accept` path is unverified against real data.** No inbound event-3
+   record was available. `SourceIp`, `SourcePort` and the assumption that Sysmon
+   puts the peer in `Source*` when `Initiated=false` come from documentation.
+3. **The `TimeCreated/SystemTime` fallback has never fired.** Every real record
+   carried a usable `UtcTime`.
+4. **The local side of a connection is discarded by design.** `Connect` discards
+   `Source*` and `Accept` discards `Destination*`, including an inbound
+   listening port. This is a modelling choice, that the adapter models the peer
+   and not the local socket. It is **not** a dropped value: `values_dropped`
+   counts values the adapter read and could not convert, and the local side is
+   never read.
+5. **The case fold can add attribute conflicts.** Two casings of one path merge
+   into one File node whose `path` attributes differ, so the conflict is recorded
+   and not silently resolved. The real run saw exactly this, 1 to 2. It is
+   correct and visible behaviour, and a rise on case-varied data is not a
+   regression. The report gives the conflict count and does not name the node or
+   attribute, so the mechanism is consistent with the observation and not
+   proven by it.
+6. **The reader has thin test coverage.** `write_empty_evtx` and
+   `write_damaged_evtx` are its only exercise, because no `.evtx` may be
+   committed (D.1). Its behaviour on a real file rests on one run.
+7. **Delete is not emitted at all** (D.5). A graph from this adapter has no
+   record of a file being removed, so an absent `Delete` edge is not evidence a
+   file survived.
+8. **The mapped IDs are three of the many Sysmon writes.** The 37 unsupported
+   records of the real file are 74% of its records. A graph built from this
+   adapter is the process, file-create and network subset of what happened,
+   and says so in its `unsupported:` line.
