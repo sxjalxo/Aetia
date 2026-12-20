@@ -93,6 +93,10 @@ impl AttrField {
 }
 
 const _: () = assert!(AttrField::ALL.len() == AttrField::COUNT);
+// `merge_from` builds its mask with `1u16 << as_index()`, so a 17th field would
+// shift past the end and drop conflicts without a word. Keep this beside the
+// existing `ALL.len() == COUNT` assert.
+const _: () = assert!(AttrField::COUNT <= 16);
 
 macro_rules! merge_field {
     ($mask:ident, $self:ident, $other:ident, $field:ident, $bit:expr) => {
@@ -344,6 +348,18 @@ mod tests {
                 a.username = Some("a".into());
                 b.username = Some("b".into());
             }
+        }
+    }
+
+    #[test]
+    fn all_is_ordered_by_discriminant_so_from_index_cannot_lie() {
+        // `from_index` is `ALL.get(i)`, and the snapshot read path turns a stored
+        // index back into a field through it. Reordering `ALL` alone would make
+        // every stored conflict read back against the wrong attribute, and the
+        // discriminant pin test would not notice, because it checks `as_index()`.
+        for (i, field) in AttrField::ALL.into_iter().enumerate() {
+            assert_eq!(field.as_index(), i, "ALL[{i}] is {}", field.name());
+            assert_eq!(AttrField::from_index(i), Some(field));
         }
     }
 
