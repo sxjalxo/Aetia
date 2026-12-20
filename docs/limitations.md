@@ -545,7 +545,9 @@ Stated here rather than discovered later.
   went 5 to 10 over exactly five event-11 records, one new node each, where a
   merge would have given 9. Process stayed at 10, so those processes were
   already known from event 1; event 11 re-asserts their `exe_path`, and a casing
-  difference there would conflict, which the path case fold does not touch. That
+  difference there would conflict, which the path case fold does not touch. Event 11
+  also re-asserts `pid`, and attribute merging covers `pid`, `ppid`, `cmdline`
+  and `start_ts` too, so the conflicting attribute need not be `exe_path`. That
   is a candidate and not a finding. The report gives the count and cannot name
   the node or attribute, so a later rise should be investigated, not dismissed.
 - **Sysmon severance figures are always zero.** The adapter reports no

@@ -85,7 +85,9 @@ given 9. Process nodes stayed at 10, so every event-11 process was already known
 from event 1. Event 11 re-asserts `exe_path` from its `Image` on those existing
 nodes, and attribute merging compares strings exactly, so an `Image` that
 differs in casing from the one event 1 recorded would conflict there; the path
-case fold does not touch process attributes. That is a candidate consistent with
+case fold does not touch process attributes. Event 11 also re-asserts `pid`, and
+attribute merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the
+conflicting attribute need not be `exe_path`. That is a candidate consistent with
 the figures, not a finding. `inspect` reports the conflict *count* and cannot
 name the node or the attribute, so the cause is unresolved, and a later rise in
 conflicts should be investigated and not dismissed.

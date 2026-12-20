@@ -255,7 +255,7 @@ pub struct Event {
     pub kind: EdgeKind,
     pub src: EntityRef,      // EntityId + NodeKind + attributes if first seen
     pub dst: EntityRef,
-    pub source_offset: u64,  // record ordinal within the whole logical trace; one record per event
+    pub source_offset: u64,  // the adapter's record locator (§4); one record per event
 }
 ```
 
@@ -4824,7 +4824,9 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    at 10, so every event-11 process was already known from event 1, and event 11
    re-asserts `exe_path` from `Image` on that existing node; a casing difference
    between that `Image` and event 1's `ParentImage` would conflict there, and the
-   case fold does not touch it. That is a candidate and not a finding: `inspect`
+   case fold does not touch it. Event 11 also re-asserts `pid`, and attribute
+   merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the conflicting
+   attribute need not be `exe_path`. That is a candidate and not a finding: `inspect`
    reports the count and cannot name the node or attribute, so the cause is
    unresolved. A later rise should be investigated, not dismissed.
 6. **The reader has thin test coverage.** `write_empty_evtx` and
