@@ -1,3 +1,4 @@
+use crate::event::AttrField;
 use crate::{EdgeKind, NodeKind};
 
 /// One input the build was given, in the order it was given, and how many
@@ -13,6 +14,17 @@ use crate::{EdgeKind, NodeKind};
 pub struct InputRecord {
     pub name: String,
     pub records: u64,
+}
+
+/// One located attribute conflict: which node, which attribute, and the value
+/// the merge threw away. The value that was KEPT is readable on the node
+/// itself, since first-seen wins — this is the one that exists nowhere else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttrConflictSample {
+    /// Node index within the graph, as the severance columns also use.
+    pub node: u32,
+    pub field: AttrField,
+    pub discarded: String,
 }
 
 /// How a graph was constructed. Travels inside the snapshot: a graph that
@@ -58,6 +70,15 @@ pub struct IngestReport {
     pub nodes_by_kind: [u64; NodeKind::COUNT],
     pub edges_by_kind: [u64; EdgeKind::COUNT],
     pub attr_conflicts: u64,
+    /// `attr_conflicts` split by attribute, indexed by `AttrField::as_index()`.
+    /// Always complete: it counts every conflict, including ones the sample
+    /// below declined to keep.
+    pub conflicts_by_attr: [u64; AttrField::COUNT],
+    /// Up to four located conflicts per attribute, so at most 52 rows whatever
+    /// the trace. Bounded on purpose: E3 records 583,836 conflicts, and a row
+    /// per conflict would be storage nobody reads. A short sample is not a
+    /// count — read `conflicts_by_attr` for how many there were.
+    pub attr_conflict_samples: Vec<AttrConflictSample>,
     /// Times an entity id was seen carrying a node kind different from the one
     /// it was first interned with. Node identity is the entity id alone, so
     /// the first kind wins and the two entities collapse into one node. Whether

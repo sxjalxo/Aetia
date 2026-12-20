@@ -47,7 +47,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 8;
+pub const FORMAT_VERSION: u32 = 9;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -117,6 +117,11 @@ pub struct ReportBlock {
     pub weakly_keyed_entities: u64,
     pub nodes_by_kind: [u64; 6],
     pub edges_by_kind: [u64; 15],
+    /// `attr_conflicts` split by attribute, indexed by `AttrField::as_index()`.
+    /// An array, so it follows the other arrays rather than taking a scalar's
+    /// slot before them. Appending it took the block from 328 to 432 bytes for
+    /// format 9.
+    pub conflicts_by_attr: [u64; 13],
 }
 
 /// The report block's serialized size, pinned.
@@ -144,6 +149,9 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 432 = 328 plus conflicts_by_attr [u64; 13] (104). Alignment is 8 and
+        // 432 is a multiple of it, so the struct carries no trailing pad.
+        //
         // 328 = source_name (4) + adapter_version (4) + nineteen u64 counters
         // and flags (152) + nodes_by_kind [u64; 6] (48) + edges_by_kind
         // [u64; 15] (120). Alignment is 8 and 328 is a multiple of it, so the
@@ -162,6 +170,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            9 => 432,
             8 => 328,
             7 => 312,
             6 => 288,
@@ -191,6 +200,23 @@ pub struct ManifestEntry {
 }
 
 const _: () = assert!(std::mem::size_of::<ManifestEntry>() == 16);
+
+/// One located attribute conflict: a node index, which attribute, and the
+/// string-blob id of the value the merge discarded. Three `u32`s, so there is
+/// no interior padding for `Pod` to refuse.
+///
+/// Bounded by construction -- four rows per attribute, so at most 52 -- which is
+/// why this is a section of rows and not a per-conflict column: it is O(1) in
+/// trace size, not O(conflicts).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct AttrConflictEntry {
+    pub node: u32,
+    pub attr: u32,
+    pub discarded: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<AttrConflictEntry>() == 12);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
@@ -234,13 +260,14 @@ pub enum SectionId {
     SeveredNode = 71,
     SeveredReason = 72,
     Manifest = 80,
+    AttrConflict = 90,
 }
 
 impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 39] = [
+    pub(crate) const ALL: [SectionId; 40] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -280,6 +307,7 @@ impl SectionId {
         SectionId::SeveredNode,
         SectionId::SeveredReason,
         SectionId::Manifest,
+        SectionId::AttrConflict,
     ];
 
     /// The element width each section is cast to when it is read. The
@@ -326,6 +354,7 @@ impl SectionId {
             SectionId::NodeEntity | SectionId::EntityIndexKey => 16,
             SectionId::Report => std::mem::size_of::<ReportBlock>() as u16,
             SectionId::Manifest => std::mem::size_of::<ManifestEntry>() as u16,
+            SectionId::AttrConflict => std::mem::size_of::<AttrConflictEntry>() as u16,
         }
     }
 
@@ -388,6 +417,10 @@ impl SectionId {
             // One row per input the build was given: the operator's argument
             // list, not a property of the graph, so the header cannot pin it.
             SectionId::Manifest => return None,
+            // Up to four rows per attribute that conflicted, so its length is
+            // a property of the data rather than of the header, as for the
+            // manifest and the severance table. `open` bounds it instead.
+            SectionId::AttrConflict => return None,
             SectionId::StringBlob
             | SectionId::StringOffsets
             | SectionId::PathIndexKey
@@ -416,4 +449,23 @@ pub enum SnapshotError {
     Misaligned { id: u16 },
     #[error("snapshot file is truncated")]
     Truncated,
+}
+
+#[cfg(test)]
+mod attr_conflict_section {
+    use super::{AttrConflictEntry, SectionId};
+
+    #[test]
+    fn an_attr_conflict_row_is_twelve_bytes() {
+        assert_eq!(std::mem::size_of::<AttrConflictEntry>(), 12);
+    }
+
+    #[test]
+    fn attr_conflict_is_a_known_section_with_a_declared_width() {
+        assert!(SectionId::ALL.contains(&SectionId::AttrConflict));
+        assert_eq!(
+            SectionId::AttrConflict.elem_size(),
+            std::mem::size_of::<AttrConflictEntry>() as u16
+        );
+    }
 }

@@ -10,9 +10,9 @@ mod kinds;
 mod report;
 mod source;
 
-pub use event::{EntityRef, Event, EventInvalid, NodeAttrs};
+pub use event::{AttrField, EntityRef, Event, EventInvalid, NodeAttrs};
 pub use fidelity::{Counted, Fidelity, FidelityError};
 pub use ids::{EdgeId, EntityId, NodeId, Timestamp};
 pub use kinds::{EdgeKind, NodeKind};
-pub use report::{IngestReport, InputRecord};
+pub use report::{AttrConflictSample, IngestReport, InputRecord};
 pub use source::{Attribution, Severed, Source, SourceError};

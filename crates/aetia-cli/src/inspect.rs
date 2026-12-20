@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use aetia_graph::{Counts, Graph, FORMAT_VERSION};
-use aetia_model::IngestReport;
+use aetia_model::{AttrConflictSample, AttrField, IngestReport};
 
 use crate::cli::{CliError, InspectFormat};
 
@@ -31,7 +31,7 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(&format!("  dropped: {}\n", r.events_dropped));
     out.push_str(&format!("  malformed: {}\n", r.events_malformed));
     out.push_str(&format!("  unsupported: {}\n", r.events_unsupported));
-    out.push_str(&format!("attribute conflicts: {}\n", r.attr_conflicts));
+    out.push_str(&conflict_block(r));
     out.push_str(&format!("kind collisions: {}\n", r.kind_collisions));
     out.push_str(&format!("duplicate edges: {}\n", r.duplicate_edges));
     // Printed on both outcomes, and here rather than beside `read:`, because
@@ -93,6 +93,70 @@ fn text(g: &Graph, verified: bool) -> String {
     out
 }
 
+/// The conflict line, then every sample row, then every elision note. Rows
+/// come in the order the snapshot stores them, not grouped by attribute, and
+/// the notes follow all of the rows.
+fn conflict_block(r: &IngestReport) -> String {
+    let mut out = conflict_line(r.attr_conflicts, &r.conflicts_by_attr);
+    out.push('\n');
+    // `s.node` is printed as the stored number and never used as an index: it
+    // is not bounds-checked against the graph on read, so resolving it would
+    // turn a forged snapshot into an out-of-bounds read.
+    for s in &r.attr_conflict_samples {
+        out.push_str(&format!(
+            "  node {}  {}  discarded {:?}\n",
+            s.node,
+            s.field.name(),
+            s.discarded
+        ));
+    }
+    for note in elision_notes(&r.conflicts_by_attr, &r.attr_conflict_samples) {
+        out.push_str(&format!("  {note}\n"));
+    }
+    out
+}
+
+/// The conflict line both the build report and `inspect` print. With no
+/// conflicts it is exactly the line this project has always printed, so a
+/// quiet build looks unchanged.
+pub(crate) fn conflict_line(total: u64, by_attr: &[u64; AttrField::COUNT]) -> String {
+    let mut named: Vec<(AttrField, u64)> = AttrField::ALL
+        .into_iter()
+        .map(|f| (f, by_attr[f.as_index()]))
+        .filter(|&(_, n)| n > 0)
+        .collect();
+    // Descending by count; AttrField::ALL order already breaks ties, and
+    // sort_by_key is stable, so declaration order survives.
+    named.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    if named.is_empty() {
+        return format!("attribute conflicts: {total}");
+    }
+    let detail: Vec<String> = named
+        .iter()
+        .map(|(f, n)| format!("{} {n}", f.name()))
+        .collect();
+    format!("attribute conflicts: {total} ({})", detail.join(", "))
+}
+
+/// One note per attribute whose stored sample is shorter than its count.
+/// `kept` is counted from the rows the snapshot actually holds, never derived
+/// from the cap this build was compiled with: the cap may differ from the one
+/// the snapshot was written under. Empty when nothing was elided, so the
+/// output never implies a list is partial when it is complete.
+pub(crate) fn elision_notes(
+    by_attr: &[u64; AttrField::COUNT],
+    samples: &[AttrConflictSample],
+) -> Vec<String> {
+    AttrField::ALL
+        .into_iter()
+        .filter_map(|f| {
+            let total = by_attr[f.as_index()];
+            let kept = samples.iter().filter(|s| s.field == f).count() as u64;
+            (total > kept).then(|| format!("(showing {kept} of {total} for {})", f.name()))
+        })
+        .collect()
+}
+
 fn json(g: &Graph) -> String {
     let v = json_value(g.counts(), g.report());
     format!("{}\n", aetia_json::to_string_pretty_sorted(&v))
@@ -130,7 +194,7 @@ fn fidelity_line(r: &IngestReport) -> String {
 
 fn json_value(c: Counts, r: &IngestReport) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": 5,
+        "schema_version": 6,
         "graph": {
             "format_version": FORMAT_VERSION,
             "node_count": c.nodes,
@@ -145,6 +209,21 @@ fn json_value(c: Counts, r: &IngestReport) -> serde_json::Value {
             "events_malformed": r.events_malformed,
             "events_unsupported": r.events_unsupported,
             "attr_conflicts": r.attr_conflicts,
+            "attr_conflicts_by_field": AttrField::ALL
+                .into_iter()
+                .filter(|f| r.conflicts_by_attr[f.as_index()] > 0)
+                .map(|f| (f.name().to_string(), serde_json::json!(r.conflicts_by_attr[f.as_index()])))
+                .collect::<serde_json::Map<_, _>>(),
+            // `node` is the stored number, never resolved against the graph.
+            "attr_conflict_samples": r
+                .attr_conflict_samples
+                .iter()
+                .map(|s| serde_json::json!({
+                    "node": s.node,
+                    "field": s.field.name(),
+                    "discarded": s.discarded,
+                }))
+                .collect::<Vec<_>>(),
             "kind_collisions": r.kind_collisions,
             "duplicate_edges": r.duplicate_edges,
             // Beside `duplicate_edges`, which it qualifies, and beside
@@ -220,11 +299,154 @@ mod tests {
     }
 
     #[test]
-    fn the_json_carries_the_three_counters_and_schema_five() {
+    fn the_json_carries_the_three_counters_and_schema_six() {
         let v = render_json(&report_with(7, 3, 1));
-        assert_eq!(v["schema_version"], 5);
+        assert_eq!(v["schema_version"], 6);
         assert_eq!(v["fidelity"]["values_dropped"], 7);
         assert_eq!(v["fidelity"]["assumed_records"], 3);
         assert_eq!(v["fidelity"]["weakly_keyed_entities"], 1);
+    }
+
+    fn counts_of(pairs: &[(AttrField, u64)]) -> [u64; AttrField::COUNT] {
+        let mut a = [0u64; AttrField::COUNT];
+        for &(f, n) in pairs {
+            a[f.as_index()] = n;
+        }
+        a
+    }
+
+    #[test]
+    fn the_conflict_line_names_attributes_by_count_then_field_order() {
+        let mut by_attr = [0u64; AttrField::COUNT];
+        by_attr[AttrField::Path.as_index()] = 1;
+        by_attr[AttrField::ExePath.as_index()] = 3;
+        by_attr[AttrField::Uid.as_index()] = 1;
+        assert_eq!(
+            conflict_line(5, &by_attr),
+            "attribute conflicts: 5 (exe_path 3, path 1, uid 1)",
+            "descending by count, then declaration order for the tie"
+        );
+    }
+
+    #[test]
+    fn no_conflicts_leaves_the_line_exactly_as_it_was() {
+        assert_eq!(
+            conflict_line(0, &[0u64; AttrField::COUNT]),
+            "attribute conflicts: 0"
+        );
+    }
+
+    fn rows(f: AttrField, n: usize) -> Vec<AttrConflictSample> {
+        (0..n)
+            .map(|i| AttrConflictSample {
+                node: i as u32,
+                field: f,
+                discarded: format!("v{i}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_text_block_prints_all_rows_then_all_notes() {
+        // Two attributes conflicted; only uid was elided. Rows are stored
+        // interleaved, and the notes still come after every row.
+        let sample = |node, field, v: &str| AttrConflictSample {
+            node,
+            field,
+            discarded: v.to_string(),
+        };
+        let r = IngestReport {
+            attr_conflicts: 7,
+            conflicts_by_attr: counts_of(&[(AttrField::Uid, 5), (AttrField::Path, 2)]),
+            attr_conflict_samples: vec![
+                sample(1, AttrField::Uid, "u1"),
+                sample(2, AttrField::Path, "p2"),
+                sample(3, AttrField::Uid, "u3"),
+                sample(4, AttrField::Path, "p4"),
+            ],
+            ..IngestReport::default()
+        };
+        assert_eq!(
+            conflict_block(&r),
+            "attribute conflicts: 7 (uid 5, path 2)\n\
+             \x20 node 1  uid  discarded \"u1\"\n\
+             \x20 node 2  path  discarded \"p2\"\n\
+             \x20 node 3  uid  discarded \"u3\"\n\
+             \x20 node 4  path  discarded \"p4\"\n\
+             \x20 (showing 2 of 5 for uid)\n"
+        );
+    }
+
+    #[test]
+    fn the_elision_note_appears_only_when_the_cap_actually_elided() {
+        // 3 conflicts, 3 rows stored: nothing elided, no note.
+        assert!(elision_notes(
+            &counts_of(&[(AttrField::Path, 3)]),
+            &rows(AttrField::Path, 3)
+        )
+        .is_empty());
+        // 180112 conflicts, 4 rows: elided, and the note says both numbers.
+        let notes = elision_notes(
+            &counts_of(&[(AttrField::ExePath, 180_112)]),
+            &rows(AttrField::ExePath, 4),
+        );
+        assert_eq!(
+            notes,
+            vec!["(showing 4 of 180112 for exe_path)".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_elision_boundary_is_exact() {
+        assert!(elision_notes(
+            &counts_of(&[(AttrField::Path, 4)]),
+            &rows(AttrField::Path, 4)
+        )
+        .is_empty());
+        assert_eq!(
+            elision_notes(
+                &counts_of(&[(AttrField::Path, 5)]),
+                &rows(AttrField::Path, 4)
+            ),
+            vec!["(showing 4 of 5 for path)".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_note_counts_stored_rows_not_the_compiled_cap() {
+        // A snapshot written under a smaller cap: 10 conflicts, 2 rows held.
+        let notes = elision_notes(
+            &counts_of(&[(AttrField::Uid, 10)]),
+            &rows(AttrField::Uid, 2),
+        );
+        assert_eq!(notes, vec!["(showing 2 of 10 for uid)".to_string()]);
+    }
+
+    #[test]
+    fn the_inspect_document_is_schema_six_and_keeps_attr_conflicts() {
+        let r = IngestReport {
+            attr_conflicts: 2,
+            conflicts_by_attr: counts_of(&[(AttrField::ExePath, 1), (AttrField::Path, 1)]),
+            attr_conflict_samples: vec![aetia_model::AttrConflictSample {
+                node: 7,
+                field: AttrField::ExePath,
+                discarded: "/old".to_string(),
+            }],
+            ..IngestReport::default()
+        };
+        let v = render_json(&r);
+        assert_eq!(v["schema_version"], 6);
+        assert_eq!(
+            v["report"]["attr_conflicts"], 2,
+            "the published figure is unchanged"
+        );
+        assert_eq!(v["report"]["attr_conflicts_by_field"]["exe_path"], 1);
+        assert_eq!(v["report"]["attr_conflicts_by_field"]["path"], 1);
+        assert!(
+            v["report"]["attr_conflicts_by_field"].get("pid").is_none(),
+            "zero-valued fields are omitted, not written as 0"
+        );
+        assert_eq!(v["report"]["attr_conflict_samples"][0]["field"], "exe_path");
+        assert_eq!(v["report"]["attr_conflict_samples"][0]["node"], 7);
     }
 }

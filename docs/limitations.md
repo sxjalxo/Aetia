@@ -548,8 +548,11 @@ Stated here rather than discovered later.
   difference there would conflict, which the path case fold does not touch. Event 11
   also re-asserts `pid`, and attribute merging covers `pid`, `ppid`, `cmdline`
   and `start_ts` too, so the conflicting attribute need not be `exe_path`. That
-  is a candidate and not a finding. The report gives the count and cannot name
-  the node or attribute, so a later rise should be investigated, not dismissed.
+  is a candidate and not a finding. The report and `inspect` can now name the
+  attribute and show the discarded value, but this run was built at format 8 and
+  has not been rebuilt at format 9, so its cause is unresolved; rebuilding it at
+  format 9 and reading the named attribute would settle it. A later rise should
+  be investigated, not dismissed, and that is now cheap.
 - **Sysmon severance figures are always zero.** The adapter reports no
   attributions (the `Source` contract permits this), so `severed nodes` and
   `unattributable drops` read 0 on every Sysmon snapshot and are not evidence

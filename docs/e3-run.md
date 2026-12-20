@@ -55,6 +55,48 @@ Snapshot: 267 MB. `aetia inspect --verify` reports every section checksum
 matching. **`--strict` would have passed**: zero malformed on both passes, zero
 kind conflicts, zero rejected events, and a complete read.
 
+**Every one of the 583,836 attribute conflicts is `path`.** The snapshot was
+rebuilt at format 9 from the same three inputs in the same stream order, to a new
+file beside the older ones. Format 9 records which of the 13 attributes
+disagreed, and `inspect --format json` (`schema_version` 6) reports the histogram:
+exactly one entry is non-zero, `path` at 583,836, and the other twelve record
+zero. The histogram sums to `attr_conflicts` exactly. Not a majority or a
+plurality: all of them.
+
+The build also keeps a sample of what was discarded. All four rows it shows are
+node 103, discarded in this order:
+
+```
+node 103  path  discarded "/usr/home/darpa/ta1-integration-cadets/translator/./kafka.sh"
+node 103  path  discarded "./kafka.sh"
+node 103  path  discarded "./kafka.sh"
+node 103  path  discarded "./kafka.sh"
+(showing 4 of 583836 for path)
+```
+
+For node 103, then, the same file object is reported by absolute path and by
+relative path. Each report after the first disagrees with the path the node
+already holds, so it is counted and the incoming value is discarded.
+
+**That mechanism is established for node 103 only.** The sample is capped at four
+per attribute, not four per node, and all four rows are node 103, so one node
+filled the entire sample for `path`. The output cannot say whether the 583,836
+conflicts come from one pathological node or from hundreds of thousands of
+nodes; it shows only that node 103 is one of them. The histogram gives the total
+and the sample gives one mechanism, and neither gives the spread, which is
+unmeasured. Reading the sample as representative of all 583,836 would draw a
+conclusion the data does not support. The Sysmon adapter's run published an
+explanation of its own attribute conflicts that its File-node count then
+refuted ([Sysmon run](sysmon-run.md)); this is why the claim stops at node 103.
+
+**The published count did not move.** `attr_conflicts` was 583,836 before this
+change and is 583,836 after, over the same 12,915,596 events and 6,336,441
+mapped ones. The builder replaced a counter with a 13-bit mask and derives the
+count as `count_ones()`, so reproducing the figure to the unit is the evidence
+that the refactor preserved it. The format 9 build's 503,726 nodes and 1,761,817
+edges likewise match the format 6 snapshot's documented figures exactly, so the
+format change perturbed the graph not at all.
+
 That run predates the default collapse, so its 6,336,441 edges are the figure
 `--no-dedupe` reproduces today; the next subsection carries both configurations
 against the same three inputs. The record, drop and severance counts above are

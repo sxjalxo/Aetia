@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use aetia_model::{EdgeKind, IngestReport, InputRecord, NodeKind};
+use aetia_model::{AttrConflictSample, AttrField, EdgeKind, IngestReport, InputRecord, NodeKind};
 use bytemuck::{pod_read_unaligned, Pod};
 
 use super::format::*;
@@ -269,6 +269,24 @@ impl Graph {
                 records: e.records,
             });
         }
+        let rows = self.raw(SectionId::AttrConflict);
+        let step = std::mem::size_of::<AttrConflictEntry>();
+        for at in (0..rows.len()).step_by(step) {
+            let e: AttrConflictEntry = read_pod(rows, at).ok_or(SnapshotError::Truncated)?;
+            let Some(field) = AttrField::from_index(e.attr as usize) else {
+                // A snapshot naming an attribute this build has no field for.
+                // Skip the row rather than panic: the histogram and
+                // attr_conflicts still describe it, and a reader must not
+                // fault on a file a later version wrote.
+                continue;
+            };
+            report.attr_conflict_samples.push(AttrConflictSample {
+                node: e.node,
+                field,
+                discarded: name(e.discarded)?,
+            });
+        }
+        report.conflicts_by_attr = b.conflicts_by_attr;
         report.nodes_by_kind = b.nodes_by_kind;
         report.edges_by_kind = b.edges_by_kind;
         debug_assert_eq!(report.nodes_by_kind.len(), NodeKind::COUNT);

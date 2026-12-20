@@ -60,6 +60,11 @@ impl GraphBuilder {
         for input in &self.report().inputs {
             strings.intern(&input.name);
         }
+        // And the discarded value of each sampled attribute conflict, in
+        // sample order, for the AttrConflict section.
+        for s in &self.report().attr_conflict_samples {
+            strings.intern(&s.discarded);
+        }
         let mut cols = Columns::default();
 
         // Counted here, where the nodes are walked anyway, so `inspect` can

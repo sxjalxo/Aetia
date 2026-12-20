@@ -606,13 +606,18 @@ Sections (each 64-byte aligned):
   ingest_report            (typed binary, see below)
   node_severed, severed_node, severed_reason   (the severance sections)
   manifest                 (one ManifestEntry per input, section id 80)
+  attr_conflict            (one AttrConflictEntry per sampled attribute conflict, 12-byte rows, section id 90)
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` is **8**, and a mismatch is a hard error. No migrations in
-  v0.1. Each bump is forward-only: version 8 reads no version 7 file, and a
-  binary built for an older version refuses a version 8 file by the
+- `format_version` is **9**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 9 reads no version 8 file, and a
+  binary built for an older version refuses a version 9 file by the
   magic-and-version check rather than misreading a shorter report block.
+  Version 9 broke for the attribute-conflict histogram and the located sample:
+  the report block grew from 328 to 432 bytes for a 13-slot per-attribute
+  count, and a new section (id 90, 12-byte rows) carries the sample, capped at
+  four conflicts per attribute; a version 8 snapshot is rebuilt, not converted.
   Version 8 broke for the `Group` node kind and the `RunsAsGroup` edge kind,
   which grew both per-kind arrays in the report block by one slot, and for the
   `NodeGid` section that carries the gid a group node stands for; a version 7
@@ -1388,7 +1393,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 8, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 9, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1452,7 +1457,7 @@ The count is not pluralised, so a one-record input reads `(1 records)`. A
 snapshot with no manifest, which an auditd build is, prints no `inputs:` line.
 
 `inspect --format json` is a **separate document with its own
-`schema_version`**, currently **5**. It is six top-level groups beside that
+`schema_version`**, currently **6**. It is six top-level groups beside that
 version — `fidelity`, `graph`, `inputs`, `read`, `report` and `severance`. Keys are emitted
 in sorted order, which is how they are shown here:
 
@@ -1460,16 +1465,20 @@ in sorted order, which is how they are shown here:
 {
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
-  "graph":     { "edge_count": 0, "format_version": 8, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 9, "node_count": 0 },
   "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
-  "report":    { "adapter_version": "", "attr_conflicts": 0, "deduped": false,
+  "report":    { "adapter_version": "",
+                 "attr_conflict_samples": [ { "discarded": "", "field": "",
+                                              "node": 0 } ],
+                 "attr_conflicts": 0, "attr_conflicts_by_field": { "": 0 },
+                 "deduped": false,
                  "duplicate_edges": 0,
                  "events_dropped": 0, "events_malformed": 0, "events_mapped": 0,
                  "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
                  "limit_applied": null, "source_name": "",
                  "unattributable_drops": 0 },
-  "schema_version": 5,
+  "schema_version": 6,
   "severance": { "inbound": 0, "nodes": 0, "outbound": 0 }
 }
 ```
@@ -1487,6 +1496,8 @@ carries no such collision. `schema_version` moved
 from 1 to 2 when `read` was added, from 2 to 3 when `inputs` was added, and
 from 3 to 4 when `report` gained `deduped`, and from 4 to 5 when `fidelity`
 was added, carrying the three counters of what the build qualified,
+and from 5 to 6 when `report` gained `attr_conflicts_by_field` and
+`attr_conflict_samples`, which say which attributes disagreed and show where,
 since this object is a documented contract and each was a new key. The
 other JSON documents version independently: the query document above, now at
 `schema_version` 4 (2 when it gained its own `provenance` block, 3 when
@@ -4688,7 +4699,8 @@ it becoming `Malformed`, and not read in a second shape.
 `ProcessGuid` is a unique process key, so unlike auditd (§12.3) a process id here
 is not synthesised from a pid and a guess about reuse. Files and users have no
 id in the source and are keyed by name. Windows paths are case-insensitive, so
-the fold is deliberate, and it has one visible consequence (D.8, limit 5).
+the fold is deliberate. D.8, limit 5 records an attribute-conflict rise on the
+real run and says its cause is unresolved.
 
 An endpoint with no usable port is the one weak key. It is recorded as weakly
 keyed instead of being passed off as the full key, because every port of that
@@ -4787,7 +4799,7 @@ snapshot and are not evidence that no edge was lost.
 records, 22 nodes and 29 edges, nothing dropped, malformed or unreadable, 37
 records unsupported by declaration, fidelity zero on every axis. It confirms the
 event-11 `TargetFilename` field name and the event-1 field names against real
-records, and shows the case fold adding an attribute conflict.
+records, and recorded attribute conflicts (D.8, limit 5, gives their status).
 
 It does **not** give recall or precision, because the corpus has technique
 names and no ground-truth entity labels, and it does **not** close the "second
@@ -4826,9 +4838,12 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    between that `Image` and event 1's `ParentImage` would conflict there, and the
    case fold does not touch it. Event 11 also re-asserts `pid`, and attribute
    merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the conflicting
-   attribute need not be `exe_path`. That is a candidate and not a finding: `inspect`
-   reports the count and cannot name the node or attribute, so the cause is
-   unresolved. A later rise should be investigated, not dismissed.
+   attribute need not be `exe_path`. That is a candidate and not a finding:
+   `inspect` can now name the attribute and show the discarded value, but this
+   run was built at format 8 and has not been rebuilt at format 9, so the cause
+   is unresolved. Rebuilding it at format 9 and reading the named attribute would
+   settle it. A later rise should be investigated, not dismissed, and that is
+   now cheap.
 6. **The reader has thin test coverage.** `write_empty_evtx` and
    `write_damaged_evtx` are its only exercise, because no `.evtx` may be
    committed (D.1). Its behaviour on a real file rests on one run.
