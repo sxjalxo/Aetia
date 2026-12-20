@@ -285,7 +285,8 @@ impl GraphBuilder {
                 if node.kind != r.kind {
                     self.report.kind_collisions += 1;
                 }
-                self.report.attr_conflicts += u64::from(node.attrs.merge_from(&r.attrs));
+                self.report.attr_conflicts +=
+                    u64::from(node.attrs.merge_from(&r.attrs).count_ones());
                 node.first_ts = node.first_ts.min(ts);
                 node.last_ts = node.last_ts.max(ts);
                 id

@@ -20,35 +20,137 @@ pub struct NodeAttrs {
     pub username: Option<String>,
 }
 
+/// Which attribute of a node two events disagreed about. The discriminant
+/// order is `NodeAttrs`'s field declaration order, and `merge_from` sets bit
+/// `as_index()` for a conflict in that field. Reordering either list breaks
+/// the mapping a stored snapshot already uses, so do not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AttrField {
+    Pid,
+    Ppid,
+    Cmdline,
+    ExePath,
+    StartTs,
+    Path,
+    LocalAddr,
+    LocalPort,
+    RemoteAddr,
+    RemotePort,
+    Uid,
+    Gid,
+    Username,
+}
+
+impl AttrField {
+    pub const COUNT: usize = 13;
+
+    pub const ALL: [AttrField; AttrField::COUNT] = [
+        AttrField::Pid,
+        AttrField::Ppid,
+        AttrField::Cmdline,
+        AttrField::ExePath,
+        AttrField::StartTs,
+        AttrField::Path,
+        AttrField::LocalAddr,
+        AttrField::LocalPort,
+        AttrField::RemoteAddr,
+        AttrField::RemotePort,
+        AttrField::Uid,
+        AttrField::Gid,
+        AttrField::Username,
+    ];
+
+    pub fn as_index(self) -> usize {
+        self as usize
+    }
+
+    /// The field's name as the struct spells it. This is display text and a
+    /// JSON key, so it is part of the inspect document's contract.
+    pub fn name(self) -> &'static str {
+        match self {
+            AttrField::Pid => "pid",
+            AttrField::Ppid => "ppid",
+            AttrField::Cmdline => "cmdline",
+            AttrField::ExePath => "exe_path",
+            AttrField::StartTs => "start_ts",
+            AttrField::Path => "path",
+            AttrField::LocalAddr => "local_addr",
+            AttrField::LocalPort => "local_port",
+            AttrField::RemoteAddr => "remote_addr",
+            AttrField::RemotePort => "remote_port",
+            AttrField::Uid => "uid",
+            AttrField::Gid => "gid",
+            AttrField::Username => "username",
+        }
+    }
+
+    /// The field a stored index names, or `None` if a snapshot carries an
+    /// index this build has no field for. A forged or future index must not
+    /// panic a reader.
+    pub fn from_index(i: usize) -> Option<AttrField> {
+        AttrField::ALL.get(i).copied()
+    }
+}
+
+const _: () = assert!(AttrField::ALL.len() == AttrField::COUNT);
+
 macro_rules! merge_field {
-    ($conflicts:ident, $self:ident, $other:ident, $field:ident) => {
+    ($mask:ident, $self:ident, $other:ident, $field:ident, $bit:expr) => {
         match (&$self.$field, &$other.$field) {
             (None, Some(v)) => $self.$field = Some(v.clone()),
-            (Some(a), Some(b)) if a != b => $conflicts += 1,
+            (Some(a), Some(b)) if a != b => $mask |= 1u16 << $bit.as_index(),
             _ => {}
         }
     };
 }
 
 impl NodeAttrs {
-    /// First-seen non-`None` value wins. Returns how many fields disagreed;
-    /// the caller records that count in the ingest report.
-    pub fn merge_from(&mut self, other: &NodeAttrs) -> u32 {
-        let mut conflicts = 0u32;
-        merge_field!(conflicts, self, other, pid);
-        merge_field!(conflicts, self, other, ppid);
-        merge_field!(conflicts, self, other, cmdline);
-        merge_field!(conflicts, self, other, exe_path);
-        merge_field!(conflicts, self, other, start_ts);
-        merge_field!(conflicts, self, other, path);
-        merge_field!(conflicts, self, other, local_addr);
-        merge_field!(conflicts, self, other, local_port);
-        merge_field!(conflicts, self, other, remote_addr);
-        merge_field!(conflicts, self, other, remote_port);
-        merge_field!(conflicts, self, other, uid);
-        merge_field!(conflicts, self, other, gid);
-        merge_field!(conflicts, self, other, username);
-        conflicts
+    /// First-seen non-`None` value wins. Returns one bit per field that
+    /// disagreed, indexed by `AttrField::as_index()`. `count_ones()` is the
+    /// conflict count the caller records in the ingest report — that identity
+    /// is what keeps `attr_conflicts` meaning what it has always meant.
+    ///
+    /// The discarded value is deliberately not returned: it would mean
+    /// allocating on a path that almost never conflicts. The caller still
+    /// holds `other`, so it reads the discarded value out of there for each
+    /// set bit, via `attr_as_string`.
+    pub fn merge_from(&mut self, other: &NodeAttrs) -> u16 {
+        let mut mask = 0u16;
+        merge_field!(mask, self, other, pid, AttrField::Pid);
+        merge_field!(mask, self, other, ppid, AttrField::Ppid);
+        merge_field!(mask, self, other, cmdline, AttrField::Cmdline);
+        merge_field!(mask, self, other, exe_path, AttrField::ExePath);
+        merge_field!(mask, self, other, start_ts, AttrField::StartTs);
+        merge_field!(mask, self, other, path, AttrField::Path);
+        merge_field!(mask, self, other, local_addr, AttrField::LocalAddr);
+        merge_field!(mask, self, other, local_port, AttrField::LocalPort);
+        merge_field!(mask, self, other, remote_addr, AttrField::RemoteAddr);
+        merge_field!(mask, self, other, remote_port, AttrField::RemotePort);
+        merge_field!(mask, self, other, uid, AttrField::Uid);
+        merge_field!(mask, self, other, gid, AttrField::Gid);
+        merge_field!(mask, self, other, username, AttrField::Username);
+        mask
+    }
+
+    /// The field's value rendered for a diagnostic, or `None` when the field
+    /// is absent. Only called when a conflict bit is set, so its cost does not
+    /// reach the ordinary merge path.
+    pub fn attr_as_string(&self, field: AttrField) -> Option<String> {
+        match field {
+            AttrField::Pid => self.pid.map(|v| v.to_string()),
+            AttrField::Ppid => self.ppid.map(|v| v.to_string()),
+            AttrField::Cmdline => self.cmdline.clone(),
+            AttrField::ExePath => self.exe_path.clone(),
+            AttrField::StartTs => self.start_ts.map(|v| v.0.to_string()),
+            AttrField::Path => self.path.clone(),
+            AttrField::LocalAddr => self.local_addr.clone(),
+            AttrField::LocalPort => self.local_port.map(|v| v.to_string()),
+            AttrField::RemoteAddr => self.remote_addr.clone(),
+            AttrField::RemotePort => self.remote_port.map(|v| v.to_string()),
+            AttrField::Uid => self.uid.map(|v| v.to_string()),
+            AttrField::Gid => self.gid.map(|v| v.to_string()),
+            AttrField::Username => self.username.clone(),
+        }
     }
 }
 
@@ -122,6 +224,175 @@ mod tests {
     }
 
     #[test]
+    fn count_ones_reproduces_the_old_conflict_count() {
+        // Each row: (first attrs, second attrs, how many fields disagree).
+        // The old merge_from returned the third column; count_ones() must equal it.
+        let cases: [(NodeAttrs, NodeAttrs, u32); 4] = [
+            (NodeAttrs::default(), NodeAttrs::default(), 0),
+            (
+                NodeAttrs {
+                    pid: Some(1),
+                    ..Default::default()
+                },
+                NodeAttrs {
+                    pid: Some(2),
+                    ..Default::default()
+                },
+                1,
+            ),
+            (
+                NodeAttrs {
+                    pid: Some(1),
+                    uid: Some(7),
+                    ..Default::default()
+                },
+                NodeAttrs {
+                    pid: Some(2),
+                    uid: Some(8),
+                    ..Default::default()
+                },
+                2,
+            ),
+            // A None on either side is not a disagreement.
+            (
+                NodeAttrs {
+                    pid: Some(1),
+                    ..Default::default()
+                },
+                NodeAttrs {
+                    uid: Some(8),
+                    ..Default::default()
+                },
+                0,
+            ),
+        ];
+        for (i, (a, b, expected)) in cases.into_iter().enumerate() {
+            let mut a = a;
+            assert_eq!(a.merge_from(&b).count_ones(), expected, "case {i}");
+        }
+    }
+
+    #[test]
+    fn every_field_sets_its_own_bit_and_no_other() {
+        for field in AttrField::ALL {
+            let mut a = NodeAttrs::default();
+            let mut b = NodeAttrs::default();
+            set_distinct_pair(&mut a, &mut b, field);
+            let mask = a.merge_from(&b);
+            assert_eq!(
+                mask,
+                1u16 << field.as_index(),
+                "{} set the wrong bit: {mask:#b}",
+                field.name()
+            );
+        }
+    }
+
+    /// Put two different values in `field` and nothing else, so exactly one bit
+    /// can be set. Every arm must differ between `a` and `b`.
+    fn set_distinct_pair(a: &mut NodeAttrs, b: &mut NodeAttrs, field: AttrField) {
+        match field {
+            AttrField::Pid => {
+                a.pid = Some(1);
+                b.pid = Some(2);
+            }
+            AttrField::Ppid => {
+                a.ppid = Some(1);
+                b.ppid = Some(2);
+            }
+            AttrField::Cmdline => {
+                a.cmdline = Some("a".into());
+                b.cmdline = Some("b".into());
+            }
+            AttrField::ExePath => {
+                a.exe_path = Some("a".into());
+                b.exe_path = Some("b".into());
+            }
+            AttrField::StartTs => {
+                a.start_ts = Some(Timestamp(1));
+                b.start_ts = Some(Timestamp(2));
+            }
+            AttrField::Path => {
+                a.path = Some("a".into());
+                b.path = Some("b".into());
+            }
+            AttrField::LocalAddr => {
+                a.local_addr = Some("a".into());
+                b.local_addr = Some("b".into());
+            }
+            AttrField::LocalPort => {
+                a.local_port = Some(1);
+                b.local_port = Some(2);
+            }
+            AttrField::RemoteAddr => {
+                a.remote_addr = Some("a".into());
+                b.remote_addr = Some("b".into());
+            }
+            AttrField::RemotePort => {
+                a.remote_port = Some(1);
+                b.remote_port = Some(2);
+            }
+            AttrField::Uid => {
+                a.uid = Some(1);
+                b.uid = Some(2);
+            }
+            AttrField::Gid => {
+                a.gid = Some(1);
+                b.gid = Some(2);
+            }
+            AttrField::Username => {
+                a.username = Some("a".into());
+                b.username = Some("b".into());
+            }
+        }
+    }
+
+    #[test]
+    fn attr_as_string_renders_every_field_and_absence() {
+        let full = NodeAttrs {
+            pid: Some(4),
+            ppid: Some(5),
+            cmdline: Some("c".into()),
+            exe_path: Some("e".into()),
+            start_ts: Some(Timestamp(7)),
+            path: Some("p".into()),
+            local_addr: Some("la".into()),
+            local_port: Some(8),
+            remote_addr: Some("ra".into()),
+            remote_port: Some(9),
+            uid: Some(10),
+            gid: Some(11),
+            username: Some("u".into()),
+        };
+        assert_eq!(full.attr_as_string(AttrField::Pid).as_deref(), Some("4"));
+        assert_eq!(
+            full.attr_as_string(AttrField::StartTs).as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            full.attr_as_string(AttrField::Username).as_deref(),
+            Some("u")
+        );
+        // The brief's three spot checks leave ten arms unpinned (a Uid arm that
+        // read gid passed), so pin every field against its distinct value.
+        let expected = [
+            "4", "5", "c", "e", "7", "p", "la", "8", "ra", "9", "10", "11", "u",
+        ];
+        for (field, want) in AttrField::ALL.into_iter().zip(expected) {
+            assert_eq!(
+                full.attr_as_string(field).as_deref(),
+                Some(want),
+                "{}",
+                field.name()
+            );
+        }
+        let empty = NodeAttrs::default();
+        for field in AttrField::ALL {
+            assert_eq!(empty.attr_as_string(field), None, "{}", field.name());
+        }
+    }
+
+    #[test]
     fn valid_event_passes_validation() {
         let ev = Event {
             ts: Timestamp(10),
@@ -167,7 +438,8 @@ mod tests {
 
         let conflicts = first.merge_from(&later);
 
-        assert_eq!(conflicts, 1);
+        assert_eq!(conflicts.count_ones(), 1);
+        assert_eq!(conflicts, 1u16 << AttrField::Cmdline.as_index());
         assert_eq!(first.pid, Some(42));
         assert_eq!(first.cmdline.as_deref(), Some("wget http://host/x"));
         assert_eq!(first.exe_path.as_deref(), Some("/usr/bin/wget"));
