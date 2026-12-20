@@ -22,8 +22,9 @@ snapshots must be rebuilt rather than converted.
   `attr_conflicts` keeps its published meaning. The builder keeps a
   per-attribute histogram and a sample of located conflicts, capped at four per
   attribute, storing the **discarded** value because the kept one survives on the
-  node. A conflict beyond the cap is counted but not located. `inspect` and the
-  build report name the attributes and show the sample; with no conflicts the
+  node. A conflict beyond the cap is counted but not located. `inspect` names the
+  attributes and shows the sample, and the build report names the attributes on
+  its conflict line without the sample; with no conflicts the
   build line is byte-identical to before, but a populated build gains a trailing
   parenthesis group, so a parser matching `attribute conflicts: <integer>` to
   end-of-line breaks on it. `docs/usage.md` documents the output.
@@ -50,8 +51,8 @@ snapshots must be rebuilt rather than converted.
   fails silently.** Registry, named-pipe, WMI and DNS events are unsupported
   because no node kind or edge kind means what they report.
 
-  **No schema version moves**: snapshot 8, inspect 5, query 4, bench 3, eval 3,
-  label 2. The adapter needed no change to `aetia-model`, `aetia-graph` or
+  **This change moved no schema version** (at the time it was made the
+  versions were snapshot 8, inspect 5, query 4, bench 3, eval 3, label 2). The adapter needed no change to `aetia-model`, `aetia-graph` or
   `aetia-query`.
 
   `docs/sysmon-run.md` records the one real run: a 50-record file from the

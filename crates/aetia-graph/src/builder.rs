@@ -11,9 +11,8 @@ use aetia_model::{
 /// capped, so raising or lowering this changes only how much detail a snapshot
 /// carries, never a published figure.
 ///
-/// Public because `aetia-cli` needs the same number to say how many rows a
-/// sample elided. One cap, declared once: two copies would drift.
-pub const CONFLICT_SAMPLES_PER_ATTR: u64 = 4;
+/// A named constant so the cap is declared once and two copies cannot drift.
+const CONFLICT_SAMPLES_PER_ATTR: u64 = 4;
 
 /// Severance bits on a node, packed into one byte per node in the snapshot.
 pub const SEVERED_IN: u8 = 1;

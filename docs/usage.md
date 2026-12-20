@@ -202,9 +202,10 @@ Below it comes one indented row per sampled conflict: the node index, the
 attribute name, and the **discarded** value. The kept value is not repeated
 because it survives on the node. The sample holds at most four conflicts per
 attribute, so a conflict beyond the cap is counted but not located. When an
-attribute's sample was cut short, a note follows its rows, reading
-`(showing N of TOTAL for <attr>)`; N is the number of rows the snapshot actually
-holds, not the cap.
+attribute's sample was cut short, a note reading
+`(showing N of TOTAL for <attr>)` is printed for it. All the rows come first, in
+the order the snapshot stores them and not grouped by attribute, and then all the
+notes; N is the number of rows the snapshot actually holds, not the cap.
 
 `inspect --format json` carries the same information under `report`, beside
 `attr_conflicts`, which is unchanged in name and value: `attr_conflicts_by_field`

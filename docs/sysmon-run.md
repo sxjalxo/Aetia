@@ -39,6 +39,11 @@ The build was made at `80e1ccf`.
               each of these; it did not decline to say)
     inputs: 1 -> rundll32_cmd_schtask.evtx (50 records)
 
+Both blocks above are the output of the format 8 build this run was made with. A
+format 9 build reports `format version: 9` and appends named counts to the
+attribute-conflicts line; this run has not been re-measured at format 9, so what
+that group would contain here is not known.
+
 How the figures reconcile. `events seen` counts events, not records: one Sysmon
 process-create record yields three (Spawn, Exec, RunsAs). The 50 records are
 8 process creates, 5 file creates and 37 records of other kinds. 8 x 3 + 5 =
@@ -88,9 +93,12 @@ differs in casing from the one event 1 recorded would conflict there; the path
 case fold does not touch process attributes. Event 11 also re-asserts `pid`, and
 attribute merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the
 conflicting attribute need not be `exe_path`. That is a candidate consistent with
-the figures, not a finding. `inspect` reports the conflict *count* and cannot
-name the node or the attribute, so the cause is unresolved, and a later rise in
-conflicts should be investigated and not dismissed.
+the figures, not a finding. `inspect` can now name the attribute that conflicted
+and show the discarded value, but this run was built at format 8, before it
+could, and has not been rebuilt at format 9, so the cause is unresolved.
+Rebuilding it at format 9 and reading the named attribute would settle it. A
+later rise in conflicts should be investigated and not dismissed, and the
+investigation is now cheap.
 
 **The severance figures are not evidence.** `severed nodes: 0` and
 `unattributable drops: 0` are structural zeros: the adapter reports no

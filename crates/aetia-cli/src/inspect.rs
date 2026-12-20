@@ -31,22 +31,7 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(&format!("  dropped: {}\n", r.events_dropped));
     out.push_str(&format!("  malformed: {}\n", r.events_malformed));
     out.push_str(&format!("  unsupported: {}\n", r.events_unsupported));
-    out.push_str(&conflict_line(r.attr_conflicts, &r.conflicts_by_attr));
-    out.push('\n');
-    // `s.node` is printed as the stored number and never used as an index: it
-    // is not bounds-checked against the graph on read, so resolving it would
-    // turn a forged snapshot into an out-of-bounds read.
-    for s in &r.attr_conflict_samples {
-        out.push_str(&format!(
-            "  node {}  {}  discarded {:?}\n",
-            s.node,
-            s.field.name(),
-            s.discarded
-        ));
-    }
-    for note in elision_notes(&r.conflicts_by_attr, &r.attr_conflict_samples) {
-        out.push_str(&format!("  {note}\n"));
-    }
+    out.push_str(&conflict_block(r));
     out.push_str(&format!("kind collisions: {}\n", r.kind_collisions));
     out.push_str(&format!("duplicate edges: {}\n", r.duplicate_edges));
     // Printed on both outcomes, and here rather than beside `read:`, because
@@ -104,6 +89,29 @@ fn text(g: &Graph, verified: bool) -> String {
     }
     if verified {
         out.push_str("verified: every section checksum matches\n");
+    }
+    out
+}
+
+/// The conflict line, then every sample row, then every elision note. Rows
+/// come in the order the snapshot stores them, not grouped by attribute, and
+/// the notes follow all of the rows.
+fn conflict_block(r: &IngestReport) -> String {
+    let mut out = conflict_line(r.attr_conflicts, &r.conflicts_by_attr);
+    out.push('\n');
+    // `s.node` is printed as the stored number and never used as an index: it
+    // is not bounds-checked against the graph on read, so resolving it would
+    // turn a forged snapshot into an out-of-bounds read.
+    for s in &r.attr_conflict_samples {
+        out.push_str(&format!(
+            "  node {}  {}  discarded {:?}\n",
+            s.node,
+            s.field.name(),
+            s.discarded
+        ));
+    }
+    for note in elision_notes(&r.conflicts_by_attr, &r.attr_conflict_samples) {
+        out.push_str(&format!("  {note}\n"));
     }
     out
 }
@@ -336,6 +344,37 @@ mod tests {
                 discarded: format!("v{i}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn the_text_block_prints_all_rows_then_all_notes() {
+        // Two attributes conflicted; only uid was elided. Rows are stored
+        // interleaved, and the notes still come after every row.
+        let sample = |node, field, v: &str| AttrConflictSample {
+            node,
+            field,
+            discarded: v.to_string(),
+        };
+        let r = IngestReport {
+            attr_conflicts: 7,
+            conflicts_by_attr: counts_of(&[(AttrField::Uid, 5), (AttrField::Path, 2)]),
+            attr_conflict_samples: vec![
+                sample(1, AttrField::Uid, "u1"),
+                sample(2, AttrField::Path, "p2"),
+                sample(3, AttrField::Uid, "u3"),
+                sample(4, AttrField::Path, "p4"),
+            ],
+            ..IngestReport::default()
+        };
+        assert_eq!(
+            conflict_block(&r),
+            "attribute conflicts: 7 (uid 5, path 2)\n\
+             \x20 node 1  uid  discarded \"u1\"\n\
+             \x20 node 2  path  discarded \"p2\"\n\
+             \x20 node 3  uid  discarded \"u3\"\n\
+             \x20 node 4  path  discarded \"p4\"\n\
+             \x20 (showing 2 of 5 for uid)\n"
+        );
     }
 
     #[test]

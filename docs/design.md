@@ -1469,8 +1469,8 @@ in sorted order, which is how they are shown here:
   "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
   "report":    { "adapter_version": "",
-                 "attr_conflict_samples": [ { "node": 0, "field": "",
-                                              "discarded": "" } ],
+                 "attr_conflict_samples": [ { "discarded": "", "field": "",
+                                              "node": 0 } ],
                  "attr_conflicts": 0, "attr_conflicts_by_field": { "": 0 },
                  "deduped": false,
                  "duplicate_edges": 0,
@@ -4837,9 +4837,12 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    between that `Image` and event 1's `ParentImage` would conflict there, and the
    case fold does not touch it. Event 11 also re-asserts `pid`, and attribute
    merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the conflicting
-   attribute need not be `exe_path`. That is a candidate and not a finding: `inspect`
-   reports the count and cannot name the node or attribute, so the cause is
-   unresolved. A later rise should be investigated, not dismissed.
+   attribute need not be `exe_path`. That is a candidate and not a finding:
+   `inspect` can now name the attribute and show the discarded value, but this
+   run was built at format 8 and has not been rebuilt at format 9, so the cause
+   is unresolved. Rebuilding it at format 9 and reading the named attribute would
+   settle it. A later rise should be investigated, not dismissed, and that is
+   now cheap.
 6. **The reader has thin test coverage.** `write_empty_evtx` and
    `write_damaged_evtx` are its only exercise, because no `.evtx` may be
    committed (D.1). Its behaviour on a real file rests on one run.
