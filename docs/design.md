@@ -4699,7 +4699,8 @@ it becoming `Malformed`, and not read in a second shape.
 `ProcessGuid` is a unique process key, so unlike auditd (§12.3) a process id here
 is not synthesised from a pid and a guess about reuse. Files and users have no
 id in the source and are keyed by name. Windows paths are case-insensitive, so
-the fold is deliberate, and it has one visible consequence (D.8, limit 5).
+the fold is deliberate. D.8, limit 5 records an attribute-conflict rise on the
+real run and says its cause is unresolved.
 
 An endpoint with no usable port is the one weak key. It is recorded as weakly
 keyed instead of being passed off as the full key, because every port of that
@@ -4798,7 +4799,7 @@ snapshot and are not evidence that no edge was lost.
 records, 22 nodes and 29 edges, nothing dropped, malformed or unreadable, 37
 records unsupported by declaration, fidelity zero on every axis. It confirms the
 event-11 `TargetFilename` field name and the event-1 field names against real
-records, and shows the case fold adding an attribute conflict.
+records, and recorded attribute conflicts (D.8, limit 5, gives their status).
 
 It does **not** give recall or precision, because the corpus has technique
 names and no ground-truth entity labels, and it does **not** close the "second
