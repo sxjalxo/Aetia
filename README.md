@@ -10,9 +10,9 @@ Aetia is **not** an attack detector. It is the layer underneath one — a
 dependable, reusable way to construct and query security provenance, so that
 tools built on top can argue about detection instead of about plumbing.
 
-**Status: v0.1, in development.** The model, the graph, the query engine, two
-adapters — a DARPA Transparent Computing CDM18 reader and a Linux auditd reader —
-and the CLI all exist and are tested. [Limitations](docs/limitations.md) lists
+**Status: v0.1, in development.** The model, the graph, the query engine, three
+adapters — a DARPA Transparent Computing CDM18 reader, a Linux auditd reader and
+a Windows Sysmon reader over `.evtx` files — and the CLI all exist and are tested. [Limitations](docs/limitations.md) lists
 what does not exist yet. The synthetic benchmark workload has been *measured*
 against the real E3 trace and does not resemble it, so its figures gate
 regressions rather than predict real-trace behaviour — which is why the
@@ -58,8 +58,9 @@ read a secret at 10:05 did not leak that secret into the file, and `why` on the
 file will not say it did. The decisive test is a fixture called
 `false-dependency`, defined by an edge that must be *absent*: it passes under a
 time-respecting walk and fails under a time-blind one. It exists for both
-adapters, over two unrelated telemetry formats, and breaking the substrate's time
-comparison fails both under the same test name.
+the CDM and auditd adapters, over two unrelated telemetry formats, and breaking
+the substrate's time comparison fails both under the same test name. The Sysmon
+adapter does not have one yet.
 
 **A dropped record is counted and reported, never silently discarded.** Real
 telemetry contains records an adapter cannot map — unknown entity types,
@@ -107,6 +108,7 @@ explains the one surprising line in that report.
 | [Why we refused CPR merging](docs/why-we-refused-cpr-merging.md) | Where lossless and lossy graph reduction divide, and what the fidelity counters replace it with |
 | [Using Aetia](docs/usage.md) | The commands, what each one does, and the crate layout |
 | [The real-dataset run](docs/e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
+| [The Sysmon run](docs/sysmon-run.md) | One real Sysmon file through the adapter: parsing and mapping checked, with no recall or precision figure and why |
 | [Limitations](docs/limitations.md) | What has not been built, and what the published figures cannot be read as |
 | [docs/design.md](docs/design.md) | The specification |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | The five gates, the house rules, and how to open a pull request |

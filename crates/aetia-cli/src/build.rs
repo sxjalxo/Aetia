@@ -6,6 +6,7 @@ use aetia_auditd::{AuditdCounts, AuditdSource, FollowBounds, ADAPTER_VERSION as 
 use aetia_cadets::{AttrLoss, CadetsSource, ADAPTER_VERSION as CADETS_VERSION};
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
 use aetia_model::{EdgeKind, Event, InputRecord, NodeKind, Source, SourceError};
+use aetia_sysmon::{SysmonSource, ADAPTER_VERSION as SYSMON_VERSION};
 
 use crate::cli::{CliError, SourceKind};
 use crate::time::format_rfc3339;
@@ -86,9 +87,10 @@ pub fn build(
     }
     if opts.follow.is_some() && !matches!(kind, SourceKind::Auditd) {
         return Err(CliError::Ingest(
-            "--follow is only supported for --source auditd: the CDM reader indexes entities \
-             across the whole input before mapping any event, so a tail would report every \
-             not-yet-defined entity as damage. Read the finished file without --follow, or bound a \
+            "--follow is only supported for --source auditd: the CADETS and Sysmon readers need \
+             the whole input before they can map it (CADETS indexes every entity first; an evtx \
+             file is a chunked binary container, not an appendable text stream), so a tail would \
+             misreport what is not there yet. Read the finished file without --follow, or bound a \
              CADETS read with --limit"
                 .to_string(),
         ));
@@ -96,6 +98,7 @@ pub fn build(
     match kind {
         SourceKind::Cadets => build_cadets(inputs, out, opts),
         SourceKind::Auditd => build_auditd(inputs, out, opts),
+        SourceKind::Sysmon => build_sysmon(inputs, out, opts),
     }
 }
 
@@ -598,6 +601,71 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
          has one unsupported-record variant. A gap lost no causal edge; damage did. The split \
          is the `gaps` and `damaged` counts on the groups line above.\n",
     );
+    s.push_str(&render_unsupported_reasons(&reasons));
+    Ok(s)
+}
+
+fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<String, CliError> {
+    // `follow` is already refused for anything but auditd by `build`.
+    let BuildOptions {
+        strict,
+        limit,
+        schema,
+        dedupe,
+        follow: _,
+    } = opts;
+    // A schema describes an Avro datum stream, which an evtx file is not, so
+    // the flag has no meaning here (auditd refuses it the same way).
+    if schema.is_some() {
+        return Err(CliError::Ingest(
+            "--schema is not supported for --source sysmon: a schema describes an Avro datum stream"
+                .to_string(),
+        ));
+    }
+    // Refused rather than ignored: a cap that is accepted and then not
+    // applied would let a caller believe the build was bounded.
+    if limit.is_some() {
+        return Err(CliError::Ingest(
+            "--limit is not supported for --source sysmon yet".to_string(),
+        ));
+    }
+    let mut source = SysmonSource::new(inputs).map_err(|e| CliError::Ingest(e.to_string()))?;
+    let counts = source.input_counts().to_vec();
+    let unreadable: u64 = counts.iter().map(|c| c.unreadable).sum();
+    if strict && unreadable > 0 {
+        return Err(CliError::Ingest(format!(
+            "strict: unreadable = {unreadable} while reading the input"
+        )));
+    }
+    let inputs_recorded: Vec<InputRecord> = inputs
+        .iter()
+        .zip(&counts)
+        .map(|(p, c)| InputRecord {
+            name: display_name(p),
+            // What the parser could read. Unreadable records are counted
+            // beside it below, never folded into it.
+            records: c.records,
+        })
+        .collect();
+    let (graph, reasons) = ingest_and_write(
+        &mut source,
+        out,
+        SYSMON_VERSION,
+        strict,
+        None,
+        false,
+        dedupe,
+        inputs_recorded,
+    )?;
+
+    let mut s = render_head(out, &graph);
+    let _ = writeln!(
+        s,
+        "records read: {}   unreadable: {}",
+        counts.iter().map(|c| c.records).sum::<u64>(),
+        unreadable,
+    );
+    s.push_str(&render_graph_report(&graph));
     s.push_str(&render_unsupported_reasons(&reasons));
     Ok(s)
 }
@@ -1225,5 +1293,132 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             !s.contains("1795000000123000000"),
             "an integer with no unit is unfalsifiable at a glance: {s}"
         );
+    }
+
+    #[test]
+    fn a_sysmon_build_of_an_empty_evtx_succeeds_with_an_empty_graph_and_declared_fidelity() {
+        let d = tmp("sysmon_empty");
+        let log = d.join("in.evtx");
+        aetia_sysmon::write_empty_evtx(&log).expect("fixture");
+        let out = d.join("out.aetia");
+        let summary = build(&[log], &out, SourceKind::Sysmon, BuildOptions::default())
+            .expect("a build that maps no events still succeeds");
+        assert!(summary.contains("nodes: 0   edges: 0"), "{summary}");
+        assert!(
+            summary.contains("records read: 0   unreadable: 0"),
+            "{summary}"
+        );
+        let g = aetia_graph::Graph::open(&out).expect("snapshot opens");
+        let r = g.report();
+        assert_eq!(
+            (r.values_dropped, r.assumed_records, r.weakly_keyed_entities),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn follow_with_sysmon_is_refused_and_names_auditd_as_the_only_supported_source() {
+        let d = tmp("sysmon_follow");
+        let log = d.join("in.evtx");
+        aetia_sysmon::write_empty_evtx(&log).expect("fixture");
+        let err = build(
+            &[log],
+            &d.join("out.aetia"),
+            SourceKind::Sysmon,
+            BuildOptions {
+                follow: Some(100),
+                ..BuildOptions::default()
+            },
+        )
+        .expect_err("--follow must be refused for sysmon");
+        assert!(
+            err.to_string()
+                .contains("only supported for --source auditd"),
+            "{err}"
+        );
+        assert!(!d.join("out.aetia").exists(), "no snapshot on a refusal");
+    }
+
+    #[test]
+    fn a_sysmon_input_that_is_not_evtx_fails_the_build() {
+        let d = tmp("sysmon_bad");
+        let log = d.join("in.evtx");
+        std::fs::write(&log, b"not an event log").expect("write");
+        let err = build(
+            &[log],
+            &d.join("out.aetia"),
+            SourceKind::Sysmon,
+            BuildOptions::default(),
+        )
+        .expect_err("must fail");
+        assert!(err.to_string().contains("in.evtx"), "{err}");
+    }
+    #[test]
+    fn strict_aborts_on_an_unreadable_sysmon_record_and_lenient_counts_it() {
+        let d = tmp("sysmon_damaged");
+        let log = d.join("in.evtx");
+        aetia_sysmon::write_damaged_evtx(&log).expect("fixture");
+        let strict = BuildOptions {
+            strict: true,
+            ..BuildOptions::default()
+        };
+        let err = build(
+            std::slice::from_ref(&log),
+            &d.join("strict.aetia"),
+            SourceKind::Sysmon,
+            strict,
+        )
+        .expect_err("strict must abort");
+        assert!(err.to_string().contains("unreadable = 2"), "{err}");
+        assert!(!d.join("strict.aetia").exists());
+        let summary = build(
+            &[log],
+            &d.join("lenient.aetia"),
+            SourceKind::Sysmon,
+            BuildOptions::default(),
+        )
+        .expect("lenient succeeds");
+        assert!(
+            summary.contains("records read: 0   unreadable: 2"),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn limit_for_sysmon_is_refused_rather_than_silently_unbounded() {
+        let d = tmp("sysmon_limit");
+        let log = d.join("in.evtx");
+        aetia_sysmon::write_empty_evtx(&log).expect("fixture");
+        let err = build(
+            &[log],
+            &d.join("out.aetia"),
+            SourceKind::Sysmon,
+            BuildOptions {
+                limit: Some(10),
+                ..BuildOptions::default()
+            },
+        )
+        .expect_err("--limit is not implemented for sysmon");
+        assert!(err.to_string().contains("--limit"), "{err}");
+        assert!(!d.join("out.aetia").exists());
+    }
+
+    #[test]
+    fn schema_for_sysmon_is_refused_because_an_evtx_file_is_not_an_avro_stream() {
+        let d = tmp("sysmon_schema");
+        let log = d.join("in.evtx");
+        aetia_sysmon::write_empty_evtx(&log).expect("fixture");
+        let schema = d.join("s.avsc");
+        let err = build(
+            &[log],
+            &d.join("out.aetia"),
+            SourceKind::Sysmon,
+            BuildOptions {
+                schema: Some(schema.as_path()),
+                ..BuildOptions::default()
+            },
+        )
+        .expect_err("--schema has no meaning for sysmon");
+        assert!(err.to_string().contains("--schema"), "{err}");
     }
 }

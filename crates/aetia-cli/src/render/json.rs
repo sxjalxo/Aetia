@@ -168,7 +168,7 @@ pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
         },
         "results": results,
     });
-    format!("{}\n", serde_json::to_string_pretty(&v).expect("json"))
+    format!("{}\n", aetia_json::to_string_pretty_sorted(&v))
 }
 
 pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector: &str) -> String {
