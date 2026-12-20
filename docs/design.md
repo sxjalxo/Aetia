@@ -4648,6 +4648,11 @@ claim worth checking is how much that costs:
     ├── serde_json v1.0.151
     └── thiserror v2.0.20
 
+The two workspace crates read `v0.2.0` because that is the version the tree was
+taken at. One version covers every crate here and a release moves them together,
+so the string dates the measurement and the shape above it is what the claim is
+about.
+
 `serde_json` and `thiserror` were already workspace dependencies, so `evtx` is
 the one new direct dependency. It is not a small one: `aetia-sysmon`'s normal
 dependency graph is 53 crates including itself and `aetia-model`, against 13
