@@ -25,7 +25,8 @@ Source: [github.com/sxjalxo/Aetia](https://github.com/sxjalxo/Aetia)
 | | |
 |---|---|
 | [Using Aetia](usage.md) | The commands, what each does, and the crate layout |
-| [The real-dataset run](e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
+| [The real-dataset run](e3-run.md) | The E3 CADETS figures, the edge-deduplication measurement, and what the attribute conflicts turned out to be |
+| [The Sysmon run](sysmon-run.md) | The Windows adapter's run on a real `.evtx` file, and what it does not establish |
 | [Limitations](limitations.md) | What has not been built, and what the published figures cannot be read as |
 | [Design](design.md) | The full design, including the deferred-checkpoint roadmap |
 
