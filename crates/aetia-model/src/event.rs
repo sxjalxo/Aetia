@@ -348,6 +348,36 @@ mod tests {
     }
 
     #[test]
+    fn the_discriminants_are_pinned_because_a_snapshot_stores_them() {
+        // Snapshot format 9 persists `as_index()` values. A reorder of the enum and
+        // the `merge_field!` calls, done consistently, passes every other test here,
+        // so these literals are the only thing guarding the stored mapping.
+        // Changing any of them is a format break, not a refactor.
+        assert_eq!(AttrField::Pid.as_index(), 0);
+        assert_eq!(AttrField::Ppid.as_index(), 1);
+        assert_eq!(AttrField::Cmdline.as_index(), 2);
+        assert_eq!(AttrField::ExePath.as_index(), 3);
+        assert_eq!(AttrField::StartTs.as_index(), 4);
+        assert_eq!(AttrField::Path.as_index(), 5);
+        assert_eq!(AttrField::LocalAddr.as_index(), 6);
+        assert_eq!(AttrField::LocalPort.as_index(), 7);
+        assert_eq!(AttrField::RemoteAddr.as_index(), 8);
+        assert_eq!(AttrField::RemotePort.as_index(), 9);
+        assert_eq!(AttrField::Uid.as_index(), 10);
+        assert_eq!(AttrField::Gid.as_index(), 11);
+        assert_eq!(AttrField::Username.as_index(), 12);
+        assert_eq!(AttrField::COUNT, 13);
+    }
+
+    #[test]
+    fn from_index_names_a_field_or_declines_without_panicking() {
+        assert_eq!(AttrField::from_index(0), Some(AttrField::Pid));
+        assert_eq!(AttrField::from_index(12), Some(AttrField::Username));
+        assert_eq!(AttrField::from_index(13), None);
+        assert_eq!(AttrField::from_index(usize::MAX), None);
+    }
+
+    #[test]
     fn attr_as_string_renders_every_field_and_absence() {
         let full = NodeAttrs {
             pid: Some(4),
