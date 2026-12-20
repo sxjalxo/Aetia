@@ -10,7 +10,47 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.3.0 — 2026-12-20
+
+A third adapter, over a third telemetry format, and the first new dependency the
+project has taken since the Avro reader. The snapshot format moved three times
+inside this one release — 6 to 7 for the fidelity counters, 7 to 8 for the group
+identity node, 8 to 9 for the located attribute conflicts — so **a snapshot a
+0.2.0 build wrote is refused by this one**, under the strict `!=` check that has
+no migration path by design. Those snapshots are rebuilt from their inputs, not
+converted.
+
+The rest of the release is about making a claim exactly as strong as its
+evidence. An unusable attribute reaches a counter instead of vanishing. A
+conflict says which attribute disagreed and shows the value that was discarded.
+A non-x86_64 auditd record is refused rather than mismapped into `Spawn` edges
+it never described. A group identity is a node, where the model used to name it
+unrepresentable.
+
+### Schema versions
+
+| Schema | 0.2.0 | 0.3.0 | |
+|---|---|---|---|
+| Snapshot format | 6 | **9** | three bumps: fidelity counters, `Group`, located conflicts |
+| Query JSON | 4 | 4 | unchanged |
+| Inspect JSON | 4 | **6** | two bumps: the `fidelity` group, then the two conflict keys |
+| Bench results JSON | 3 | 3 | unchanged |
+| Eval report JSON | 3 | 3 | unchanged |
+| Label file | 2 | 2 | unchanged |
+
+Two of the six moved, and both are a consumer's problem rather than a
+reformatting. A format-6, 7 or 8 snapshot is refused by this build and an older
+build refuses a format-9 one, in both directions, with no conversion offered. A
+reader of `inspect --json` written by 0.2.0 will not find the `fidelity` group,
+so a schema-4 document cannot say what its build discarded, assumed or keyed
+weakly, and it will not find `report.attr_conflicts_by_field` or
+`report.attr_conflict_samples`, so it can give a conflict count and never name
+the attribute behind it.
+
+One output outside those six changed shape. The build report's conflict line is
+byte-identical to 0.2.0's when there are no conflicts, and a populated build
+appends a parenthesis group naming the attributes, so a parser matching
+`attribute conflicts: <integer>` to end-of-line breaks on it.
 
 ### Added
 
@@ -252,6 +292,45 @@ snapshots must be rebuilt rather than converted.
   `attributes: every present value was usable (0 dropped)` over all
   13,911,713 records. They are reachable through `build --schema`, where the
   operator supplies the schema, which is why they are counted at all.
+
+### Known
+
+0.2.0 listed three. One is closed: an unusable attribute reaches a counter now,
+across nine attributes rather than none, and the loss over all 13,911,713
+records of the E3 CADETS trace measures zero. The other two stand, and the third
+adapter brought its own.
+
+- **The retrieval run still exercises no absence assertion, and E3 still cannot
+  supply one.** Unchanged from 0.2.0, and not a transcription task: §3.1 has no
+  defensible candidate for either arm, so closing it needs a different dataset.
+  Three of the label file's four scenarios are absent from E3 by declaration,
+  which is why the per-scenario absence assertion that did ship has never run on
+  real data.
+- **The absent-value sentinel still collides with a real uid.** `u32::MAX` marks
+  an absent `u32` attribute and is also the number Linux uses for an unset login
+  uid, so a uid genuinely equal to 4294967295 reads back as absent.
+- **The Sysmon adapter rests on one documented run.** No `.evtx` may be
+  committed — the corpus is GPL and this repository is Apache-2.0 — so the
+  reader's only committed tests are an empty file and a damaged one, and its
+  behaviour on real data rests on one 50-record run that gives no recall or
+  precision figure. The `Accept` path and the `TimeCreated/SystemTime` fallback
+  have never fired on real data, and a wrong `SourcePort` field name would fail
+  silently where a wrong `SourceIp` fails loudly.
+- **That run was built at format 8, which this release refuses to open.** Its
+  attribute-conflict count rose from 1 to 2 and the cause is unresolved. This
+  release is what makes the question answerable — the report and `inspect` now
+  name the attribute that conflicted and show the discarded value — so
+  rebuilding the run at format 9 would settle it. It has not been rebuilt.
+- **A third adapter is not a second dataset family.** The Sysmon corpus carries
+  technique names and no ground-truth entity labels, so it closes nothing the
+  evaluation is waiting on, and the second-dataset item in `docs/design.md` §11
+  stands where it did.
+
+`docs/design.md` §11 is shorter than it was: the Sysmon/EVTX dependency gate is
+resolved, and the uid and gid privilege transitions and the bounded auditd read
+have shipped out of it. `docs/limitations.md` is longer, by the Sysmon adapter's
+own limits. Everything deliberately not built is still in the first, and what
+the published figures cannot be read as is still in the second.
 
 ## 0.2.0 — 2026-12-13
 
