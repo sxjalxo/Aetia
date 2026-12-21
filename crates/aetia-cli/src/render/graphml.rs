@@ -35,7 +35,9 @@ const GRAPH_KEYS: &[(&str, &str, &str)] = &[
     ("snapshot_node_count", "snapshot_node_count", "int"),
     ("snapshot_edge_count", "snapshot_edge_count", "int"),
     ("read_truncated", "read_truncated", "boolean"),
-    ("limit_applied", "limit_applied", "boolean"),
+    // Absence means no limit was applied. Declared with no <default>: a `0`
+    // default would turn "uncapped" into "capped at zero".
+    ("limit_applied", "limit_applied", "long"),
     ("deduped", "deduped", "boolean"),
     ("unrepresentable_chars", "unrepresentable_chars", "int"),
 ];
@@ -179,11 +181,11 @@ pub fn graphml_subgraph(
         replaced,
     );
     datum(&mut out, ind, "read_truncated", flag(r.truncated), replaced);
-    datum(
+    opt_datum(
         &mut out,
         ind,
         "limit_applied",
-        flag(r.limit_applied.is_some()),
+        r.limit_applied.map(|n| n.to_string()).as_deref(),
         replaced,
     );
     datum(&mut out, ind, "deduped", flag(r.deduped), replaced);
@@ -555,6 +557,47 @@ mod tests {
         let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "x");
         assert!(out.contains(r#"<data key="d_unrepresentable_chars">1</data>"#));
         assert!(out.contains("/tmp/a\u{fffd}b"));
+    }
+
+    #[test]
+    fn limit_applied_is_the_number_when_set_and_absent_when_not() {
+        let g = aetia_fixtures::wget_drop();
+        let target = g.nodes_by_path("/tmp/vUgefal")[0];
+        let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
+        let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "/tmp/vUgefal");
+        assert!(g.report().limit_applied.is_none());
+        // Not 0 and not false: absence is the statement "no limit".
+        assert!(!out.contains(r#"key="d_limit_applied""#));
+        assert!(out.contains(
+            r#"id="d_limit_applied" for="graph" attr.name="limit_applied" attr.type="long"/>"#
+        ));
+
+        let mut b = aetia_graph::GraphBuilder::new("fixture", "graphml-test").with_limit(4096);
+        b.push(Event {
+            ts: aetia_model::Timestamp(1_000),
+            kind: EdgeKind::Write,
+            src: EntityRef {
+                id: EntityId(1),
+                kind: NodeKind::Process,
+                attrs: NodeAttrs::default(),
+            },
+            dst: EntityRef {
+                id: EntityId(2),
+                kind: NodeKind::File,
+                attrs: NodeAttrs::default(),
+            },
+            source_offset: 1,
+        });
+        let g = b.freeze(Fidelity::unqualified());
+        assert_eq!(g.report().limit_applied, Some(4096));
+        let sg = why(
+            &g,
+            aetia_model::NodeId(1),
+            g.node(aetia_model::NodeId(1)).last_ts(),
+            Budgets::unlimited(),
+        );
+        let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "x");
+        assert!(out.contains(r#"<data key="d_limit_applied">4096</data>"#));
     }
 
     #[test]
