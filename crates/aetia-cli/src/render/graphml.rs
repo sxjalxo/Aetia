@@ -7,8 +7,9 @@
 
 /// Escape the five XML entities and replace characters XML 1.0 cannot hold.
 ///
-/// `&` is replaced first: escaping it last would re-escape the `&` of every
-/// entity already written.
+/// This is a single pass over `chars()`, and the output is never rescanned, so
+/// an entity is never escaped twice. That guarantee comes from the structure of
+/// the loop, not from the order of the arms.
 ///
 /// The `Char` production of XML 1.0 is `#x9 | #xA | #xD | [#x20-#xD7FF] |
 /// [#xE000-#xFFFD] | [#x10000-#x10FFFF]`. Surrogates (U+D800-U+DFFF) cannot
@@ -85,11 +86,10 @@ mod tests {
     }
 
     #[test]
-    fn the_two_illegal_scalars_above_the_bmp_boundary_are_replaced() {
+    fn the_two_illegal_scalars_at_the_end_of_the_bmp_are_replaced() {
         let mut n = 0;
         // U+FFFE and U+FFFF are outside XML 1.0's Char production. U+FFFD is
-        // inside it and must survive: it is also what a replacement produces,
-        // so replacing it would be indistinguishable from a double pass.
+        // inside it, so it is legal XML and must pass through unchanged.
         assert_eq!(
             xml_escape("a\u{fffe}b\u{ffff}c", &mut n),
             "a\u{fffd}b\u{fffd}c"
@@ -98,5 +98,44 @@ mod tests {
         let mut m = 0;
         assert_eq!(xml_escape("a\u{fffd}b", &mut m), "a\u{fffd}b");
         assert_eq!(m, 0, "U+FFFD is legal XML and is not a replacement");
+    }
+
+    #[test]
+    fn the_c0_boundary_is_exact_at_both_ends() {
+        let mut n = 0;
+        // U+0000 and U+001F are illegal; U+0020, the space, is the first legal
+        // scalar and must survive. A `<= 0x20` guard would eat every space in
+        // every command line this project renders.
+        assert_eq!(
+            xml_escape("\u{0}a\u{1f}b c", &mut n),
+            "\u{fffd}a\u{fffd}b c"
+        );
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn legal_scalars_above_the_bmp_survive() {
+        let mut n = 0;
+        // Everything from U+10000 up is legal in XML 1.0 in full, high
+        // noncharacters included. Over-replacement discards a value the model
+        // can hold, which is as wrong as emitting an illegal one.
+        assert_eq!(
+            xml_escape("a\u{10000}b\u{1fffe}c\u{10ffff}d", &mut n),
+            "a\u{10000}b\u{1fffe}c\u{10ffff}d"
+        );
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn the_legal_c1_range_and_the_surrogate_boundary_survive() {
+        let mut n = 0;
+        // U+007F to U+009F are discouraged in XML 1.0 but not excluded, and
+        // U+D7FF and U+E000 sit either side of the surrogate block, which a
+        // Rust &str cannot contain at all.
+        assert_eq!(
+            xml_escape("a\u{7f}b\u{9f}c\u{d7ff}d\u{e000}e", &mut n),
+            "a\u{7f}b\u{9f}c\u{d7ff}d\u{e000}e"
+        );
+        assert_eq!(n, 0);
     }
 }
