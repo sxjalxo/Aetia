@@ -333,7 +333,7 @@ fn the_harness_rejects_what_it_should() {
     let ok = "<graphml><key id=\"d_a\" for=\"node\"/><graph><node id=\"n0\"><data key=\"d_a\">x</data></node><node id=\"n1\"/><edge id=\"e0\" source=\"n0\" target=\"n1\"/></graph></graphml>";
     assert_well_formed(ok);
     let k = "<key id=\"d_a\" for=\"node\"/>";
-    let broken: [(String, &str); 12] = [
+    let broken: [(String, &str); 13] = [
         ("<graphml><graph></graphml></graph>".into(), "not well-formed"),
         ("<graphml><graph>".into(), "unclosed elements"),
         // a comment containing `--`, which only check_comments catches
@@ -366,6 +366,14 @@ fn the_harness_rejects_what_it_should() {
         (
             format!("<graphml>{k}<graph><node id=\"n0\"/><edge id=\"e0\" source=\"n0\" target=\"n9\"/></graph></graphml>"),
             "endpoint n9",
+        ),
+        // Scoped per graph: an endpoint declared only in an earlier graph does
+        // not satisfy an edge in a later one. (The reverse order cannot catch
+        // document-wide pooling, because the first graph is resolved before the
+        // second is read.)
+        (
+            format!("<graphml>{k}<graph id=\"g0\"><node id=\"g0_n0\"/></graph><graph id=\"g1\"><node id=\"g1_n0\"/><edge id=\"g1_e0\" source=\"g1_n0\" target=\"g0_n0\"/></graph></graphml>"),
+            "endpoint g0_n0",
         ),
         (
             format!("<graphml>{k}<graph><node id=\"n0\"/><node id=\"n0\"/></graph></graphml>"),
