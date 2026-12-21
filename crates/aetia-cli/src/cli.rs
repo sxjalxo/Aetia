@@ -12,6 +12,7 @@ pub enum Format {
     Text,
     Json,
     Dot,
+    Graphml,
 }
 
 /// Which adapter reads the input. `cadets` is the DARPA TC CDM18 Avro reader;

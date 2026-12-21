@@ -977,3 +977,27 @@ fn an_edge_lists_every_record_behind_it() {
         "the scalar key is replaced, not kept alongside"
     );
 }
+
+/// A selector that names two entities must still give ONE XML document: two
+/// `<graphml>` documents concatenated are not well-formed.
+#[test]
+fn graphml_for_a_multi_match_selector_is_one_document() {
+    let (out, _) = run_closure_query(
+        &snapshot("recreated-path"),
+        QueryKind::Why,
+        "/tmp/vUgefal",
+        None,
+        None,
+        no_budgets(),
+        Format::Graphml,
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(out.starts_with("<?xml"), "{out}");
+    assert_eq!(out.matches("<?xml").count(), 1, "{out}");
+    assert_eq!(out.matches("<graphml").count(), 1, "{out}");
+    assert_eq!(out.matches("<graph ").count(), 2, "two matches, two graphs");
+    assert!(out.contains(r#"<graph id="g1""#));
+    assert!(out.trim_end().ends_with("</graphml>"), "{out}");
+}

@@ -9,6 +9,7 @@ use aetia_query::{
 
 use crate::cli::{BudgetArgs, CliError, ExitCode, Format};
 use crate::render::dot::{render_dot_path, render_dot_subgraph};
+use crate::render::graphml::{graphml_subgraph, wrap_graphml_graphs};
 use crate::render::json::{render_json_path, subgraph_json, wrap_json_results};
 use crate::render::text::{render_text_path, render_text_subgraph};
 use crate::render::PathQuery;
@@ -73,6 +74,11 @@ pub fn run_closure_query(
     let mut rendered = String::new();
     let mut complete = true;
     let mut json_results = Vec::new();
+    // GraphML follows the JSON pattern, not DOT's: two `<graphml>` documents
+    // concatenated are not an XML document, so fragments accumulate and are
+    // wrapped once.
+    let mut graphml_graphs = Vec::new();
+    let mut graphml_replaced = 0u64;
 
     for target in targets {
         let when = match at {
@@ -94,6 +100,17 @@ pub fn run_closure_query(
             }
             Format::Json => json_results.push(subgraph_json(&g, &sg, kind, selector)),
             Format::Dot => rendered.push_str(&render_dot_subgraph(&g, &sg)),
+            Format::Graphml => {
+                let index = graphml_graphs.len();
+                graphml_graphs.push(graphml_subgraph(
+                    &g,
+                    &sg,
+                    kind,
+                    selector,
+                    index,
+                    &mut graphml_replaced,
+                ))
+            }
         }
 
         if stats {
@@ -109,12 +126,15 @@ pub fn run_closure_query(
                 sg.stats.elapsed
             );
         }
-        if format != Format::Json {
+        if !matches!(format, Format::Json | Format::Graphml) {
             rendered.push('\n');
         }
     }
     if format == Format::Json {
         rendered = wrap_json_results(&g, json_results);
+    }
+    if format == Format::Graphml {
+        rendered = wrap_graphml_graphs(graphml_graphs, graphml_replaced);
     }
 
     let code = if !complete && fail_on_truncated {
@@ -199,6 +219,12 @@ pub fn run_path_query(
     // emitting a sentence under `--format json` left a consumer unable to
     // tell "no route exists" from "the tool broke", both at exit 0.
     let rendered = match format {
+        // Replaced by the path renderer in the next task.
+        Format::Graphml => {
+            return Err(CliError::Io(
+                "path does not support --format graphml yet".to_string(),
+            ))
+        }
         Format::Text => render_text_path(&g, &q, &answer),
         Format::Json => render_json_path(&g, &q, &answer),
         Format::Dot => render_dot_path(&g, &q, &answer),
