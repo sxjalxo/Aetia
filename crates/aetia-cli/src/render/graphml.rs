@@ -10,12 +10,14 @@
 /// `&` is replaced first: escaping it last would re-escape the `&` of every
 /// entity already written.
 ///
-/// XML 1.0 permits, below U+0020, only tab, newline and carriage return. Any
-/// other C0 scalar is illegal in any form -- a numeric reference to it is
-/// invalid too -- so it becomes U+FFFD and `replaced` counts it. The value is
-/// altered, which is why the count reaches the document: a value changed in
-/// silence is the one thing this project treats as a defect rather than a
-/// limitation.
+/// The `Char` production of XML 1.0 is `#x9 | #xA | #xD | [#x20-#xD7FF] |
+/// [#xE000-#xFFFD] | [#x10000-#x10FFFF]`. Surrogates (U+D800-U+DFFF) cannot
+/// occur in a Rust `&str`, so the only scalars this function must replace are
+/// the C0 controls other than tab, newline and carriage return, and U+FFFE and
+/// U+FFFF. Each becomes U+FFFD and `replaced` counts it, because the value is
+/// altered: a value changed in silence is the one thing this project treats as
+/// a defect rather than a limitation. U+FFFD itself is legal and passes through
+/// untouched, and scalars at or above U+10000 are legal and are never replaced.
 // Task 2 is this function's first non-test caller; until then only tests use it.
 #[allow(dead_code)]
 fn xml_escape(s: &str, replaced: &mut u64) -> String {
@@ -28,7 +30,7 @@ fn xml_escape(s: &str, replaced: &mut u64) -> String {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
             '\t' | '\n' | '\r' => out.push(c),
-            c if (c as u32) < 0x20 => {
+            c if (c as u32) < 0x20 || c == '\u{fffe}' || c == '\u{ffff}' => {
                 out.push('\u{fffd}');
                 *replaced += 1;
             }
@@ -80,5 +82,21 @@ mod tests {
         xml_escape("\u{1}", &mut n);
         xml_escape("\u{2}\u{3}", &mut n);
         assert_eq!(n, 3, "one counter spans a whole document");
+    }
+
+    #[test]
+    fn the_two_illegal_scalars_above_the_bmp_boundary_are_replaced() {
+        let mut n = 0;
+        // U+FFFE and U+FFFF are outside XML 1.0's Char production. U+FFFD is
+        // inside it and must survive: it is also what a replacement produces,
+        // so replacing it would be indistinguishable from a double pass.
+        assert_eq!(
+            xml_escape("a\u{fffe}b\u{ffff}c", &mut n),
+            "a\u{fffd}b\u{fffd}c"
+        );
+        assert_eq!(n, 2);
+        let mut m = 0;
+        assert_eq!(xml_escape("a\u{fffd}b", &mut m), "a\u{fffd}b");
+        assert_eq!(m, 0, "U+FFFD is legal XML and is not a replacement");
     }
 }
