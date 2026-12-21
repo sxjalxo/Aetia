@@ -5,7 +5,7 @@ description: "Aetia takes a 3.6x lossless edge reduction on the DARPA E3 trace a
 
 # Why we refused CPR merging, and count dropped telemetry instead
 
-*Aetia v0.2.0. Every figure below is measured, and the measurement is named.*
+*Aetia v0.3.0. Every figure below is measured, and the measurement is named.*
 
 Provenance graphs from system telemetry get large fast. The DARPA
 Transparent Computing E3 CADETS trace is 13.9 million records. Read it
@@ -27,7 +27,12 @@ destination, kind, **and timestamp**. The E3 trace:
 | Mapped to edges | 6,336,441 |
 | Edges after collapse | **1,761,817** |
 | Nodes | 503,726 |
-| Snapshot | 159,871,472 bytes |
+| Snapshot | 159,871,472 bytes (format 6) |
+
+The snapshot size is the one figure above that is tied to a particular
+format; the graph figures are not. The same three inputs rebuilt at formats
+7, 8 and 9 gave the same 503,726 nodes and 1,761,817 edges each time, which
+is the only claim those rebuilds were run to support.
 
 That is 3.6x fewer edges. The important part is what it costs: nothing.
 Every `source_offset` survives the collapse, so any edge still points back
@@ -168,15 +173,29 @@ the data supports.
 
 ## Where this leaves the project
 
-Aetia is 9 crates and roughly 36,000 lines of Rust, with no database, no
-graph framework and no async runtime, 894 tests passing in debug and
-release, and a committed benchmark baseline that CI enforces. Two adapters:
-DARPA TC E3 CADETS and Linux auditd. Five causal queries, whose answers
-carry severed frontiers instead of calling a data-starved node a root.
+Aetia is 11 crates and roughly 40,800 lines of Rust, with no database, no
+graph framework and no async runtime, 1,009 tests passing in debug and
+release, and a committed benchmark baseline that CI enforces. Three
+adapters: DARPA TC E3 CADETS, Linux auditd, and Windows Sysmon. Five causal
+queries, whose answers carry severed frontiers instead of calling a
+data-starved node a root.
 
-The breadth is not there yet. One Windows adapter, one more dataset family,
-and one interchange path are the honest remaining distance, and none of
-them is blocked by the foundation.
+An earlier version of this page named three things as the honest remaining
+distance: a Windows adapter, another dataset family, and an interchange
+path. Two of the three have since shipped, and saying what they turned out
+to be worth is more useful than moving the goalposts quietly. The Windows
+adapter reads finished `.evtx` files only, not a live channel, and its
+evidence is the weakest of the three: one 50-record file, with 37 of those
+records declared unsupported on purpose. The interchange path is a GraphML
+export of a query answer, verified by a parser rather than by string
+matching, and it carries a seventh independently versioned document.
+
+What remains is another dataset family, live reading for Sysmon, and the
+fact that Linux is still the only deployment: an auditd log is a Linux
+artifact, and one of our own log-rotation checks is disabled on Windows
+because NTFS tunneling defeats the only identity signal available there.
+None of that is blocked by the foundation, which is the same thing we said
+last time and is still the part most in need of being proved wrong.
 
 If you work on provenance, causal analysis, or DFIR tooling, the part I
 would most like to be argued with about is the refusal. If you think
