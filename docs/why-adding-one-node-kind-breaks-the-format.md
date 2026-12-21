@@ -5,9 +5,9 @@ description: "Aetia's model could not represent a group identity, so a privilege
 
 # Why adding one node kind breaks the snapshot format
 
-*Aetia v0.2.0. Every figure below is measured, and the measurement is named.*
+*Aetia v0.3.0. Every figure below is measured, and the measurement is named.*
 
-A process calls `setgid` and drops its group privileges. Until this week our
+A process calls `setgid` and drops its group privileges. Until format 8 our
 auditd adapter read that record, understood it completely, and then refused
 it: the call was counted as damage, with a reason naming what the model was
 missing.
@@ -129,10 +129,15 @@ carries its identity in, and that is a smaller claim than it sounds: it says
 the code reads what we believe the kernel writes, not that we have watched
 it do so.
 
-There is also a renderer gap. A group node's gid is visible in the text and
-dot output and absent from the query JSON, because adding the key would move
-a second schema version and this change was allowed to move exactly one. It
-is written down rather than left to be discovered.
+There is also a renderer gap, and it has outlived the change that created
+it. A group node's gid is visible in the text and dot output, and in the
+GraphML export added later, and it is still absent from the query JSON. The
+original reason was that adding the key would move a second schema version
+and this change was allowed to move exactly one. The snapshot format has
+moved again since, and the export document has brought a seventh version of
+its own, so that reason has expired and the key is still missing. It is a
+gap we have kept, not a cost we paid once, and it is written down rather
+than left to be discovered.
 
 ## Where this leaves the project
 
@@ -140,9 +145,18 @@ A privilege drop now has a node to point at, and the graph says
 `Group --RunsAsGroup--> Process` where it used to record damage. The count
 of things the model recognises but cannot represent went down by three.
 
-The format is at 8 and still forward-only. The next kind that does not fit
-will cost another break, another rebuild, and another nine minutes, and the
-three refusals and the array assignment will all have to be satisfied again.
-That is the intended price. A model that is cheap to extend on disk is a
-model that can be extended without anyone noticing, and the whole argument
-for publishing these numbers is that nothing changes quietly.
+The format is at 9 now and still forward-only. The bump to 9 was not another
+node kind — it records which attribute disagreed when two source records
+describe the same entity differently — but it paid exactly the same price
+this article describes: every snapshot built before it, format 8 included,
+stopped opening the moment it landed, and the three refusals above had to be
+satisfied again by a change that had nothing to do with node kinds.
+
+The next kind that does not fit will cost another break, another rebuild and
+another nine minutes, and will have to satisfy the array assignment as well,
+which a non-kind change like format 9 never touches.
+
+That is the intended price, and it is worth seeing it charged to a second,
+unrelated change. A model that is cheap to extend on disk is a model that
+can be extended without anyone noticing, and the whole argument for
+publishing these numbers is that nothing changes quietly.
