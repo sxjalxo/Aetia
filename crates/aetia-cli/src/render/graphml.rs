@@ -71,6 +71,8 @@ const NODE_KEYS: &[(&str, &str, &str)] = &[
     ("is_severed_frontier", "is_severed_frontier", "boolean"),
     ("severance_reason", "severance_reason", "string"),
     ("severed_direction", "severed_direction", "string"),
+    // Path documents only: emitted on every node there, and nowhere else.
+    ("on_route", "on_route", "boolean"),
 ];
 
 const EDGE_KEYS: &[(&str, &str, &str)] = &[
@@ -140,6 +142,9 @@ struct Roles {
     root: bool,
     truncated: bool,
     severed: bool,
+    /// `Some` only in a path document, where a node may be present without
+    /// being a hop. Absent elsewhere, where it would mean nothing.
+    on_route: Option<bool>,
 }
 
 /// The graph-level data, in a fixed order, ending in the placeholder. Absent
@@ -316,6 +321,9 @@ fn node_element(
             replaced,
         );
     }
+    if let Some(on) = roles.on_route {
+        datum(out, ind, "on_route", flag(on), replaced);
+    }
     out.push_str("    </node>\n");
 }
 
@@ -374,6 +382,7 @@ pub fn graphml_subgraph(
             root: sg.roots.contains(&id),
             truncated: sg.truncated_at.contains(&id),
             severed: sg.severed_at.contains(&id),
+            on_route: None,
         };
         node_element(&mut out, g, index, id, roles, replaced);
     }
@@ -388,7 +397,9 @@ pub fn graphml_subgraph(
 /// edges between them. A negative answer is a graph with no hops, not no graph.
 ///
 /// Nodes the search expanded and found severed are emitted too, whether or not
-/// they lie on the route, after the hops in ascending id order: JSON lists them
+/// they lie on the route, after the hops in ascending id order. Document order
+/// is a rendering detail: route membership is stated by `d_on_route` on every
+/// node, and the hops' order by the edges. JSON lists them
 /// in `severed_at` for the same reason, and an unproven absence that did not
 /// say where the search hit the gap would be a number with no place. They carry
 /// the same flags and call the same emitter as every other node.
@@ -422,6 +433,7 @@ pub fn graphml_path(
             root: false,
             truncated: false,
             severed: a.severed_at.contains(&id),
+            on_route: Some(hops.contains(&id)),
         };
         node_element(&mut out, g, index, id, roles, replaced);
     }
@@ -1023,7 +1035,8 @@ mod tests {
         assert!(out.contains(r#"<data key="d_complete">true</data>"#));
         assert_eq!(out.matches("<node id=").count(), route.nodes.len());
         assert_eq!(out.matches("<edge id=").count(), route.edges.len());
-        // The hops in order: each edge joins consecutive route nodes.
+        // Each edge joins consecutive route nodes: the order of the hops is
+        // carried by the edges.
         for (i, e) in route.edges.iter().enumerate() {
             assert!(out.contains(&format!(
                 "<edge id=\"g0_e{}\" source=\"g0_n{}\" target=\"g0_n{}\">",
@@ -1032,12 +1045,12 @@ mod tests {
                 route.nodes[i + 1].0
             )));
         }
-        let first = out.find(&format!("<node id=\"g0_n{}\"", route.nodes[0].0));
-        let last = out.find(&format!(
-            "<node id=\"g0_n{}\"",
-            route.nodes.last().unwrap().0
-        ));
-        assert!(first.unwrap() < last.unwrap(), "nodes are in route order");
+        // Document order is a rendering detail; membership is `d_on_route`.
+        assert_eq!(
+            out.matches(r#"<data key="d_on_route">true</data>"#).count(),
+            route.nodes.len()
+        );
+        assert!(!out.contains(r#"<data key="d_on_route">false</data>"#));
         // What was asked, and the endpoint match counts.
         assert!(out.contains(r#"<data key="d_selector">addr:81.49.200.166</data>"#));
         assert!(out.contains(r#"<data key="d_to_selector">/tmp/vUgefal</data>"#));
@@ -1151,5 +1164,90 @@ mod tests {
         let out = render_graphml_path(&g, &q, &answer);
         // One in the file path, one in the echoed selector.
         assert!(out.contains(r#"<data key="d_unrepresentable_chars">2</data>"#));
+    }
+
+    #[test]
+    fn on_route_and_severed_are_independent_facts() {
+        // No fixture has a route AND a severed node off it, so build one:
+        // start writes `side` (first, so the search expands it first) and
+        // `mid`; `end` reads `mid`. `side` lost its outbound edges.
+        let mut b = aetia_graph::GraphBuilder::new("fixture", "graphml-test");
+        let proc = |id: u128, pid: u32| {
+            let mut r = EntityRef::new(EntityId(id), NodeKind::Process);
+            r.attrs.pid = Some(pid);
+            r
+        };
+        let file = |id: u128, path: &str| {
+            let mut r = EntityRef::new(EntityId(id), NodeKind::File);
+            r.attrs.path = Some(path.to_string());
+            r
+        };
+        let ev = |ts, kind, src, dst, off| Event {
+            ts: Timestamp(ts),
+            kind,
+            src,
+            dst,
+            source_offset: off,
+        };
+        b.push(ev(
+            1_000,
+            EdgeKind::Write,
+            proc(1, 10),
+            file(2, "/tmp/side"),
+            1,
+        ));
+        b.push(ev(
+            1_100,
+            EdgeKind::Write,
+            proc(1, 10),
+            file(3, "/tmp/mid"),
+            2,
+        ));
+        b.push(ev(
+            2_000,
+            EdgeKind::Read,
+            file(3, "/tmp/mid"),
+            proc(4, 11),
+            3,
+        ));
+        b.note_drop(
+            &[aetia_model::Attribution {
+                entity: EntityId(2),
+                severed: aetia_model::Severed::Outbound,
+            }],
+            "side's outbound edge was dropped",
+        );
+        let g = b.freeze(Fidelity::unqualified());
+        let answer = path(&g, node_of(&g, 1), node_of(&g, 4), Timestamp(0));
+        let route = answer.route.as_ref().expect("a route exists");
+        let side = node_of(&g, 2);
+        assert!(!route.nodes.contains(&side), "side is off the route");
+        assert!(
+            answer.severed_at.contains(&side),
+            "and the search found it severed"
+        );
+        let q = PathQuery {
+            from: "pid:10",
+            to: "pid:11",
+            after: Timestamp(0),
+            from_matches: 1,
+            to_matches: 1,
+        };
+        let out = render_graphml_path(&g, &q, &answer);
+        let element = |n: aetia_model::NodeId| {
+            let start = out.find(&format!("<node id=\"g0_n{}\"", n.0)).unwrap();
+            out[start..out[start..].find("</node>").unwrap() + start].to_string()
+        };
+        for hop in &route.nodes {
+            assert!(element(*hop).contains(r#"<data key="d_on_route">true</data>"#));
+        }
+        let side_el = element(side);
+        assert!(side_el.contains(r#"<data key="d_on_route">false</data>"#));
+        assert!(side_el.contains(r#"<data key="d_is_severed_frontier">true</data>"#));
+        // And a closure document never carries the key.
+        let t = aetia_model::NodeId(0);
+        let sg = why(&g, t, g.node(t).last_ts(), Budgets::unlimited());
+        let closure = render_graphml_subgraph(&g, &sg, QueryKind::Why, "x");
+        assert!(!closure.contains("<data key=\"d_on_route\""));
     }
 }
