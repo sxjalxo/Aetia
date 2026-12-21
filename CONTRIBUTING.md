@@ -68,12 +68,12 @@ one machine" is an acceptable thing to write; a throughput claim derived from
 the synthetic workload is not, because that workload has been measured against
 the real trace and does not resemble it.
 
-**The six schema versions are independent.** The snapshot format version, and
-the query, inspect, bench, eval and label-file document versions, each move for
+**The seven schema versions are independent.** The snapshot format version, and
+the query, inspect, bench, eval, label-file and export document versions, each move for
 their own reasons. Never assume a change to one implies a change to another, and
 never bump one without a reason specific to it. The snapshot format is checked
 with a strict `!=`: there is no migration path, by design. A change that moves
-any of the six gets a `CHANGELOG.md` entry saying which one moved and what a
+any of the seven gets a `CHANGELOG.md` entry saying which one moved and what a
 reader of the old version will no longer find, because the version number alone
 tells a consumer that something changed and not what.
 

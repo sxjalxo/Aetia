@@ -485,6 +485,12 @@ Stated here rather than discovered later.
   leave every schema version where it was. The key is therefore added by the
   next change that moves that version anyway, and until then a consumer of the
   JSON that needs the gid reads it from the text output.
+
+  **The GraphML export does not wait.** `--format graphml` emits `d_gid`, because
+  its document is at version 1 and has no version to move, so a `Group` node is
+  complete there. The consequence is an asymmetry between the two
+  machine-readable outputs: a consumer comparing the query JSON with the GraphML
+  document for one answer finds a key in the second that the first lacks.
 - **`EdgeKind::Delete` is never emitted by the Sysmon adapter, and that is a
   scope reduction.** Sysmon events 23 and 26 (file delete) were cut from the
   branch. Their field names are unconfirmed: the only source was a community fork
@@ -564,3 +570,37 @@ Stated here rather than discovered later.
   deduplicated edge's `rec#` (the smallest offset in its list) may name a
   different record than a `--no-dedupe` build names for the same edge. Within
   one file the offsets are the log's own record numbers and resolve exactly.
+- **A GraphML export is built in memory, in one `String`.** `--format graphml`
+  accumulates the whole document before writing it, as the JSON document does.
+  The measured size of the problem is the `why path:/tmp/vUgefal` closure on the
+  E3 trace: **7,296 nodes**, and **280,584 edges** against a `--no-dedupe` build
+  (104,110 in a default one), per [the E3 run](e3-run.md). Every edge is its own
+  `<edge>` element, since the export applies no display collapse. §3.1's
+  evaluated result of 7,301 nodes is that closure plus the five nodes its
+  forward anchor adds. **What was not measured:** the export has not been run
+  against the E3 snapshot, so there is no byte size or peak-memory figure for
+  it; 280,584 is a count of edges and nothing more. There is no streaming
+  writer because nothing has needed one, and writing one now would be the only
+  part of the export with no measurement behind it.
+- **A GraphML export can alter a value, and says so only in a count.** XML 1.0
+  forbids the C0 control characters other than tab, newline and carriage return,
+  and U+FFFE and U+FFFF, and no escaping makes them legal. Each is replaced with
+  U+FFFD and counted in the graph-level `d_unrepresentable_chars`. The count is
+  of **replacements performed**, so one character appearing in two graphs counts
+  twice, and it says how many were changed and not which values or where. A
+  consumer that needs the exact bytes cannot get them from this document: **the
+  JSON document can hold them and the GraphML one cannot.** Refusing the export
+  and dropping the attribute were both rejected (`design.md` section 13.5).
+  Separately, the test-only gate that parses the committed documents does not
+  check that a datum's text matches its key's declared `attr.type`, and would
+  mis-scope its endpoint check on a `<graph>` nested inside a `<node>`, which
+  GraphML permits and this renderer never emits.
+- **A GraphML edge set is not the induced subgraph.** The edges are the
+  traversal tree plus every time-valid edge the walk crossed between two included
+  nodes. An edge between two included nodes that the walk never crossed is
+  absent, so a viewer that counts the document's edges, or computes density or
+  degree from them, reports a graph sparser than the nodes imply. That is a
+  property of the *answer*, which the text, JSON and DOT outputs share; the
+  export hands it to tools that will draw it, so the document's `<desc>` states
+  it. It is not a defect in the export and a consumer should not "repair" it by
+  adding edges.
