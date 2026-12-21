@@ -165,12 +165,14 @@ struct Parsed {
 
 /// A malformed document that matches a malformed golden file passes forever,
 /// so well-formedness is asserted by a parser rather than by comparison. This
-/// also checks the structure a well-formed document can still get wrong: one
-/// `<graphml>` root, every `<key>` before the first `<graph>`, and unique key
-/// ids.
+/// also checks what a well-formed document can still get wrong: one
+/// `<graphml>` root, every `<key>` before the first `<graph>`, unique key ids,
+/// unique node and edge ids, every datum's key declared for the element that
+/// encloses it, and every edge endpoint resolving to a node of its own graph.
 fn parse_graphml(xml: &str) -> Result<Parsed, String> {
     use quick_xml::events::{BytesStart, Event};
     use quick_xml::reader::Reader;
+    use std::collections::{BTreeMap, BTreeSet};
 
     let mut reader = Reader::from_str(xml);
     // `check_comments` is OFF by default, so the default reader is not a
@@ -186,19 +188,30 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
     let mut stack: Vec<String> = Vec::new();
     let mut roots = 0;
     let mut seen_graph = false;
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    // The current graph's node ids and its edges' (source, target).
+    let mut nodes: BTreeSet<String> = BTreeSet::new();
+    let mut edges: Vec<(String, String)> = Vec::new();
 
     // Handles one opening tag, whether or not it is self-closing.
-    let mut open = |e: &BytesStart, stack: &[String], p: &mut Parsed| -> Result<String, String> {
+    let mut open = |e: &BytesStart,
+                    stack: &[String],
+                    p: &mut Parsed,
+                    nodes: &mut BTreeSet<String>,
+                    edges: &mut Vec<(String, String)>|
+     -> Result<String, String> {
         let name = e.name().as_ref().to_owned();
-        let attr = |k: &str| -> Option<String> {
-            e.attributes().flatten().find_map(|a| {
-                (a.key.as_ref() == k).then(|| {
-                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                        .unwrap()
-                        .into_owned()
-                })
-            })
-        };
+        // A malformed or duplicated attribute is not well-formed XML, so an
+        // attribute error is an error here and is never skipped.
+        let mut attrs: BTreeMap<String, String> = BTreeMap::new();
+        for a in e.attributes() {
+            let a = a.map_err(|err| format!("bad attribute on <{name}>: {err}"))?;
+            let v = a
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .map_err(|err| format!("bad attribute value on <{name}>: {err}"))?;
+            attrs.insert(a.key.as_ref().to_owned(), v.into_owned());
+        }
+        let attr = |k: &str| attrs.get(k).cloned();
         match name.as_str() {
             "graphml" => {
                 if !stack.is_empty() {
@@ -219,11 +232,35 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
             "graph" => {
                 seen_graph = true;
                 p.graphs += 1;
+                nodes.clear();
+                edges.clear();
+            }
+            "node" | "edge" => {
+                let id = attr("id").ok_or_else(|| format!("{name} without id"))?;
+                if !ids.insert(id.clone()) {
+                    return Err(format!("duplicate id {id}"));
+                }
+                if name == "node" {
+                    nodes.insert(id);
+                } else {
+                    let s = attr("source").ok_or("edge without source")?;
+                    let t = attr("target").ok_or("edge without target")?;
+                    edges.push((s, t));
+                }
             }
             "data" => {
                 let key = attr("key").ok_or("data without key")?;
-                p.data
-                    .push((key, stack.last().cloned().unwrap_or_default()));
+                let parent = stack.last().cloned().unwrap_or_default();
+                let scope = p
+                    .keys
+                    .get(&key)
+                    .ok_or_else(|| format!("data key {key} is never declared"))?;
+                if *scope != parent {
+                    return Err(format!(
+                        "key {key} is declared for {scope} but used inside <{parent}>"
+                    ));
+                }
+                p.data.push((key, parent));
             }
             _ => {}
         }
@@ -240,14 +277,29 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
         match ev {
             Event::Eof => break,
             Event::Start(e) => {
-                let name = open(&e, &stack, &mut p)?;
+                let name = open(&e, &stack, &mut p, &mut nodes, &mut edges)?;
                 stack.push(name);
             }
             Event::Empty(e) => {
-                open(&e, &stack, &mut p)?;
+                let name = open(&e, &stack, &mut p, &mut nodes, &mut edges)?;
+                if name == "graph" {
+                    // An empty graph has no edges to resolve.
+                    edges.clear();
+                }
             }
             Event::End(_) => {
-                stack.pop();
+                let closed = stack.pop();
+                if closed.as_deref() == Some("graph") {
+                    for (s, t) in &edges {
+                        for end in [s, t] {
+                            if !nodes.contains(end) {
+                                return Err(format!(
+                                    "edge endpoint {end} is not a node of its graph"
+                                ));
+                            }
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -262,22 +314,8 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
     Ok(p)
 }
 
-/// Well-formed, and every datum is declared for the element that holds it:
-/// a node-scope key inside an `<edge>` is well-formed XML and a broken
-/// document, and only the declared `for` can say so.
 fn assert_well_formed(xml: &str) -> Parsed {
-    let p = parse_graphml(xml).unwrap_or_else(|e| panic!("{e}"));
-    for (key, parent) in &p.data {
-        let scope = p
-            .keys
-            .get(key)
-            .unwrap_or_else(|| panic!("data key {key} is never declared"));
-        assert_eq!(
-            scope, parent,
-            "key {key} is declared for {scope} but used inside <{parent}>"
-        );
-    }
-    p
+    parse_graphml(xml).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn path_graphml(fixture: &str, from: &str, to: &str) -> String {
@@ -290,32 +328,59 @@ fn path_graphml(fixture: &str, from: &str, to: &str) -> String {
 #[test]
 fn the_harness_rejects_what_it_should() {
     // A parser that accepts malformed input silently is worse than none, so
-    // the gate is shown to fail on each way a document can be broken.
-    let ok = "<graphml><key id=\"d_a\" for=\"node\"/><graph><node id=\"n0\"><data key=\"d_a\">x</data></node></graph></graphml>";
+    // the gate is shown to fail on each way a document can be broken, and for
+    // the right reason: the error has to name the defect, not merely exist.
+    let ok = "<graphml><key id=\"d_a\" for=\"node\"/><graph><node id=\"n0\"><data key=\"d_a\">x</data></node><node id=\"n1\"/><edge id=\"e0\" source=\"n0\" target=\"n1\"/></graph></graphml>";
     assert_well_formed(ok);
-    let broken = [
-        // mismatched end tag
-        "<graphml><graph></graphml></graph>",
-        // unclosed element
-        "<graphml><graph>",
+    let k = "<key id=\"d_a\" for=\"node\"/>";
+    let broken: [(String, &str); 12] = [
+        ("<graphml><graph></graphml></graph>".into(), "not well-formed"),
+        ("<graphml><graph>".into(), "unclosed elements"),
         // a comment containing `--`, which only check_comments catches
-        "<graphml><!-- a -- b --></graphml>",
-        // a key after the first graph
-        "<graphml><graph/><key id=\"d_a\" for=\"node\"/></graphml>",
-        // a duplicate key id
-        "<graphml><key id=\"d_a\" for=\"node\"/><key id=\"d_a\" for=\"edge\"/></graphml>",
-        // two roots
-        "<graphml/><graphml/>",
+        ("<graphml><!-- a -- b --></graphml>".into(), "not well-formed"),
+        (format!("<graphml><graph/>{k}</graphml>"), "follows the first"),
+        (
+            "<graphml><key id=\"d_a\" for=\"node\"/><key id=\"d_a\" for=\"edge\"/></graphml>".into(),
+            "declared twice",
+        ),
+        ("<graphml/><graphml/>".into(), "expected one <graphml> root"),
+        // a duplicated attribute is not well-formed, on any element
+        (
+            format!("<graphml>{k}<graph><node id=\"n0\" id=\"n1\"/></graph></graphml>"),
+            "bad attribute on <node>",
+        ),
+        (
+            format!("<graphml>{k}<graph><node id=\"n0\"/><node id=\"n1\"/><edge id=\"e0\" source=\"n0\" source=\"n1\" target=\"n1\"/></graph></graphml>"),
+            "bad attribute on <edge>",
+        ),
+        // declared, but for the wrong element
+        (
+            format!("<graphml>{k}<graph><node id=\"n0\"/><node id=\"n1\"/><edge id=\"e0\" source=\"n0\" target=\"n1\"><data key=\"d_a\">x</data></edge></graph></graphml>"),
+            "declared for node but used inside <edge>",
+        ),
+        (
+            "<graphml><graph><node id=\"n0\"><data key=\"d_zz\">x</data></node></graph></graphml>".into(),
+            "never declared",
+        ),
+        // an edge to a node that does not exist
+        (
+            format!("<graphml>{k}<graph><node id=\"n0\"/><edge id=\"e0\" source=\"n0\" target=\"n9\"/></graph></graphml>"),
+            "endpoint n9",
+        ),
+        (
+            format!("<graphml>{k}<graph><node id=\"n0\"/><node id=\"n0\"/></graph></graphml>"),
+            "duplicate id n0",
+        ),
     ];
-    for doc in broken {
-        assert!(parse_graphml(doc).is_err(), "accepted: {doc}");
+    for (doc, want) in &broken {
+        match parse_graphml(doc) {
+            Ok(_) => panic!("accepted: {doc}"),
+            Err(e) => assert!(
+                e.contains(want),
+                "rejected for the wrong reason ({e}): {doc}"
+            ),
+        }
     }
-    // Declared, but for the wrong element.
-    let wrong_scope = "<graphml><key id=\"d_a\" for=\"node\"/><graph><edge id=\"e0\"><data key=\"d_a\">x</data></edge></graph></graphml>";
-    assert!(std::panic::catch_unwind(|| assert_well_formed(wrong_scope)).is_err());
-    let undeclared =
-        "<graphml><graph><node id=\"n0\"><data key=\"d_zz\">x</data></node></graph></graphml>";
-    assert!(std::panic::catch_unwind(|| assert_well_formed(undeclared)).is_err());
 }
 
 #[test]
