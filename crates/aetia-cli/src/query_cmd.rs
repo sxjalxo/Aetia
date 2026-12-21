@@ -9,7 +9,7 @@ use aetia_query::{
 
 use crate::cli::{BudgetArgs, CliError, ExitCode, Format};
 use crate::render::dot::{render_dot_path, render_dot_subgraph};
-use crate::render::graphml::{graphml_subgraph, wrap_graphml_graphs};
+use crate::render::graphml::{graphml_subgraph, render_graphml_path, wrap_graphml_graphs};
 use crate::render::json::{render_json_path, subgraph_json, wrap_json_results};
 use crate::render::text::{render_text_path, render_text_subgraph};
 use crate::render::PathQuery;
@@ -219,12 +219,7 @@ pub fn run_path_query(
     // emitting a sentence under `--format json` left a consumer unable to
     // tell "no route exists" from "the tool broke", both at exit 0.
     let rendered = match format {
-        // Replaced by the path renderer in the next task.
-        Format::Graphml => {
-            return Err(CliError::Io(
-                "path does not support --format graphml yet".to_string(),
-            ))
-        }
+        Format::Graphml => render_graphml_path(&g, &q, &answer),
         Format::Text => render_text_path(&g, &q, &answer),
         Format::Json => render_json_path(&g, &q, &answer),
         Format::Dot => render_dot_path(&g, &q, &answer),

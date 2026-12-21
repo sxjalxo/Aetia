@@ -6,10 +6,12 @@
 //! a published contract.
 
 use aetia_graph::Graph;
-use aetia_query::Subgraph;
+use aetia_model::{EdgeId, NodeId, Timestamp};
+use aetia_query::{PathAnswer, Subgraph};
 
 use crate::query_cmd::QueryKind;
 use crate::render::json::{reason_name, severance_direction};
+use crate::render::PathQuery;
 use crate::time::format_rfc3339;
 
 /// This document's own version. Independent of the snapshot format and of the
@@ -25,9 +27,13 @@ const GRAPH_KEYS: &[(&str, &str, &str)] = &[
     ("export_schema_version", "export_schema_version", "int"),
     ("query_kind", "query_kind", "string"),
     ("selector", "selector", "string"),
+    ("to_selector", "to_selector", "string"),
     ("target_node", "target_node", "string"),
     ("target_entity", "target_entity", "string"),
     ("at", "at", "string"),
+    ("after", "after", "string"),
+    ("from_matches", "from_matches", "int"),
+    ("to_matches", "to_matches", "int"),
     ("complete", "complete", "boolean"),
     ("truncation_reason", "truncation_reason", "string"),
     ("source", "source", "string"),
@@ -78,7 +84,9 @@ const DESC: &str = "An Aetia query answer. The edge set is the traversal tree pl
 time-valid edge the walk crossed between two included nodes, and NOT the full induced \
 subgraph on those nodes: an edge between two included nodes that the walk never crossed \
 is absent. Node ids are local to this document and renumber on every build; \
-d_entity is the identity that survives one. d_unrepresentable_chars counts characters \
+d_entity is the identity that survives one. A `path` answer holds the route's hops \
+in order, the edges between them, and any node the search found severed. \
+d_unrepresentable_chars counts characters \
 replaced with U+FFFD across this whole document because XML 1.0 cannot hold them; \
 it counts replacements performed, so the same character in two graphs counts twice.";
 
@@ -112,18 +120,31 @@ fn flag(b: bool) -> &'static str {
     }
 }
 
-/// ONE `<graph>` element for one answer, with no XML prologue. `index` is the
-/// caller's position in the result list and becomes `g{index}`; node and edge
-/// ids carry it too, because GraphML ids are unique across the document and
-/// the same node can appear in two graphs.
-pub fn graphml_subgraph(
-    g: &Graph,
-    sg: &Subgraph,
-    kind: QueryKind,
-    selector: &str,
-    index: usize,
-    replaced: &mut u64,
-) -> String {
+/// What differs between one graph and the next. A closure answer names a
+/// target and an observation time; a path answer names two endpoints and a
+/// start bound, and has a target only when a route was found.
+struct Head<'a> {
+    kind: &'a str,
+    selector: &'a str,
+    target: Option<NodeId>,
+    at: Option<Timestamp>,
+    complete: bool,
+    truncation_reason: Option<&'a str>,
+    /// `(to selector, after, from_matches, to_matches)`, path answers only.
+    path: Option<(&'a str, Timestamp, usize, usize)>,
+}
+
+/// Which of the independent role flags a node carries in its graph.
+struct Roles {
+    target: bool,
+    root: bool,
+    truncated: bool,
+    severed: bool,
+}
+
+/// The graph-level data, in a fixed order, ending in the placeholder. Absent
+/// facts emit nothing.
+fn graph_open(g: &Graph, index: usize, h: &Head, replaced: &mut u64) -> String {
     let r = g.report();
     let c = g.counts();
     let mut out = format!("  <graph id=\"g{index}\" edgedefault=\"directed\">\n");
@@ -135,29 +156,47 @@ pub fn graphml_subgraph(
         &EXPORT_SCHEMA_VERSION.to_string(),
         replaced,
     );
-    datum(&mut out, ind, "query_kind", kind.name(), replaced);
-    datum(&mut out, ind, "selector", selector, replaced);
-    datum(
-        &mut out,
-        ind,
-        "target_node",
-        &sg.target.0.to_string(),
-        replaced,
-    );
-    datum(
-        &mut out,
-        ind,
-        "target_entity",
-        &format!("{:032x}", g.node(sg.target).entity().0),
-        replaced,
-    );
-    datum(&mut out, ind, "at", &format_rfc3339(sg.at), replaced);
-    datum(&mut out, ind, "complete", flag(sg.complete), replaced);
+    datum(&mut out, ind, "query_kind", h.kind, replaced);
+    datum(&mut out, ind, "selector", h.selector, replaced);
+    if let Some((to, ..)) = h.path {
+        datum(&mut out, ind, "to_selector", to, replaced);
+    }
+    if let Some(t) = h.target {
+        datum(&mut out, ind, "target_node", &t.0.to_string(), replaced);
+        datum(
+            &mut out,
+            ind,
+            "target_entity",
+            &format!("{:032x}", g.node(t).entity().0),
+            replaced,
+        );
+    }
+    if let Some(at) = h.at {
+        datum(&mut out, ind, "at", &format_rfc3339(at), replaced);
+    }
+    if let Some((_, after, from_matches, to_matches)) = h.path {
+        datum(&mut out, ind, "after", &format_rfc3339(after), replaced);
+        datum(
+            &mut out,
+            ind,
+            "from_matches",
+            &from_matches.to_string(),
+            replaced,
+        );
+        datum(
+            &mut out,
+            ind,
+            "to_matches",
+            &to_matches.to_string(),
+            replaced,
+        );
+    }
+    datum(&mut out, ind, "complete", flag(h.complete), replaced);
     opt_datum(
         &mut out,
         ind,
         "truncation_reason",
-        sg.truncation_reason.map(reason_name),
+        h.truncation_reason,
         replaced,
     );
     datum(&mut out, ind, "source", &r.source_name, replaced);
@@ -192,128 +231,212 @@ pub fn graphml_subgraph(
     );
     datum(&mut out, ind, "deduped", flag(r.deduped), replaced);
     out.push_str(UNREPRESENTABLE_PLACEHOLDER);
+    out
+}
 
+/// One `<node>` element. The single place a node is written, for every query.
+fn node_element(
+    out: &mut String,
+    g: &Graph,
+    index: usize,
+    id: NodeId,
+    roles: Roles,
+    replaced: &mut u64,
+) {
     let ind = "      ";
+    let n = g.node(id);
+    out.push_str(&format!("    <node id=\"g{index}_n{}\">\n", id.0));
+    datum(out, ind, "kind", n.kind().name(), replaced);
+    datum(
+        out,
+        ind,
+        "entity",
+        &format!("{:032x}", n.entity().0),
+        replaced,
+    );
+    datum(
+        out,
+        ind,
+        "first_ts",
+        &format_rfc3339(n.first_ts()),
+        replaced,
+    );
+    datum(out, ind, "last_ts", &format_rfc3339(n.last_ts()), replaced);
+    let num = |v: Option<u32>| v.map(|v| v.to_string());
+    opt_datum(out, ind, "pid", num(n.pid()).as_deref(), replaced);
+    opt_datum(out, ind, "ppid", num(n.ppid()).as_deref(), replaced);
+    opt_datum(out, ind, "uid", num(n.uid()).as_deref(), replaced);
+    opt_datum(out, ind, "gid", num(n.gid()).as_deref(), replaced);
+    opt_datum(
+        out,
+        ind,
+        "local_port",
+        n.local_port().map(|p| p.to_string()).as_deref(),
+        replaced,
+    );
+    opt_datum(
+        out,
+        ind,
+        "remote_port",
+        n.remote_port().map(|p| p.to_string()).as_deref(),
+        replaced,
+    );
+    opt_datum(out, ind, "path", n.path(), replaced);
+    opt_datum(out, ind, "cmdline", n.cmdline(), replaced);
+    opt_datum(out, ind, "exe_path", n.exe_path(), replaced);
+    opt_datum(out, ind, "username", n.username(), replaced);
+    opt_datum(out, ind, "local_addr", n.local_addr(), replaced);
+    opt_datum(out, ind, "remote_addr", n.remote_addr(), replaced);
+    // Independent booleans, so no role masks another: a target can also be
+    // a root, or a severed frontier.
+    datum(out, ind, "is_target", flag(roles.target), replaced);
+    datum(out, ind, "is_root", flag(roles.root), replaced);
+    datum(
+        out,
+        ind,
+        "is_truncated_frontier",
+        flag(roles.truncated),
+        replaced,
+    );
+    datum(
+        out,
+        ind,
+        "is_severed_frontier",
+        flag(roles.severed),
+        replaced,
+    );
+    if roles.severed {
+        opt_datum(out, ind, "severance_reason", n.severance_reason(), replaced);
+        // The one derivation JSON uses, so the interfaces cannot drift.
+        datum(
+            out,
+            ind,
+            "severed_direction",
+            severance_direction(&n),
+            replaced,
+        );
+    }
+    out.push_str("    </node>\n");
+}
+
+/// One `<edge>` element, one per stored edge: no display collapse.
+fn edge_element(out: &mut String, g: &Graph, index: usize, id: EdgeId, replaced: &mut u64) {
+    let ind = "      ";
+    let e = g.edge(id);
+    out.push_str(&format!(
+        "    <edge id=\"g{index}_e{}\" source=\"g{index}_n{}\" target=\"g{index}_n{}\">\n",
+        id.0,
+        e.src().0,
+        e.dst().0
+    ));
+    datum(out, ind, "edge_kind", e.kind().name(), replaced);
+    datum(out, ind, "ts", &format_rfc3339(e.ts()), replaced);
+    let offs = e.source_offsets();
+    if !offs.is_empty() {
+        let joined: Vec<String> = offs.iter().map(|o| o.to_string()).collect();
+        datum(out, ind, "source_offsets", &joined.join(" "), replaced);
+    }
+    datum(
+        out,
+        ind,
+        "source_offset_count",
+        &offs.len().to_string(),
+        replaced,
+    );
+    out.push_str("    </edge>\n");
+}
+
+/// ONE `<graph>` element for one answer, with no XML prologue. `index` is the
+/// caller's position in the result list and becomes `g{index}`; node and edge
+/// ids carry it too, because GraphML ids are unique across the document and
+/// the same node can appear in two graphs.
+pub fn graphml_subgraph(
+    g: &Graph,
+    sg: &Subgraph,
+    kind: QueryKind,
+    selector: &str,
+    index: usize,
+    replaced: &mut u64,
+) -> String {
+    let head = Head {
+        kind: kind.name(),
+        selector,
+        target: Some(sg.target),
+        at: Some(sg.at),
+        complete: sg.complete,
+        truncation_reason: sg.truncation_reason.map(reason_name),
+        path: None,
+    };
+    let mut out = graph_open(g, index, &head, replaced);
     for &id in &sg.nodes {
-        let n = g.node(id);
-        out.push_str(&format!("    <node id=\"g{index}_n{}\">\n", id.0));
-        datum(&mut out, ind, "kind", n.kind().name(), replaced);
-        datum(
-            &mut out,
-            ind,
-            "entity",
-            &format!("{:032x}", n.entity().0),
-            replaced,
-        );
-        datum(
-            &mut out,
-            ind,
-            "first_ts",
-            &format_rfc3339(n.first_ts()),
-            replaced,
-        );
-        datum(
-            &mut out,
-            ind,
-            "last_ts",
-            &format_rfc3339(n.last_ts()),
-            replaced,
-        );
-        let num = |v: Option<u32>| v.map(|v| v.to_string());
-        opt_datum(&mut out, ind, "pid", num(n.pid()).as_deref(), replaced);
-        opt_datum(&mut out, ind, "ppid", num(n.ppid()).as_deref(), replaced);
-        opt_datum(&mut out, ind, "uid", num(n.uid()).as_deref(), replaced);
-        opt_datum(&mut out, ind, "gid", num(n.gid()).as_deref(), replaced);
-        opt_datum(
-            &mut out,
-            ind,
-            "local_port",
-            n.local_port().map(|p| p.to_string()).as_deref(),
-            replaced,
-        );
-        opt_datum(
-            &mut out,
-            ind,
-            "remote_port",
-            n.remote_port().map(|p| p.to_string()).as_deref(),
-            replaced,
-        );
-        opt_datum(&mut out, ind, "path", n.path(), replaced);
-        opt_datum(&mut out, ind, "cmdline", n.cmdline(), replaced);
-        opt_datum(&mut out, ind, "exe_path", n.exe_path(), replaced);
-        opt_datum(&mut out, ind, "username", n.username(), replaced);
-        opt_datum(&mut out, ind, "local_addr", n.local_addr(), replaced);
-        opt_datum(&mut out, ind, "remote_addr", n.remote_addr(), replaced);
-        // Independent booleans, so no role masks another: a target can also be
-        // a root, or a severed frontier.
-        datum(&mut out, ind, "is_target", flag(id == sg.target), replaced);
-        datum(
-            &mut out,
-            ind,
-            "is_root",
-            flag(sg.roots.contains(&id)),
-            replaced,
-        );
-        datum(
-            &mut out,
-            ind,
-            "is_truncated_frontier",
-            flag(sg.truncated_at.contains(&id)),
-            replaced,
-        );
-        let severed = sg.severed_at.contains(&id);
-        datum(
-            &mut out,
-            ind,
-            "is_severed_frontier",
-            flag(severed),
-            replaced,
-        );
-        if severed {
-            opt_datum(
-                &mut out,
-                ind,
-                "severance_reason",
-                n.severance_reason(),
-                replaced,
-            );
-            // The one derivation JSON uses, so the interfaces cannot drift.
-            datum(
-                &mut out,
-                ind,
-                "severed_direction",
-                severance_direction(&n),
-                replaced,
-            );
-        }
-        out.push_str("    </node>\n");
+        let roles = Roles {
+            target: id == sg.target,
+            root: sg.roots.contains(&id),
+            truncated: sg.truncated_at.contains(&id),
+            severed: sg.severed_at.contains(&id),
+        };
+        node_element(&mut out, g, index, id, roles, replaced);
     }
     for &id in &sg.edges {
-        let e = g.edge(id);
-        out.push_str(&format!(
-            "    <edge id=\"g{index}_e{}\" source=\"g{index}_n{}\" target=\"g{index}_n{}\">\n",
-            id.0,
-            e.src().0,
-            e.dst().0
-        ));
-        datum(&mut out, ind, "edge_kind", e.kind().name(), replaced);
-        datum(&mut out, ind, "ts", &format_rfc3339(e.ts()), replaced);
-        let offs = e.source_offsets();
-        if !offs.is_empty() {
-            let joined: Vec<String> = offs.iter().map(|o| o.to_string()).collect();
-            datum(&mut out, ind, "source_offsets", &joined.join(" "), replaced);
-        }
-        datum(
-            &mut out,
-            ind,
-            "source_offset_count",
-            &offs.len().to_string(),
-            replaced,
-        );
-        out.push_str("    </edge>\n");
+        edge_element(&mut out, g, index, id, replaced);
     }
     out.push_str("  </graph>\n");
     out
+}
+
+/// A `path` answer as one `<graph>` fragment: the route's hops in order and the
+/// edges between them. A negative answer is a graph with no hops, not no graph.
+///
+/// Nodes the search expanded and found severed are emitted too, whether or not
+/// they lie on the route, after the hops in ascending id order: JSON lists them
+/// in `severed_at` for the same reason, and an unproven absence that did not
+/// say where the search hit the gap would be a number with no place. They carry
+/// the same flags and call the same emitter as every other node.
+///
+/// `is_root` and `is_truncated_frontier` are false throughout: a path search
+/// has neither concept. `is_target` marks the route's last node.
+pub fn graphml_path(
+    g: &Graph,
+    q: &PathQuery,
+    a: &PathAnswer,
+    index: usize,
+    replaced: &mut u64,
+) -> String {
+    let route = a.route.as_ref();
+    let target = route.and_then(|p| p.nodes.last().copied());
+    let head = Head {
+        kind: "path",
+        selector: q.from,
+        target,
+        at: None,
+        complete: a.complete,
+        truncation_reason: None,
+        path: Some((q.to, q.after, q.from_matches, q.to_matches)),
+    };
+    let mut out = graph_open(g, index, &head, replaced);
+    let hops: &[NodeId] = route.map_or(&[], |p| &p.nodes);
+    let off_route = a.severed_at.iter().filter(|n| !hops.contains(n));
+    for &id in hops.iter().chain(off_route) {
+        let roles = Roles {
+            target: Some(id) == target,
+            root: false,
+            truncated: false,
+            severed: a.severed_at.contains(&id),
+        };
+        node_element(&mut out, g, index, id, roles, replaced);
+    }
+    for &id in route.map_or(&[][..], |p| &p.edges) {
+        edge_element(&mut out, g, index, id, replaced);
+    }
+    out.push_str("  </graph>\n");
+    out
+}
+
+/// One `path` answer as one document.
+pub fn render_graphml_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
+    let mut replaced = 0;
+    let graph = graphml_path(g, q, a, 0, &mut replaced);
+    wrap_graphml_graphs(vec![graph], replaced)
 }
 
 /// The prologue, `<desc>`, every key declaration, the graphs, and the closing
@@ -858,5 +981,175 @@ mod tests {
             let key = out[i + 11..].split('"').next().unwrap();
             assert!(declared.iter().any(|d| d == key), "undeclared key {key}");
         }
+    }
+
+    use crate::render::PathQuery;
+    use aetia_fixtures::{DROPPED, NET};
+    use aetia_model::Timestamp;
+    use aetia_query::path;
+
+    /// The pattern `crates/aetia-query/tests/path.rs` uses: a fixture entity
+    /// id, not a path selector, because an endpoint is not addressed by path.
+    fn node_of(g: &Graph, entity: u128) -> aetia_model::NodeId {
+        g.node_by_entity(EntityId(entity))
+            .expect("entity is in the fixture")
+    }
+
+    fn net_to_dropped<'a>(after: Timestamp) -> PathQuery<'a> {
+        PathQuery {
+            from: "addr:81.49.200.166",
+            to: "/tmp/vUgefal",
+            after,
+            from_matches: 1,
+            to_matches: 1,
+        }
+    }
+
+    #[test]
+    fn a_route_is_a_graph_of_its_hops() {
+        let g = aetia_fixtures::wget_drop();
+        let answer = path(
+            &g,
+            node_of(&g, NET),
+            node_of(&g, DROPPED),
+            Timestamp(i64::MIN),
+        );
+        let route = answer.route.as_ref().expect("this fixture has a route");
+        let q = net_to_dropped(Timestamp(i64::MIN));
+        let out = render_graphml_path(&g, &q, &answer);
+        assert_eq!(out.matches("<graphml").count(), 1);
+        assert_eq!(out.matches("<graph ").count(), 1);
+        assert!(out.contains(r#"<data key="d_query_kind">path</data>"#));
+        assert!(out.contains(r#"<data key="d_complete">true</data>"#));
+        assert_eq!(out.matches("<node id=").count(), route.nodes.len());
+        assert_eq!(out.matches("<edge id=").count(), route.edges.len());
+        // The hops in order: each edge joins consecutive route nodes.
+        for (i, e) in route.edges.iter().enumerate() {
+            assert!(out.contains(&format!(
+                "<edge id=\"g0_e{}\" source=\"g0_n{}\" target=\"g0_n{}\">",
+                e.0,
+                route.nodes[i].0,
+                route.nodes[i + 1].0
+            )));
+        }
+        let first = out.find(&format!("<node id=\"g0_n{}\"", route.nodes[0].0));
+        let last = out.find(&format!(
+            "<node id=\"g0_n{}\"",
+            route.nodes.last().unwrap().0
+        ));
+        assert!(first.unwrap() < last.unwrap(), "nodes are in route order");
+        // What was asked, and the endpoint match counts.
+        assert!(out.contains(r#"<data key="d_selector">addr:81.49.200.166</data>"#));
+        assert!(out.contains(r#"<data key="d_to_selector">/tmp/vUgefal</data>"#));
+        assert!(out.contains(r#"<data key="d_from_matches">1</data>"#));
+        assert!(out.contains(r#"<data key="d_to_matches">1</data>"#));
+        assert!(out.contains(r#"<data key="d_after">"#));
+    }
+
+    #[test]
+    fn no_route_is_still_a_valid_document() {
+        let g = aetia_fixtures::wget_drop();
+        // A start bound after the first hop: the Recv edge at t=1000 is
+        // excluded, so the chain cannot start.
+        let answer = path(&g, node_of(&g, NET), node_of(&g, DROPPED), Timestamp(2_500));
+        assert!(
+            answer.route.is_none(),
+            "the start bound excludes the first hop"
+        );
+        let q = net_to_dropped(Timestamp(2_500));
+        let out = render_graphml_path(&g, &q, &answer);
+        assert_eq!(out.matches("<graphml").count(), 1);
+        assert!(
+            out.contains(r#"<graph id="g0""#),
+            "an empty graph, not an absent one"
+        );
+        assert_eq!(out.matches("<node id=").count(), 0);
+        assert_eq!(out.matches("<edge id=").count(), 0);
+        // No route means no target to name: absent, not a placeholder.
+        assert!(!out.contains(r#"key="d_target_node""#));
+        assert!(out.contains(r#"<data key="d_unrepresentable_chars">0</data>"#));
+    }
+
+    #[test]
+    fn a_severed_node_off_the_route_is_still_in_the_document() {
+        let g = aetia_fixtures::path_severed_frontier();
+        let start = g.nodes_by_pid(100)[0];
+        let island = g.nodes_by_path("/tmp/island")[0];
+        let answer = path(&g, start, island, Timestamp(0));
+        assert!(answer.route.is_none());
+        assert_eq!(answer.severed_at.len(), 1);
+        let q = PathQuery {
+            from: "pid:100",
+            to: "/tmp/island",
+            after: Timestamp(0),
+            from_matches: 1,
+            to_matches: 1,
+        };
+        let out = render_graphml_path(&g, &q, &answer);
+        // The absence is unproven, and the document must say where the search
+        // hit the gap rather than only that it did.
+        assert!(out.contains(r#"<data key="d_complete">false</data>"#));
+        assert_eq!(out.matches("<node id=").count(), 1);
+        assert!(out.contains(r#"<data key="d_is_severed_frontier">true</data>"#));
+        assert!(out.contains(r#"<data key="d_severance_reason">"#));
+        // The same derivation JSON uses.
+        let want = crate::render::json::severance_direction(&g.node(answer.severed_at[0]));
+        assert!(out.contains(&format!(r#"<data key="d_severed_direction">{want}</data>"#)));
+    }
+
+    #[test]
+    fn a_found_route_past_severance_is_incomplete_and_flags_the_node() {
+        let g = aetia_fixtures::path_severed_shallow();
+        let start = g.nodes_by_pid(100)[0];
+        let end = g.nodes_by_pid(101)[0];
+        let answer = path(&g, start, end, Timestamp(0));
+        assert!(answer.route.is_some() && !answer.complete);
+        let q = PathQuery {
+            from: "pid:100",
+            to: "pid:101",
+            after: Timestamp(0),
+            from_matches: 1,
+            to_matches: 1,
+        };
+        let out = render_graphml_path(&g, &q, &answer);
+        assert!(out.contains(r#"<data key="d_complete">false</data>"#));
+        assert!(out.contains(r#"<data key="d_is_severed_frontier">true</data>"#));
+        assert!(out.contains(r#"<data key="d_severed_direction">"#));
+    }
+
+    #[test]
+    fn a_path_document_counts_replacements_in_its_one_counter() {
+        let mut b = aetia_graph::GraphBuilder::new("fixture", "graphml-test");
+        b.push(Event {
+            ts: Timestamp(1_000),
+            kind: EdgeKind::Write,
+            src: EntityRef {
+                id: EntityId(1),
+                kind: NodeKind::Process,
+                attrs: NodeAttrs::default(),
+            },
+            dst: EntityRef {
+                id: EntityId(2),
+                kind: NodeKind::File,
+                attrs: NodeAttrs {
+                    path: Some("/tmp/a\u{1}b".to_string()),
+                    ..NodeAttrs::default()
+                },
+            },
+            source_offset: 1,
+        });
+        let g = b.freeze(Fidelity::unqualified());
+        let answer = path(&g, node_of(&g, 1), node_of(&g, 2), Timestamp(i64::MIN));
+        assert!(answer.route.is_some());
+        let q = PathQuery {
+            from: "pid:1",
+            to: "sel\u{2}",
+            after: Timestamp(i64::MIN),
+            from_matches: 1,
+            to_matches: 1,
+        };
+        let out = render_graphml_path(&g, &q, &answer);
+        // One in the file path, one in the echoed selector.
+        assert!(out.contains(r#"<data key="d_unrepresentable_chars">2</data>"#));
     }
 }
