@@ -105,8 +105,9 @@ exits 2, which is a different answer from an entity with no history.
 ### Loading an answer into a graph tool
 
 `--format graphml` on `why`, `ancestors`, `descendants`, `impact` and `path`
-writes one GraphML document describing the answer, for tools such as Gephi,
-yEd or NetworkX:
+writes one GraphML document describing the answer, for graph tools. Gephi, yEd
+and NetworkX read GraphML and are the expected targets; the output has not been
+loaded into any of them:
 
 ```bash
 aetia why cadets-e3.aetia path:/tmp/vUgefal --format graphml > why.graphml

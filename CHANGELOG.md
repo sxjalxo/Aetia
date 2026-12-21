@@ -26,8 +26,8 @@ snapshots must be rebuilt rather than converted.
 
 **No other version moved**, and no existing output changed: the text, JSON and
 DOT renderers emit exactly what 0.3.0's did. The golden files for all three are
-unchanged, and `the_other_formats_did_not_move` in
-`crates/aetia-cli/tests/golden.rs` checks each against its committed copy.
+unchanged, and the golden suite in `crates/aetia-cli/tests/golden.rs` checks
+every one of them against its committed copy.
 
 ### Added
 
@@ -50,7 +50,8 @@ unchanged, and `the_other_formats_did_not_move` in
     path-only keys (`d_on_route`, `d_to_selector`, `d_after`, `d_from_matches`,
     `d_to_matches`) without using them.
   - A `path` document marks every node `d_on_route`, and includes severed nodes
-    off the route, which the JSON document lists only as bare ids.
+    off the route; the JSON document lists those as id, direction and reason, and
+    the export adds the node's own attributes.
   - **`gid` is emitted although the query JSON omits it**, so the two outputs
     disagree about a `Group` node (`docs/limitations.md`).
   - **The JSON document's `provenance.inputs` manifest is not carried.** It

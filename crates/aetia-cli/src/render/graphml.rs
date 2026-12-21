@@ -411,8 +411,9 @@ pub fn graphml_subgraph(
 /// node, and the hops' order by the edges.
 ///
 /// This is a deliberate extension of the JSON shape, not a copy of it: JSON's
-/// `severed_at` holds bare node ids and its `nodes` hold only the route. Here
-/// a severed node is a full node, because an unproven absence that did not say
+/// `severed` array lists a severed node as id, direction and reason, and its
+/// `nodes` hold only the route. Here a severed node is a full node, carrying
+/// its own attributes as well, because an unproven absence that did not say
 /// where the search hit the gap would be a number with no place. It carries the
 /// same flags and goes through the same emitter as every other node.
 ///
@@ -553,8 +554,10 @@ mod tests {
     #[test]
     fn ampersand_is_escaped_before_everything_else() {
         let mut n = 0;
-        // If `&` is replaced last, the `&` of `&lt;` is escaped again and the
-        // output reads `&amp;lt;`. This is the classic hand-written-XML defect.
+        // The classic hand-written-XML defect is escaping `&` after `<`, which
+        // turns `&lt;` into `&amp;lt;`. `xml_escape` is a single pass whose
+        // output is never rescanned, so it cannot happen here by construction;
+        // this pins that it stays so.
         assert_eq!(xml_escape("a&<b", &mut n), "a&amp;&lt;b");
         assert_eq!(n, 0);
     }

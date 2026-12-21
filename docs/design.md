@@ -3595,7 +3595,8 @@ into this document and renumber on the next build, which is the argument
 Every document declares **every key**, in the order graph, node, edge, whichever
 query produced it. A closure document therefore declares path-only keys
 (`d_to_selector`, `d_after`, `d_from_matches`, `d_to_matches`, `d_on_route`) and
-never uses them. That is deliberate: a published format whose schema head is the
+never uses them, and a path document likewise declares `d_at` and
+`d_truncation_reason` and never uses them. That is deliberate: a published format whose schema head is the
 same for every answer is easier to consume and to validate against than one whose
 declared key set shifts with the query kind. A declared key with no datum is
 valid GraphML. The converse is not, and is what the renderer must never do: a
@@ -3656,7 +3657,11 @@ Notes on the table:
 One key per attribute `NodeView` exposes, declared in this order: `kind`,
 `entity`, `first_ts`, `last_ts`, `pid`, `ppid`, `uid`, `gid`, `local_port`,
 `remote_port`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
-`remote_addr`; then the role keys of 13.4.5.
+`remote_addr`; then the role keys of 13.4.5. Types: `kind`, `entity`, `first_ts`,
+`last_ts`, `path`, `cmdline`, `exe_path`, `username`, `local_addr` and
+`remote_addr` are `string`; `pid`, `ppid`, `uid`, `gid`, `local_port` and
+`remote_port` are `int`; the four role keys and `on_route` are `boolean`;
+`severance_reason` and `severed_direction` are `string`.
 
 Timestamps are RFC 3339 strings, matching the JSON document rather than the raw
 `i64`, and a kind is rendered by `name()` rather than `{:?}`. That split is
@@ -3683,11 +3688,14 @@ that is also a budget frontier, because "an answer can be truncated, severed, or
 both"; four independent booleans cannot lose that the way a single `role` string
 would.
 
-On a severed frontier, and only there, two further data are emitted:
-`severance_reason` (string, the node's drop reason) and `severed_direction`
-(string, `inbound`, `outbound` or `both`). `severed_direction` comes from the
-**same** `severance_direction` function the query JSON uses, so the two
-documents cannot disagree about what a node lost.
+On a severed frontier, and only there, two further data can be emitted:
+`severance_reason` (string, the node's drop reason), which is absent when the
+node recorded none, and `severed_direction` (string), which is always emitted.
+`severed_direction` comes from the **same** `severance_direction` function the
+query JSON uses, so the two documents cannot disagree about what a node lost. It
+has four values: `inbound`, `outbound` and `both`, and `none`, which is
+unreachable by construction (a node enters a severed list only when severed in
+the direction of travel) and is kept so the function can never panic.
 
 **A path document adds `on_route` (boolean) to every node**, and a closure
 document never emits it. It is `true` for each hop of the route and `false` for a
@@ -3700,8 +3708,9 @@ path document `is_target` marks the route's last node, and `is_root` and
 concept.
 
 A path document is a **deliberate extension of the JSON shape, not a copy of
-it.** JSON's `severed_at` holds bare node ids and its `nodes` hold only the
-route. Here an off-route severed node is a full node with the same flags,
+it.** JSON's `severed` array lists a severed node as id, direction and reason,
+and its `nodes` hold only the route. Here an off-route severed node is a full
+node, carrying its own attributes as well, with the same flags,
 through the same emitter as every other node, because an unproven absence that
 did not say where the search hit the gap would be a number with no place. A
 path with no route is a `<graph>` with no hops, still carrying `d_complete`, the
@@ -3713,9 +3722,9 @@ Edge keys: `edge_kind` (`attr.name="kind"`), `ts` (RFC 3339), `source_offsets`
 (space-separated decimals) and `source_offset_count` (int).
 
 Offsets are emitted in the order `source_offsets()` returns them, which is the
-order the snapshot stores; the renderer sorts nothing, and tests compare them to
-the JSON document's as **sorted multisets**, which is how §8 already compares
-offsets. `source_offsets()` returns an empty slice when a rotted offset index
+order the snapshot stores; the renderer sorts nothing. A test pins that every
+stored edge is one element carrying its offsets, in that order. No test compares
+them to the JSON document's. `source_offsets()` returns an empty slice when a rotted offset index
 makes it fail closed. The edge then carries `source_offset_count` 0 and **no**
 `source_offsets` datum, never an invented ordinal — the refusal
 `EdgeView::source_offset` documents: a record ordinal is the evidence this crate
@@ -3775,8 +3784,8 @@ characters or of distinct values. U+FFFD itself is legal XML and passes through
 unchanged, uncounted, as does every scalar from U+10000 up. A consumer that
 needs the exact bytes has the JSON document, which can hold them.
 
-`unrepresentable_chars` is `0` on every document produced from the committed
-fixtures, so the figure is stated rather than inferred from a missing key — the
+`unrepresentable_chars` is `0` in the three golden documents, which pin it, so
+the figure is stated rather than inferred from a missing key — the
 same reasoning as `attributes: every present value was usable (0 dropped)`.
 
 ### 13.6 Escaping
@@ -3793,7 +3802,9 @@ the replacement of 13.5.
 
 The document is built in a `String`, as the JSON document is. A closure of
 `why path:/tmp/vUgefal` on the E3 trace is 7,296 nodes (§3.1's evaluated result
-of 7,301 is that closure plus the five nodes its forward anchor adds, §10), and
+of 7,301 is, by §10's cross-check between two separately executed runs and not
+a measurement of its composition, that closure plus the five nodes its forward
+anchor adds), and
 the same closure against a `--no-dedupe` build holds **280,584 edges**
 (`e3-run.md`), which is the realistic upper bound. That is recorded in
 `limitations.md` rather than engineered away: no streaming writer, because
@@ -3815,7 +3826,7 @@ edge endpoint resolving to a node **of its own graph**. A test drives the gate
 against deliberately bad documents to show it rejects them and says why.
 
 Golden files in `crates/aetia-cli/tests/golden/` pin a `why` on a
-file a process dropped, a closure with a severed frontier, and a path; the three existing
+file a process dropped, a closure with a severed frontier, and a path; the ten existing
 text, JSON and DOT goldens are unchanged, which is what proves that no existing
 output moved. Further tests pin byte-stability across two runs, a negative path
 as a valid document, one `<graphml>` root for a multi-match selector, and the

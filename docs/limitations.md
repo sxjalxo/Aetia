@@ -576,8 +576,9 @@ Stated here rather than discovered later.
   E3 trace: **7,296 nodes**, and **280,584 edges** against a `--no-dedupe` build
   (104,110 in a default one), per [the E3 run](e3-run.md). Every edge is its own
   `<edge>` element, since the export applies no display collapse. §3.1's
-  evaluated result of 7,301 nodes is that closure plus the five nodes its
-  forward anchor adds. **What was not measured:** the export has not been run
+  evaluated result of 7,301 nodes is, by `design.md` §10's cross-check between
+  two separately executed runs and not a measurement of its composition, that
+  closure plus the five nodes its forward anchor adds. **What was not measured:** the export has not been run
   against the E3 snapshot, so there is no byte size or peak-memory figure for
   it; 280,584 is a count of edges and nothing more. There is no streaming
   writer because nothing has needed one, and writing one now would be the only
