@@ -9,26 +9,26 @@
   <key id="d_target_entity" for="graph" attr.name="target_entity" attr.type="string"/>
   <key id="d_at" for="graph" attr.name="at" attr.type="string"/>
   <key id="d_after" for="graph" attr.name="after" attr.type="string"/>
-  <key id="d_from_matches" for="graph" attr.name="from_matches" attr.type="int"/>
-  <key id="d_to_matches" for="graph" attr.name="to_matches" attr.type="int"/>
+  <key id="d_from_matches" for="graph" attr.name="from_matches" attr.type="long"/>
+  <key id="d_to_matches" for="graph" attr.name="to_matches" attr.type="long"/>
   <key id="d_complete" for="graph" attr.name="complete" attr.type="boolean"/>
   <key id="d_truncation_reason" for="graph" attr.name="truncation_reason" attr.type="string"/>
   <key id="d_source" for="graph" attr.name="source" attr.type="string"/>
   <key id="d_snapshot_format_version" for="graph" attr.name="snapshot_format_version" attr.type="int"/>
-  <key id="d_snapshot_node_count" for="graph" attr.name="snapshot_node_count" attr.type="int"/>
-  <key id="d_snapshot_edge_count" for="graph" attr.name="snapshot_edge_count" attr.type="int"/>
+  <key id="d_snapshot_node_count" for="graph" attr.name="snapshot_node_count" attr.type="long"/>
+  <key id="d_snapshot_edge_count" for="graph" attr.name="snapshot_edge_count" attr.type="long"/>
   <key id="d_read_truncated" for="graph" attr.name="read_truncated" attr.type="boolean"/>
   <key id="d_limit_applied" for="graph" attr.name="limit_applied" attr.type="long"/>
   <key id="d_deduped" for="graph" attr.name="deduped" attr.type="boolean"/>
-  <key id="d_unrepresentable_chars" for="graph" attr.name="unrepresentable_chars" attr.type="int"/>
+  <key id="d_unrepresentable_chars" for="graph" attr.name="unrepresentable_chars" attr.type="long"/>
   <key id="d_kind" for="node" attr.name="kind" attr.type="string"/>
   <key id="d_entity" for="node" attr.name="entity" attr.type="string"/>
   <key id="d_first_ts" for="node" attr.name="first_ts" attr.type="string"/>
   <key id="d_last_ts" for="node" attr.name="last_ts" attr.type="string"/>
-  <key id="d_pid" for="node" attr.name="pid" attr.type="int"/>
-  <key id="d_ppid" for="node" attr.name="ppid" attr.type="int"/>
-  <key id="d_uid" for="node" attr.name="uid" attr.type="int"/>
-  <key id="d_gid" for="node" attr.name="gid" attr.type="int"/>
+  <key id="d_pid" for="node" attr.name="pid" attr.type="long"/>
+  <key id="d_ppid" for="node" attr.name="ppid" attr.type="long"/>
+  <key id="d_uid" for="node" attr.name="uid" attr.type="long"/>
+  <key id="d_gid" for="node" attr.name="gid" attr.type="long"/>
   <key id="d_local_port" for="node" attr.name="local_port" attr.type="int"/>
   <key id="d_remote_port" for="node" attr.name="remote_port" attr.type="int"/>
   <key id="d_path" for="node" attr.name="path" attr.type="string"/>
@@ -47,7 +47,7 @@
   <key id="d_edge_kind" for="edge" attr.name="kind" attr.type="string"/>
   <key id="d_ts" for="edge" attr.name="ts" attr.type="string"/>
   <key id="d_source_offsets" for="edge" attr.name="source_offsets" attr.type="string"/>
-  <key id="d_source_offset_count" for="edge" attr.name="source_offset_count" attr.type="int"/>
+  <key id="d_source_offset_count" for="edge" attr.name="source_offset_count" attr.type="long"/>
   <graph id="g0" edgedefault="directed">
     <data key="d_export_schema_version">1</data>
     <data key="d_query_kind">why</data>

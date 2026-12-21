@@ -1059,9 +1059,12 @@ fn graphml_counts_replacements_across_every_graph_at_the_dispatch_site() {
     )
     .unwrap();
     assert_eq!(out.matches("<graph ").count(), 2, "{out}");
-    assert_eq!(out.matches(r#"key="d_unrepresentable_chars""#).count(), 1);
-    assert!(
-        out.contains(r#"<data key="d_unrepresentable_chars">3</data>"#),
+    // One per graph, each carrying the document-wide total.
+    assert_eq!(out.matches(r#"key="d_unrepresentable_chars""#).count(), 2);
+    assert_eq!(
+        out.matches(r#"<data key="d_unrepresentable_chars">3</data>"#)
+            .count(),
+        2,
         "{out}"
     );
 }

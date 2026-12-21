@@ -330,7 +330,7 @@ fn the_harness_rejects_what_it_should() {
     // A parser that accepts malformed input silently is worse than none, so
     // the gate is shown to fail on each way a document can be broken, and for
     // the right reason: the error has to name the defect, not merely exist.
-    let ok = "<graphml><key id=\"d_a\" for=\"node\"/><graph><node id=\"n0\"><data key=\"d_a\">x</data></node><node id=\"n1\"/><edge id=\"e0\" source=\"n0\" target=\"n1\"/></graph></graphml>";
+    let ok = "<graphml><key id=\"d_a\" for=\"node\"/><graph id=\"g0\" edgedefault=\"directed\"><node id=\"n0\"><data key=\"d_a\">x</data></node><node id=\"n1\"/><edge id=\"e0\" source=\"n0\" target=\"n1\"/></graph></graphml>";
     assert_well_formed(ok);
     let k = "<key id=\"d_a\" for=\"node\"/>";
     let broken: [(String, &str); 13] = [

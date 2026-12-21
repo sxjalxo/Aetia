@@ -3491,9 +3491,10 @@ that file disagree, one of them is a defect.
 ### 13.1 What it is, and what it is not
 
 **It is an interface.** That sentence decides everything below, because the
-project already has a graph output that is explicitly not one: `render/dot.rs`
-opens with "Graphviz output for eyeballing a result. No stability guarantee:
-this is a picture, not an interface." GraphML is the opposite claim, so it has:
+project already has a graph output that is explicitly not one: the doc comment
+on `render_dot_subgraph` in `render/dot.rs` (lines 13-14) reads "Graphviz output
+for eyeballing a result. No stability guarantee: this is a picture, not an
+interface." GraphML is the opposite claim, so it has:
 
 - a document version of its own, moved only for its own reasons (13.3);
 - typed `<key>` declarations, so a consumer reads values rather than guesses;
@@ -3582,11 +3583,10 @@ keys may not both be `d_kind`; the node's keeps the plain id.
 
 **Element ids are document-scoped.** A node is `g{i}_n{id}` and an edge
 `g{i}_e{id}`, where `i` is the graph's index and `id` the decimal `NodeId` or
-`EdgeId`; an edge's `source` and `target` carry the same `g{i}_` prefix. GraphML
-ids are XML `ID`s, so they may not begin with a digit and must be unique across
-the whole document, and the same node appears in two graphs when a selector
-matches two entities. The prefix is part of the contract. **The identity a
-consumer joins on is `d_entity`**, not the element id: node and edge ids index
+`EdgeId`; an edge's `source` and `target` carry the same `g{i}_` prefix. The
+prefix exists because ids must be unique across the whole document, and the
+same node appears in two graphs when a selector matches two entities. The
+prefix is part of the contract. **The identity a consumer joins on is `d_entity`**, not the element id: node and edge ids index
 into this document and renumber on the next build, which is the argument
 `render/json.rs` makes for its `identity` field.
 
@@ -3596,8 +3596,9 @@ Every document declares **every key**, in the order graph, node, edge, whichever
 query produced it. A closure document therefore declares path-only keys
 (`d_to_selector`, `d_after`, `d_from_matches`, `d_to_matches`, `d_on_route`) and
 never uses them, and a path document likewise declares `d_at` and
-`d_truncation_reason` and never uses them. That is deliberate: a published format whose schema head is the
-same for every answer is easier to consume and to validate against than one whose
+`d_truncation_reason` and never uses them. That is deliberate: a published
+format whose schema head is the same for every answer is easier to consume and
+to validate against than one whose
 declared key set shifts with the query kind. A declared key with no datum is
 valid GraphML. The converse is not, and is what the renderer must never do: a
 `<data>` whose key is not declared is well-formed XML and an invalid GraphML
@@ -3620,16 +3621,16 @@ an empty string or a sentinel.
 | `target_entity` | string | when there is a target | 32-hex `EntityId`: the id that survives a rebuild |
 | `at` | string | closure queries | RFC 3339 observation time |
 | `after` | string | `path` only | RFC 3339 start bound |
-| `from_matches`, `to_matches` | int | `path` only | how many nodes each selector matched |
+| `from_matches`, `to_matches` | long | `path` only | how many nodes each selector matched |
 | `complete` | boolean | always | the answer's completeness |
 | `truncation_reason` | string | when a budget cut a closure | `reason_name`; never in a `path` document, which has no budgets |
 | `source` | string | always | the snapshot's source name |
 | `snapshot_format_version` | int | always | `aetia_graph::FORMAT_VERSION` |
-| `snapshot_node_count`, `snapshot_edge_count` | int | always | whole-snapshot counts |
+| `snapshot_node_count`, `snapshot_edge_count` | long | always | whole-snapshot counts |
 | `read_truncated` | boolean | always | the build stopped early |
 | `limit_applied` | long | **only when a limit applied** | the `--limit` the build used |
 | `deduped` | boolean | always | the build collapsed duplicate edges |
-| `unrepresentable_chars` | int | always, in the first graph | 13.5 |
+| `unrepresentable_chars` | long | always, in every graph | 13.5 |
 
 Notes on the table:
 
@@ -3647,10 +3648,18 @@ Notes on the table:
   applied, emits **no element** when none did, and has **no `<default>`**.
   Absence means uncapped. A `0` default would turn "uncapped" into "capped at
   zero", which is the opposite statement.
-- **`unrepresentable_chars` is written by the wrapper**, into the first graph
-  only, because a character replaced in the last node of the last graph must
-  still be counted and a fragment already written cannot be amended. The
-  fragments leave a placeholder the wrapper fills.
+- **`unrepresentable_chars` is written by the wrapper**, into every graph,
+  carrying the document-wide total, like every other document-level fact in this
+  table. A character replaced in the last node of the last graph must still be
+  counted and a fragment already written cannot be amended, so each fragment
+  leaves a placeholder and the wrapper fills all of them with the one total. A
+  consumer reading one `<graph>` as one answer therefore gets the count from
+  that graph alone.
+- **Integer widths.** GraphML's `int` is 32-bit signed and `long` is 64-bit. A
+  key whose value comes from a `u64`, a `usize` or a `u32` that can exceed
+  `i32::MAX` is `long`; a key bounded well inside 32 bits is `int`. So
+  `export_schema_version`, `snapshot_format_version` and the two ports are
+  `int`, and the counts and `limit_applied` are `long`.
 
 #### 13.4.4 Node data
 
@@ -3659,9 +3668,10 @@ One key per attribute `NodeView` exposes, declared in this order: `kind`,
 `remote_port`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
 `remote_addr`; then the role keys of 13.4.5. Types: `kind`, `entity`, `first_ts`,
 `last_ts`, `path`, `cmdline`, `exe_path`, `username`, `local_addr` and
-`remote_addr` are `string`; `pid`, `ppid`, `uid`, `gid`, `local_port` and
-`remote_port` are `int`; the four role keys and `on_route` are `boolean`;
-`severance_reason` and `severed_direction` are `string`.
+`remote_addr` are `string`; `pid`, `ppid`, `uid` and `gid` are `long`, because a
+`u32` id above `i32::MAX` is storable and real (only `u32::MAX` is the absent
+sentinel); `local_port` and `remote_port` are `int`; the four role keys and
+`on_route` are `boolean`; `severance_reason` and `severed_direction` are `string`.
 
 Timestamps are RFC 3339 strings, matching the JSON document rather than the raw
 `i64`, and a kind is rendered by `name()` rather than `{:?}`. That split is
@@ -3716,17 +3726,32 @@ did not say where the search hit the gap would be a number with no place. A
 path with no route is a `<graph>` with no hops, still carrying `d_complete`, the
 query echo and any severed nodes, and no `d_target_node`.
 
+**Four facts of the JSON path document have no key here, because the edges the
+document carries in full determine them.** The route's edges run in route order,
+source to target (the search follows edges forward only). The start is the
+on-route node (`d_on_route` true) that is the `source` of a route edge and the
+`target` of none; it carries `is_target=false` and `is_root=false`, so no flag
+marks it. The end is the node with `d_is_target` true. `result.route.from` and
+`result.route.to` are therefore those two nodes' `d_entity` or element ids,
+`result.hops` is the number of edges in the graph that join on-route nodes, and
+`result.start_ts` and `result.end_ts` are the `d_ts` of the edge leaving the
+start and of the edge entering the end. The degenerate case is a route with
+`from == to`: one node, which is also the target, zero edges, `hops` 0, and
+`start_ts == end_ts ==` the graph's `d_after`, since the search had no edge to
+take a time from. A document with no route has no on-route node and none of
+these facts.
+
 #### 13.4.6 Edge data, and no display collapse
 
 Edge keys: `edge_kind` (`attr.name="kind"`), `ts` (RFC 3339), `source_offsets`
-(space-separated decimals) and `source_offset_count` (int).
+(space-separated decimals) and `source_offset_count` (long).
 
 Offsets are emitted in the order `source_offsets()` returns them, which is the
 order the snapshot stores; the renderer sorts nothing. A test pins that every
 stored edge is one element carrying its offsets, in that order. No test compares
-them to the JSON document's. `source_offsets()` returns an empty slice when a rotted offset index
-makes it fail closed. The edge then carries `source_offset_count` 0 and **no**
-`source_offsets` datum, never an invented ordinal — the refusal
+them to the JSON document's. `source_offsets()` returns an empty slice when a
+rotted offset index makes it fail closed. The edge then carries
+`source_offset_count` 0 and **no** `source_offsets` datum, never an invented ordinal — the refusal
 `EdgeView::source_offset` documents: a record ordinal is the evidence this crate
 exists to carry, and inventing one would point an operator at a record that did
 not produce this edge.
@@ -3779,8 +3804,9 @@ for exactly this reason. Three candidates, and the ruling:
 This is the counter discipline applied to an output instead of an ingest: the
 value is altered, the document says so, and the count is a fact in one unit that
 nothing totals against anything else. **The count is of replacements
-performed**, so one character appearing in two graphs counts twice; it is not a count of distinct
-characters or of distinct values. U+FFFD itself is legal XML and passes through
+performed**, so one character appearing in two graphs counts twice; it is not a
+count of distinct characters or of distinct values. The one total is repeated in
+every graph (13.4.3). U+FFFD itself is legal XML and passes through
 unchanged, uncounted, as does every scalar from U+10000 up. A consumer that
 needs the exact bytes has the JSON document, which can hold them.
 
@@ -3798,15 +3824,24 @@ loop and not from the order of its arms. The double-escaping of `&` is the
 classic defect in hand-written XML and has its own test. The same pass performs
 the replacement of 13.5.
 
+A sixth character is written as a numeric reference: **a carriage return is
+emitted as `&#13;`**. XML 1.0 section 2.11 obliges a parser to turn a literal CR,
+and CRLF, into a single LF before the application sees the data, so a literal CR
+in a `cmdline`, `path` or `username` would be read back as LF: the value changed
+and 13.5's count silent. Line-ending normalisation acts on literal characters,
+and a reference is still ordinary text at that point and resolves to CR
+afterwards, so the value is preserved exactly and nothing is counted. Tab and
+newline stay literal: every value this renderer emits is element content, never
+an attribute value, and neither is altered when read back from element content.
+
 ### 13.7 Size
 
 The document is built in a `String`, as the JSON document is. A closure of
 `why path:/tmp/vUgefal` on the E3 trace is 7,296 nodes (§3.1's evaluated result
 of 7,301 is, by §10's cross-check between two separately executed runs and not
 a measurement of its composition, that closure plus the five nodes its forward
-anchor adds), and
-the same closure against a `--no-dedupe` build holds **280,584 edges**
-(`e3-run.md`), which is the realistic upper bound. That is recorded in
+anchor adds), and the same closure against a `--no-dedupe` build holds
+**280,584 edges** (`e3-run.md`), which is the realistic upper bound. That is recorded in
 `limitations.md` rather than engineered away: no streaming writer, because
 nothing has needed one, and adding one now would be the only part of this design
 with no measurement behind it.
@@ -3826,18 +3861,21 @@ edge endpoint resolving to a node **of its own graph**. A test drives the gate
 against deliberately bad documents to show it rejects them and says why.
 
 Golden files in `crates/aetia-cli/tests/golden/` pin a `why` on a
-file a process dropped, a closure with a severed frontier, and a path; the ten existing
-text, JSON and DOT goldens are unchanged, which is what proves that no existing
-output moved. Further tests pin byte-stability across two runs, a negative path
+file a process dropped, a closure with a severed frontier, and a path; the ten
+existing text, JSON and DOT goldens are unchanged, which is what proves that no
+existing output moved. Further tests pin byte-stability across two runs, a negative path
 as a valid document, one `<graphml>` root for a multi-match selector, and the
 replacement count across graphs at the dispatch site.
 
 **Two limits of the gate, stated here and not left implied:**
 
 1. It does **not** check that a datum's text matches its key's declared
-   `attr.type`. A `boolean` key holding `maybe` would pass. The types are
-   correct by construction in the renderer (a number is formatted from a number,
-   a flag from `flag(bool)`), not by verification.
+   `attr.type`. A `boolean` key holding `maybe` would pass. What holds the types
+   is the renderer, not the gate: a number is formatted from a number and a flag
+   from `flag(bool)`, and each integer key is declared `int` or `long` by the
+   width rule of 13.4.3 against the Rust type under it. Nothing verifies that
+   rule mechanically; the goldens pin the declarations, and a test would have to
+   be written to check a value against its declared width.
 2. A `<graph>` nested inside a `<node>`, which GraphML permits but this renderer
    never emits, would **mis-scope the endpoint check**, which tracks one current
    graph. The gate is a check on this renderer's output, not a conformance

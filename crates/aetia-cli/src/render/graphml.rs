@@ -32,20 +32,20 @@ const GRAPH_KEYS: &[(&str, &str, &str)] = &[
     ("target_entity", "target_entity", "string"),
     ("at", "at", "string"),
     ("after", "after", "string"),
-    ("from_matches", "from_matches", "int"),
-    ("to_matches", "to_matches", "int"),
+    ("from_matches", "from_matches", "long"),
+    ("to_matches", "to_matches", "long"),
     ("complete", "complete", "boolean"),
     ("truncation_reason", "truncation_reason", "string"),
     ("source", "source", "string"),
     ("snapshot_format_version", "snapshot_format_version", "int"),
-    ("snapshot_node_count", "snapshot_node_count", "int"),
-    ("snapshot_edge_count", "snapshot_edge_count", "int"),
+    ("snapshot_node_count", "snapshot_node_count", "long"),
+    ("snapshot_edge_count", "snapshot_edge_count", "long"),
     ("read_truncated", "read_truncated", "boolean"),
     // Absence means no limit was applied. Declared with no <default>: a `0`
     // default would turn "uncapped" into "capped at zero".
     ("limit_applied", "limit_applied", "long"),
     ("deduped", "deduped", "boolean"),
-    ("unrepresentable_chars", "unrepresentable_chars", "int"),
+    ("unrepresentable_chars", "unrepresentable_chars", "long"),
 ];
 
 const NODE_KEYS: &[(&str, &str, &str)] = &[
@@ -53,10 +53,10 @@ const NODE_KEYS: &[(&str, &str, &str)] = &[
     ("entity", "entity", "string"),
     ("first_ts", "first_ts", "string"),
     ("last_ts", "last_ts", "string"),
-    ("pid", "pid", "int"),
-    ("ppid", "ppid", "int"),
-    ("uid", "uid", "int"),
-    ("gid", "gid", "int"),
+    ("pid", "pid", "long"),
+    ("ppid", "ppid", "long"),
+    ("uid", "uid", "long"),
+    ("gid", "gid", "long"),
     ("local_port", "local_port", "int"),
     ("remote_port", "remote_port", "int"),
     ("path", "path", "string"),
@@ -79,7 +79,7 @@ const EDGE_KEYS: &[(&str, &str, &str)] = &[
     ("edge_kind", "kind", "string"),
     ("ts", "ts", "string"),
     ("source_offsets", "source_offsets", "string"),
-    ("source_offset_count", "source_offset_count", "int"),
+    ("source_offset_count", "source_offset_count", "long"),
 ];
 
 const DESC: &str = "An Aetia query answer. The edge set is the traversal tree plus every \
@@ -92,7 +92,7 @@ d_unrepresentable_chars counts characters \
 replaced with U+FFFD across this whole document because XML 1.0 cannot hold them; \
 it counts replacements performed, so the same character in two graphs counts twice.";
 
-/// Left in the first graph by `graphml_subgraph` and replaced by the wrapper,
+/// Left in every graph by `graphml_subgraph` and replaced by the wrapper,
 /// which alone knows the document's final count. No telemetry value can
 /// contain it: `xml_escape` has already turned every `<` into `&lt;`.
 const UNREPRESENTABLE_PLACEHOLDER: &str = "<!--unrepresentable_chars-->\n";
@@ -483,19 +483,17 @@ pub fn wrap_graphml_graphs(graphs: Vec<String>, replaced: u64) -> String {
             ));
         }
     }
-    for (i, graph) in graphs.iter().enumerate() {
-        // The count is known only now. It goes in the first graph, whose
-        // placeholder the fragment left for exactly this; later graphs carry
-        // none.
-        if i == 0 {
-            debug_assert_eq!(graph.matches(UNREPRESENTABLE_PLACEHOLDER).count(), 1);
-            out.push_str(&graph.replace(
-                UNREPRESENTABLE_PLACEHOLDER,
-                &format!("    <data key=\"d_unrepresentable_chars\">{replaced}</data>\n"),
-            ));
-        } else {
-            out.push_str(&graph.replace(UNREPRESENTABLE_PLACEHOLDER, ""));
-        }
+    for graph in &graphs {
+        // The count is known only now. Every fragment left one placeholder,
+        // and every graph carries the document-wide total, like the other
+        // document-level facts.
+        debug_assert_eq!(graph.matches(UNREPRESENTABLE_PLACEHOLDER).count(), 1);
+        let filled = graph.replace(
+            UNREPRESENTABLE_PLACEHOLDER,
+            &format!("    <data key=\"d_unrepresentable_chars\">{replaced}</data>\n"),
+        );
+        assert!(!filled.contains(UNREPRESENTABLE_PLACEHOLDER));
+        out.push_str(&filled);
     }
     out.push_str("</graphml>\n");
     out
@@ -536,7 +534,14 @@ fn xml_escape(s: &str, replaced: &mut u64) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
-            '\t' | '\n' | '\r' => out.push(c),
+            // Every value is element content, never an attribute value, so a
+            // literal tab or newline is read back unchanged. A literal CR is
+            // not: XML 1.0 section 2.11 makes a parser turn CR and CRLF into
+            // LF before the application sees the data. A character reference
+            // is still plain text at that stage and resolves to CR afterwards,
+            // so the value is preserved and nothing is counted.
+            '\t' | '\n' => out.push(c),
+            '\r' => out.push_str("&#13;"),
             c if (c as u32) < 0x20 || c == '\u{fffe}' || c == '\u{ffff}' => {
                 out.push('\u{fffd}');
                 *replaced += 1;
@@ -579,10 +584,22 @@ mod tests {
     }
 
     #[test]
-    fn tab_newline_and_carriage_return_survive() {
+    fn tab_and_newline_pass_through_and_carriage_return_is_a_reference() {
         let mut n = 0;
-        assert_eq!(xml_escape("a\tb\nc\rd", &mut n), "a\tb\nc\rd");
+        assert_eq!(xml_escape("a\tb\nc\rd", &mut n), "a\tb\nc&#13;d");
         assert_eq!(n, 0, "the three legal controls must not be counted");
+    }
+
+    #[test]
+    fn a_carriage_return_reference_resolves_back_to_a_carriage_return() {
+        let mut n = 0;
+        let escaped = xml_escape("a\r\nb\r", &mut n);
+        assert!(
+            !escaped.contains('\r'),
+            "no literal CR may reach the document"
+        );
+        assert_eq!(quick_xml::escape::unescape(&escaped).unwrap(), "a\r\nb\r");
+        assert_eq!(n, 0, "the value is preserved, so nothing is counted");
     }
 
     #[test]
@@ -761,8 +778,14 @@ mod tests {
             );
         }
         let out = wrap_graphml_graphs(frags, replaced);
-        assert_eq!(out.matches(r#"key="d_unrepresentable_chars""#).count(), 1);
-        assert!(out.contains(r#"<data key="d_unrepresentable_chars">3</data>"#));
+        // One per graph, each carrying the document-wide total (1 + 2).
+        assert_eq!(out.matches(r#"key="d_unrepresentable_chars""#).count(), 2);
+        assert_eq!(
+            out.matches(r#"<data key="d_unrepresentable_chars">3</data>"#)
+                .count(),
+            2
+        );
+        assert!(!out.contains(UNREPRESENTABLE_PLACEHOLDER));
     }
 
     #[test]

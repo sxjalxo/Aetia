@@ -578,9 +578,9 @@ Stated here rather than discovered later.
   `<edge>` element, since the export applies no display collapse. §3.1's
   evaluated result of 7,301 nodes is, by `design.md` §10's cross-check between
   two separately executed runs and not a measurement of its composition, that
-  closure plus the five nodes its forward anchor adds. **What was not measured:** the export has not been run
-  against the E3 snapshot, so there is no byte size or peak-memory figure for
-  it; 280,584 is a count of edges and nothing more. There is no streaming
+  closure plus the five nodes its forward anchor adds. **What was not
+  measured:** the export has not been run against the E3 snapshot, so
+  there is no byte size or peak-memory figure for it; 280,584 is a count of edges and nothing more. There is no streaming
   writer because nothing has needed one, and writing one now would be the only
   part of the export with no measurement behind it.
 - **A GraphML export can alter a value, and says so only in a count.** XML 1.0
