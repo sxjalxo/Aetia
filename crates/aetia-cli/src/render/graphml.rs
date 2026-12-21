@@ -399,10 +399,13 @@ pub fn graphml_subgraph(
 /// Nodes the search expanded and found severed are emitted too, whether or not
 /// they lie on the route, after the hops in ascending id order. Document order
 /// is a rendering detail: route membership is stated by `d_on_route` on every
-/// node, and the hops' order by the edges. JSON lists them
-/// in `severed_at` for the same reason, and an unproven absence that did not
-/// say where the search hit the gap would be a number with no place. They carry
-/// the same flags and call the same emitter as every other node.
+/// node, and the hops' order by the edges.
+///
+/// This is a deliberate extension of the JSON shape, not a copy of it: JSON's
+/// `severed_at` holds bare node ids and its `nodes` hold only the route. Here
+/// a severed node is a full node, because an unproven absence that did not say
+/// where the search hit the gap would be a number with no place. It carries the
+/// same flags and goes through the same emitter as every other node.
 ///
 /// `is_root` and `is_truncated_frontier` are false throughout: a path search
 /// has neither concept. `is_target` marks the route's last node.
@@ -1007,6 +1010,13 @@ mod tests {
             .expect("entity is in the fixture")
     }
 
+    /// One node's own `<node>` element, so an assertion says which node
+    /// carries a flag rather than that some node does.
+    fn node_element_text(out: &str, n: aetia_model::NodeId) -> String {
+        let start = out.find(&format!("<node id=\"g0_n{}\"", n.0)).unwrap();
+        out[start..out[start..].find("</node>").unwrap() + start].to_string()
+    }
+
     fn net_to_dropped<'a>(after: Timestamp) -> PathQuery<'a> {
         PathQuery {
             from: "addr:81.49.200.166",
@@ -1057,6 +1067,8 @@ mod tests {
         assert!(out.contains(r#"<data key="d_from_matches">1</data>"#));
         assert!(out.contains(r#"<data key="d_to_matches">1</data>"#));
         assert!(out.contains(r#"<data key="d_after">"#));
+        // A path has an `after`, not an `at`: absent, not a placeholder.
+        assert!(!out.contains(r#"<data key="d_at">"#));
     }
 
     #[test]
@@ -1080,6 +1092,7 @@ mod tests {
         assert_eq!(out.matches("<edge id=").count(), 0);
         // No route means no target to name: absent, not a placeholder.
         assert!(!out.contains(r#"key="d_target_node""#));
+        assert!(!out.contains(r#"key="d_target_entity""#));
         assert!(out.contains(r#"<data key="d_unrepresentable_chars">0</data>"#));
     }
 
@@ -1126,8 +1139,12 @@ mod tests {
         };
         let out = render_graphml_path(&g, &q, &answer);
         assert!(out.contains(r#"<data key="d_complete">false</data>"#));
-        assert!(out.contains(r#"<data key="d_is_severed_frontier">true</data>"#));
-        assert!(out.contains(r#"<data key="d_severed_direction">"#));
+        // The severed node is the start of the route: severed AND on it, in
+        // one element, so neither flag stands in for the other.
+        let start_el = node_element_text(&out, start);
+        assert!(start_el.contains(r#"<data key="d_is_severed_frontier">true</data>"#));
+        assert!(start_el.contains(r#"<data key="d_on_route">true</data>"#));
+        assert!(start_el.contains(r#"<data key="d_severed_direction">"#));
     }
 
     #[test]
@@ -1241,6 +1258,18 @@ mod tests {
         for hop in &route.nodes {
             assert!(element(*hop).contains(r#"<data key="d_on_route">true</data>"#));
         }
+        // Role flags, per element: the target is the LAST hop, not the first,
+        // and a path has no roots and no truncated frontier.
+        assert!(element(*route.nodes.last().unwrap())
+            .contains(r#"<data key="d_is_target">true</data>"#));
+        assert!(element(route.nodes[0]).contains(r#"<data key="d_is_target">false</data>"#));
+        for n in route.nodes.iter().chain([&side]) {
+            let el = element(*n);
+            assert!(el.contains(r#"<data key="d_is_root">false</data>"#));
+            assert!(el.contains(r#"<data key="d_is_truncated_frontier">false</data>"#));
+        }
+        assert!(!out.contains(r#"<data key="d_is_root">true</data>"#));
+        assert!(!out.contains(r#"<data key="d_is_truncated_frontier">true</data>"#));
         let side_el = element(side);
         assert!(side_el.contains(r#"<data key="d_on_route">false</data>"#));
         assert!(side_el.contains(r#"<data key="d_is_severed_frontier">true</data>"#));
