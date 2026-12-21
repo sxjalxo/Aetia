@@ -8,7 +8,7 @@ Back to the [README](../README.md).
 aetia build    <input>... -o snapshot.aetia [--source cadets|auditd|sysmon] [--strict] [--limit N] [--schema S] [--no-dedupe]
                [--follow [--follow-idle MS]]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
-aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot]
+aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot|graphml]
 aetia impact   snapshot.aetia <selector> [--at T]
 aetia ancestors | descendants | path
 aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
@@ -101,6 +101,29 @@ outside it.
 an address is paired with *its own* port, so `addr:<local>:<remote-port>` names
 a combination no node has and matches nothing. A selector that matches nothing
 exits 2, which is a different answer from an entity with no history.
+
+### Loading an answer into a graph tool
+
+`--format graphml` on `why`, `ancestors`, `descendants`, `impact` and `path`
+writes one GraphML document describing the answer, for graph tools. Gephi, yEd
+and NetworkX read GraphML and are the expected targets; the output has not been
+loaded into any of them:
+
+```bash
+aetia why cadets-e3.aetia path:/tmp/vUgefal --format graphml > why.graphml
+aetia path cadets-e3.aetia pid:4721 path:/tmp/vUgefal --after 0 --format graphml > route.graphml
+```
+
+Unlike `--format dot`, which is a picture, this is an interface with a version
+of its own (`export_schema_version`), typed keys and byte-stable output. It
+carries every node attribute, the role of each node (target, root, truncated
+frontier, severed frontier), one `<edge>` per stored edge with its
+`source_offsets`, and the answer's `complete` flag and truncation reason. Two
+things to know before drawing it: the edge set is the traversal tree plus the
+edges it crossed, **not** the induced subgraph on the nodes, and a character XML
+cannot hold is replaced and counted in `d_unrepresentable_chars`. Node ids are
+local to the document; join on `d_entity`. See [Limitations](limitations.md) and
+`design.md` section 13.
 
 ## Try it in three commands
 

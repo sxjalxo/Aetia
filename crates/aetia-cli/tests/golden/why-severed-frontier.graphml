@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+  <desc>An Aetia query answer. The edge set is the traversal tree plus every time-valid edge the walk crossed between two included nodes, and NOT the full induced subgraph on those nodes: an edge between two included nodes that the walk never crossed is absent. Node ids are local to this document and renumber on every build; d_entity is the identity that survives one. A `path` answer holds the route's hops in order, the edges between them, and any node the search found severed. d_unrepresentable_chars counts characters replaced with U+FFFD across this whole document because XML 1.0 cannot hold them; it counts replacements performed, so the same character in two graphs counts twice.</desc>
+  <key id="d_export_schema_version" for="graph" attr.name="export_schema_version" attr.type="int"/>
+  <key id="d_query_kind" for="graph" attr.name="query_kind" attr.type="string"/>
+  <key id="d_selector" for="graph" attr.name="selector" attr.type="string"/>
+  <key id="d_to_selector" for="graph" attr.name="to_selector" attr.type="string"/>
+  <key id="d_target_node" for="graph" attr.name="target_node" attr.type="string"/>
+  <key id="d_target_entity" for="graph" attr.name="target_entity" attr.type="string"/>
+  <key id="d_at" for="graph" attr.name="at" attr.type="string"/>
+  <key id="d_after" for="graph" attr.name="after" attr.type="string"/>
+  <key id="d_from_matches" for="graph" attr.name="from_matches" attr.type="long"/>
+  <key id="d_to_matches" for="graph" attr.name="to_matches" attr.type="long"/>
+  <key id="d_complete" for="graph" attr.name="complete" attr.type="boolean"/>
+  <key id="d_truncation_reason" for="graph" attr.name="truncation_reason" attr.type="string"/>
+  <key id="d_source" for="graph" attr.name="source" attr.type="string"/>
+  <key id="d_snapshot_format_version" for="graph" attr.name="snapshot_format_version" attr.type="int"/>
+  <key id="d_snapshot_node_count" for="graph" attr.name="snapshot_node_count" attr.type="long"/>
+  <key id="d_snapshot_edge_count" for="graph" attr.name="snapshot_edge_count" attr.type="long"/>
+  <key id="d_read_truncated" for="graph" attr.name="read_truncated" attr.type="boolean"/>
+  <key id="d_limit_applied" for="graph" attr.name="limit_applied" attr.type="long"/>
+  <key id="d_deduped" for="graph" attr.name="deduped" attr.type="boolean"/>
+  <key id="d_unrepresentable_chars" for="graph" attr.name="unrepresentable_chars" attr.type="long"/>
+  <key id="d_kind" for="node" attr.name="kind" attr.type="string"/>
+  <key id="d_entity" for="node" attr.name="entity" attr.type="string"/>
+  <key id="d_first_ts" for="node" attr.name="first_ts" attr.type="string"/>
+  <key id="d_last_ts" for="node" attr.name="last_ts" attr.type="string"/>
+  <key id="d_pid" for="node" attr.name="pid" attr.type="long"/>
+  <key id="d_ppid" for="node" attr.name="ppid" attr.type="long"/>
+  <key id="d_uid" for="node" attr.name="uid" attr.type="long"/>
+  <key id="d_gid" for="node" attr.name="gid" attr.type="long"/>
+  <key id="d_local_port" for="node" attr.name="local_port" attr.type="int"/>
+  <key id="d_remote_port" for="node" attr.name="remote_port" attr.type="int"/>
+  <key id="d_path" for="node" attr.name="path" attr.type="string"/>
+  <key id="d_cmdline" for="node" attr.name="cmdline" attr.type="string"/>
+  <key id="d_exe_path" for="node" attr.name="exe_path" attr.type="string"/>
+  <key id="d_username" for="node" attr.name="username" attr.type="string"/>
+  <key id="d_local_addr" for="node" attr.name="local_addr" attr.type="string"/>
+  <key id="d_remote_addr" for="node" attr.name="remote_addr" attr.type="string"/>
+  <key id="d_is_target" for="node" attr.name="is_target" attr.type="boolean"/>
+  <key id="d_is_root" for="node" attr.name="is_root" attr.type="boolean"/>
+  <key id="d_is_truncated_frontier" for="node" attr.name="is_truncated_frontier" attr.type="boolean"/>
+  <key id="d_is_severed_frontier" for="node" attr.name="is_severed_frontier" attr.type="boolean"/>
+  <key id="d_severance_reason" for="node" attr.name="severance_reason" attr.type="string"/>
+  <key id="d_severed_direction" for="node" attr.name="severed_direction" attr.type="string"/>
+  <key id="d_on_route" for="node" attr.name="on_route" attr.type="boolean"/>
+  <key id="d_edge_kind" for="edge" attr.name="kind" attr.type="string"/>
+  <key id="d_ts" for="edge" attr.name="ts" attr.type="string"/>
+  <key id="d_source_offsets" for="edge" attr.name="source_offsets" attr.type="string"/>
+  <key id="d_source_offset_count" for="edge" attr.name="source_offset_count" attr.type="long"/>
+  <graph id="g0" edgedefault="directed">
+    <data key="d_export_schema_version">1</data>
+    <data key="d_query_kind">why</data>
+    <data key="d_selector">/tmp/payload</data>
+    <data key="d_target_node">g0_n2</data>
+    <data key="d_target_entity">00000000000000000000000000000005</data>
+    <data key="d_at">1970-01-01T00:00:00.000003000Z</data>
+    <data key="d_complete">false</data>
+    <data key="d_source">fixture</data>
+    <data key="d_snapshot_format_version">9</data>
+    <data key="d_snapshot_node_count">3</data>
+    <data key="d_snapshot_edge_count">2</data>
+    <data key="d_read_truncated">false</data>
+    <data key="d_deduped">false</data>
+    <data key="d_unrepresentable_chars">0</data>
+    <node id="g0_n0">
+      <data key="d_kind">Pipe</data>
+      <data key="d_entity">0000000000000000000000000000000e</data>
+      <data key="d_first_ts">1970-01-01T00:00:00.000002000Z</data>
+      <data key="d_last_ts">1970-01-01T00:00:00.000002000Z</data>
+      <data key="d_is_target">false</data>
+      <data key="d_is_root">false</data>
+      <data key="d_is_truncated_frontier">false</data>
+      <data key="d_is_severed_frontier">true</data>
+      <data key="d_severance_reason">EVENT_WRITE whose subject was never defined</data>
+      <data key="d_severed_direction">inbound</data>
+    </node>
+    <node id="g0_n1">
+      <data key="d_kind">Process</data>
+      <data key="d_entity">00000000000000000000000000000004</data>
+      <data key="d_first_ts">1970-01-01T00:00:00.000002000Z</data>
+      <data key="d_last_ts">1970-01-01T00:00:00.000003000Z</data>
+      <data key="d_pid">4991</data>
+      <data key="d_cmdline">payload-writer</data>
+      <data key="d_exe_path">/usr/bin/payload-writer</data>
+      <data key="d_is_target">false</data>
+      <data key="d_is_root">false</data>
+      <data key="d_is_truncated_frontier">false</data>
+      <data key="d_is_severed_frontier">false</data>
+    </node>
+    <node id="g0_n2">
+      <data key="d_kind">File</data>
+      <data key="d_entity">00000000000000000000000000000005</data>
+      <data key="d_first_ts">1970-01-01T00:00:00.000003000Z</data>
+      <data key="d_last_ts">1970-01-01T00:00:00.000003000Z</data>
+      <data key="d_path">/tmp/payload</data>
+      <data key="d_is_target">true</data>
+      <data key="d_is_root">false</data>
+      <data key="d_is_truncated_frontier">false</data>
+      <data key="d_is_severed_frontier">false</data>
+    </node>
+    <edge id="g0_e0" source="g0_n0" target="g0_n1">
+      <data key="d_edge_kind">PipeRead</data>
+      <data key="d_ts">1970-01-01T00:00:00.000002000Z</data>
+      <data key="d_source_offsets">1</data>
+      <data key="d_source_offset_count">1</data>
+    </edge>
+    <edge id="g0_e1" source="g0_n1" target="g0_n2">
+      <data key="d_edge_kind">Write</data>
+      <data key="d_ts">1970-01-01T00:00:00.000003000Z</data>
+      <data key="d_source_offsets">2</data>
+      <data key="d_source_offset_count">1</data>
+    </edge>
+  </graph>
+</graphml>

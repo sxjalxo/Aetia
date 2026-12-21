@@ -27,7 +27,7 @@ pub(crate) fn reason_name(r: TruncationReason) -> &'static str {
 ///
 /// A node enters path's `severed_at` because it is severed outbound, so from
 /// `path` this returns `"outbound"` or `"both"` and never `"inbound"`.
-fn severance_direction(v: &aetia_graph::NodeView<'_>) -> &'static str {
+pub(crate) fn severance_direction(v: &aetia_graph::NodeView<'_>) -> &'static str {
     match (v.severed_inbound(), v.severed_outbound()) {
         (true, true) => "both",
         (true, false) => "inbound",

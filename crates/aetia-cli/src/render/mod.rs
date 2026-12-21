@@ -1,4 +1,5 @@
 pub mod dot;
+pub mod graphml;
 pub mod json;
 pub mod text;
 

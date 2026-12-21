@@ -2,13 +2,70 @@
 
 Versions are `0.x`, so a minor bump is where a breaking change goes.
 
-The six schema versions are independent of this one and of each other: the
-snapshot format version, and the query, inspect, bench, eval and label-file
-document versions, each move only for a reason specific to themselves
+The seven schema versions are independent of this one and of each other: the
+snapshot format version, and the query, inspect, bench, eval, label-file and
+export document versions, each move only for a reason specific to themselves
 (`CONTRIBUTING.md`). Each release below says which of them moved, because that
 is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
+
+## Unreleased
+
+### Schema versions
+
+| Schema | 0.3.0 | Unreleased | |
+|---|---|---|---|
+| Snapshot format | 9 | 9 | unchanged |
+| Query JSON | 4 | 4 | unchanged |
+| Inspect JSON | 6 | 6 | unchanged |
+| Bench results JSON | 3 | 3 | unchanged |
+| Eval report JSON | 3 | 3 | unchanged |
+| Label file | 2 | 2 | unchanged |
+| GraphML export | | **1** | new: the seventh independently versioned document |
+
+**No other version moved**, and no existing output changed: the text, JSON and
+DOT renderers emit exactly what 0.3.0's did. The golden files for all three are
+unchanged, and the golden suite in `crates/aetia-cli/tests/golden.rs` checks
+every one of them against its committed copy.
+
+### Added
+
+- **`--format graphml` on `why`, `ancestors`, `descendants`, `impact` and
+  `path`.** One GraphML document describing the answer the query computed, as
+  an interface rather than a picture: its own document version
+  (`export_schema_version`, 1), typed `<key>` declarations, byte-stable output
+  for a given answer, no display collapse (one `<edge>` per stored edge, with
+  its `source_offsets`), and every statement of incompleteness the answer
+  carries. A selector that matches several entities yields one `<graph>` each
+  inside one document, since concatenated `<graphml>` documents are not XML. The
+  document is specified in `docs/design.md` section 13. A reader of it should
+  know:
+  - Element ids are scoped to the document: `g{i}_n{id}` and `g{i}_e{id}`. The
+    identity that survives a rebuild is the `d_entity` datum.
+  - The edge kind's key id is `d_edge_kind` (`attr.name="kind"`), because key
+    ids are unique and the node's kind already holds `d_kind`.
+  - `d_limit_applied` is a `long` and is absent when no limit applied.
+  - One key table serves every query, so a closure document declares the
+    path-only keys (`d_on_route`, `d_to_selector`, `d_after`, `d_from_matches`,
+    `d_to_matches`) without using them.
+  - A `path` document marks every node `d_on_route`, and includes severed nodes
+    off the route; the JSON document lists those as id, direction and reason, and
+    the export adds the node's own attributes.
+  - **`gid` is emitted although the query JSON omits it**, so the two outputs
+    disagree about a `Group` node (`docs/limitations.md`).
+  - **The JSON document's `provenance.inputs` manifest is not carried.** It
+    describes how the snapshot was built and not what the answer says.
+  - A character XML 1.0 cannot hold is replaced with U+FFFD and counted in
+    `d_unrepresentable_chars`; a consumer that needs the exact bytes uses the
+    JSON document.
+  - The edge set is the traversal tree plus the time-valid edges it crossed,
+    **not** the induced subgraph, and the document's `<desc>` says so.
+- **A test-only parse of every GraphML document.** `quick-xml` is a
+  dev-dependency and never enters a normal build. The gate checks
+  well-formedness, key declaration and scope, unique ids and that each edge's
+  endpoints resolve within its own graph. It does not check that a datum's text
+  matches its key's `attr.type`.
 
 ## 0.3.0 — 2026-12-20
 

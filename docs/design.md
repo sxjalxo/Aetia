@@ -35,7 +35,8 @@ The v0.1 claim is narrow and testable:
 - Immutable typed graph with bidirectional CSR adjacency and a versioned,
   memory-mappable on-disk snapshot format.
 - Five queries: `why`, `ancestors`, `descendants`, `path`, `impact`.
-- `aetia` CLI with text, JSON, and DOT output.
+- `aetia` CLI with text, JSON, and DOT output. A GraphML export of a query
+  answer shipped afterwards (§13).
 - `aetia-bench`: ingestion, storage, and query measurement.
 - `aetia-eval`: labelled-entity recall against a transcribed ground truth,
   which is retrieval measurement over supplied inputs rather than a generated
@@ -957,7 +958,7 @@ change. `path` has no budgets, so truncation cannot arise and `truncated_at` /
 `truncation_reason` have no meaning for it. If budgets are ever added,
 completeness will need a truncation arm.
 
-**Output shapes.** All three formats report the same facts, they state
+**Output shapes.** All four formats report the same facts, they state
 completeness on **both** outcomes, and the statement is in the primary output,
 not a footnote. Reporting completeness only when it is false would leave a
 reader to conclude "no warning, therefore proven" — the inference this whole
@@ -996,6 +997,11 @@ the closure renderer's footer prints `complete: {bool}` either way.
   wraps at a fixed point is not wrapping, and the terminal does it better. On a
   route the statement precedes the route, so a reader who stops at the first
   screenful still sees it.
+- *GraphML.* `d_complete` is emitted on every outcome, and a negative is a
+  `<graph>` with no hops that still carries it, the query echo and any severed
+  nodes (§13.4.5). It carries no explanatory sentence: a document is read by a
+  program, which branches on the boolean, and the `<desc>` states what a
+  consumer must not conclude from the edge set.
 - *Dot.* The graph label carries the same statement, from the same shared
   wording so the picture and the text cannot disagree about one answer. Severed
   nodes on the route are marked as the closure renderer marks a severed
@@ -1339,7 +1345,7 @@ outside that set is rejected rather than silently overriding the selector.
 
 ### Output formats
 
-`--format text|json|dot` is the canonical option on every query command, and on
+`--format text|json|dot|graphml` is the canonical option on every query command, and on
 `inspect` (`text|json`). There is no separate `--json` flag with different
 semantics.
 
@@ -1553,6 +1559,10 @@ rule exercised again, from the other end: a whole new contract is not a
 revision of the existing ones.
 
 **`dot`** — Graphviz, for visual inspection. No stability guarantee.
+
+**`graphml`** — one GraphML document for loading into a graph tool, **with** a
+stability guarantee: its own document version, typed keys, byte-stable output.
+It is specified in §13, and it is the opposite claim to `dot`.
 
 ### Parallel-edge collapse is display-only
 
@@ -3166,7 +3176,10 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   API.
 - Incremental, mutable, or streaming snapshots; alternate storage engines
   behind the `Graph` abstraction.
-- Export to GraphML, Neo4j, Kuzu, Arrow/Parquet as interchange targets.
+- Export to GraphML, Neo4j, Kuzu, Arrow/Parquet as interchange targets. **One
+  target is served, for a query answer only:** `--format graphml` writes a
+  closure or a route (§13). A whole-snapshot export remains unstarted, and so do
+  the other three targets.
 - Visualization.
 - `count_paths` and k-path enumeration, with documented multiplicity semantics.
 
@@ -3464,6 +3477,421 @@ What it did add to the testing findings is §12.5's point restated: the failure
 that matters is the one that fires no counter. A wrong JSON pointer reads
 `None` forever (Appendix D.5, and limit 1), and it is why two event IDs were cut
 rather than guessed.
+
+---
+
+## 13. GraphML export: a query answer as an interface
+
+`aetia why`, `ancestors`, `descendants`, `impact` and `path` accept
+`--format graphml`, which writes one GraphML document describing the answer the
+query just computed. This section is what that document is and why. The
+renderer is `crates/aetia-cli/src/render/graphml.rs`; where this section and
+that file disagree, one of them is a defect.
+
+### 13.1 What it is, and what it is not
+
+**It is an interface.** That sentence decides everything below, because the
+project already has a graph output that is explicitly not one: the doc comment
+on `render_dot_subgraph` in `render/dot.rs` (lines 13-14) reads "Graphviz output
+for eyeballing a result. No stability guarantee: this is a picture, not an
+interface." GraphML is the opposite claim, so it has:
+
+- a document version of its own, moved only for its own reasons (13.3);
+- typed `<key>` declarations, so a consumer reads values rather than guesses;
+- byte-stable output for a given answer, pinned by golden files (13.8);
+- no collapse for legibility (13.4.6), because a consumer must see what the
+  snapshot holds, not what reads well in a picture;
+- every statement of incompleteness the answer carries, since an answer
+  presented as whole when it is not is the one failure this project treats as a
+  defect rather than a limitation.
+
+**It is not** a whole-snapshot export. §11 lists GraphML, Neo4j, Kuzu and
+Arrow/Parquet as interchange targets for the graph; this covers a *closure* (or
+a route), which the query's budgets bound and which is what a person loads into
+a viewer. A whole-snapshot `aetia export` remains unstarted and is not blocked
+or committed to by this work. It is also not a replacement for the DOT renderer.
+Both stay: DOT is for looking at, GraphML is for loading.
+
+### 13.2 Surface
+
+`cli::Format` gained a `Graphml` variant, which clap renders as `graphml`. The
+five query subcommands already shared that enum, so no subcommand signature
+changed, and `inspect` and `eval` are untouched (they take `InspectFormat`).
+Nothing changed in `aetia-graph`, `aetia-model` or `aetia-query`: the renderer
+reads what `Subgraph`, `PathAnswer` and `EdgeView` already expose.
+
+The renderer works at two levels:
+
+```rust
+pub fn graphml_subgraph(g, sg, kind, selector, index, replaced: &mut u64) -> String; // one <graph>
+pub fn graphml_path(g, q, a, index, replaced: &mut u64) -> String;                   // one <graph>
+pub fn wrap_graphml_graphs(graphs: Vec<String>, replaced: u64) -> String;            // one document
+pub fn render_graphml_subgraph(g, sg, kind, selector) -> String;                     // one answer, wrapped
+pub fn render_graphml_path(g, q, a) -> String;                                       // one answer, wrapped
+```
+
+The split exists because **two `<graphml>` documents concatenated are not an XML
+document**, and `query_cmd.rs` loops over every entity a selector matched. DOT
+can concatenate safely precisely because it is not an interface. GraphML
+therefore does what JSON does: it accumulates per-result fragments and wraps
+exactly once per invocation, which is why `subgraph_json` and `wrap_json_results`
+are two functions and not one. GraphML permits several `<graph>` children in one
+document, so match *n* becomes `<graph id="gn">`. The fragments are wrapped
+once, at the dispatch site in `query_cmd.rs`.
+
+`path` always produces exactly one `<graph>` (`g0`), whatever the outcome and
+however many entities each selector matched; it keeps the best route over
+every `(from, to)` pair, as the other formats do.
+
+### 13.3 Versioning, and the seventh document
+
+The document carries `export_schema_version`, currently **1**, in every
+`<graph>`. It is independent of the other six versions, which takes the project
+from six independently versioned documents to **seven**: the snapshot format
+(9), and the query (4), inspect (6), bench (3), eval (3) and label-file (2)
+documents, and this one. Adding it moved none of the other six, and the golden
+files for the text, JSON and DOT renderers did not change.
+
+**The alternative, refused:** declaring the query document's version and moving
+with it. A GraphML reader would then face a version bump for a change to a JSON
+document it never parses, which `CONTRIBUTING.md` forbids in terms — "never bump
+one without a reason specific to it".
+
+### 13.4 The document
+
+#### 13.4.1 Skeleton
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+  <desc>...the edge-set caveat...</desc>
+  <key id="d_..." for="graph|node|edge" attr.name="..." attr.type="..."/>   <!-- all of them, graph, node, edge -->
+  <graph id="g0" edgedefault="directed">
+    <data key="d_...">...</data>                                            <!-- graph-level -->
+    <node id="g0_n103"> <data key="d_..."/>... </node>
+    <edge id="g0_e4471" source="g0_n103" target="g0_n88"> <data key="d_..."/>... </edge>
+  </graph>
+</graphml>
+```
+
+**Two namespaces of name, and a rule for each.** A `<key>` has an `id`, which is
+what `<data key=...>` refers to, and an `attr.name`, which is what a consumer's
+tooling shows. Every id is the name prefixed `d_`, with **one exception**: the
+edge's kind is `d_edge_kind` with `attr.name="kind"`. GraphML key ids are unique
+across the document and `kind` is a property of both a node and an edge, so two
+keys may not both be `d_kind`; the node's keeps the plain id.
+
+**Element ids are document-scoped.** A node is `g{i}_n{id}` and an edge
+`g{i}_e{id}`, where `i` is the graph's index and `id` the decimal `NodeId` or
+`EdgeId`; an edge's `source` and `target` carry the same `g{i}_` prefix. The
+prefix exists because ids must be unique across the whole document, and the
+same node appears in two graphs when a selector matches two entities. The
+prefix is part of the contract. **The identity a consumer joins on is `d_entity`**, not the element id: node and edge ids index
+into this document and renumber on the next build, which is the argument
+`render/json.rs` makes for its `identity` field.
+
+#### 13.4.2 One key table for the whole format
+
+Every document declares **every key**, in the order graph, node, edge, whichever
+query produced it. A closure document therefore declares path-only keys
+(`d_to_selector`, `d_after`, `d_from_matches`, `d_to_matches`, `d_on_route`) and
+never uses them, and a path document likewise declares `d_at` and
+`d_truncation_reason` and never uses them. That is deliberate: a published
+format whose schema head is the same for every answer is easier to consume and
+to validate against than one whose
+declared key set shifts with the query kind. A declared key with no datum is
+valid GraphML. The converse is not, and is what the renderer must never do: a
+`<data>` whose key is not declared is well-formed XML and an invalid GraphML
+document.
+
+#### 13.4.3 Graph-level data
+
+Everything a reader needs to avoid misreading the answer, and nothing
+timing-dependent, so output stays byte-stable across runs — the rule
+`subgraph_json` already states. A datum that does not apply is **absent**, never
+an empty string or a sentinel.
+
+| Key | Type | Present | Source |
+|---|---|---|---|
+| `export_schema_version` | int | always | the constant in 13.3 |
+| `query_kind` | string | always | `QueryKind::name()`, or `path` |
+| `selector` | string | always | as typed; for `path`, the **from** selector |
+| `to_selector` | string | `path` only | the **to** selector |
+| `target_node` | string | when there is a target | the target's element id, `g{i}_n{id}` |
+| `target_entity` | string | when there is a target | 32-hex `EntityId`: the id that survives a rebuild |
+| `at` | string | closure queries | RFC 3339 observation time |
+| `after` | string | `path` only | RFC 3339 start bound |
+| `from_matches`, `to_matches` | long | `path` only | how many nodes each selector matched |
+| `complete` | boolean | always | the answer's completeness |
+| `truncation_reason` | string | when a budget cut a closure | `reason_name`; never in a `path` document, which has no budgets |
+| `source` | string | always | the snapshot's source name |
+| `snapshot_format_version` | int | always | `aetia_graph::FORMAT_VERSION` |
+| `snapshot_node_count`, `snapshot_edge_count` | long | always | whole-snapshot counts |
+| `read_truncated` | boolean | always | the build stopped early |
+| `limit_applied` | long | **only when a limit applied** | the `--limit` the build used |
+| `deduped` | boolean | always | the build collapsed duplicate edges |
+| `unrepresentable_chars` | long | always, in every graph | 13.5 |
+
+Notes on the table:
+
+- **`d_selector` and `d_to_selector` are the JSON document's `from` and `to`.**
+  A path document echoes the query it answers, as the JSON `path` result does
+  with `from`, `to`, `after`, `from_matches` and `to_matches`; the GraphML names
+  `selector` and `to_selector` because `selector` is the one key every query
+  kind shares.
+- **`target_node` is a node reference**, the id of the `<node>` element in the
+  same graph (`g{i}_n{id}`), built from the same graph index and node id as that
+  element, so within a document every reference to a node is an element id, as an
+  edge's `source` and `target` are. `target_entity` is the identity that
+  survives a rebuild, and is not decoration for the same reason 13.4.1 gives.
+- **`limit_applied` is `attr.type="long"`**, emits the number when a limit
+  applied, emits **no element** when none did, and has **no `<default>`**.
+  Absence means uncapped. A `0` default would turn "uncapped" into "capped at
+  zero", which is the opposite statement.
+- **`unrepresentable_chars` is written by the wrapper**, into every graph,
+  carrying the document-wide total, like every other document-level fact in this
+  table. A character replaced in the last node of the last graph must still be
+  counted and a fragment already written cannot be amended, so each fragment
+  leaves a placeholder and the wrapper fills all of them with the one total. A
+  consumer reading one `<graph>` as one answer therefore gets the count from
+  that graph alone.
+- **Integer widths.** GraphML's `int` is 32-bit signed and `long` is 64-bit. A
+  key whose value comes from a `u64`, a `usize` or a `u32` that can exceed
+  `i32::MAX` is `long`; a key bounded well inside 32 bits is `int`. So
+  `export_schema_version`, `snapshot_format_version` and the two ports are
+  `int`, and the counts and `limit_applied` are `long`.
+
+#### 13.4.4 Node data
+
+One key per attribute `NodeView` exposes, declared in this order: `kind`,
+`entity`, `first_ts`, `last_ts`, `pid`, `ppid`, `uid`, `gid`, `local_port`,
+`remote_port`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
+`remote_addr`; then the role keys of 13.4.5. Types: `kind`, `entity`, `first_ts`,
+`last_ts`, `path`, `cmdline`, `exe_path`, `username`, `local_addr` and
+`remote_addr` are `string`; `pid`, `ppid`, `uid` and `gid` are `long`, because a
+`u32` id above `i32::MAX` is storable and real (only `u32::MAX` is the absent
+sentinel); `local_port` and `remote_port` are `int`; the four role keys and
+`on_route` are `boolean`; `severance_reason` and `severed_direction` are `string`.
+
+Timestamps are RFC 3339 strings, matching the JSON document rather than the raw
+`i64`, and a kind is rendered by `name()` rather than `{:?}`. That split is
+deliberate: `dot.rs` formats kinds with `{:?}` because a picture may show a Rust
+identifier, and `json.rs` uses `name()` because an interface may not change its
+vocabulary when someone renames an enum variant. An absent `Option` emits **no
+`<data>` element**, which is how GraphML says absent. It does not emit an empty
+string, because an empty `cmdline` and no `cmdline` are different facts.
+
+**`gid` is emitted although the query JSON omits it.** That omission is a
+recorded limitation (`limitations.md`) whose stated reason is that closing it
+would move the query document's `schema_version`. A document at version 1 has
+no version to move, so the cost does not apply and a `Group` node is complete in
+this output. The consequence is an asymmetry: the two interfaces disagree about
+a `Group` node, and a consumer comparing them will find a key in one that the
+other lacks.
+
+#### 13.4.5 Roles
+
+Four role keys, all boolean and emitted on every node, none exclusive of
+another: `is_target`, `is_root`, `is_truncated_frontier`, `is_severed_frontier`.
+**A node may carry several roles at once.** `dot.rs` already handles a target
+that is also a budget frontier, because "an answer can be truncated, severed, or
+both"; four independent booleans cannot lose that the way a single `role` string
+would.
+
+On a severed frontier, and only there, two further data can be emitted:
+`severance_reason` (string, the node's drop reason), which is absent when the
+node recorded none, and `severed_direction` (string), which is always emitted.
+`severed_direction` comes from the **same** `severance_direction` function the
+query JSON uses, so the two documents cannot disagree about what a node lost. It
+has four values: `inbound`, `outbound` and `both`, and `none`, which is
+unreachable by construction (a node enters a severed list only when severed in
+the direction of travel) and is kept so the function can never panic.
+
+**A path document adds `on_route` (boolean) to every node**, and a closure
+document never emits it. It is `true` for each hop of the route and `false` for a
+node the search expanded and found severed that the route never visits. It
+exists so a consumer need not infer route membership from document order, which
+is a rendering detail: hops come first, then off-route severed nodes in
+ascending id order, and the order of the hops is carried by the edges. In a
+path document `is_target` marks the route's last node, and `is_root` and
+`is_truncated_frontier` are false throughout, because a path search has neither
+concept.
+
+A path document is a **deliberate extension of the JSON shape, not a copy of
+it.** JSON's `severed` array lists a severed node as id, direction and reason,
+and its `nodes` hold only the route. Here an off-route severed node is a full
+node, carrying its own attributes as well, with the same flags,
+through the same emitter as every other node, because an unproven absence that
+did not say where the search hit the gap would be a number with no place. A
+path with no route is a `<graph>` with no hops, still carrying `d_complete`, the
+query echo and any severed nodes, and no `d_target_node`.
+
+**Four facts of the JSON path document have no key here, because the edges the
+document carries in full determine them.** The route's edges run in route order,
+source to target (the search follows edges forward only). The start is the
+on-route node (`d_on_route` true) that is the `source` of a route edge and the
+`target` of none; it carries `is_target=false` and `is_root=false`, so no flag
+marks it. The end is the node with `d_is_target` true. `result.route.from` and
+`result.route.to` are therefore those two nodes' `d_entity` or element ids,
+`result.hops` is the number of edges in the graph that join on-route nodes, and
+`result.start_ts` and `result.end_ts` are the `d_ts` of the edge leaving the
+start and of the edge entering the end. The degenerate case is a route with
+`from == to`: one node, which is also the target, zero edges, `hops` 0, and
+`start_ts == end_ts ==` the graph's `d_after`, since the search had no edge to
+take a time from. A document with no route has no on-route node and none of
+these facts.
+
+#### 13.4.6 Edge data, and no display collapse
+
+Edge keys: `edge_kind` (`attr.name="kind"`), `ts` (RFC 3339), `source_offsets`
+(space-separated decimals) and `source_offset_count` (long).
+
+Offsets are emitted in the order `source_offsets()` returns them, which is the
+order the snapshot stores; the renderer sorts nothing. A test pins that every
+stored edge is one element carrying its offsets, in that order. No test compares
+them to the JSON document's. `source_offsets()` returns an empty slice when a
+rotted offset index makes it fail closed. The edge then carries
+`source_offset_count` 0 and **no** `source_offsets` datum, never an invented ordinal — the refusal
+`EdgeView::source_offset` documents: a record ordinal is the evidence this crate
+exists to carry, and inventing one would point an operator at a record that did
+not produce this edge.
+
+`render::collapse` folds every edge sharing `(src, dst, kind)` into one row for
+text and DOT. **GraphML emits one element per stored edge.** A default build
+already stores one edge per `(src, dst, kind, ts)` carrying many offsets, so the
+display collapse would hide a distinction the snapshot kept, and `CollapsedEdge`
+documents that the collapse is display-only and must never propagate.
+`source_offset_count` carries the multiplicity a reader needs.
+
+#### 13.4.7 The `<desc>`
+
+The document's `<desc>` states, in the document itself, that the edge set is the
+traversal tree plus every time-valid edge the walk crossed between two included
+nodes, and **not** the full induced subgraph on those nodes. A consumer who
+loads the file into a viewer, counts edges and concludes the graph is sparser
+than it is has been misled by an omission, so the omission is stated in the
+artifact and not only in these docs. The same text says that node ids are local
+to the document, points at `d_entity` as the identity that survives a rebuild,
+and describes `d_unrepresentable_chars`.
+
+#### 13.4.8 What the export leaves out of the JSON document
+
+**The JSON document's `provenance.inputs` manifest is omitted, on purpose.** The
+manifest says how the snapshot was built (each input file and the records read
+from it); it does not say what the answer says, and this document is a query
+answer. The build-level facts that qualify an answer — `read_truncated`,
+`limit_applied`, `deduped` and the snapshot's counts — are carried as graph-level
+data. A consumer that needs the manifest has `inspect --format json`, or the
+query's JSON document.
+
+### 13.5 Characters XML cannot hold
+
+A path, cmdline or username reaching this renderer is valid UTF-8, guaranteed by
+`&str`. **XML 1.0 forbids most C0 control characters anyway** — everything below
+U+0020 except tab, newline and carriage return, plus U+FFFE and U+FFFF — and no
+escaping makes them legal: `&#x1;` is as invalid as the raw byte. Real telemetry
+contains them; a filename with a `0x01` in it is a thing an adversary can create
+for exactly this reason. Three candidates, and the ruling:
+
+1. **Refuse the export.** One hostile filename then blocks an answer covering
+   seven thousand nodes. Rejected.
+2. **Drop the attribute.** A value read and discarded in silence is the single
+   thing this project treats as a defect. Rejected.
+3. **Replace and count.** Each illegal scalar becomes U+FFFD, and the graph-level
+   `unrepresentable_chars` datum carries how many were replaced across the whole
+   document. **Chosen.**
+
+This is the counter discipline applied to an output instead of an ingest: the
+value is altered, the document says so, and the count is a fact in one unit that
+nothing totals against anything else. **The count is of replacements
+performed**, so one character appearing in two graphs counts twice; it is not a
+count of distinct characters or of distinct values. The one total is repeated in
+every graph (13.4.3). U+FFFD itself is legal XML and passes through
+unchanged, uncounted, as does every scalar from U+10000 up. A consumer that
+needs the exact bytes has the JSON document, which can hold them.
+
+`unrepresentable_chars` is `0` in the three golden documents, which pin it, so
+the figure is stated rather than inferred from a missing key — the
+same reasoning as `attributes: every present value was usable (0 dropped)`.
+
+### 13.6 Escaping
+
+Five characters are escaped in text and attribute values: `&` to `&amp;`, `<` to
+`&lt;`, `>` to `&gt;`, `"` to `&quot;`, `'` to `&apos;`. Escaping is a **single
+pass over the input's characters, and the output is never rescanned**, so an
+entity is never escaped twice; that guarantee comes from the structure of the
+loop and not from the order of its arms. The double-escaping of `&` is the
+classic defect in hand-written XML and has its own test. The same pass performs
+the replacement of 13.5.
+
+A sixth character is written as a numeric reference: **a carriage return is
+emitted as `&#13;`**. XML 1.0 section 2.11 obliges a parser to turn a literal CR,
+and CRLF, into a single LF before the application sees the data, so a literal CR
+in a `cmdline`, `path` or `username` would be read back as LF: the value changed
+and 13.5's count silent. Line-ending normalisation acts on literal characters,
+and a reference is still ordinary text at that point and resolves to CR
+afterwards, so the value is preserved exactly and nothing is counted. Tab and
+newline stay literal: every value this renderer emits is element content, never
+an attribute value, and neither is altered when read back from element content.
+
+### 13.7 Size
+
+The document is built in a `String`, as the JSON document is. A closure of
+`why path:/tmp/vUgefal` on the E3 trace is 7,296 nodes (§3.1's evaluated result
+of 7,301 is, by §10's cross-check between two separately executed runs and not
+a measurement of its composition, that closure plus the five nodes its forward
+anchor adds), and the same closure against a `--no-dedupe` build holds
+**280,584 edges** (`e3-run.md`), which is the realistic upper bound. That is recorded in
+`limitations.md` rather than engineered away: no streaming writer, because
+nothing has needed one, and adding one now would be the only part of this design
+with no measurement behind it.
+
+### 13.8 Tests, and what the gate does not check
+
+**Well-formedness is the failure mode golden files cannot catch**, since a
+malformed document that matches a malformed golden file passes forever.
+`tests/golden.rs` therefore parses every GraphML document it checks with
+`quick-xml`, a **dev-dependency only**: it is absent from the dependency graph of
+a normal build, which is the argument that distinguishes it from `evtx`. The
+parser has every check enabled and, beyond well-formedness, asserts what a
+well-formed document can still get wrong: one `<graphml>` root, every `<key>`
+before the first `<graph>`, unique key ids, unique node and edge ids, every
+`<data>` key declared and declared `for` the element that encloses it, and every
+edge endpoint resolving to a node **of its own graph**. A test drives the gate
+against deliberately bad documents to show it rejects them and says why.
+
+Golden files in `crates/aetia-cli/tests/golden/` pin a `why` on a
+file a process dropped, a closure with a severed frontier, and a path; the ten
+existing text, JSON and DOT goldens are unchanged, which is what proves that no
+existing output moved. Further tests pin byte-stability across two runs, a negative path
+as a valid document, one `<graphml>` root for a multi-match selector, and the
+replacement count across graphs at the dispatch site.
+
+**Two limits of the gate, stated here and not left implied:**
+
+1. It does **not** check that a datum's text matches its key's declared
+   `attr.type`. A `boolean` key holding `maybe` would pass. What holds the types
+   is the renderer, not the gate: a number is formatted from a number and a flag
+   from `flag(bool)`, and each integer key is declared `int` or `long` by the
+   width rule of 13.4.3 against the Rust type under it. Nothing verifies that
+   rule mechanically; the goldens pin the declarations, and a test would have to
+   be written to check a value against its declared width.
+2. A `<graph>` nested inside a `<node>`, which GraphML permits but this renderer
+   never emits, would **mis-scope the endpoint check**, which tracks one current
+   graph. The gate is a check on this renderer's output, not a conformance
+   validator for arbitrary GraphML.
+
+### 13.9 What this does not do
+
+- No whole-snapshot export, and no Neo4j, Kuzu or Arrow writer.
+- No GraphML **reader**. Writing XML needs no parser; reading one does, and
+  nothing in the project wants to import a graph.
+- No change to any existing output. The text, JSON and DOT renderers emit exactly
+  what they emitted before, which the unchanged golden files prove rather than
+  assert.
+- No new query semantics. This renders an answer the five queries already
+  produce, and if it ever needs a traversal to behave differently, that is a
+  different design pass.
 
 ---
 
