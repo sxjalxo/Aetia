@@ -423,6 +423,40 @@ fn path_wget_drop_graphml() {
     check("path-wget-drop.graphml", out);
 }
 
+/// The graph-level target is a node reference, so its value must be the id of
+/// a `<node>` that exists in the SAME graph, not merely a non-empty string.
+fn assert_target_resolves(xml: &str) {
+    for graph in xml.split("<graph ").skip(1) {
+        let graph = graph.split("</graph>").next().unwrap();
+        let Some(rest) = graph.split("<data key=\"d_target_node\">").nth(1) else {
+            continue;
+        };
+        let value = rest.split("</data>").next().unwrap();
+        assert!(
+            graph.contains(&format!("<node id=\"{value}\">")),
+            "d_target_node {value:?} is not a node of its own graph"
+        );
+    }
+}
+
+#[test]
+fn the_target_datum_is_the_id_of_a_node_in_the_same_graph() {
+    let docs = [
+        run("wget-drop", QueryKind::Why, "/tmp/vUgefal", Format::Graphml),
+        run(
+            "severed-frontier",
+            QueryKind::Why,
+            "/tmp/payload",
+            Format::Graphml,
+        ),
+        path_graphml("wget-drop", "pid:4721", "/tmp/vUgefal"),
+    ];
+    for xml in &docs {
+        assert!(xml.contains("<data key=\"d_target_node\">g0_n"), "{xml}");
+        assert_target_resolves(xml);
+    }
+}
+
 #[test]
 fn an_unreachable_path_is_a_well_formed_document() {
     // A negative answer is still an answer. Provenance edges run from cause

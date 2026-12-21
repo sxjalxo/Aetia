@@ -167,7 +167,16 @@ fn graph_open(g: &Graph, index: usize, h: &Head, replaced: &mut u64) -> String {
         datum(&mut out, ind, "to_selector", to, replaced);
     }
     if let Some(t) = h.target {
-        datum(&mut out, ind, "target_node", &t.0.to_string(), replaced);
+        // A node reference in GraphML is an element id, as an edge's `source`
+        // and `target` are, so this is built exactly as `node_element` builds
+        // the id and cannot drift from it.
+        datum(
+            &mut out,
+            ind,
+            "target_node",
+            &format!("g{index}_n{}", t.0),
+            replaced,
+        );
         datum(
             &mut out,
             ind,

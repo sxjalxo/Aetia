@@ -3615,7 +3615,7 @@ an empty string or a sentinel.
 | `query_kind` | string | always | `QueryKind::name()`, or `path` |
 | `selector` | string | always | as typed; for `path`, the **from** selector |
 | `to_selector` | string | `path` only | the **to** selector |
-| `target_node` | string | when there is a target | the target's `NodeId`, bare decimal |
+| `target_node` | string | when there is a target | the target's element id, `g{i}_n{id}` |
 | `target_entity` | string | when there is a target | 32-hex `EntityId`: the id that survives a rebuild |
 | `at` | string | closure queries | RFC 3339 observation time |
 | `after` | string | `path` only | RFC 3339 start bound |
@@ -3637,9 +3637,11 @@ Notes on the table:
   with `from`, `to`, `after`, `from_matches` and `to_matches`; the GraphML names
   `selector` and `to_selector` because `selector` is the one key every query
   kind shares.
-- **`target_node` is the bare number**, not the element id: the element is
-  `g{i}_n{target_node}`. `target_entity` is not decoration for the same reason
-  13.4.1 gives.
+- **`target_node` is a node reference**, the id of the `<node>` element in the
+  same graph (`g{i}_n{id}`), built from the same graph index and node id as that
+  element, so within a document every reference to a node is an element id, as an
+  edge's `source` and `target` are. `target_entity` is the identity that
+  survives a rebuild, and is not decoration for the same reason 13.4.1 gives.
 - **`limit_applied` is `attr.type="long"`**, emits the number when a limit
   applied, emits **no element** when none did, and has **no `<default>`**.
   Absence means uncapped. A `0` default would turn "uncapped" into "capped at
