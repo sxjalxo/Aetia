@@ -9,7 +9,7 @@ use aetia_graph::Graph;
 use aetia_query::Subgraph;
 
 use crate::query_cmd::QueryKind;
-use crate::render::json::reason_name;
+use crate::render::json::{reason_name, severance_direction};
 use crate::time::format_rfc3339;
 
 /// This document's own version. Independent of the snapshot format and of the
@@ -64,6 +64,7 @@ const NODE_KEYS: &[(&str, &str, &str)] = &[
     ("is_truncated_frontier", "is_truncated_frontier", "boolean"),
     ("is_severed_frontier", "is_severed_frontier", "boolean"),
     ("severance_reason", "severance_reason", "string"),
+    ("severed_direction", "severed_direction", "string"),
 ];
 
 const EDGE_KEYS: &[(&str, &str, &str)] = &[
@@ -78,7 +79,8 @@ time-valid edge the walk crossed between two included nodes, and NOT the full in
 subgraph on those nodes: an edge between two included nodes that the walk never crossed \
 is absent. Node ids are local to this document and renumber on every build; \
 d_entity is the identity that survives one. d_unrepresentable_chars counts characters \
-replaced with U+FFFD across this whole document because XML 1.0 cannot hold them.";
+replaced with U+FFFD across this whole document because XML 1.0 cannot hold them; \
+it counts replacements performed, so the same character in two graphs counts twice.";
 
 /// Left in the first graph by `graphml_subgraph` and replaced by the wrapper,
 /// which alone knows the document's final count. No telemetry value can
@@ -273,6 +275,14 @@ pub fn graphml_subgraph(
                 ind,
                 "severance_reason",
                 n.severance_reason(),
+                replaced,
+            );
+            // The one derivation JSON uses, so the interfaces cannot drift.
+            datum(
+                &mut out,
+                ind,
+                "severed_direction",
+                severance_direction(&n),
                 replaced,
             );
         }
@@ -534,6 +544,75 @@ mod tests {
             r#"<data key="d_snapshot_format_version">{}</data>"#,
             aetia_graph::FORMAT_VERSION
         )));
+        // And nothing else: no other document's schema version leaks in. The
+        // only version-bearing keys are this document's and the snapshot's.
+        for (id, _, _) in GRAPH_KEYS.iter().chain(NODE_KEYS).chain(EDGE_KEYS) {
+            if id.contains("version") {
+                assert!(
+                    matches!(*id, "export_schema_version" | "snapshot_format_version"),
+                    "unexpected version key {id}"
+                );
+            }
+        }
+        assert!(
+            !out.contains("\"schema_version\""),
+            "JSON's key must not appear"
+        );
+        assert_eq!(
+            out.matches(r#"<data key="d_export_schema_version">"#)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_replacement_count_is_the_total_across_every_graph() {
+        let two = |n: usize| {
+            let mut b = aetia_graph::GraphBuilder::new("fixture", "graphml-test");
+            b.push(Event {
+                ts: aetia_model::Timestamp(1_000),
+                kind: EdgeKind::Write,
+                src: EntityRef {
+                    id: EntityId(1),
+                    kind: NodeKind::Process,
+                    attrs: NodeAttrs::default(),
+                },
+                dst: EntityRef {
+                    id: EntityId(2),
+                    kind: NodeKind::File,
+                    attrs: NodeAttrs {
+                        path: Some(format!("/tmp/x{}", "\u{1}".repeat(n))),
+                        ..NodeAttrs::default()
+                    },
+                },
+                source_offset: 1,
+            });
+            b.freeze(Fidelity::unqualified())
+        };
+        let (g1, g2) = (two(1), two(2));
+        let mut replaced = 0;
+        let mut frags = Vec::new();
+        for (i, g) in [&g1, &g2].into_iter().enumerate() {
+            let t = aetia_model::NodeId(1);
+            let sg = why(g, t, g.node(t).last_ts(), Budgets::unlimited());
+            let before = replaced;
+            frags.push(graphml_subgraph(
+                g,
+                &sg,
+                QueryKind::Why,
+                "x",
+                i,
+                &mut replaced,
+            ));
+            assert_eq!(
+                replaced - before,
+                (i + 1) as u64,
+                "fragment {i}'s own count"
+            );
+        }
+        let out = wrap_graphml_graphs(frags, replaced);
+        assert_eq!(out.matches(r#"key="d_unrepresentable_chars""#).count(), 1);
+        assert!(out.contains(r#"<data key="d_unrepresentable_chars">3</data>"#));
     }
 
     #[test]
@@ -648,6 +727,9 @@ mod tests {
         // A severed frontier without its reason cannot say whether the gap is
         // expected or damage.
         assert!(out.contains(r#"<data key="d_severance_reason">"#));
+        // The pipe lost an inbound edge. Swapped arms would read `outbound`.
+        assert!(out.contains(r#"<data key="d_severed_direction">inbound</data>"#));
+        assert!(!out.contains(r#"<data key="d_severed_direction">outbound</data>"#));
     }
 
     #[test]
