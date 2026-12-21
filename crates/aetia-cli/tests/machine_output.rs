@@ -1001,3 +1001,67 @@ fn graphml_for_a_multi_match_selector_is_one_document() {
     assert!(out.contains(r#"<graph id="g1""#));
     assert!(out.trim_end().ends_with("</graphml>"), "{out}");
 }
+
+/// The replacement count belongs to the whole document, and the accumulation
+/// happens at the dispatch site, so this drives `run_closure_query` over two
+/// matches that each carry control characters (1 and 2). The graph is built
+/// here rather than added to the shared fixtures, which would reach the
+/// goldens, the bench and the eval harness.
+#[test]
+fn graphml_counts_replacements_across_every_graph_at_the_dispatch_site() {
+    use aetia_model::{
+        EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeAttrs, NodeKind, Timestamp,
+    };
+    let mut b = aetia_graph::GraphBuilder::new("fixture", "graphml-dispatch-count");
+    for (n, (entity, file)) in [(1u128, 11u128), (2, 12)].into_iter().enumerate() {
+        let attrs = NodeAttrs {
+            pid: Some(7),
+            cmdline: Some(format!("run{}", "\u{1}".repeat(n + 1))),
+            ..NodeAttrs::default()
+        };
+        b.push(Event {
+            ts: Timestamp(1_000),
+            kind: EdgeKind::Write,
+            src: EntityRef {
+                id: EntityId(entity),
+                kind: NodeKind::Process,
+                attrs,
+            },
+            dst: EntityRef {
+                id: EntityId(file),
+                kind: NodeKind::File,
+                attrs: NodeAttrs {
+                    path: Some(format!("/tmp/out{n}")),
+                    ..NodeAttrs::default()
+                },
+            },
+            source_offset: n as u64,
+        });
+    }
+    let g = b.freeze(Fidelity::unqualified());
+    // Per process and written once: rewriting a snapshot truncates a file
+    // another test may be mapping.
+    let dir = std::env::temp_dir().join(format!("aetia-graphml-dispatch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dirty.aetia");
+    g.write_snapshot(&path).unwrap();
+
+    let (out, _) = run_closure_query(
+        &path,
+        QueryKind::Why,
+        "pid:7",
+        None,
+        None,
+        no_budgets(),
+        Format::Graphml,
+        false,
+        false,
+    )
+    .unwrap();
+    assert_eq!(out.matches("<graph ").count(), 2, "{out}");
+    assert_eq!(out.matches(r#"key="d_unrepresentable_chars""#).count(), 1);
+    assert!(
+        out.contains(r#"<data key="d_unrepresentable_chars">3</data>"#),
+        "{out}"
+    );
+}
