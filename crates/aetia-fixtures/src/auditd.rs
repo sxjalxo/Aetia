@@ -92,7 +92,11 @@ pub fn auditd_damaged_trace(dir: &Path) -> std::io::Result<PathBuf> {
             r#"type=SYSCALL msg=audit(200.000:1): arch=c000003e syscall=257 success=no exit=-2 a0=ffffff9c a1=7f0000000100 a2=0 items=1 ppid=1 pid=400 auid=1000 uid=0 comm="probe" exe="/opt/app/probe""#,
             r#"type=PATH msg=audit(200.000:1): item=0 name="/opt/app/missing.conf" nametype=UNKNOWN"#,
             r#"type=SYSCALL msg=audit(201.000:2): arch=c000003e syscall=42 success=yes exit=0 a0=3 a1=7f0000000300 a2=6e items=0 ppid=1 pid=400 auid=1000 uid=0 comm="probe" exe="/opt/app/probe""#,
-            r#"type=SOCKADDR msg=audit(201.000:2): saddr=01002F72756E2F6170702E736F636B"#,
+            // An UNNAMED unix sockaddr: family 1 and no name at all. This
+            // was "/run/app.sock" until that gained a node; an autobound
+            // socket has nothing to point at, so it is still damage, and
+            // this fixture exists to carry one case per drop class.
+            r#"type=SOCKADDR msg=audit(201.000:2): saddr=0100"#,
             "this line is not an audit record at all",
             r#"type=PATH msg=audit(202.000:3): item=0 name="/opt/app/orphan" inode=5001 dev=08:01 nametype=NORMAL"#,
         ],
@@ -264,7 +268,7 @@ mod tests {
         assert_eq!(c.gap_groups, 1, "the failed syscall");
         assert_eq!(
             c.unsupported_groups, 2,
-            "the unix connect and the orphan PATH"
+            "the unnamed unix sockaddr and the orphan PATH"
         );
         // The spec's manual gate, stated at line level, now computable from
         // outside the crate. This fixture is the one that exercises it with a
