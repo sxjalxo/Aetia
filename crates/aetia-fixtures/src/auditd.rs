@@ -103,6 +103,33 @@ pub fn auditd_damaged_trace(dir: &Path) -> std::io::Result<PathBuf> {
     )
 }
 
+/// Two unrelated processes connect to ONE unix socket, and one of them also
+/// connects to an INET endpoint.
+///
+/// The shared socket is the worst case for a node kind that many processes
+/// point at: if an endpoint were ever traversable, this is the shape that
+/// would make every such process an ancestor of every other. Nothing here
+/// links pid 500 to pid 501 — no clone, no exec, no shared file — so any
+/// reachability between them would come from the socket alone.
+///
+/// The INET connect is present so a test asserting "no edge starts at an
+/// endpoint" covers both endpoint kinds rather than only the new one.
+pub fn auditd_shared_socket_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(
+        dir,
+        "auditd_shared_socket.log",
+        &[
+            // "/run/bus.sock", NUL-terminated.
+            r#"type=SYSCALL msg=audit(300.000:1): arch=c000003e syscall=42 success=yes exit=0 a0=3 a1=7f0000000300 a2=6e items=0 ppid=1 pid=500 auid=1000 uid=0 comm="alpha" exe="/opt/app/alpha""#,
+            r#"type=SOCKADDR msg=audit(300.000:1): saddr=01002F72756E2F6275732E736F636B00"#,
+            r#"type=SYSCALL msg=audit(301.000:2): arch=c000003e syscall=42 success=yes exit=0 a0=3 a1=7f0000000300 a2=6e items=0 ppid=1 pid=501 auid=1000 uid=0 comm="beta" exe="/opt/app/beta""#,
+            r#"type=SOCKADDR msg=audit(301.000:2): saddr=01002F72756E2F6275732E736F636B00"#,
+            r#"type=SYSCALL msg=audit(302.000:3): arch=c000003e syscall=42 success=yes exit=0 a0=4 a1=7f0000000400 a2=10 items=0 ppid=1 pid=500 auid=1000 uid=0 comm="alpha" exe="/opt/app/alpha""#,
+            r#"type=SOCKADDR msg=audit(302.000:3): saddr=020001BBC000020A0000000000000000"#,
+        ],
+    )
+}
+
 /// Pid 400 execs, is re-created by a clone from pid 1, then execs again: two
 /// generations of one pid.
 pub fn auditd_pid_reuse_trace(dir: &Path) -> std::io::Result<PathBuf> {
