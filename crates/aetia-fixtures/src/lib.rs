@@ -13,7 +13,7 @@ use aetia_model::{
 pub mod auditd;
 pub use auditd::{
     auditd_clean_enriched_trace, auditd_clean_trace, auditd_damaged_trace,
-    auditd_false_dependency_trace, auditd_pid_reuse_trace,
+    auditd_false_dependency_trace, auditd_pid_reuse_trace, auditd_shared_socket_trace,
 };
 pub mod synthetic;
 pub use synthetic::{synthetic_trace, SyntheticTargets};

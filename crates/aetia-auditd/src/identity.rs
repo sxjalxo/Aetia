@@ -103,6 +103,32 @@ impl Identities {
         EntityId(hash128("net", &[addr.as_bytes(), &port.to_be_bytes()]))
     }
 
+    /// A unix socket bound to a filesystem path.
+    ///
+    /// Keyed over BYTES, not a `String`: a socket name is whatever the
+    /// caller put in the sockaddr, and a lossy decode would merge names
+    /// that the kernel keeps apart.
+    ///
+    /// There is no namespace or mount scope in the key, because a `connect`
+    /// record carries none -- no `PATH` record, so no dev, no inode, no
+    /// mount id. Two processes in different mount namespaces connecting to
+    /// the same path alias to one entity here. That is a stated cost in
+    /// `limitations.md`, not an oversight: inventing a scope the adapter
+    /// never observed is the error the `arch=` guard exists to avoid.
+    pub fn unix_socket(path: &[u8]) -> EntityId {
+        EntityId(hash128("unix", &[path]))
+    }
+
+    /// A unix socket in the abstract namespace, whose name follows a leading
+    /// NUL and is not a filesystem path.
+    ///
+    /// A SEPARATE domain from `unix_socket`, so an abstract socket whose
+    /// name happens to spell a path cannot collide with the pathname socket
+    /// at that path. They are different objects to the kernel.
+    pub fn unix_abstract(name: &[u8]) -> EntityId {
+        EntityId(hash128("unix-abstract", &[name]))
+    }
+
     /// A uid names an ACCOUNT, not a way of arriving at one, so a login's
     /// `auid` and a `setuid`'s effective uid hash to the same entity. The
     /// parameter was called `auid` while login was the only producer; a
@@ -364,6 +390,40 @@ mod tests {
         assert_ne!(
             hash128("d", &[b"ab".as_slice(), b"c".as_slice()]),
             hash128("d", &[b"a".as_slice(), b"bc".as_slice()])
+        );
+    }
+    /// An abstract socket named "/tmp/foo" and a pathname socket at
+    /// "/tmp/foo" are different objects to the kernel and must be different
+    /// entities here. Two hash domains, rather than one domain with a
+    /// prefix byte, is what makes that true for every spelling instead of
+    /// most of them: a prefix can be forged by a name that starts with it.
+    #[test]
+    fn an_abstract_socket_never_collides_with_a_pathname_socket() {
+        let name = b"/tmp/foo";
+        assert_ne!(
+            Identities::unix_socket(name),
+            Identities::unix_abstract(name)
+        );
+        assert_eq!(Identities::unix_socket(name), Identities::unix_socket(name));
+        assert_ne!(
+            Identities::unix_socket(b"/tmp/foo"),
+            Identities::unix_socket(b"/tmp/bar")
+        );
+    }
+
+    /// An abstract name is an arbitrary byte sequence, not text, so identity
+    /// must not route through a lossy decode. Both of these are invalid
+    /// UTF-8 and would collapse to the same replacement character if the
+    /// identity were taken over a `String`.
+    #[test]
+    fn a_socket_identity_is_taken_over_raw_bytes() {
+        assert_ne!(
+            Identities::unix_abstract(&[0xff, 0x01]),
+            Identities::unix_abstract(&[0xff, 0x02])
+        );
+        assert_eq!(
+            Identities::unix_abstract(&[0xff, 0x01]),
+            Identities::unix_abstract(&[0xff, 0x01])
         );
     }
 }

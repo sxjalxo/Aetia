@@ -197,6 +197,7 @@ No graph library, no database, no async runtime.
 | `Pipe` | pipe UUID | — |
 | `User` | principal UUID | uid, username |
 | `Group` | gid (auditd only) | gid |
+| `UnixSocket` | socket name, hashed over bytes; pathname and abstract sockets key in separate domains (auditd only) | path (the name, escaped for display; an abstract socket is shown and selected as `abstract:<name>`, so it cannot be read as a filesystem path) |
 
 The enum is closed deliberately. Source record types that do not map are
 **dropped and counted**, never silently absorbed. `IngestReport` carries
@@ -235,6 +236,7 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `RunsAsGroup` | Group → Process | authority |
 | `PipeWrite` | Process → Pipe | process content into pipe |
 | `PipeRead` | Pipe → Process | pipe content into process |
+| `ConnectUnix` | Process → UnixSocket | outbound association over a unix socket |
 
 Pipe-mediated flow is representable: a process writing to a pipe is a
 `PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
@@ -2083,7 +2085,7 @@ are measured rather than idle. The baseline also moved from 300 nodes to 200
 `duplicate_edge_ratio_millionths` rose from 379,283 to 896,613, because a
 process making many events over a few files repeats pairs constantly, as real
 telemetry does; and `degree_p50` went from 13 to 24 and `degree_p99` from 260 to
-468. Only three of fifteen edge kinds and two of six node kinds occur.
+468. Only three of sixteen edge kinds and two of seven node kinds occur.
 
 **What is still unproven.** The neighbourhood width, the working-set sizes and
 the window lengths were picked and then measured; none is derived from real
@@ -3305,8 +3307,23 @@ is what applied it correctly:
 
 - Of 290 `connect` calls, **195 name a unix-family sockaddr**. The original design
   called every non-INET sockaddr a gap. A unix connect is a real IPC flow for
-  which §4 has no node kind, so one that reached the kernel lost an edge and is
-  damage; a gap would tell a reader nothing was lost.
+  which §4 then had no node kind, so one that reached the kernel lost an edge and
+  was damage; a gap would have told a reader nothing was lost.
+
+  **Format 10 closed this**: §4 now carries `UnixSocket` and `ConnectUnix`, so a
+  named unix connect is an edge rather than a loss. The reasoning above is kept
+  because it is the record of how the taxonomy decided the case correctly while
+  the model could not hold it — and because the taxonomy, not the node kind, is
+  what this section is about. Two narrower cases remain damage: a sockaddr that
+  named nothing (autobound or unnamed, which has no identity to issue), and any
+  other non-INET family.
+
+  **The effect on the capture's figures is NOT yet measured.** C.7 has not been
+  re-run since format 10, so what the damage count becomes is an expectation and
+  not a reading: the unix-family connects should move out of damage and appear as
+  `ConnectUnix` edges, less however many of the 195 named nothing — a number this
+  project does not have, because it was never broken out. No figure below has
+  been changed on the strength of that expectation.
 - **116 of 411** `O_CREAT` opens created nothing — the `PATH` record says
   `nametype=NORMAL` — so gating a `Create` edge on the flag alone would have
   invented 116 edges. The 295 that did create are exactly the `Create 295` the
@@ -4635,7 +4652,7 @@ Other measured facts the design rests on:
 | non-contiguous serials, from rotation and interleaving | 212 of the 31,893 distinct serials (0.66%), producing 343 reopen events (1.1% of the 32,236 groups); fragment counts 119/59/31/2/1, maximum 6 on one serial |
 | groups with no `SYSCALL` record | **464 of 32,236 (1.4%)** on the fragment basis. 67 carry a `USER_*` record and map to `RunsAs`; the other **397** carry none and are damage. (Merged by serial the same class reads 121, of which 54 carry no `USER_*` record — the figure this row used to publish, on the grouping the adapter does not use.) |
 | failed syscalls | `success=no` on 180 (0.6%) |
-| endpoint identity is available | 295 `SOCKADDR` records for 290 `connect` calls, of which 195 name a unix family |
+| endpoint identity is available | 295 `SOCKADDR` records for 290 `connect` calls, of which 195 name a unix family. Since format 10 those 195 have an identity too, keyed on the socket name (§4); how many of them name nothing, and so still have none, was never broken out |
 
 ### C.2 Reading, the ENRICHED format, and grouping
 
@@ -4760,7 +4777,10 @@ only at exec. `setgid`, `setregid` and `setresgid` take the same reading:
 `RunsAsGroup` from a `Group` node. They were recognised and unrepresentable
 while §4's `NodeKind` carried `User` with no group, and were named as such
 rather than left in the `unmapped syscall` bucket, on the same principle as a
-unix-socket `connect`. `setfsuid` and `setfsgid` stay
+unix sockaddr that names nothing. (That example was a unix-socket `connect`
+until format 10 gave the named case a node, which is the second time this
+principle has outlived its exemplar — the first was this very gid transition.)
+`setfsuid` and `setfsgid` stay
 unmapped with every other syscall: they change the identity used for file-access
 checks alone, not the identity the process acts under, so a `RunsAs` would
 overstate them.
@@ -4817,8 +4837,9 @@ Damage: a header timestamp outside the representable range; a group with no
 `SYSCALL` record and no `USER_*` record either — **397** on the capture, out of
 the 464 with no `SYSCALL` record at all, the other 67 being `USER_*` records that
 map; an unmapped syscall (`sendto`, 11 occurrences); a `connect`
-whose sockaddr is not INET, since a unix connect is a real IPC flow for which §4
-has no node kind; an `O_TMPFILE` open (1 measured), which creates and writes an
+whose sockaddr is neither INET nor a NAMED unix socket — format 10 gave the
+named case a node (§12.2), leaving an autobound or unnamed sockaddr, which has
+no identity to issue, and any other family; an `O_TMPFILE` open (1 measured), which creates and writes an
 anonymous file no `File` node can name; an invalid access mode `O_ACCMODE == 3`
 (0 measured); and
 any group whose `PATH` record, flags, pid or child pid is missing where the
@@ -4911,6 +4932,16 @@ this whole appendix. Both conservation identities hold exactly:
 auditd: lines: 135842   unparseable: 0   grouped: 135842
 groups: 32236   mapped: 28741   gaps: 2829   damaged: 666   reopened serials: 343
 ```
+
+> **This gate has NOT been re-run since format 10.** The counts above were
+> taken when a named unix-socket `connect` was damage; that case is now an
+> edge (§12.2), so `mapped` should rise and `damaged` should fall by the
+> number of named unix connects among the 195. The conservation identities
+> themselves are unaffected in form — every line still lands in a group and
+> every group is still mapped, a gap, or damage — but the counts above are
+> stale until the gate runs again, and nothing in this appendix has been
+> adjusted to predict them.
+
 
 `lines == unparseable + grouped` → 135,842 = 0 + 135,842.
 `mapped + gaps + damaged == groups` → 28,741 + 2,829 + 666 = 32,236.

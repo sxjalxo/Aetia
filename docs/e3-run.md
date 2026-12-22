@@ -13,6 +13,17 @@ scenarios** evaluated, **7 of 7** in §3.1 over 7,301 nodes, three
 `NOT EVALUATED`, exit 1. See [Using it](usage.md) for what that figure means
 and [Limitations](limitations.md) for what bounds it.
 
+> **No openable E3 snapshot exists at format 10.** The `UnixSocket` node kind
+> moved the snapshot format 9 to 10, and `read.rs` refuses on an exact version
+> mismatch, so `e3-v9.aetia` is stranded exactly as every snapshot before it
+> was. **The rebuild has not been run.** Every figure in this document was
+> taken at format 6 or 7 and none of them is invalidated — the graph payload
+> has survived each previous format change bit-for-bit — but nothing here can
+> be *re-verified* until a format 10 rebuild exists, and a reader should not
+> assume the snapshot on disk opens. The CADETS adapter emits no unix sockets,
+> so the rebuild is expected to move node and edge counts not at all; that is
+> an expectation, and this note is here because it has not been checked.
+
 **A re-run today reports the same figure and exits 0.** Since that run, a
 scenario can declare itself outside a dataset's coverage with its evidence
 attached, so §3.8, §3.13 and §3.14 report `NOT COVERED` rather than

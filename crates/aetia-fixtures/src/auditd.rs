@@ -92,9 +92,40 @@ pub fn auditd_damaged_trace(dir: &Path) -> std::io::Result<PathBuf> {
             r#"type=SYSCALL msg=audit(200.000:1): arch=c000003e syscall=257 success=no exit=-2 a0=ffffff9c a1=7f0000000100 a2=0 items=1 ppid=1 pid=400 auid=1000 uid=0 comm="probe" exe="/opt/app/probe""#,
             r#"type=PATH msg=audit(200.000:1): item=0 name="/opt/app/missing.conf" nametype=UNKNOWN"#,
             r#"type=SYSCALL msg=audit(201.000:2): arch=c000003e syscall=42 success=yes exit=0 a0=3 a1=7f0000000300 a2=6e items=0 ppid=1 pid=400 auid=1000 uid=0 comm="probe" exe="/opt/app/probe""#,
-            r#"type=SOCKADDR msg=audit(201.000:2): saddr=01002F72756E2F6170702E736F636B"#,
+            // An UNNAMED unix sockaddr: family 1 and no name at all. This
+            // was "/run/app.sock" until that gained a node; an autobound
+            // socket has nothing to point at, so it is still damage, and
+            // this fixture exists to carry one case per drop class.
+            r#"type=SOCKADDR msg=audit(201.000:2): saddr=0100"#,
             "this line is not an audit record at all",
             r#"type=PATH msg=audit(202.000:3): item=0 name="/opt/app/orphan" inode=5001 dev=08:01 nametype=NORMAL"#,
+        ],
+    )
+}
+
+/// Two unrelated processes connect to ONE unix socket, and one of them also
+/// connects to an INET endpoint.
+///
+/// The shared socket is the worst case for a node kind that many processes
+/// point at: if an endpoint were ever traversable, this is the shape that
+/// would make every such process an ancestor of every other. Nothing here
+/// links pid 500 to pid 501 — no clone, no exec, no shared file — so any
+/// reachability between them would come from the socket alone.
+///
+/// The INET connect is present so a test asserting "no edge starts at an
+/// endpoint" covers both endpoint kinds rather than only the new one.
+pub fn auditd_shared_socket_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(
+        dir,
+        "auditd_shared_socket.log",
+        &[
+            // "/run/bus.sock", NUL-terminated.
+            r#"type=SYSCALL msg=audit(300.000:1): arch=c000003e syscall=42 success=yes exit=0 a0=3 a1=7f0000000300 a2=6e items=0 ppid=1 pid=500 auid=1000 uid=0 comm="alpha" exe="/opt/app/alpha""#,
+            r#"type=SOCKADDR msg=audit(300.000:1): saddr=01002F72756E2F6275732E736F636B00"#,
+            r#"type=SYSCALL msg=audit(301.000:2): arch=c000003e syscall=42 success=yes exit=0 a0=3 a1=7f0000000300 a2=6e items=0 ppid=1 pid=501 auid=1000 uid=0 comm="beta" exe="/opt/app/beta""#,
+            r#"type=SOCKADDR msg=audit(301.000:2): saddr=01002F72756E2F6275732E736F636B00"#,
+            r#"type=SYSCALL msg=audit(302.000:3): arch=c000003e syscall=42 success=yes exit=0 a0=4 a1=7f0000000400 a2=10 items=0 ppid=1 pid=500 auid=1000 uid=0 comm="alpha" exe="/opt/app/alpha""#,
+            r#"type=SOCKADDR msg=audit(302.000:3): saddr=020001BBC000020A0000000000000000"#,
         ],
     )
 }
@@ -264,7 +295,7 @@ mod tests {
         assert_eq!(c.gap_groups, 1, "the failed syscall");
         assert_eq!(
             c.unsupported_groups, 2,
-            "the unix connect and the orphan PATH"
+            "the unnamed unix sockaddr and the orphan PATH"
         );
         // The spec's manual gate, stated at line level, now computable from
         // outside the crate. This fixture is the one that exercises it with a

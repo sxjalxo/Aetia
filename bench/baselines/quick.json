@@ -6,6 +6,7 @@
   "edges_by_kind": {
     "Accept": 0,
     "Connect": 0,
+    "ConnectUnix": 0,
     "Create": 0,
     "Delete": 0,
     "Exec": 0,
@@ -27,6 +28,7 @@
     "NetworkEndpoint": 0,
     "Pipe": 0,
     "Process": 50,
+    "UnixSocket": 0,
     "User": 0
   },
   "query_edges_examined": {
@@ -102,7 +104,7 @@
     "54": 3200,
     "55": 800,
     "6": 800,
-    "60": 432,
+    "60": 448,
     "7": 800,
     "70": 200,
     "71": 268,

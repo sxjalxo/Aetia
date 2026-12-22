@@ -16,7 +16,7 @@ snapshots must be rebuilt rather than converted.
 
 | Schema | 0.3.0 | Unreleased | |
 |---|---|---|---|
-| Snapshot format | 9 | 9 | unchanged |
+| Snapshot format | 9 | **10** | the `UnixSocket` node kind and the `ConnectUnix` edge kind |
 | Query JSON | 4 | 4 | unchanged |
 | Inspect JSON | 6 | 6 | unchanged |
 | Bench results JSON | 3 | 3 | unchanged |
@@ -24,10 +24,55 @@ snapshots must be rebuilt rather than converted.
 | Label file | 2 | 2 | unchanged |
 | GraphML export | | **1** | new: the seventh independently versioned document |
 
-**No other version moved**, and no existing output changed: the text, JSON and
-DOT renderers emit exactly what 0.3.0's did. The golden files for all three are
-unchanged, and the golden suite in `crates/aetia-cli/tests/golden.rs` checks
-every one of them against its committed copy.
+**No other version moved.** A new node kind adds a possible *value* to the
+`kind` field in the query JSON, the inspect output and the GraphML export, and
+none of their key sets changed, so none of those versions moves — the same
+reading format 8's `Group` took. A consumer that switches on the kind name
+will see `UnixSocket` and `ConnectUnix` for the first time, which is a
+compatibility note rather than a schema change.
+
+The golden files did change, but only where they embed the snapshot format
+version as a value: seven occurrences across six files, 9 to 10. Their
+structure is untouched, and the golden suite in
+`crates/aetia-cli/tests/golden.rs` still checks every one against its
+committed copy.
+
+### Unix-domain sockets are representable
+
+A unix-domain `connect` is a real IPC flow. 195 of the 290 `connect` calls on
+the real auditd capture name a unix-family sockaddr, and every one was counted
+as damage because the model had no node to point at. `NodeKind::UnixSocket`
+and `EdgeKind::ConnectUnix` close that.
+
+The edge kind is required, not cosmetic. `EdgeKind::endpoints()` gives each
+kind one legal `(src, dst)` pair and `Event::validate` enforces both ends, so
+reusing `Connect` would have had every unix connect dropped as an invalid
+event rather than stored — worse than the damage it replaced.
+
+A socket cannot bridge unrelated processes. `ConnectUnix` is
+`(Process, UnixSocket)`, so the socket is a destination, and no edge kind any
+adapter emits names an endpoint as a source: a shared bus socket has many
+inbound edges and no outbound ones. Two tests pin that, one structural and one
+walking the worst case, rather than leaving it as an argument.
+
+Two narrower costs are new, and are stated rather than absorbed:
+
+- **A socket name carries no namespace or mount scope**, because a `connect`
+  record carries none — no `PATH` record, so no dev, inode or mount id. Two
+  processes in different mount namespaces connecting to the same path alias to
+  one entity.
+- **An unnamed or autobound sockaddr is still damage.** It has nothing to
+  name, and issuing one identity for all of them would merge every unnamed
+  socket in a trace into a single node.
+
+Pathname and abstract sockets key in separate hash domains, so an abstract
+socket whose name spells a path cannot collide with the pathname socket there.
+Identity is taken over raw bytes, never a `String`, because an abstract name
+need not be UTF-8.
+
+**The real capture's figures are not updated.** C.7 is a manual gate against a
+private capture and has not been re-run since this change, so how the damage
+count actually moves is an expectation and not a reading.
 
 ### Added
 

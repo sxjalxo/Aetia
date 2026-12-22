@@ -156,6 +156,18 @@ The next kind that does not fit will cost another break, another rebuild and
 another nine minutes, and will have to satisfy the array assignment as well,
 which a non-kind change like format 9 never touches.
 
+That sentence was written as a prediction and has since been charged.
+`UnixSocket` arrived at format 10, for a unix-domain `connect` — 195 of the
+290 connects on the auditd capture — and the bill was exactly the one
+described here: both per-kind arrays grew a slot, the block went from 432 to
+448 bytes, the size test demanded its new row, the baseline demanded a
+re-bless, and every format 9 snapshot was stranded. One thing the account
+above does not cover turned up with it. A node kind alone was not enough: a
+`Connect` edge landing on a socket fails `Event::validate`, because each edge
+kind names one legal pair of endpoints, so the change needed a sixteenth edge
+kind as well and widened the second array for a reason this piece had
+attributed only to the first.
+
 That is the intended price, and it is worth seeing it charged to a second,
 unrelated change. A model that is cheap to extend on disk is a model that
 can be extended without anyone noticing, and the whole argument for

@@ -133,6 +133,31 @@ fn foreign_architecture(arch: &str) -> Option<String> {
     }
 }
 
+/// A socket name as text, for DISPLAY only.
+///
+/// Identity is taken over the raw bytes (`Identities::unix_socket`), which
+/// frees this to be lossless rather than lossy: a byte outside printable
+/// ASCII becomes `\xNN` instead of U+FFFD. A replacement character would
+/// merge names that the kernel keeps apart everywhere a reader looks at
+/// them, and would put a raw control byte into the GraphML writer, which has
+/// already shipped one defect of that exact shape.
+fn display_bytes(b: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(b) {
+        if !s.chars().any(char::is_control) {
+            return s.to_string();
+        }
+    }
+    b.iter()
+        .map(|&c| {
+            if c.is_ascii_graphic() || c == b' ' {
+                (c as char).to_string()
+            } else {
+                format!("\\x{c:02x}")
+            }
+        })
+        .collect()
+}
+
 /// An input-derived value, bounded for interpolation into a drop reason.
 ///
 /// A reason becomes a key in `AuditdSource::reasons()`, which lives for the
@@ -193,9 +218,24 @@ fn path_name(rest: &str) -> Option<String> {
 
 enum Sock {
     Inet(String, u16),
-    /// A well-formed sockaddr of a family with no endpoint here (AF_UNIX,
-    /// AF_UNSPEC, anything unrecognised).
+    Unix(UnixName),
+    /// A well-formed sockaddr of a family with no endpoint here (AF_UNSPEC,
+    /// anything unrecognised).
     Other(u16),
+}
+
+/// What an `AF_UNIX` sockaddr named, if anything.
+///
+/// The three cases are genuinely different and only two of them have an
+/// identity: an unnamed socket is not a socket this adapter can point at.
+enum UnixName {
+    /// A filesystem path, up to the first NUL.
+    Pathname(Vec<u8>),
+    /// The abstract namespace: the bytes AFTER a leading NUL. Not a path,
+    /// and not necessarily UTF-8.
+    Abstract(Vec<u8>),
+    /// Autobound or unnamed: no bytes, or nothing but NULs.
+    Unnamed,
 }
 
 /// `saddr` is a hex-encoded raw sockaddr whose first two bytes are the
@@ -235,6 +275,29 @@ fn decode_saddr(hex: &str) -> Result<Sock, &'static str> {
                 .map(|c| format!("{:02x}{:02x}", c[0], c[1]))
                 .collect();
             Ok(Sock::Inet(groups.join(":"), port))
+        }
+        // AF_UNIX. `sockaddr_un` is the 2-byte family followed by up to 108
+        // path bytes. A leading NUL marks the abstract namespace, where the
+        // name is the bytes after it rather than a path.
+        1 => {
+            let tail = &b[2..];
+            let first = tail.first().copied();
+            Ok(Sock::Unix(match first {
+                None | Some(0) => {
+                    let mut name: Vec<u8> = tail.iter().skip(1).copied().collect();
+                    while name.last() == Some(&0) {
+                        name.pop();
+                    }
+                    if name.is_empty() {
+                        UnixName::Unnamed
+                    } else {
+                        UnixName::Abstract(name)
+                    }
+                }
+                Some(_) => {
+                    UnixName::Pathname(tail.iter().copied().take_while(|b| *b != 0).collect())
+                }
+            }))
         }
         f => Ok(Sock::Other(f)),
     }
@@ -495,6 +558,33 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
             // reader nothing was lost.
             let (addr, port) = match decode_saddr(saddr) {
                 Ok(Sock::Inet(a, p)) => (a, p),
+                Ok(Sock::Unix(name)) => {
+                    let (id, shown) = match name {
+                        UnixName::Pathname(p) => (Identities::unix_socket(&p), display_bytes(&p)),
+                        // Prefixed for DISPLAY, so a reader and a selector can both
+                        // tell an abstract socket from a pathname one that spells the
+                        // same bytes. The identity already separates them; this
+                        // separates what a human sees.
+                        UnixName::Abstract(n) => (
+                            Identities::unix_abstract(&n),
+                            format!("abstract:{}", display_bytes(&n)),
+                        ),
+                        // Nothing to name, so nothing to point at. Issuing
+                        // one identity for every unnamed socket would merge
+                        // them into a single node: a false join, which is
+                        // worse than the drop it would replace.
+                        UnixName::Unnamed => {
+                            return unsupported(
+                                "connect to a unix sockaddr that named nothing".to_string(),
+                                lost(ids, pid, Severed::Outbound),
+                            )
+                        }
+                    };
+                    let mut sock = EntityRef::new(id, NodeKind::UnixSocket);
+                    sock.attrs.path = Some(shown);
+                    let proc = process_ref(ids, pid);
+                    return Mapped::Events(vec![ev(EdgeKind::ConnectUnix, proc, sock)]);
+                }
                 Ok(Sock::Other(f)) => {
                     return unsupported(
                         format!("connect to sockaddr family {f} has no endpoint kind"),
@@ -931,19 +1021,90 @@ mod tests {
         }
     }
 
-    /// 195 of 290 measured connects were AF_UNIX. A real IPC flow the model
-    /// cannot hold: unsupported and attributed, not a gap.
+    /// A pathname socket: family 1, then "/tmp/x" and its NUL terminator.
+    /// 195 of the 290 measured connects were AF_UNIX, which is why this edge
+    /// exists at all.
     #[test]
-    fn a_unix_connect_is_unsupported_and_attributed_outbound() {
-        let r = connect_drop("01002F746D702F73");
-        assert!(r.contains("family 1"), "{r}");
-        // Recognised and unrepresentable, not ignored. The gid transition
-        // carried this assertion until it became a `RunsAsGroup` edge, and
-        // an AF_UNIX connect is now the clearest case of the distinction.
-        assert!(
-            !r.contains("unmapped"),
-            "an AF_UNIX connect is recognised, not unmapped: {r}"
+    fn a_pathname_unix_connect_is_a_connect_unix_edge() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=42 success=yes pid=10 ppid=1",
+            "type=SOCKADDR msg=audit(5.0:1): saddr=01002F746D702F7800",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::ConnectUnix);
+        assert_eq!(e[0].dst.kind, NodeKind::UnixSocket);
+        assert_eq!(e[0].dst.attrs.path.as_deref(), Some("/tmp/x"));
+        assert_eq!(e[0].dst.id, Identities::unix_socket(b"/tmp/x"));
+        // The socket is the DESTINATION. Everything that keeps a hub socket
+        // from joining unrelated processes rests on this.
+        assert_eq!(e[0].src.kind, NodeKind::Process);
+    }
+
+    /// An abstract socket is named after a LEADING NUL and is not a
+    /// filesystem path, so it keys in its own domain. Were it keyed as a
+    /// path, an abstract socket spelling "/tmp/x" would silently become the
+    /// same entity as the pathname socket above.
+    #[test]
+    fn an_abstract_unix_connect_keys_in_its_own_domain() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=42 success=yes pid=10 ppid=1",
+            "type=SOCKADDR msg=audit(5.0:1): saddr=0100002F746D702F78",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].kind, EdgeKind::ConnectUnix);
+        assert_eq!(e[0].dst.id, Identities::unix_abstract(b"/tmp/x"));
+        assert_ne!(e[0].dst.id, Identities::unix_socket(b"/tmp/x"));
+        // The DISPLAY must say so too. Separate hash domains keep the two
+        // apart as entities, but a reader seeing `UnixSocket /tmp/x` cannot
+        // tell which one it is, and neither can a selector: without the
+        // prefix, `why /tmp/x` is ambiguous between a real path and an
+        // abstract name that spells one.
+        assert_eq!(
+            e[0].dst.attrs.path.as_deref(),
+            Some("abstract:/tmp/x"),
+            "an abstract socket must be labelled as one"
         );
+    }
+
+    /// An abstract name is arbitrary bytes. Identity is taken over them, and
+    /// the displayed `path` is an escaped rendering rather than a lossy
+    /// decode -- a control byte here reaches the GraphML writer, which has
+    /// already shipped one defect of exactly that shape.
+    #[test]
+    fn an_abstract_name_that_is_not_utf8_keeps_its_identity() {
+        let e = events(&[
+            "type=SYSCALL msg=audit(5.0:1): syscall=42 success=yes pid=10 ppid=1",
+            "type=SOCKADDR msg=audit(5.0:1): saddr=010000FF01",
+        ]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].dst.id, Identities::unix_abstract(&[0xff, 0x01]));
+        let shown = e[0].dst.attrs.path.as_deref().expect("a displayed name");
+        assert!(
+            shown.is_char_boundary(shown.len()) && !shown.contains('\u{fffd}'),
+            "the display must be escaped, not lossy: {shown:?}"
+        );
+    }
+
+    /// An autobound or unnamed socket has NOTHING to name. Issuing an
+    /// identity anyway would merge every unnamed socket in a trace into one
+    /// node, which is a false join -- worse than the drop it replaced.
+    #[test]
+    fn an_unnamed_unix_sockaddr_is_still_unsupported() {
+        for unnamed in ["0100", "01000000"] {
+            let r = connect_drop(unnamed);
+            assert!(r.contains("named nothing"), "{unnamed}: {r}");
+            // Recognised and unrepresentable, not ignored. The gid
+            // transition carried this assertion until it became a
+            // `RunsAsGroup` edge; an AF_UNIX connect carried it next, until
+            // this commit gave it a node; and an unnamed sockaddr is now the
+            // clearest case of the distinction. The invariant has outlived
+            // two of its bearers, so it moves rather than being deleted with
+            // whichever test held it.
+            assert!(
+                !r.contains("unmapped"),
+                "a unix connect is recognised, not unmapped: {r}"
+            );
+        }
     }
 
     #[test]

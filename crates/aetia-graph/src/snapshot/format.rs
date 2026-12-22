@@ -1,6 +1,25 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 10 for the `UnixSocket` node kind and the `ConnectUnix` edge
+/// kind: a unix-domain `connect` is a real IPC flow that reached the kernel,
+/// and 195 of the 290 connects on the real auditd capture are unix-family.
+/// Before this they were counted as damage, because the model had no node to
+/// point at. Both per-kind arrays in `ReportBlock` grew by one slot, taking
+/// the block from 432 to 448 bytes. The edge kind is not cosmetic: `endpoints`
+/// gives each kind exactly one legal `(src, dst)` pair and `Event::validate`
+/// enforces both ends, so a `Connect` landing on a `UnixSocket` would be
+/// dropped as invalid rather than stored. No new section: the socket's name
+/// lives in the existing `path` attribute. Forward-only, as every bump before
+/// it.
+///
+/// Bumped to 9 for the located attribute conflicts: `conflicts_by_attr`
+/// ([u64; 13], one slot per `AttrField`) records WHICH attribute two events
+/// disagreed about, where before a conflict was only counted. The block went
+/// from 328 to 432 bytes. This paragraph was written when 10 was added -- the
+/// 9 bump landed without one, which is the omission the note below exists to
+/// prevent. Forward-only, as every bump before it.
+///
 /// Bumped to 8 for the `Group` node kind and the `RunsAsGroup` edge kind: a
 /// process that changes its group identity now has a node to point at, where
 /// before the adapter could only count the call as damage. Both per-kind
@@ -47,7 +66,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 9;
+pub const FORMAT_VERSION: u32 = 10;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -115,8 +134,8 @@ pub struct ReportBlock {
     pub values_dropped: u64,
     pub assumed_records: u64,
     pub weakly_keyed_entities: u64,
-    pub nodes_by_kind: [u64; 6],
-    pub edges_by_kind: [u64; 15],
+    pub nodes_by_kind: [u64; 7],
+    pub edges_by_kind: [u64; 16],
     /// `attr_conflicts` split by attribute, indexed by `AttrField::as_index()`.
     /// An array, so it follows the other arrays rather than taking a scalar's
     /// slot before them. Appending it took the block from 328 to 432 bytes for
@@ -149,6 +168,13 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 448 = source_name (4) + adapter_version (4) + nineteen u64 counters
+        // and flags (152) + nodes_by_kind [u64; 7] (56) + edges_by_kind
+        // [u64; 16] (128) + conflicts_by_attr [u64; 13] (104). Alignment is 8
+        // and 448 is a multiple of it, so the struct carries no trailing pad.
+        // Format 9's 432 is the same sum over the six node kinds and fifteen
+        // edge kinds it had.
+        //
         // 432 = 328 plus conflicts_by_attr [u64; 13] (104). Alignment is 8 and
         // 432 is a multiple of it, so the struct carries no trailing pad.
         //
@@ -170,6 +196,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            10 => 448,
             9 => 432,
             8 => 328,
             7 => 312,

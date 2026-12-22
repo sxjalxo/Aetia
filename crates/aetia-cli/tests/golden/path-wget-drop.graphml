@@ -60,7 +60,7 @@
     <data key="d_to_matches">1</data>
     <data key="d_complete">true</data>
     <data key="d_source">fixture</data>
-    <data key="d_snapshot_format_version">9</data>
+    <data key="d_snapshot_format_version">10</data>
     <data key="d_snapshot_node_count">5</data>
     <data key="d_snapshot_edge_count">4</data>
     <data key="d_read_truncated">false</data>

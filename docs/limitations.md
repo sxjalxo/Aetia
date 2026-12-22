@@ -376,6 +376,39 @@ Stated here rather than discovered later.
   evidence and not a measurement. The E3 rebuild at format 8 shows the new
   kind and section moved nothing in ingest; it exercises no gid transition,
   because the CADETS adapter reads none.
+- **A unix-socket name carries no namespace or mount scope, and an unnamed
+  one is still damage.** A named unix-domain `connect` now maps to a
+  `ConnectUnix` edge into a `UnixSocket` node, which closed the largest
+  damage class the auditd adapter had with a model cause: 195 of the 290
+  `connect` calls on C.7's capture name a unix-family sockaddr. Two narrower
+  costs replaced it, and neither is an oversight.
+
+  The socket's identity is the socket NAME and nothing else, because a
+  `connect` record carries nothing else — there is no `PATH` record on a
+  connect, so no `dev`, no `inode`, no mount id. Two processes in different
+  mount namespaces or chroots that connect to the same path therefore alias
+  to one entity, and nothing in a snapshot records that they were different
+  sockets. Scoping the key was considered and refused for the same reason the
+  `arch=` guard above exists: the adapter would have to invent a scope it
+  never observed, and a key built from an invention is worse than one with a
+  stated limit. A pathname socket and an abstract socket cannot alias,
+  because they key in separate hash domains, and an abstract one is displayed
+  and selected as `abstract:<name>` so a reader cannot mistake it for a path
+  either.
+
+  An unnamed or autobound sockaddr — family 1 with no name, or nothing but
+  NULs — stays unsupported and attributes its caller outbound. There is
+  nothing to point at, and issuing one identity for every such socket would
+  merge all of them into a single node that many unrelated processes connect
+  to. That is a false join rather than a lost edge, and a false join is worse
+  than the damage it would replace. How many of the 195 name nothing has
+  never been broken out, so the size of this residue is unknown.
+
+  Also unmeasured: C.7 has not been re-run since the change, so what the
+  capture's damage count becomes is an expectation and not a reading. What
+  exists is unit tests over synthetic sockaddrs and two tests that walk a
+  shared socket in a built graph, which is implementation evidence and not a
+  measurement.
 - **CDM group membership is unread, not unrepresentable.** `Principal` in
   `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
   CADETS adapter reads none of it, so a `Group` node is only ever created by

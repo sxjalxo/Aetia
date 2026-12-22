@@ -39,6 +39,9 @@ pub fn describe_node(g: &Graph, id: NodeId) -> String {
                 .unwrap_or_else(|| "?".into())
         ),
         NodeKind::Pipe => "Pipe".to_string(),
+        NodeKind::UnixSocket => {
+            format!("UnixSocket {}", n.path().unwrap_or("(unnamed)"))
+        }
         NodeKind::User => format!("User {}", n.username().unwrap_or("(unnamed)")),
         NodeKind::Group => format!(
             "Group {}",
