@@ -9,6 +9,7 @@ pub enum NodeKind {
     Pipe = 4,
     User = 5,
     Group = 6,
+    UnixSocket = 7,
 }
 
 /// Relationship kinds. Direction is causal influence: `src` influenced `dst`.
@@ -30,10 +31,11 @@ pub enum EdgeKind {
     PipeWrite = 13,
     PipeRead = 14,
     RunsAsGroup = 15,
+    ConnectUnix = 16,
 }
 
 impl NodeKind {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -44,6 +46,7 @@ impl NodeKind {
             NodeKind::Pipe => "Pipe",
             NodeKind::User => "User",
             NodeKind::Group => "Group",
+            NodeKind::UnixSocket => "UnixSocket",
         }
     }
 
@@ -55,13 +58,14 @@ impl NodeKind {
             4 => NodeKind::Pipe,
             5 => NodeKind::User,
             6 => NodeKind::Group,
+            7 => NodeKind::UnixSocket,
             _ => return None,
         })
     }
 }
 
 impl EdgeKind {
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 16;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -81,6 +85,7 @@ impl EdgeKind {
             EdgeKind::PipeWrite => "PipeWrite",
             EdgeKind::PipeRead => "PipeRead",
             EdgeKind::RunsAsGroup => "RunsAsGroup",
+            EdgeKind::ConnectUnix => "ConnectUnix",
         }
     }
 
@@ -100,6 +105,7 @@ impl EdgeKind {
         EdgeKind::PipeWrite,
         EdgeKind::PipeRead,
         EdgeKind::RunsAsGroup,
+        EdgeKind::ConnectUnix,
     ];
 
     pub fn from_u8(v: u8) -> Option<Self> {
@@ -126,6 +132,7 @@ impl EdgeKind {
             PipeWrite => (Process, Pipe),
             PipeRead => (Pipe, Process),
             RunsAsGroup => (Group, Process),
+            ConnectUnix => (Process, UnixSocket),
         }
     }
 }
@@ -157,6 +164,7 @@ mod tests {
             (PipeWrite, Process, Pipe),
             (PipeRead, Pipe, Process),
             (RunsAsGroup, Group, Process),
+            (ConnectUnix, Process, UnixSocket),
         ];
         for (kind, src, dst) in expected {
             assert_eq!(kind.endpoints(), (src, dst), "wrong endpoints for {kind:?}");
@@ -178,7 +186,7 @@ mod tests {
             assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(EdgeKind::from_u8(0), None);
-        assert_eq!(EdgeKind::from_u8(16), None);
+        assert_eq!(EdgeKind::from_u8(17), None);
         for kind in [
             NodeKind::Process,
             NodeKind::File,
@@ -186,20 +194,24 @@ mod tests {
             NodeKind::Pipe,
             NodeKind::User,
             NodeKind::Group,
+            NodeKind::UnixSocket,
         ] {
             assert_eq!(NodeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(NodeKind::from_u8(0), None);
-        assert_eq!(NodeKind::from_u8(7), None);
+        assert_eq!(NodeKind::from_u8(8), None);
     }
 
-    /// Six is the new variant's discriminant and seven is nothing, which is
-    /// what makes this a round-trip test rather than a spelling test.
+    /// Six is the variant's discriminant, which is what makes this a
+    /// round-trip test rather than a spelling test. It once also asserted
+    /// that seven was nothing; seven is now `UnixSocket`, and the
+    /// end-of-enum pin moved to
+    /// `the_unix_socket_kind_round_trips_through_its_discriminant` rather
+    /// than being dropped.
     #[test]
     fn the_group_kind_round_trips_through_its_discriminant() {
         assert_eq!(NodeKind::from_u8(6), Some(NodeKind::Group));
         assert_eq!(NodeKind::Group as u8, 6);
-        assert_eq!(NodeKind::from_u8(7), None);
     }
 
     /// The wire spelling is independent of the Rust variant name, so it is
@@ -260,5 +272,52 @@ mod tests {
                 k.name()
             );
         }
+    }
+    /// Seven is the new variant's discriminant and eight is nothing, which is
+    /// what makes this a round-trip test rather than a spelling test.
+    /// `NodeKind::from_u8` is an explicit match rather than a lookup through
+    /// an `ALL` array, so a variant can exist and still be unreachable by
+    /// discriminant. That failure appears at READ time, long after the write
+    /// that produced the snapshot looked fine.
+    #[test]
+    fn the_unix_socket_kind_round_trips_through_its_discriminant() {
+        assert_eq!(NodeKind::from_u8(7), Some(NodeKind::UnixSocket));
+        assert_eq!(NodeKind::UnixSocket as u8, 7);
+        assert_eq!(NodeKind::from_u8(8), None);
+    }
+
+    /// The wire spelling is independent of the Rust variant name, so it is
+    /// pinned separately from the variant.
+    #[test]
+    fn the_unix_socket_kind_spells_itself_unix_socket() {
+        assert_eq!(NodeKind::UnixSocket.name(), "UnixSocket");
+    }
+
+    /// The socket is the DESTINATION, and this is the assertion that keeps it
+    /// from becoming a transit node: for a socket to gain an out-edge, some
+    /// edge kind would have to name it as `src`, and `Event::validate`
+    /// rejects any event whose ends disagree with this table.
+    ///
+    /// `Connect` is asserted beside it because reusing `Connect` for a unix
+    /// socket was the original design, and it does not work: see the test in
+    /// `event.rs` that pins what `validate` does with it.
+    #[test]
+    fn connect_unix_goes_from_a_process_to_a_socket() {
+        assert_eq!(
+            EdgeKind::ConnectUnix.endpoints(),
+            (NodeKind::Process, NodeKind::UnixSocket)
+        );
+        assert_eq!(
+            EdgeKind::Connect.endpoints(),
+            (NodeKind::Process, NodeKind::NetworkEndpoint)
+        );
+    }
+
+    /// `EdgeKind::from_u8` reads through `ALL`, so a variant missing from
+    /// `ALL` is unreachable by discriminant even though it compiles.
+    #[test]
+    fn connect_unix_is_listed_in_all() {
+        assert_eq!(EdgeKind::from_u8(16), Some(EdgeKind::ConnectUnix));
+        assert!(EdgeKind::ALL.contains(&EdgeKind::ConnectUnix));
     }
 }

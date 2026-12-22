@@ -512,4 +512,40 @@ mod tests {
         assert_eq!(empty.merge_from(&full), 0);
         assert_eq!(empty, full);
     }
+    fn sock_ref(id: u128) -> EntityRef {
+        EntityRef::new(EntityId(id), NodeKind::UnixSocket)
+    }
+
+    /// `ConnectUnix` exists BECAUSE `Connect` cannot carry this. `validate`
+    /// checks both ends against `endpoints()`, and `GraphBuilder::push`
+    /// calls it on every event, so a unix connect sent as `Connect` would
+    /// not be stored at all — it would be dropped and counted, with both
+    /// ends severed, which is worse than the damage the socket node was
+    /// added to remove.
+    ///
+    /// The second half of this test is the one that documents that, and it
+    /// is why the edge kind is not optional.
+    #[test]
+    fn a_unix_connect_validates_only_as_connect_unix() {
+        let good = Event {
+            ts: Timestamp(10),
+            kind: EdgeKind::ConnectUnix,
+            src: proc_ref(1),
+            dst: sock_ref(2),
+            source_offset: 99,
+        };
+        assert_eq!(good.validate(), Ok(()));
+
+        let bad = Event {
+            kind: EdgeKind::Connect,
+            ..good
+        };
+        assert_eq!(
+            bad.validate(),
+            Err(EventInvalid::DstKind {
+                expected: NodeKind::NetworkEndpoint,
+                found: NodeKind::UnixSocket,
+            })
+        );
+    }
 }
