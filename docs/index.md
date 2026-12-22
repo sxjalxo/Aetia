@@ -2,8 +2,8 @@
 
 A provenance substrate for security telemetry. It builds a reproducible
 provenance graph from a supported source, answers five causal queries over
-it with evidence-carrying results, and measures its own behaviour through a
-benchmark harness.
+it with evidence-carrying results, exports an answer as GraphML for other
+tools to read, and measures its own behaviour through a benchmark harness.
 
 Two properties carry the project's weight, and both are enforced by tests
 rather than prose: **a traversal respects time**, and **a dropped record is
