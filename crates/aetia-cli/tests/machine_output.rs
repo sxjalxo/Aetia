@@ -1069,24 +1069,29 @@ fn graphml_counts_replacements_across_every_graph_at_the_dispatch_site() {
     );
 }
 
-/// Every edge's `source_offsets` in the GraphML export, keyed by the edge id
-/// with the `g{index}_e` prefix stripped, with its own `source_offset_count`
-/// checked against the list it counts.
+/// Source offsets keyed by the graph they appear in and the edge that carries
+/// them. The graph index is part of the key because a multi-match selector
+/// emits one `<graph>` per match and the same snapshot edge can appear in more
+/// than one of them, so an edge id alone is not unique in the document.
+type Offsets = std::collections::BTreeMap<(usize, u64), Vec<u64>>;
+
+/// Every edge's `source_offsets` in the GraphML export, keyed by the graph
+/// index and the edge id parsed out of `g{index}_e{id}`, with each edge's own
+/// `source_offset_count` checked against the list it counts.
 ///
 /// Absent offsets mean an empty list: `edge_element` omits the datum when an
 /// edge carries none, which is the one documented place where absent and empty
 /// are the same fact (§13.4.6). The count datum is emitted either way, so a
 /// zero count still has to agree with an empty list.
-fn graphml_edge_offsets(xml: &str) -> std::collections::BTreeMap<u64, Vec<u64>> {
+fn graphml_edge_offsets(xml: &str) -> Offsets {
     use quick_xml::events::Event;
     use quick_xml::reader::Reader;
-    use std::collections::BTreeMap;
 
     let mut reader = Reader::from_str(xml);
-    let mut out: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    let mut out = Offsets::new();
     let mut buf = Vec::new();
     // The edge currently open, its offsets, and its declared count.
-    let mut edge: Option<u64> = None;
+    let mut edge: Option<(usize, u64)> = None;
     let mut offsets: Option<Vec<u64>> = None;
     let mut declared: Option<usize> = None;
     let mut key: Option<String> = None;
@@ -1104,11 +1109,18 @@ fn graphml_edge_offsets(xml: &str) -> std::collections::BTreeMap<u64, Vec<u64>> 
                             let v = a
                                 .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                                 .expect("decodable attribute");
-                            // `g0_e12` -> 12. Splitting on `_e` rather than
-                            // trimming a fixed width, because the graph index
-                            // is not one digit forever.
-                            let (_, num) = v.split_once("_e").expect("edge id is g{i}_e{id}");
-                            id = Some(num.parse::<u64>().expect("numeric edge id"));
+                            // `g10_e12` -> (10, 12). Split rather than trim a
+                            // fixed width: the graph index is not one digit
+                            // forever, and a selector matching ten entities is
+                            // the first thing that would break that.
+                            let (graph, num) =
+                                v.split_once("_e").expect("edge id is g{index}_e{id}");
+                            let graph = graph
+                                .strip_prefix('g')
+                                .expect("graph part of an edge id starts with g")
+                                .parse::<usize>()
+                                .expect("numeric graph index");
+                            id = Some((graph, num.parse::<u64>().expect("numeric edge id")));
                         }
                     }
                     edge = Some(id.expect("edge without an id"));
@@ -1157,10 +1169,13 @@ fn graphml_edge_offsets(xml: &str) -> std::collections::BTreeMap<u64, Vec<u64>> 
                     assert_eq!(
                         n,
                         offs.len(),
-                        "edge {id} declares {n} offsets and carries {}",
+                        "edge {id:?} declares {n} offsets and carries {}",
                         offs.len()
                     );
-                    assert!(out.insert(id, offs).is_none(), "edge id {id} appears twice");
+                    assert!(
+                        out.insert(id, offs).is_none(),
+                        "edge id {id:?} appears twice"
+                    );
                 }
             }
             _ => {}
@@ -1168,6 +1183,54 @@ fn graphml_edge_offsets(xml: &str) -> std::collections::BTreeMap<u64, Vec<u64>> 
         buf.clear();
     }
     out
+}
+
+/// The offsets in one `edges` array, keyed under `graph`.
+fn json_offsets_from(edges: &serde_json::Value, graph: usize, out: &mut Offsets) {
+    for e in edges.as_array().expect("edges array") {
+        let id = e["id"].as_u64().expect("numeric edge id");
+        let mut offs: Vec<u64> = e["source_offsets"]
+            .as_array()
+            .expect("source_offsets array")
+            .iter()
+            .map(|o| o.as_u64().expect("numeric offset"))
+            .collect();
+        offs.sort_unstable();
+        assert!(
+            out.insert((graph, id), offs).is_none(),
+            "edge id {id} appears twice in graph {graph} of the JSON document"
+        );
+    }
+}
+
+/// A closure document's offsets. `results[i]` is the answer GraphML emits as
+/// `g{i}`, so the result's position is the graph index.
+fn json_closure_offsets(json: &str) -> Offsets {
+    let doc: serde_json::Value = serde_json::from_str(json).expect("valid json");
+    let mut out = Offsets::new();
+    for (i, r) in doc["results"]
+        .as_array()
+        .expect("results array")
+        .iter()
+        .enumerate()
+    {
+        json_offsets_from(&r["edges"], i, &mut out);
+    }
+    out
+}
+
+/// Both documents carry the same offsets on the same edges, and the comparison
+/// was not empty.
+///
+/// The non-vacuity check is not decoration: every assertion here is an equality
+/// between two maps, and two empty maps are equal. Without it a fixture that
+/// stopped carrying offsets would turn this into a test that passes against
+/// anything.
+fn assert_offsets_agree(json: Offsets, graphml: &str, what: &str) {
+    assert!(!json.is_empty(), "{what}: the answer carried no edges");
+    let total: usize = json.values().map(Vec::len).sum();
+    assert!(total > 0, "{what}: the answer carried no source offsets");
+    assert_eq!(graphml_edge_offsets(graphml), json, "{what}");
 }
 
 /// Every source offset the GraphML export carries is the same offset, on the
@@ -1187,8 +1250,6 @@ fn graphml_edge_offsets(xml: &str) -> std::collections::BTreeMap<u64, Vec<u64>> 
 /// exactly the failure worth catching.
 #[test]
 fn graphml_and_json_agree_on_every_source_offset() {
-    use std::collections::BTreeMap;
-
     let snap = snapshot("wget-drop");
     let run = |format| {
         run_closure_query(
@@ -1205,33 +1266,162 @@ fn graphml_and_json_agree_on_every_source_offset() {
         .unwrap()
         .0
     };
+    assert_offsets_agree(
+        json_closure_offsets(&run(Format::Json)),
+        &run(Format::Graphml),
+        "why pid:4721 on wget-drop",
+    );
+}
 
-    let doc: serde_json::Value = serde_json::from_str(&run(Format::Json)).expect("valid json");
-    let results = doc["results"].as_array().expect("results array");
-    assert_eq!(results.len(), 1, "this selector matches one entity");
+/// The same agreement where the selector matches two entities, so the document
+/// holds `g0` and `g1`.
+///
+/// This is the case the single-match test cannot reach: with one graph, an edge
+/// id is unique on its own and keying by graph index proves nothing. Here the
+/// two answers are different subgraphs of one snapshot, so a renderer that
+/// wrote the first graph's offsets into the second, or numbered its graphs from
+/// the wrong end, disagrees with the JSON per edge while still emitting every
+/// offset the answer holds.
+#[test]
+fn graphml_and_json_agree_on_offsets_across_several_graphs() {
+    let snap = snapshot("recreated-path");
+    let run = |format| {
+        run_closure_query(
+            &snap,
+            QueryKind::Why,
+            "path:/tmp/vUgefal",
+            None,
+            None,
+            no_budgets(),
+            format,
+            false,
+            false,
+        )
+        .unwrap()
+        .0
+    };
+    let graphml = run(Format::Graphml);
+    // The premise of this test, asserted rather than assumed: a later fixture
+    // change that collapsed these two identities into one would leave every
+    // assertion below passing for the wrong reason.
+    assert_eq!(
+        graphml.matches("<graph ").count(),
+        2,
+        "this selector is expected to match two entities"
+    );
+    assert!(graphml.contains(r#"<graph id="g1""#), "{graphml}");
 
-    let mut from_json: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-    for e in results[0]["edges"].as_array().expect("edges array") {
-        let id = e["id"].as_u64().expect("numeric edge id");
-        let mut offs: Vec<u64> = e["source_offsets"]
-            .as_array()
-            .expect("source_offsets array")
-            .iter()
-            .map(|o| o.as_u64().expect("numeric offset"))
-            .collect();
-        offs.sort_unstable();
-        assert!(
-            from_json.insert(id, offs).is_none(),
-            "edge id {id} appears twice in the JSON document"
-        );
+    let json = json_closure_offsets(&run(Format::Json));
+    assert!(
+        json.keys().any(|(g, _)| *g == 1),
+        "the JSON document carried no second answer: {:?}",
+        json.keys().collect::<Vec<_>>()
+    );
+    assert_offsets_agree(json, &graphml, "why path:/tmp/vUgefal on recreated-path");
+}
+
+/// The same agreement for a `path` answer, which both formats build by a
+/// different route: GraphML emits the hops rather than a closure, and the JSON
+/// comes from `render_json_path` rather than `subgraph_json`.
+///
+/// Both documents still wrap one answer the same way — JSON under `results[0]`
+/// and GraphML as `g0` — so the closure reader works unchanged here. That is a
+/// property of the two formats, not an accident of this test: a path answer
+/// that stopped being wrapped would fail here rather than silently skip.
+///
+/// Unlike the multi-graph and multi-offset cases, this one was **not** shown to
+/// catch a mutation nothing else catches: dropping a route edge is already
+/// caught by `a_route_is_a_graph_of_its_hops`, and the offsets themselves come
+/// from the shared `edge_element`, so a mutation there fails all four of these.
+/// It is kept as a cheap guard on the second document shape, not claimed as new
+/// coverage.
+#[test]
+fn graphml_and_json_agree_on_a_path_answer_s_offsets() {
+    let snap = snapshot("wget-drop");
+    let run = |format| {
+        run_path_query(&snap, "pid:4721", "/tmp/vUgefal", "0", format, false)
+            .unwrap()
+            .0
+    };
+    assert_offsets_agree(
+        json_closure_offsets(&run(Format::Json)),
+        &run(Format::Graphml),
+        "path pid:4721 -> /tmp/vUgefal on wget-drop",
+    );
+}
+
+/// The same agreement for an edge carrying more than one offset.
+///
+/// Every shared fixture gives each edge exactly one, so nothing above
+/// distinguishes "the offsets agree" from "the single offset agrees" — a
+/// renderer emitting only the first, or only the last, of an edge's offsets
+/// would pass all three. Duplicate-edge collapse is what produces several: two
+/// events agreeing on source, destination, kind **and** timestamp become one
+/// edge holding both offsets.
+///
+/// The graph is built here rather than added to the shared fixtures, which
+/// would reach the goldens, the bench and the eval harness.
+#[test]
+fn graphml_and_json_agree_when_one_edge_carries_several_offsets() {
+    use aetia_model::{
+        EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeAttrs, NodeKind, Timestamp,
+    };
+    let mut b = aetia_graph::GraphBuilder::new("fixture", "offsets-crosscheck-collapse");
+    for off in [5u64, 9, 23] {
+        b.push(Event {
+            ts: Timestamp(1_000),
+            kind: EdgeKind::Write,
+            src: EntityRef {
+                id: EntityId(1),
+                kind: NodeKind::Process,
+                attrs: NodeAttrs {
+                    pid: Some(31),
+                    ..NodeAttrs::default()
+                },
+            },
+            dst: EntityRef {
+                id: EntityId(2),
+                kind: NodeKind::File,
+                attrs: NodeAttrs {
+                    path: Some("/tmp/collapsed".into()),
+                    ..NodeAttrs::default()
+                },
+            },
+            source_offset: off,
+        });
     }
+    b.dedupe_edges();
+    let g = b.freeze(Fidelity::unqualified());
+    // Per process and written once: rewriting a snapshot truncates a file
+    // another test may be mapping.
+    let dir = std::env::temp_dir().join(format!("aetia-offsets-collapse-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("collapsed.aetia");
+    g.write_snapshot(&path).unwrap();
 
-    // Not vacuous: an empty comparison would pass against anything, and these
-    // two assertions are the only thing standing between this test and a
-    // fixture that stops carrying offsets.
-    assert!(!from_json.is_empty(), "the answer carried no edges");
-    let total: usize = from_json.values().map(Vec::len).sum();
-    assert!(total > 0, "the answer carried no source offsets");
-
-    assert_eq!(graphml_edge_offsets(&run(Format::Graphml)), from_json);
+    let run = |format| {
+        run_closure_query(
+            &path,
+            QueryKind::Why,
+            "path:/tmp/collapsed",
+            None,
+            None,
+            no_budgets(),
+            format,
+            false,
+            false,
+        )
+        .unwrap()
+        .0
+    };
+    let json = json_closure_offsets(&run(Format::Json));
+    // The premise: collapse really did leave one edge holding three offsets.
+    // Without this, a build that stopped collapsing would silently return this
+    // test to the single-offset case the others already cover.
+    assert_eq!(
+        json.values().map(Vec::len).max(),
+        Some(3),
+        "expected one edge carrying three offsets: {json:?}"
+    );
+    assert_offsets_agree(json, &run(Format::Graphml), "a collapsed edge's offsets");
 }

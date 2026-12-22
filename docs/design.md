@@ -3750,17 +3750,28 @@ Offsets are emitted in the order `source_offsets()` returns them, which is the
 order the snapshot stores; the renderer sorts nothing. A test pins that every
 stored edge is one element carrying its offsets, in that order.
 
-A second test compares them to the query JSON's.
-`graphml_and_json_agree_on_every_source_offset` runs one `why` through the
-dispatch twice, once as JSON and once as GraphML, and compares the offsets
-**per edge**, keyed by edge id with the `g{index}_e` prefix stripped, each
-edge's list sorted. Per edge, not document-wide: the same
+Four tests compare them to the query JSON's, each running one query through the
+dispatch twice, once as JSON and once as GraphML, and comparing the offsets
+**per edge**, keyed by the graph index and the edge id parsed out of
+`g{index}_e{id}`, each edge's list sorted. Per edge, not document-wide: the same
 offsets attached to the wrong edges leave both documents well-formed, each
 passing its own gate, and a multiset of every offset in the document would not
-notice. The test also checks each edge's `source_offset_count` against the list
-it counts, and refuses to pass on an empty comparison. Both documents are
-driven through `run_closure_query`, so what is compared is what the CLI emits,
-not what the renderers return in isolation.
+notice. Each also checks every edge's `source_offset_count` against the list it
+counts, and refuses to pass on an empty comparison, since two empty maps are
+equal. Both documents are driven through the query entry points, so what is
+compared is what the CLI emits, not what the renderers return in isolation.
+
+The four cover a single-match `why`, a selector matching two entities (so the
+document holds `g0` and `g1`), a `path` answer, and an edge carrying several
+offsets after duplicate-edge collapse. The last two cases exist because the
+first two cannot reach them: with one graph an edge id is unique on its own, so
+keying by graph index proves nothing, and every shared fixture gives each edge
+exactly one offset, so nothing else distinguishes "the offsets agree" from "the
+single offset agrees". Both were confirmed by mutation — pinning every edge id
+to `g0` fails only the multi-graph case, and emitting only an edge's first
+offset fails only the collapse case. The `path` case was **not** shown to catch
+a mutation nothing else catches, and is kept as a guard on the second document
+shape rather than as new coverage.
 
 `source_offsets()` returns an empty slice when a
 rotted offset index makes it fail closed. The edge then carries
