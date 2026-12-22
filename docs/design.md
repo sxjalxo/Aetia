@@ -3748,8 +3748,21 @@ Edge keys: `edge_kind` (`attr.name="kind"`), `ts` (RFC 3339), `source_offsets`
 
 Offsets are emitted in the order `source_offsets()` returns them, which is the
 order the snapshot stores; the renderer sorts nothing. A test pins that every
-stored edge is one element carrying its offsets, in that order. No test compares
-them to the JSON document's. `source_offsets()` returns an empty slice when a
+stored edge is one element carrying its offsets, in that order.
+
+A second test compares them to the query JSON's.
+`graphml_and_json_agree_on_every_source_offset` runs one `why` through the
+dispatch twice, once as JSON and once as GraphML, and compares the offsets
+**per edge**, keyed by edge id with the `g{index}_e` prefix stripped, each
+edge's list sorted. Per edge, not document-wide: the same
+offsets attached to the wrong edges leave both documents well-formed, each
+passing its own gate, and a multiset of every offset in the document would not
+notice. The test also checks each edge's `source_offset_count` against the list
+it counts, and refuses to pass on an empty comparison. Both documents are
+driven through `run_closure_query`, so what is compared is what the CLI emits,
+not what the renderers return in isolation.
+
+`source_offsets()` returns an empty slice when a
 rotted offset index makes it fail closed. The edge then carries
 `source_offset_count` 0 and **no** `source_offsets` datum, never an invented ordinal — the refusal
 `EdgeView::source_offset` documents: a record ordinal is the evidence this crate

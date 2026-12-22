@@ -1068,3 +1068,170 @@ fn graphml_counts_replacements_across_every_graph_at_the_dispatch_site() {
         "{out}"
     );
 }
+
+/// Every edge's `source_offsets` in the GraphML export, keyed by the edge id
+/// with the `g{index}_e` prefix stripped, with its own `source_offset_count`
+/// checked against the list it counts.
+///
+/// Absent offsets mean an empty list: `edge_element` omits the datum when an
+/// edge carries none, which is the one documented place where absent and empty
+/// are the same fact (§13.4.6). The count datum is emitted either way, so a
+/// zero count still has to agree with an empty list.
+fn graphml_edge_offsets(xml: &str) -> std::collections::BTreeMap<u64, Vec<u64>> {
+    use quick_xml::events::Event;
+    use quick_xml::reader::Reader;
+    use std::collections::BTreeMap;
+
+    let mut reader = Reader::from_str(xml);
+    let mut out: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    let mut buf = Vec::new();
+    // The edge currently open, its offsets, and its declared count.
+    let mut edge: Option<u64> = None;
+    let mut offsets: Option<Vec<u64>> = None;
+    let mut declared: Option<usize> = None;
+    let mut key: Option<String> = None;
+
+    loop {
+        match reader.read_event_into(&mut buf).expect("well-formed xml") {
+            Event::Eof => break,
+            Event::Start(e) => {
+                let name = e.name().as_ref().to_owned();
+                if name == "edge" {
+                    let mut id = None;
+                    for a in e.attributes() {
+                        let a = a.expect("good attribute");
+                        if a.key.as_ref() == "id" {
+                            let v = a
+                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                .expect("decodable attribute");
+                            // `g0_e12` -> 12. Splitting on `_e` rather than
+                            // trimming a fixed width, because the graph index
+                            // is not one digit forever.
+                            let (_, num) = v.split_once("_e").expect("edge id is g{i}_e{id}");
+                            id = Some(num.parse::<u64>().expect("numeric edge id"));
+                        }
+                    }
+                    edge = Some(id.expect("edge without an id"));
+                    offsets = None;
+                    declared = None;
+                } else if name == "data" {
+                    for a in e.attributes() {
+                        let a = a.expect("good attribute");
+                        if a.key.as_ref() == "key" {
+                            key = Some(
+                                a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                    .expect("decodable attribute")
+                                    .into_owned(),
+                            );
+                        }
+                    }
+                }
+            }
+            Event::Text(t) => {
+                let text = t
+                    .xml_content(quick_xml::XmlVersion::Implicit1_0)
+                    .into_owned();
+                match key.as_deref() {
+                    Some("d_source_offsets") if edge.is_some() => {
+                        let mut v: Vec<u64> = text
+                            .split_whitespace()
+                            .map(|o| o.parse().expect("numeric offset"))
+                            .collect();
+                        v.sort_unstable();
+                        offsets = Some(v);
+                    }
+                    Some("d_source_offset_count") if edge.is_some() => {
+                        declared = Some(text.trim().parse().expect("numeric count"));
+                    }
+                    _ => {}
+                }
+            }
+            Event::End(e) => {
+                let name = e.name().as_ref().to_owned();
+                if name == "data" {
+                    key = None;
+                } else if name == "edge" {
+                    let id = edge.take().expect("</edge> without <edge>");
+                    let offs = offsets.take().unwrap_or_default();
+                    let n = declared.take().expect("edge without a source_offset_count");
+                    assert_eq!(
+                        n,
+                        offs.len(),
+                        "edge {id} declares {n} offsets and carries {}",
+                        offs.len()
+                    );
+                    assert!(out.insert(id, offs).is_none(), "edge id {id} appears twice");
+                }
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+/// Every source offset the GraphML export carries is the same offset, on the
+/// same edge, that the query JSON carries for the same answer.
+///
+/// This is the one agreement between the two documents that reading them
+/// cannot establish. `source_offsets` is the evidence an answer rests on — the
+/// byte ranges of the source log that produced each edge — and the two
+/// renderers derive it independently: JSON emits an array, GraphML a
+/// space-joined string plus a separate count. A renderer that dropped an
+/// offset, or attached one to the wrong edge, would leave both documents
+/// individually well-formed, each passing its own gate, and quietly
+/// disagreeing about which bytes support the answer.
+///
+/// The comparison is **per edge**. A document-wide multiset of every offset
+/// would pass even if every offset were attached to the wrong edge, which is
+/// exactly the failure worth catching.
+#[test]
+fn graphml_and_json_agree_on_every_source_offset() {
+    use std::collections::BTreeMap;
+
+    let snap = snapshot("wget-drop");
+    let run = |format| {
+        run_closure_query(
+            &snap,
+            QueryKind::Why,
+            "pid:4721",
+            None,
+            None,
+            no_budgets(),
+            format,
+            false,
+            false,
+        )
+        .unwrap()
+        .0
+    };
+
+    let doc: serde_json::Value = serde_json::from_str(&run(Format::Json)).expect("valid json");
+    let results = doc["results"].as_array().expect("results array");
+    assert_eq!(results.len(), 1, "this selector matches one entity");
+
+    let mut from_json: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    for e in results[0]["edges"].as_array().expect("edges array") {
+        let id = e["id"].as_u64().expect("numeric edge id");
+        let mut offs: Vec<u64> = e["source_offsets"]
+            .as_array()
+            .expect("source_offsets array")
+            .iter()
+            .map(|o| o.as_u64().expect("numeric offset"))
+            .collect();
+        offs.sort_unstable();
+        assert!(
+            from_json.insert(id, offs).is_none(),
+            "edge id {id} appears twice in the JSON document"
+        );
+    }
+
+    // Not vacuous: an empty comparison would pass against anything, and these
+    // two assertions are the only thing standing between this test and a
+    // fixture that stops carrying offsets.
+    assert!(!from_json.is_empty(), "the answer carried no edges");
+    let total: usize = from_json.values().map(Vec::len).sum();
+    assert!(total > 0, "the answer carried no source offsets");
+
+    assert_eq!(graphml_edge_offsets(&run(Format::Graphml)), from_json);
+}
