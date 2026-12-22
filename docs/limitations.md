@@ -392,7 +392,9 @@ Stated here rather than discovered later.
   `arch=` guard above exists: the adapter would have to invent a scope it
   never observed, and a key built from an invention is worse than one with a
   stated limit. A pathname socket and an abstract socket cannot alias,
-  because they key in separate hash domains.
+  because they key in separate hash domains, and an abstract one is displayed
+  and selected as `abstract:<name>` so a reader cannot mistake it for a path
+  either.
 
   An unnamed or autobound sockaddr — family 1 with no name, or nothing but
   NULs — stays unsupported and attributes its caller outbound. There is

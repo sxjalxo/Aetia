@@ -561,7 +561,14 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
                 Ok(Sock::Unix(name)) => {
                     let (id, shown) = match name {
                         UnixName::Pathname(p) => (Identities::unix_socket(&p), display_bytes(&p)),
-                        UnixName::Abstract(n) => (Identities::unix_abstract(&n), display_bytes(&n)),
+                        // Prefixed for DISPLAY, so a reader and a selector can both
+                        // tell an abstract socket from a pathname one that spells the
+                        // same bytes. The identity already separates them; this
+                        // separates what a human sees.
+                        UnixName::Abstract(n) => (
+                            Identities::unix_abstract(&n),
+                            format!("abstract:{}", display_bytes(&n)),
+                        ),
                         // Nothing to name, so nothing to point at. Issuing
                         // one identity for every unnamed socket would merge
                         // them into a single node: a false join, which is
@@ -1047,6 +1054,16 @@ mod tests {
         assert_eq!(e[0].kind, EdgeKind::ConnectUnix);
         assert_eq!(e[0].dst.id, Identities::unix_abstract(b"/tmp/x"));
         assert_ne!(e[0].dst.id, Identities::unix_socket(b"/tmp/x"));
+        // The DISPLAY must say so too. Separate hash domains keep the two
+        // apart as entities, but a reader seeing `UnixSocket /tmp/x` cannot
+        // tell which one it is, and neither can a selector: without the
+        // prefix, `why /tmp/x` is ambiguous between a real path and an
+        // abstract name that spells one.
+        assert_eq!(
+            e[0].dst.attrs.path.as_deref(),
+            Some("abstract:/tmp/x"),
+            "an abstract socket must be labelled as one"
+        );
     }
 
     /// An abstract name is arbitrary bytes. Identity is taken over them, and

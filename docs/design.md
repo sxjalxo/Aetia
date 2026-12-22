@@ -197,7 +197,7 @@ No graph library, no database, no async runtime.
 | `Pipe` | pipe UUID | — |
 | `User` | principal UUID | uid, username |
 | `Group` | gid (auditd only) | gid |
-| `UnixSocket` | socket name, hashed over bytes (auditd only) | path (the name, escaped for display) |
+| `UnixSocket` | socket name, hashed over bytes; pathname and abstract sockets key in separate domains (auditd only) | path (the name, escaped for display; an abstract socket is shown and selected as `abstract:<name>`, so it cannot be read as a filesystem path) |
 
 The enum is closed deliberately. Source record types that do not map are
 **dropped and counted**, never silently absorbed. `IngestReport` carries
