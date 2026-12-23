@@ -79,11 +79,11 @@ fn io<E: std::fmt::Display>(e: E) -> SourceError {
 /// `UnknownProvenanceNode` at index 3 and every later index names a different
 /// record: index 11 is `Event` under CDM18 and `SrcSinkObject` under CDM20. A
 /// lookup through the wrong release's table therefore cannot fail -- it
-/// succeeds and lies, and raises nothing. Across those two releases every
-/// `Event` lands on another name, so no edge is built and only drop counts
-/// that read as gaps remain. Refusing is the only honest outcome, and it
-/// belongs here rather than in a counter, because no part of such a read is
-/// salvageable.
+/// succeeds and lies, and raises nothing. Across those two releases entities
+/// take the wrong kinds and every `Event` lands on another name, so no edge,
+/// and therefore no node, reaches the graph. Refusing is the only honest
+/// outcome, and it belongs here rather than in a counter, because no part of
+/// such a read is salvageable.
 const WRONG_VERSION: &str = "the TCCDMDatum union's branch order is version-specific and this build has a table for CDM18 and CDM20 only: another release's records would be misnamed rather than refused, so the read stops here";
 
 /// Why a record that contradicts its stream's release ends the read.
@@ -108,10 +108,11 @@ fn root_namespace(schema: &Schema) -> Option<&str> {
 ///
 /// `Ok(None)` means the schema declared no namespace, which is allowed: the
 /// reduced schemas written by hand for `--schema`, and this module's own test
-/// schema, omit it. Those are NAMED V18 by the caller and still verified per
-/// record, so on a reduced schema paired with CDM20 data the latch ends the
-/// stream before a record is named through the wrong table. Pass one counts
-/// that as a truncated read; it does not fail the build.
+/// schema, omit it. Those are NAMED V18 by the caller, and the first record
+/// carrying a `CDMVersion` is checked against that. So a reduced schema that
+/// has the field, paired with CDM20 data, ends the stream there, which pass
+/// one counts as a truncated read rather than failing the build. One without
+/// the field is never checked.
 fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, SourceError> {
     let Some(ns) = root_namespace(schema) else {
         return Ok(None);
@@ -159,8 +160,8 @@ pub struct RecordStream {
     next_ordinal: u64,
     done: bool,
     /// The release this stream is, resolved at open. A schema with no
-    /// namespace yields V18, which the per-record latch then confirms or
-    /// refuses.
+    /// namespace yields V18, which the latch below then confirms or refuses
+    /// if a record declares a version.
     version: CdmVersion,
     /// Whether the envelope's own `CDMVersion` has been read yet. The schema
     /// is checked at open, but a schema that declares no namespace says

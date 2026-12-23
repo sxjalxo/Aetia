@@ -450,19 +450,23 @@ Stated here rather than discovered later.
   never defined`, or `whose subject was never defined`, which the taxonomy
   otherwise calls damage. The entity lines of the build summary show what was
   refused; they do not say which events named it.
-- **A CDM20 record that contradicts itself is counted, and its reason is never
-  printed.** A `RecordType` that disagrees with the union index is damage. The
-  CADETS build prints `malformed` as a bare count, so the reason, which names
-  both, reaches a library caller and not the command line.
-- **A CDM version disagreement leaves a partial snapshot, not a refused
-  build.** Pass one records a per-record error as `malformed` and `truncated`
-  and discards its message. So a stream whose `CDMVersion` disagrees with the
-  release settled at open, the usual case being CDM20 data through a
-  `--schema` that declares no namespace, builds a PARTIAL snapshot and exits 0
-  unless `--strict` is given. Its source reads as the release settled at open,
-  and the advice to supply a schema that declares its namespace is never
-  printed. A namespace the adapter does not read, or a mix of releases across
-  inputs, does fail the build with its message.
+- **A CDM20 record whose `RecordType` contradicts its union index is counted,
+  and the reason is never printed.** It is damage, and the read goes on past
+  it. The CADETS build prints `malformed` as a bare count, so the reason, which
+  names both, reaches a library caller and not the command line.
+- **A CDM version disagreement leaves a truncated snapshot, usually an empty
+  one, and exits 0.** The usual case is CDM20 data through a `--schema` that
+  declares no namespace, so is taken for CDM18. The first record that carries a
+  `CDMVersion` ends the stream, so for such an input the snapshot holds
+  nothing, and its source reads `cadets`. The summary says `READ TRUNCATED: a
+  decode error stopped the Avro stream`, which **blames a decode error for a
+  version mismatch**: the file is not damaged, the schema is wrong for it. Pass
+  one counts any per-record error as `malformed` and `truncated` and discards
+  its message, so the advice to supply a schema that declares its namespace is
+  never printed. `--strict` fails the build. Only the first `CDMVersion` in
+  each input is compared, and a schema that carries none is never checked. A
+  namespace the adapter does not read, or a mix of releases across inputs, does
+  fail the build with its message.
 - **CDM20 has been read from fixtures only.** No E5 record has been read: the
   real-data gate is pending and has never executed. The CDM20 fixtures generate
   their schema from the adapter's own branch and `RecordType` tables, so they

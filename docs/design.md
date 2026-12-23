@@ -4254,8 +4254,9 @@ both releases and both files, because a snapshot records one source name.
 
 That name is `cadets` for CDM18, as it always was, and `cadets20` for CDM20.
 **No schema version moved for it.** It is a new value in a string slot the
-report block already had, the reading the query, inspect and GraphML documents
-took of the new kind names that came with formats 8 and 10.
+report block already had, the reading the query and inspect documents took of
+`Group` at format 8, and they and the GraphML export took of `UnixSocket` at
+format 10.
 
 The reason another release is refused is specific, and it is not a matter of
 missing fields. A decoded Avro union carries only its branch *index*, so naming
@@ -4265,9 +4266,13 @@ can tell the two apart, but CDM20 inserts `UnknownProvenanceNode` at index 3
 and shifts every later index by one: index 11 is `Event` under CDM18 and
 `SrcSinkObject` under CDM20, and index 12 turns `UnitDependency` into `Event`.
 The lookup therefore cannot fail. It returns the wrong record name and raises
-nothing: reading either release through the other's table, every `Event` lands
-on another name, so no edge is built and all there is to see is drop counts
-that read as gaps. That is the one failure mode this project treats as
+nothing. Entities are filed under the wrong kinds: a CDM20 `Subject` read
+through CDM18's table is a `File` and a CDM20 `FileObject` a `Pipe`, and a
+CDM18 `UnnamedPipeObject` read through CDM20's is a `File`. Reading either
+release this way, every `Event` also lands on another name, so no edge is built,
+and since a node enters the graph only with an edge the snapshot holds nothing.
+The build still succeeds, and what it prints is entity and drop counts, most of
+which read as gaps. That is the one failure mode this project treats as
 unacceptable. A release this adapter has no table for is refused rather than
 read through one of the two it has.
 
@@ -4278,16 +4283,20 @@ always both present, and they do not end the same way:
    a `--schema` file is read up front, so a wrong version is usually knowable
    with no records read at all. The build fails and writes no snapshot.
 2. **The envelope's own `CDMVersion`, on the first record that carries one.**
-   It is latched, so the comparison happens once per input rather than once per
-   record. A value that is not the release settled at open ends the stream
-   there. Through a namespace-less schema this is what stops a CDM20 trace,
-   taken for CDM18, from being mapped through CDM18's table.
+   It is latched: only that first value in each input is compared, and a later
+   record declaring another version is not noticed. A value that is not the
+   release settled at open ends the stream there. Through a namespace-less
+   schema this is what stops a CDM20 trace, taken for CDM18, from being mapped
+   through CDM18's table, provided the schema carries `CDMVersion`. With
+   neither a namespace nor that field, nothing checks the assumption.
 
 Check 1 is a refusal of the build. **Check 2 is not, at the command line.**
 Pass one treats the error as it treats a decode error: it counts one malformed
-record, marks the read truncated, and the build writes a PARTIAL snapshot and
-exits 0, holding only what preceded the disagreement, which for a wholly
-mismatched input is nothing. `--strict` fails such a build. The reason, with its
+record, marks the read truncated, and the build writes a snapshot marked
+PARTIAL and exits 0, holding only what preceded the disagreement. For a wholly
+mismatched input that is nothing: the snapshot is empty. The summary blames a
+decode error (`READ TRUNCATED: a decode error stopped the Avro stream`) though
+the fault is the version. `--strict` fails such a build. The reason, with its
 advice to supply a schema that declares its namespace, is available from the
 library and is not printed (`limitations.md`). An earlier version of this
 section said that neither check was a counted anomaly or governed by
@@ -4310,14 +4319,17 @@ additional envelope fields. Comparing the two schemas shows that it missed
 required to nullable, `Event.name` becoming `Event.names` with its type changed
 from `string` to `array<string>`, two fields inserted mid-record
 (`Host.ta1Version` and `NetFlowObject.initTcpSeqNum`), the removal of
-`FILE_OBJECT_NAMED_PIPE`, and new symbols in five enums. **All of those cost
-nothing**, and that was not foreseen. Fields are read by name and unions are
-unwrapped recursively, so neither position nor nullability matters. The adapter
-reads none of the three things that changed incompatibly: a search of its
-source for `hostId` finds nothing, the only `"name"` hits are schema literals
-inside tests, and a search of every crate for `NAMED_PIPE` finds nothing. A new
-enum symbol on something unmapped is never consulted, and a new event type is
-an ordinary counted gap.
+`FILE_OBJECT_NAMED_PIPE`, and new symbols in five enums. **None of those needed
+a line of mapping code**, and that was not foreseen. Fields are read by name
+and unions are unwrapped recursively, so neither position nor nullability
+matters. The adapter reads none of the three things that changed incompatibly:
+a search of its source for `hostId` finds nothing, the only `"name"` hits are
+schema literals inside tests, and a search of every crate for `NAMED_PIPE`
+finds nothing. A new enum symbol on something unmapped is never consulted, and
+a new event type is an ordinary counted gap. That is the cost in code, not in
+what a reader gets: three of the new event types, `EVENT_SPLICE`,
+`EVENT_VMSPLICE` and `EVENT_TEE`, move data, and leaving them unmapped loses it
+(`limitations.md`).
 
 #### Reading the drop breakdown
 
