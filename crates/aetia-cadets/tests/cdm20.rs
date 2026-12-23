@@ -1,6 +1,8 @@
-use aetia_cadets::{variant, CadetsSource, CdmVersion, RecordStream};
-use aetia_fixtures as fixtures;
-use aetia_model::Source;
+use std::path::{Path, PathBuf};
+
+use aetia_cadets::{variant, write_ocf, CadetsSource, CdmVersion, RecordStream};
+use aetia_fixtures::{self as fixtures, cdm_uuid};
+use aetia_model::{EdgeKind, EntityId, NodeKind, Source, SourceError};
 use apache_avro::types::Value;
 
 fn tmpdir(name: &str) -> std::path::PathBuf {
@@ -75,4 +77,181 @@ fn the_ipc_trace_decodes_to_the_records_it_claims() {
     let s = CadetsSource::open(&[p], None).expect("opens");
     assert_eq!(s.index_counts().records, 11);
     assert_eq!(s.index_counts().malformed, 0);
+}
+
+/// The fixture's six `IpcObject` subtypes that map, with the uuid each has.
+const PIPE_MAPPED: [(u8, &str); 6] = [
+    (1, "IPC_OBJECT_PIPE_NAMED"),
+    (2, "IPC_OBJECT_PIPE_UNNAMED"),
+    (3, "IPC_OBJECT_SOCKET_ABSTRACT"),
+    (4, "IPC_OBJECT_SOCKET_PAIR"),
+    (5, "IPC_OBJECT_SOCKET_PATHNAME"),
+    (6, "IPC_OBJECT_SOCKET_UNNAMED"),
+];
+
+/// A field under an envelope's `datum`, unwrapped from its nullable union.
+fn datum_field<'v>(envelope: &'v mut Value, name: &str) -> &'v mut Value {
+    let Value::Record(fields) = envelope else {
+        panic!("expected an envelope record");
+    };
+    let Some((_, Value::Union(_, record))) = fields.iter_mut().find(|(k, _)| k == "datum") else {
+        panic!("expected a union datum");
+    };
+    let Value::Record(fields) = record.as_mut() else {
+        panic!("expected a record under the union");
+    };
+    match fields.iter_mut().find(|(k, _)| k == name) {
+        Some((_, Value::Union(_, value))) => value,
+        other => panic!("expected a nullable field {name}, got {other:?}"),
+    }
+}
+
+/// The IPC fixture's objects and process, followed by a write and a read by
+/// that process on every object that maps. The fixture itself writes to one
+/// socket only, so the other five would never be an endpoint of anything.
+///
+/// Each event is the fixture's own, edited, so the container stays the
+/// fixture's: a real sixteen branch union.
+fn ipc_traffic_trace(dir: &Path) -> PathBuf {
+    let base = fixtures::cdm20_ipc_trace(dir).expect("fixture");
+    let mut records: Vec<Value> = RecordStream::open(&base, None)
+        .expect("opens")
+        .map(|r| r.expect("decodes").1)
+        .collect();
+    let template = records.pop().expect("the event is last");
+
+    // Premise: each uuid really is the subtype this file says it is.
+    for (n, subtype) in PIPE_MAPPED {
+        let r = &mut records[usize::from(n) - 1];
+        assert_eq!(*datum_field(r, "uuid"), cdm_uuid(n));
+        assert_eq!(*datum_field(r, "type"), Value::String(subtype.to_string()));
+    }
+
+    let mut ts = 1_000;
+    for (n, _) in PIPE_MAPPED {
+        for event_type in ["EVENT_WRITE", "EVENT_READ"] {
+            let mut e = template.clone();
+            *datum_field(&mut e, "type") = Value::String(event_type.to_string());
+            *datum_field(&mut e, "predicateObject") = cdm_uuid(n);
+            *datum_field(&mut e, "timestampNanos") = Value::Long(ts);
+            records.push(e);
+            ts += 1;
+        }
+    }
+
+    let p = dir.join("cdm20-ipc-traffic.avro");
+    write_ocf(&p, &records, &fixtures::cdm20_union_schema()).expect("write");
+    p
+}
+
+/// An edge as its kind, source, destination and the path on the IPC end.
+type Edge = (
+    EdgeKind,
+    (EntityId, NodeKind),
+    (EntityId, NodeKind),
+    Option<String>,
+);
+
+#[test]
+fn a_read_and_a_write_on_an_ipc_object_become_pipe_edges() {
+    // The reason sockets map to Pipe. An object whose kind has no edge for the
+    // event yields no edge at all, so this compares the whole list: a missing
+    // one shows up as the gap that took its place.
+    let dir = tmpdir("cdm20-ipc-traffic");
+    let p = ipc_traffic_trace(&dir);
+    let mut src = CadetsSource::open(&[p], None).expect("opens");
+
+    let got: Vec<Result<Edge, String>> = src
+        .events()
+        .map(|item| {
+            let e = item.map_err(|e| e.to_string())?;
+            // What the graph builder requires of an edge before it keeps it.
+            e.validate().map_err(|e| format!("{e:?}"))?;
+            let ipc = if e.src.kind == NodeKind::Process {
+                &e.dst
+            } else {
+                &e.src
+            };
+            let path = ipc.attrs.path.clone();
+            Ok((e.kind, (e.src.id, e.src.kind), (e.dst.id, e.dst.kind), path))
+        })
+        .collect();
+
+    let process = (EntityId(10), NodeKind::Process);
+    let want: Vec<Result<Edge, String>> = PIPE_MAPPED
+        .iter()
+        .flat_map(|&(n, _)| {
+            let pipe = (EntityId(u128::from(n)), NodeKind::Pipe);
+            // Every event carries a predicateObjectPath. The adapter attaches
+            // one to a File only, so an IPC object is left without it.
+            [
+                Ok((EdgeKind::PipeWrite, process, pipe, None)),
+                Ok((EdgeKind::PipeRead, pipe, process, None)),
+            ]
+        })
+        .collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn a_cdm20_read_produces_no_unix_socket_node() {
+    // UnixSocket is auditd's kind, where identity is derived from a name. No
+    // edge this adapter emits ends on one, so a CDM object of that kind would
+    // never become a graph node: it would show up only as a gap naming it.
+    // Both places are checked.
+    let dir = tmpdir("cdm20-no-unix-socket");
+    let p = ipc_traffic_trace(&dir);
+    let mut src = CadetsSource::open(&[p], None).expect("opens");
+
+    let mut seen = 0;
+    for item in src.events() {
+        seen += 1;
+        match item {
+            Ok(e) => {
+                assert_ne!(e.src.kind, NodeKind::UnixSocket);
+                assert_ne!(e.dst.kind, NodeKind::UnixSocket);
+            }
+            Err(SourceError::UnsupportedRecord { kind, .. }) => {
+                assert!(!kind.contains("UnixSocket"), "{kind}");
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert_eq!(seen, 12, "premise: every event was looked at");
+}
+
+#[test]
+fn conservation_holds_on_a_cdm20_trace() {
+    // Every record is an entity, a duplicate, a gap, damage or an event. A
+    // release that broke that would still produce a graph.
+    let dir = tmpdir("cdm20-conserve");
+    let p = fixtures::cdm20_ipc_trace(&dir).expect("fixture");
+    let mut src = CadetsSource::open(&[p], None).expect("opens");
+    let events = src.events().count() as u64;
+    let c = src.index_counts();
+
+    assert_eq!(
+        (c.records, c.entities, c.unsupported, events),
+        (11, 7, 3, 1)
+    );
+    assert_eq!((c.duplicates, c.malformed), (0, 0));
+    assert_eq!(
+        c.entities + c.duplicates + c.unsupported + c.malformed + events,
+        c.records
+    );
+
+    let mut reasons: Vec<(&str, u64)> = src
+        .index_unsupported_reasons()
+        .iter()
+        .map(|(k, v)| (k.as_str(), *v))
+        .collect();
+    reasons.sort_unstable();
+    assert_eq!(
+        reasons,
+        [
+            ("IpcObject of type IPC_OBJECT_SOCKET_NETLINK", 1),
+            ("IpcObject of type IPC_OBJECT_WINDOWS_ALPC", 1),
+            ("IpcObject of type IPC_OBJECT_WINDOWS_MAILSLOT", 1),
+        ]
+    );
 }

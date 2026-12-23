@@ -4,13 +4,14 @@ use apache_avro::types::Value;
 use crate::value::{as_enum, as_i32, as_i64, as_str, as_uuid, attr, field, Acct};
 
 /// The CDM record types `entity_from_record` maps. Kept beside the mapper and
-/// pinned to it by `the_mapped_types_list_agrees_with_the_mapper`, because a
-/// type that drifts out of this list would have its failures reported as a
-/// mapping gap when they are in fact damage.
-pub(crate) const MAPPED_TYPES: [&str; 5] = [
+/// pinned to it by `the_mapped_types_list_agrees_with_the_mapper` and its
+/// `_on_cdm20` counterpart, because a type that drifts out of this list would
+/// have its failures reported as a mapping gap when they are in fact damage.
+pub(crate) const MAPPED_TYPES: [&str; 6] = [
     "Subject",
     "FileObject",
     "UnnamedPipeObject",
+    "IpcObject",
     "NetFlowObject",
     "Principal",
 ];
@@ -21,13 +22,16 @@ pub(crate) const MAPPED_TYPES: [&str; 5] = [
 /// or DAMAGE (the input is not what CDM says it should be; investigate):
 /// - `<Type>`: GAP, a type with no mapping (e.g. `SrcSinkObject`).
 /// - `Subject of type <T>`: GAP, a subject that is not a process.
+/// - `IpcObject of type <T>`: GAP, an IPC object this model has no kind for.
 /// - `<Type> with an undecodable uuid`: DAMAGE, a mapped type whose `uuid`
 ///   is missing or does not decode.
 /// - `Subject with a missing or unreadable type`: DAMAGE.
+/// - `IpcObject with a missing or unreadable type`: DAMAGE.
 /// - `<Type> that could not be mapped`: DAMAGE, a mapped type that failed for
 ///   a reason not listed above. This is a catch-all with no reachable path
-///   today: every mapped type succeeds once its uuid decodes, so no input
-///   produces it. It stays so a future mapping that can fail is still counted.
+///   today: once its uuid decodes, a mapped type either succeeds or has one of
+///   the reasons above, so no input produces it. It stays so a future mapping
+///   that can fail is still counted.
 pub(crate) fn unsupported_reason(name: &str, value: &Value) -> String {
     if !MAPPED_TYPES.contains(&name) {
         return name.to_string();
@@ -39,6 +43,12 @@ pub(crate) fn unsupported_reason(name: &str, value: &Value) -> String {
         return match field(value, "type").and_then(as_enum) {
             Some(t) if t != "SUBJECT_PROCESS" => format!("Subject of type {t}"),
             _ => "Subject with a missing or unreadable type".to_string(),
+        };
+    }
+    if name == "IpcObject" {
+        return match field(value, "type").and_then(as_enum) {
+            Some(t) => format!("IpcObject of type {t}"),
+            None => "IpcObject with a missing or unreadable type".to_string(),
         };
     }
     format!("{name} that could not be mapped")
@@ -223,6 +233,26 @@ pub(crate) fn entity_from_record(
         // the graph only via an Event's predicateObjectPath.
         "FileObject" => (NodeKind::File, NodeAttrs::default()),
         "UnnamedPipeObject" => (NodeKind::Pipe, NodeAttrs::default()),
+        // CDM20 replaced UnnamedPipeObject with IpcObject, one record covering
+        // pipes AND unix sockets with a subtype. Both are byte channels between
+        // processes, and the sockets map to Pipe rather than UnixSocket because
+        // the edge kind is chosen from the object's node kind: PipeRead and
+        // PipeWrite exist, and no UnixSocket edge carries transit. The cost is
+        // that a pathname socket renders as Pipe and the subtype survives
+        // nowhere. The record has no path field, and a path on an Event is
+        // attached to a File only, so these nodes stay unnamed.
+        //
+        // Netlink is a channel to the KERNEL rather than between processes, and
+        // the two Windows mechanisms have no kind here, so those are refused.
+        "IpcObject" => match as_enum(field(value, "type")?)? {
+            "IPC_OBJECT_PIPE_NAMED"
+            | "IPC_OBJECT_PIPE_UNNAMED"
+            | "IPC_OBJECT_SOCKET_PATHNAME"
+            | "IPC_OBJECT_SOCKET_ABSTRACT"
+            | "IPC_OBJECT_SOCKET_PAIR"
+            | "IPC_OBJECT_SOCKET_UNNAMED" => (NodeKind::Pipe, NodeAttrs::default()),
+            _ => return None,
+        },
         "NetFlowObject" => {
             // -1 means "no port" and is absence, not loss. A port ABOVE
             // 65535 is the opposite case: a real value this model cannot hold,
@@ -405,6 +435,136 @@ mod tests {
         let r = rec(vec![("uuid", uuid(9))]);
         let e = entity_of("UnnamedPipeObject", &r).expect("mapped");
         assert_eq!(e.kind, NodeKind::Pipe);
+    }
+
+    fn ipc_record(n: u8, subtype: &str) -> Value {
+        rec(vec![
+            ("uuid", uuid(n)),
+            ("type", Value::Enum(0, subtype.to_string())),
+        ])
+    }
+
+    /// The subtypes are written out on both sides, so one that moves between
+    /// them has to move here too. Why the pipe side holds sockets is argued on
+    /// the mapping arm.
+    #[test]
+    fn every_ipc_subtype_lands_where_the_spec_says() {
+        for (n, subtype) in (1u8..).zip([
+            "IPC_OBJECT_PIPE_NAMED",
+            "IPC_OBJECT_PIPE_UNNAMED",
+            "IPC_OBJECT_SOCKET_PATHNAME",
+            "IPC_OBJECT_SOCKET_ABSTRACT",
+            "IPC_OBJECT_SOCKET_PAIR",
+            "IPC_OBJECT_SOCKET_UNNAMED",
+        ]) {
+            let e = entity_of("IpcObject", &ipc_record(n, subtype))
+                .unwrap_or_else(|| panic!("{subtype} maps"));
+            assert_eq!(e.kind, NodeKind::Pipe, "{subtype}");
+            assert_eq!(e.id, EntityId(u128::from(n)), "{subtype}");
+            assert_eq!(e.attrs, NodeAttrs::default(), "{subtype}");
+        }
+        for subtype in [
+            "IPC_OBJECT_SOCKET_NETLINK",
+            "IPC_OBJECT_WINDOWS_ALPC",
+            "IPC_OBJECT_WINDOWS_MAILSLOT",
+        ] {
+            let r = ipc_record(1, subtype);
+            assert!(entity_of("IpcObject", &r).is_none(), "{subtype} is refused");
+            assert_eq!(
+                unsupported_reason("IpcObject", &r),
+                format!("IpcObject of type {subtype}")
+            );
+        }
+    }
+
+    /// `IpcObject` is in `MAPPED_TYPES`, so without an arm of its own a refusal
+    /// would fall through to the damage catch-all. Netlink and the Windows
+    /// types are gaps: the record was read and this model has no kind for it.
+    #[test]
+    fn a_refused_ipc_subtype_is_a_gap_and_not_damage() {
+        let r = ipc_record(1, "IPC_OBJECT_SOCKET_NETLINK");
+        let reason = unsupported_reason("IpcObject", &r);
+        assert_eq!(reason, "IpcObject of type IPC_OBJECT_SOCKET_NETLINK");
+
+        // A missing subtype IS damage: CDM says the field is required.
+        let bare = rec(vec![("uuid", uuid(1))]);
+        assert!(entity_of("IpcObject", &bare).is_none());
+        assert_eq!(
+            unsupported_reason("IpcObject", &bare),
+            "IpcObject with a missing or unreadable type"
+        );
+    }
+
+    /// New at union index 3 in CDM20. It is a provenance-tag node, which this
+    /// adapter does not map, and it must still reach a counter as a gap.
+    #[test]
+    fn an_unknown_provenance_node_is_a_gap() {
+        let r = rec(vec![("upnTagId", uuid(1))]);
+        assert!(entity_of("UnknownProvenanceNode", &r).is_none());
+        assert_eq!(
+            unsupported_reason("UnknownProvenanceNode", &r),
+            "UnknownProvenanceNode"
+        );
+    }
+
+    /// CDM20 added `SrcSinkType` symbols. `SrcSinkObject` is unmapped, so its
+    /// subtype is never consulted and a new one changes nothing.
+    #[test]
+    fn a_new_src_sink_symbol_is_handled_like_the_old_ones() {
+        let r = rec(vec![
+            ("uuid", uuid(1)),
+            ("type", Value::Enum(0, "SRCSINK_LOWPAN".to_string())),
+        ]);
+        assert!(entity_of("SrcSinkObject", &r).is_none());
+        assert_eq!(unsupported_reason("SrcSinkObject", &r), "SrcSinkObject");
+    }
+
+    /// CDM20 moved fields from required to nullable. `field` unwraps unions, so
+    /// a null reads as absent and a wrapped value reads as itself.
+    #[test]
+    fn the_nullability_sweep_really_is_absorbed() {
+        let mut lost = AttrLoss::default();
+        let subject = rec(vec![
+            ("uuid", uuid(3)),
+            ("type", Value::Enum(0, "SUBJECT_PROCESS".to_string())),
+            ("localPrincipal", none()),
+            ("cmdLine", some(Value::String("/run/app".to_string()))),
+        ]);
+        let e = entity_from_record("Subject", &subject, &mut lost)
+            .expect("a null localPrincipal loses nothing");
+        assert_eq!(e.kind, NodeKind::Process);
+        assert_eq!(e.attrs.cmdline.as_deref(), Some("/run/app"));
+
+        let netflow = rec(vec![
+            ("uuid", uuid(4)),
+            ("localAddress", none()),
+            ("localPort", none()),
+            ("remoteAddress", none()),
+            ("remotePort", none()),
+        ]);
+        let e = entity_from_record("NetFlowObject", &netflow, &mut lost)
+            .expect("an endpoint with nothing known is still an endpoint");
+        assert_eq!(e.kind, NodeKind::NetworkEndpoint);
+        assert_eq!(e.attrs, NodeAttrs::default());
+        assert_eq!(lost, AttrLoss::default(), "a null is not a lost value");
+    }
+
+    /// The CDM20 half of `the_mapped_types_list_agrees_with_the_mapper`.
+    /// `IpcObject` needs a subtype of its own where `Subject` needs another.
+    #[test]
+    fn the_mapped_types_list_agrees_with_the_mapper_on_cdm20() {
+        for name in crate::value::DATUM_BRANCHES_V20 {
+            let subtype = if name == "IpcObject" {
+                "IPC_OBJECT_PIPE_UNNAMED"
+            } else {
+                "SUBJECT_PROCESS"
+            };
+            assert_eq!(
+                entity_of(name, &ipc_record(1, subtype)).is_some(),
+                MAPPED_TYPES.contains(&name),
+                "{name} maps but is not listed in MAPPED_TYPES, or vice versa"
+            );
+        }
     }
 
     #[test]
