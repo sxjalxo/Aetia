@@ -211,13 +211,11 @@ impl Iterator for EventIter<'_> {
                 Err(e) => return Some(Err(self.rebase(e))),
             };
             let ordinal = self.base + ordinal;
-            if self.version == CdmVersion::V20 {
-                if let Some(reason) = branch_disagreement(&value) {
-                    return Some(Err(SourceError::Malformed {
-                        offset: ordinal,
-                        reason,
-                    }));
-                }
+            if let Some(reason) = branch_disagreement(&value, self.version) {
+                return Some(Err(SourceError::Malformed {
+                    offset: ordinal,
+                    reason,
+                }));
             }
             let Some((name, record)) = variant(&value, self.version) else {
                 return Some(Err(SourceError::Malformed {

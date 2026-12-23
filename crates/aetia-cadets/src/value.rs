@@ -191,8 +191,8 @@ pub const DATUM_BRANCHES_V20: [&str; 16] = [
 ///
 /// Written as an explicit table rather than derived from the branch name by
 /// casing rules. A derivation would be shorter and would also silently absorb
-/// a future symbol that breaks the pattern; a table that disagrees with the
-/// schema is caught by the test that pins both lengths and index 6.
+/// a future symbol that breaks the pattern. `the_v20_table_is_the_schema_order`
+/// holds every entry of both tables to a copy taken from the schema.
 pub const RECORD_TYPES_V20: [&str; 16] = [
     "RECORD_HOST",
     "RECORD_PRINCIPAL",
@@ -277,7 +277,13 @@ pub fn variant(v: &Value, version: CdmVersion) -> Option<(&str, &Value)> {
 /// DAMAGE. A well-formed file cannot produce one: the writer derives both
 /// from the same record. Resolving it in favour of either side would be
 /// choosing which half of a self-contradicting input to believe.
-pub fn branch_disagreement(v: &Value) -> Option<String> {
+///
+/// Any release but CDM20 returns `None`, because the tables compared are
+/// CDM20's.
+pub fn branch_disagreement(v: &Value, version: CdmVersion) -> Option<String> {
+    if version != CdmVersion::V20 {
+        return None;
+    }
     let Value::Record(fields) = v else {
         return None;
     };
@@ -486,18 +492,52 @@ mod tests {
 
     #[test]
     fn the_v20_table_is_the_schema_order() {
-        // Read off docs/CDM20.avdl. UnknownProvenanceNode at 3, IpcObject at 6,
-        // no StartMarker, sixteen branches -- the same length as CDM18's, which
-        // is why no length check can tell them apart.
-        assert_eq!(DATUM_BRANCHES_V20.len(), 16);
-        assert_eq!(DATUM_BRANCHES_V20[3], "UnknownProvenanceNode");
-        assert_eq!(DATUM_BRANCHES_V20[6], "IpcObject");
-        assert_eq!(DATUM_BRANCHES_V20[15], "EndMarker");
-        assert!(!DATUM_BRANCHES_V20.contains(&"StartMarker"));
-        assert!(!DATUM_BRANCHES_V20.contains(&"UnnamedPipeObject"));
-        // The parallel RecordType table must stay in step, index for index.
-        assert_eq!(RECORD_TYPES_V20.len(), DATUM_BRANCHES_V20.len());
-        assert_eq!(RECORD_TYPES_V20[6], "RECORD_IPC_OBJECT");
+        // Every entry, copied from the `datum` union and the `RecordType` enum
+        // of docs/CDM20.avdl. All sixteen are spelt out because a swapped pair
+        // anywhere is a wrong name that nothing else reports: a fixture built
+        // from these tables agrees with them however wrong they are.
+        assert_eq!(
+            DATUM_BRANCHES_V20,
+            [
+                "Host",
+                "Principal",
+                "ProvenanceTagNode",
+                "UnknownProvenanceNode",
+                "Subject",
+                "FileObject",
+                "IpcObject",
+                "RegistryKeyObject",
+                "PacketSocketObject",
+                "NetFlowObject",
+                "MemoryObject",
+                "SrcSinkObject",
+                "Event",
+                "UnitDependency",
+                "TimeMarker",
+                "EndMarker",
+            ]
+        );
+        assert_eq!(
+            RECORD_TYPES_V20,
+            [
+                "RECORD_HOST",
+                "RECORD_PRINCIPAL",
+                "RECORD_PROVENANCE_TAG_NODE",
+                "RECORD_UNKNOWN_PROVENANCE_NODE",
+                "RECORD_SUBJECT",
+                "RECORD_FILE_OBJECT",
+                "RECORD_IPC_OBJECT",
+                "RECORD_REGISTRY_KEY_OBJECT",
+                "RECORD_PACKET_SOCKET_OBJECT",
+                "RECORD_NET_FLOW_OBJECT",
+                "RECORD_MEMORY_OBJECT",
+                "RECORD_SRC_SINK_OBJECT",
+                "RECORD_EVENT",
+                "RECORD_UNIT_DEPENDENCY",
+                "RECORD_TIME_MARKER",
+                "RECORD_END_MARKER",
+            ]
+        );
     }
 
     #[test]
@@ -515,7 +555,10 @@ mod tests {
                 Value::Enum(12, "RECORD_EVENT".to_string()),
             ),
         ]);
-        let found = branch_disagreement(&env).expect("the contradiction is reported");
+        let found =
+            branch_disagreement(&env, CdmVersion::V20).expect("the contradiction is reported");
+        // The RecordType tables are CDM20's, so nothing is said of CDM18.
+        assert_eq!(branch_disagreement(&env, CdmVersion::V18), None);
         assert!(
             found.contains("RECORD_EVENT"),
             "names what type said: {found}"
@@ -536,7 +579,7 @@ mod tests {
                 Value::Enum(6, "RECORD_IPC_OBJECT".to_string()),
             ),
         ]);
-        assert_eq!(branch_disagreement(&env), None);
+        assert_eq!(branch_disagreement(&env, CdmVersion::V20), None);
     }
 
     /// Absence is not loss, in either of its two spellings: a field the record
