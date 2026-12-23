@@ -112,18 +112,18 @@ fn root_namespace(schema: &Schema) -> Option<&str> {
 /// carrying a `CDMVersion` is checked against that. So a reduced schema that
 /// has the field, paired with CDM20 data, makes the read void, which fails
 /// the build. One without the field is never checked.
-fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, SourceError> {
+///
+/// The error is only the reason: a refusal voids the whole read, and the caller
+/// is the one that knows which input to name.
+fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, String> {
     let Some(ns) = root_namespace(schema) else {
         return Ok(None);
     };
     match CdmVersion::from_namespace(ns) {
         Some(v) => Ok(Some(v)),
-        None => Err(SourceError::Malformed {
-            offset: 0,
-            reason: format!(
-                "schema namespace is {ns:?}, but this adapter reads {CDM18_NAMESPACE:?} or {CDM20_NAMESPACE:?}: {WRONG_VERSION}"
-            ),
-        }),
+        None => Err(format!(
+            "schema namespace is {ns:?}, but this adapter reads {CDM18_NAMESPACE:?} or {CDM20_NAMESPACE:?}: {WRONG_VERSION}"
+        )),
     }
 }
 
@@ -213,7 +213,12 @@ impl RecordStream {
             })?;
             // A container carries its own schema, so the version is knowable
             // before any record is decoded.
-            let declared = check_schema_namespace(r.writer_schema())?;
+            let declared = check_schema_namespace(r.writer_schema()).map_err(|reason| {
+                SourceError::Void(aetia_model::VoidRead {
+                    input: path.display().to_string(),
+                    reason,
+                })
+            })?;
             (Inner::Container(r), declared)
         } else {
             let Some(schema_path) = schema else {
@@ -229,7 +234,12 @@ impl RecordStream {
                 offset: 0,
                 reason: format!("schema will not parse: {e}"),
             })?;
-            let declared = check_schema_namespace(&schema)?;
+            let declared = check_schema_namespace(&schema).map_err(|reason| {
+                SourceError::Void(aetia_model::VoidRead {
+                    input: path.display().to_string(),
+                    reason,
+                })
+            })?;
             (Inner::Raw { reader, schema }, declared)
         };
 

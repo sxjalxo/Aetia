@@ -571,6 +571,20 @@ mod tests {
     }
 
     #[test]
+    fn a_void_found_by_the_limit_probe_still_fails_the_build() {
+        // With a limit of zero the only read is the probe for `cut_short`, so
+        // it is the probe that latches the void and gets `None` back.
+        let dir = fixture_dir("a_void_found_by_the_limit_probe_still_fails_the_build");
+        let p = aetia_fixtures::cdm20_trace_declaring_version(&dir, "18").expect("fixture");
+        let got = KindIndex::build_limited(&[p], None, Some(0));
+        assert!(
+            matches!(got, Err(SourceError::Void(_))),
+            "got {:?}",
+            got.err()
+        );
+    }
+
+    #[test]
     fn the_raw_stream_path_indexes_the_same_way() {
         let (path, schema) = write_raw(
             "the_raw_stream_path_indexes_the_same_way",
