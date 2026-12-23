@@ -1039,6 +1039,168 @@ pub(crate) fn write_envelope(
     Ok(path)
 }
 
+/// A reduced but STRUCTURALLY REAL CDM20 envelope: a record with a sixteen
+/// branch union, a CDMVersion and a RecordType, in the cdm20 namespace.
+///
+/// Reduced in its field sets, not in its shape. `cdm_schema` is a map-of-map,
+/// which makes a datum resolve by its key and never exercises the union index;
+/// this schema produces a genuine `Value::Union`, which is what an E5
+/// container holds and what the index table is for.
+///
+/// The branch order and the symbols are the adapter's own tables, so this
+/// schema agrees with them by construction. It proves that the index reaches
+/// the lookup, not that the tables are right; the tables are pinned where they
+/// are defined, against a hand copy of the real schema's order.
+pub fn cdm20_union_schema() -> apache_avro::Schema {
+    let branches: Vec<String> = aetia_cadets::DATUM_BRANCHES_V20
+        .iter()
+        .map(|b| {
+            format!(
+                r#"{{"type":"record","name":"{b}","fields":[
+                     {{"name":"uuid","type":["null",{{"type":"fixed","name":"UUID_{b}","size":16}}],"default":null}},
+                     {{"name":"type","type":["null","string"],"default":null}},
+                     {{"name":"predicateObjectPath","type":["null","string"],"default":null}},
+                     {{"name":"subject","type":["null",{{"type":"fixed","name":"Subject_{b}","size":16}}],"default":null}},
+                     {{"name":"predicateObject","type":["null",{{"type":"fixed","name":"Object_{b}","size":16}}],"default":null}},
+                     {{"name":"timestampNanos","type":["null","long"],"default":null}},
+                     {{"name":"cid","type":["null","long"],"default":null}}
+                   ]}}"#
+            )
+        })
+        .collect();
+    let record_types: Vec<String> = aetia_cadets::RECORD_TYPES_V20
+        .iter()
+        .map(|s| format!("\"{s}\""))
+        .collect();
+    let schema = format!(
+        r#"{{"type":"record","name":"TCCDMDatum","namespace":"com.bbn.tc.schema.avro.cdm20",
+            "fields":[
+              {{"name":"datum","type":[{}]}},
+              {{"name":"CDMVersion","type":"string"}},
+              {{"name":"type","type":{{"type":"enum","name":"RecordType","symbols":[{}]}}}}
+            ]}}"#,
+        branches.join(","),
+        record_types.join(",")
+    );
+    apache_avro::Schema::parse_str(&schema).expect("cdm20 fixture schema")
+}
+
+/// The fields every branch of `cdm20_union_schema` declares, in its order.
+const CDM20_FIELDS: [&str; 7] = [
+    "uuid",
+    "type",
+    "predicateObjectPath",
+    "subject",
+    "predicateObject",
+    "timestampNanos",
+    "cid",
+];
+
+/// A record on union branch `index`, carrying `fields` and null in every other
+/// one. The RecordType comes from the same index, so a well-formed fixture is
+/// well-formed by construction and a disagreement has to be written on purpose.
+fn cdm20_envelope(index: u32, fields: Vec<(&str, Value)>) -> Value {
+    let mut given: std::collections::HashMap<&str, Value> = fields.into_iter().collect();
+    let record = CDM20_FIELDS
+        .iter()
+        .map(|name| {
+            let value = match given.remove(name) {
+                Some(v) => Value::Union(1, Box::new(v)),
+                None => Value::Union(0, Box::new(Value::Null)),
+            };
+            (name.to_string(), value)
+        })
+        .collect();
+    // A misspelt name would otherwise be dropped and read as a null.
+    assert!(given.is_empty(), "no such field: {:?}", given.keys());
+    let symbol = aetia_cadets::RECORD_TYPES_V20[index as usize];
+    Value::Record(vec![
+        (
+            "datum".to_string(),
+            Value::Union(index, Box::new(Value::Record(record))),
+        ),
+        (
+            "CDMVersion".to_string(),
+            Value::String(aetia_cadets::CDM20_VERSION.to_string()),
+        ),
+        ("type".to_string(), Value::Enum(index, symbol.to_string())),
+    ])
+}
+
+/// One record on branch index 11, which is `SrcSinkObject` under CDM20 and
+/// `Event` under CDM18. Reading it as the latter is the exact failure the
+/// version gate prevents, so this is the minimal trace that detects it.
+pub fn cdm20_minimal_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let p = dir.join("cdm20-minimal.avro");
+    let schema = cdm20_union_schema();
+    let mut w = apache_avro::Writer::new(&schema, std::fs::File::create(&p)?);
+    w.append(cdm20_envelope(11, vec![])).expect("append");
+    w.flush().expect("flush");
+    Ok(p)
+}
+
+/// One `IpcObject` of each of the nine `IpcObjectType` subtypes (ordinals 0-8),
+/// then a process (9) and its write to the pathname socket (10). `IpcObject`
+/// has no path field, and the adapter attaches an event's
+/// `predicateObjectPath` to a `File` only, so the path that event carries gives
+/// the socket no name.
+///
+/// The subtypes are in the schema's order with uuids 1 to 9, the process is 10
+/// and the event 11, so the socket the event names is uuid 5.
+pub fn cdm20_ipc_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    // Branch indices, spelt as numbers: looking them up by name in the
+    // adapter's table would let a wrong table move the fixture with it.
+    const SUBJECT: u32 = 4;
+    const IPC_OBJECT: u32 = 6;
+    const EVENT: u32 = 12;
+    let text = |s: &str| Value::String(s.to_string());
+
+    let mut records: Vec<Value> = [
+        "IPC_OBJECT_PIPE_NAMED",
+        "IPC_OBJECT_PIPE_UNNAMED",
+        "IPC_OBJECT_SOCKET_ABSTRACT",
+        "IPC_OBJECT_SOCKET_PAIR",
+        "IPC_OBJECT_SOCKET_PATHNAME",
+        "IPC_OBJECT_SOCKET_UNNAMED",
+        "IPC_OBJECT_WINDOWS_ALPC",
+        "IPC_OBJECT_WINDOWS_MAILSLOT",
+        "IPC_OBJECT_SOCKET_NETLINK",
+    ]
+    .iter()
+    .zip(1u8..)
+    .map(|(subtype, n)| {
+        cdm20_envelope(
+            IPC_OBJECT,
+            vec![("uuid", cdm_uuid(n)), ("type", text(subtype))],
+        )
+    })
+    .collect();
+    records.push(cdm20_envelope(
+        SUBJECT,
+        vec![
+            ("uuid", cdm_uuid(10)),
+            ("type", text("SUBJECT_PROCESS")),
+            ("cid", Value::Long(100)),
+        ],
+    ));
+    records.push(cdm20_envelope(
+        EVENT,
+        vec![
+            ("uuid", cdm_uuid(11)),
+            ("type", text("EVENT_WRITE")),
+            ("subject", cdm_uuid(10)),
+            ("predicateObject", cdm_uuid(5)),
+            ("predicateObjectPath", text("/var/run/app.sock")),
+            ("timestampNanos", Value::Long(1_000)),
+        ],
+    ));
+
+    let p = dir.join("cdm20-ipc.avro");
+    aetia_cadets::write_ocf(&p, &records, &cdm20_union_schema())
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1321,7 +1483,7 @@ mod tests {
         let names: Vec<&str> = records
             .iter()
             .map(|r| {
-                aetia_cadets::variant(r)
+                aetia_cadets::variant(r, aetia_cadets::CdmVersion::V18)
                     .unwrap_or_else(|| panic!("the envelope must resolve: {r:?}"))
                     .0
             })

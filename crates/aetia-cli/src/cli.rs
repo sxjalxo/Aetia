@@ -15,9 +15,9 @@ pub enum Format {
     Graphml,
 }
 
-/// Which adapter reads the input. `cadets` is the DARPA TC CDM18 Avro reader;
-/// `auditd` is the Linux audit log reader; `sysmon` is the Windows Sysmon
-/// reader over native `.evtx` files.
+/// Which adapter reads the input. `cadets` is the DARPA TC CDM18 and CDM20
+/// Avro reader; `auditd` is the Linux audit log reader; `sysmon` is the Windows
+/// Sysmon reader over native `.evtx` files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum SourceKind {
     #[default]

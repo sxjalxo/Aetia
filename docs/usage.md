@@ -16,10 +16,10 @@ aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N]
 aetia eval     --snapshot S --labels L [--out P] [--format text|json]
 ```
 
-`aetia build` ingests a CDM18 Avro trace, a Linux audit log with
+`aetia build` ingests a CDM18 or CDM20 Avro trace, a Linux audit log with
 `--source auditd`, or Windows Sysmon `.evtx` files with `--source sysmon`, into a snapshot — an mmap-backed file whose adjacency is read
-without parsing anything at query time. A CDM18 trace may be split across
-several files: name them in stream order and they are read as one logical trace
+without parsing anything at query time. A CDM trace may be split across
+several files of one release: name them in stream order and they are read as one logical trace
 (auditd takes a single log; Sysmon takes one or more `.evtx` files in order). For CDM, record ordinals then run continuously across the
 whole trace (a Sysmon `source_offset` is the log's own per-file `EventRecordID` and does not), and the snapshot stores the inputs it was built from — each file
 name with the number of records read from it — so an ordinal can be resolved
@@ -253,7 +253,7 @@ rather than misread, and must be rebuilt.
 | `aetia-model` | The canonical event model: entities, edge kinds, the direction table, the ingest report |
 | `aetia-graph` | Construction and storage: the builder, the frozen CSR graph, the mmap snapshot format |
 | `aetia-query` | Traversal: `why`, `impact`, `ancestors`, `descendants`, `path`, with budgets |
-| `aetia-cadets` | The DARPA TC CDM18 adapter, in two passes over the input |
+| `aetia-cadets` | The DARPA TC CDM18 and CDM20 adapter, in two passes over the input |
 | `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs, grouped by audit serial, with every entity id synthesised |
 | `aetia-sysmon` | The Windows Sysmon adapter over native `.evtx` files (event IDs 1, 3 and 11); the only crate that depends on the `evtx` parser |
 | `aetia-json` | Key-sorted JSON rendering for query and inspect output and the bench baseline, so key order does not depend on `serde_json` feature unification |

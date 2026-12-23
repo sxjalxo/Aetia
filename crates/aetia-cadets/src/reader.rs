@@ -8,9 +8,59 @@ use apache_avro::{Reader, Schema, Writer};
 
 pub const CDM18_NAMESPACE: &str = "com.bbn.tc.schema.avro.cdm18";
 
-/// The only value this adapter accepts in a `TCCDMDatum` envelope's
-/// `CDMVersion`. Spelt as the schema spells it: a string, not a number.
+/// The `CDMVersion` a CDM18 envelope declares. Spelt as the schema spells it:
+/// a string, not a number.
 pub const CDM18_VERSION: &str = "18";
+
+pub const CDM20_NAMESPACE: &str = "com.bbn.tc.schema.avro.cdm20";
+
+/// The `CDMVersion` a CDM20 envelope declares. Spelt as the schema spells it.
+pub const CDM20_VERSION: &str = "20";
+
+/// Which CDM release a stream is, resolved at open and fixed for the stream.
+///
+/// This is deliberately a closed enum rather than a version number: the
+/// adapter does not read "some CDM", it reads exactly the two releases whose
+/// branch order it has a table for. `CDM06`-`CDM19` exist and are refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CdmVersion {
+    V18,
+    V20,
+}
+
+impl CdmVersion {
+    pub fn version_string(self) -> &'static str {
+        match self {
+            CdmVersion::V18 => CDM18_VERSION,
+            CdmVersion::V20 => CDM20_VERSION,
+        }
+    }
+
+    /// What a snapshot records as its source. CDM18 keeps the string it has
+    /// always had, so no existing golden, snapshot or E3 figure moves.
+    pub fn source_name(self) -> &'static str {
+        match self {
+            CdmVersion::V18 => "cadets",
+            CdmVersion::V20 => "cadets20",
+        }
+    }
+
+    pub fn from_namespace(ns: &str) -> Option<CdmVersion> {
+        match ns {
+            CDM18_NAMESPACE => Some(CdmVersion::V18),
+            CDM20_NAMESPACE => Some(CdmVersion::V20),
+            _ => None,
+        }
+    }
+
+    pub fn from_version_string(s: &str) -> Option<CdmVersion> {
+        match s {
+            CDM18_VERSION => Some(CdmVersion::V18),
+            CDM20_VERSION => Some(CdmVersion::V20),
+            _ => None,
+        }
+    }
+}
 
 /// Avro Object Container Files begin with this magic.
 const OCF_MAGIC: [u8; 4] = [b'O', b'b', b'j', 1];
@@ -19,19 +69,31 @@ fn io<E: std::fmt::Display>(e: E) -> SourceError {
     SourceError::Io(e.to_string())
 }
 
-/// Why a version from another CDM release must be refused and cannot be read
-/// as a best effort.
+/// Why a release this build has no table for must be refused and cannot be
+/// read as a best effort.
 ///
-/// `value::DATUM_BRANCHES` names a decoded union branch by its index, because
-/// a decoded `Value::Union` carries nothing else. That table is CDM18's.
-/// CDM20 also has exactly sixteen branches, so no length check can tell them
-/// apart, but it inserts `UnknownProvenanceNode` at index 3 and every later
-/// index names a different record: index 11 is `Event` under CDM18 and
-/// `SrcSinkObject` under CDM20. An index lookup therefore cannot fail -- it
-/// succeeds and lies, and the result is a wrong graph built without a single
-/// error. Refusing is the only honest outcome, and it belongs here rather than
-/// in a counter, because no part of such a read is salvageable.
-const WRONG_VERSION: &str = "the TCCDMDatum union's branch order is version-specific and this build reads CDM18's: another version's records would be misnamed rather than refused, so the read stops here";
+/// A decoded `Value::Union` carries only its branch index, so naming the
+/// branch takes a table, and a table is specific to its release.
+/// `value::DATUM_BRANCHES` is CDM18's. CDM20 also has exactly sixteen branches,
+/// so no length check can tell the two apart, but it inserts
+/// `UnknownProvenanceNode` at index 3 and every later index names a different
+/// record: index 11 is `Event` under CDM18 and `SrcSinkObject` under CDM20. A
+/// lookup through the wrong release's table therefore cannot fail -- it
+/// succeeds and lies, and raises nothing. Across those two releases entities
+/// take the wrong kinds and every `Event` lands on another name, so no edge,
+/// and therefore no node, reaches the graph. Refusing is the only honest
+/// outcome, and it belongs here rather than in a counter, because no part of
+/// such a read is salvageable.
+const WRONG_VERSION: &str = "the TCCDMDatum union's branch order is version-specific and this build has a table for CDM18 and CDM20 only: another release's records would be misnamed rather than refused, so the read stops here";
+
+/// Why a record that contradicts its stream's release ends the read.
+///
+/// This is not the absent-table failure above: both releases may well have a
+/// table. The release was settled at open, and the data then claims another, so
+/// either the schema or the records are wrong and nothing says which. The usual
+/// cause is a `--schema` that declares no namespace, which is assumed to be
+/// CDM18, paired with data that is not, so the message gives that remedy.
+const VERSION_DISAGREEMENT: &str = "the release was settled when the stream was opened and the records disagree with it, so one of the two is wrong and neither can be trusted, and the read stops here; a schema that declares no namespace is assumed to be CDM18, so if yours declares none, supply one that declares its namespace";
 
 /// The namespace the root record of a schema declares, when it declares one.
 fn root_namespace(schema: &Schema) -> Option<&str> {
@@ -41,20 +103,26 @@ fn root_namespace(schema: &Schema) -> Option<&str> {
     }
 }
 
-/// Refuse another CDM version's schema before a single record is read.
+/// Resolve the CDM release from a schema's namespace, refusing one this
+/// adapter has no branch table for.
 ///
-/// A schema that declares no namespace is allowed through: the reduced
-/// schemas written by hand for `--schema`, and this module's own test schema,
-/// omit it. Those fall to the per-stream `CDMVersion` check, which reads what
-/// the data itself claims.
-fn check_schema_namespace(schema: &Schema) -> Result<(), SourceError> {
-    match root_namespace(schema) {
-        None => Ok(()),
-        Some(CDM18_NAMESPACE) => Ok(()),
-        Some(other) => Err(SourceError::Malformed {
+/// `Ok(None)` means the schema declared no namespace, which is allowed: the
+/// reduced schemas written by hand for `--schema`, and this module's own test
+/// schema, omit it. Those are NAMED V18 by the caller, and the first record
+/// carrying a `CDMVersion` is checked against that. So a reduced schema that
+/// has the field, paired with CDM20 data, ends the stream there, which pass
+/// one counts as a truncated read rather than failing the build. One without
+/// the field is never checked.
+fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, SourceError> {
+    let Some(ns) = root_namespace(schema) else {
+        return Ok(None);
+    };
+    match CdmVersion::from_namespace(ns) {
+        Some(v) => Ok(Some(v)),
+        None => Err(SourceError::Malformed {
             offset: 0,
             reason: format!(
-                "schema namespace is {other:?}, but this adapter reads {CDM18_NAMESPACE:?}: {WRONG_VERSION}"
+                "schema namespace is {ns:?}, but this adapter reads {CDM18_NAMESPACE:?} or {CDM20_NAMESPACE:?}: {WRONG_VERSION}"
             ),
         }),
     }
@@ -91,6 +159,10 @@ pub struct RecordStream {
     inner: Inner,
     next_ordinal: u64,
     done: bool,
+    /// The release this stream is, resolved at open. A schema with no
+    /// namespace yields V18, which the latch below then confirms or refuses
+    /// if a record declares a version.
+    version: CdmVersion,
     /// Whether the envelope's own `CDMVersion` has been read yet. The schema
     /// is checked at open, but a schema that declares no namespace says
     /// nothing about its version, so the first record to carry an envelope is
@@ -131,15 +203,15 @@ impl RecordStream {
         file.seek(SeekFrom::Start(0)).map_err(io)?;
         let reader = BufReader::new(file);
 
-        let inner = if is_container {
+        let (inner, declared) = if is_container {
             let r = Reader::new(reader).map_err(|e| SourceError::Malformed {
                 offset: 0,
                 reason: format!("not a readable Avro container: {e}"),
             })?;
             // A container carries its own schema, so the version is knowable
             // before any record is decoded.
-            check_schema_namespace(r.writer_schema())?;
-            Inner::Container(r)
+            let declared = check_schema_namespace(r.writer_schema())?;
+            (Inner::Container(r), declared)
         } else {
             let Some(schema_path) = schema else {
                 return Err(SourceError::Malformed {
@@ -154,16 +226,21 @@ impl RecordStream {
                 offset: 0,
                 reason: format!("schema will not parse: {e}"),
             })?;
-            check_schema_namespace(&schema)?;
-            Inner::Raw { reader, schema }
+            let declared = check_schema_namespace(&schema)?;
+            (Inner::Raw { reader, schema }, declared)
         };
 
         Ok(RecordStream {
             inner,
             next_ordinal: 0,
             done: false,
+            version: declared.unwrap_or(CdmVersion::V18),
             version_checked: false,
         })
+    }
+
+    pub fn version(&self) -> CdmVersion {
+        self.version
     }
 }
 
@@ -211,11 +288,12 @@ impl RecordStream {
                 if !self.version_checked {
                     if let Some(found) = envelope_version(&v) {
                         self.version_checked = true;
-                        if found != CDM18_VERSION {
+                        if found != self.version.version_string() {
                             return Some(Err(SourceError::Malformed {
                                 offset: ordinal,
                                 reason: format!(
-                                    "record declares CDMVersion {found:?}, but this adapter reads {CDM18_VERSION:?}: {WRONG_VERSION}"
+                                    "record declares CDMVersion {found:?}, but this stream is {:?}: {VERSION_DISAGREEMENT}",
+                                    self.version.version_string()
                                 ),
                             }));
                         }
@@ -257,6 +335,7 @@ pub fn write_ocf(path: &Path, records: &[Value], schema: &Schema) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::CadetsSource;
     use apache_avro::types::Value;
     use apache_avro::Schema;
 
@@ -450,17 +529,22 @@ mod tests {
         )])
     }
 
+    /// A one-record envelope container declaring `namespace` and `version`.
+    fn write_envelope_file(path: &Path, namespace: Option<&str>, version: &str) {
+        write_ocf(path, &[envelope(version)], &envelope_schema(namespace)).expect("write");
+    }
+
     #[test]
     fn a_schema_from_another_cdm_version_is_refused_before_a_record_is_read() {
-        // CDM20 has sixteen branches too, so nothing downstream can notice the
-        // difference: index 11 is `Event` here and `SrcSinkObject` there. This
-        // must fail at open, not decode into the wrong records.
-        let p = tmp("ns-cdm20.avro");
-        let schema = envelope_schema(Some("com.bbn.tc.schema.avro.cdm20"));
-        write_ocf(&p, &[envelope("20")], &schema).expect("write");
+        // A release with no branch table here cannot be told apart downstream:
+        // the index lookup succeeds and names the wrong record. This must fail
+        // at open, not decode into the wrong records.
+        let p = tmp("ns-other-release.avro");
+        let schema = envelope_schema(Some("com.bbn.tc.schema.avro.cdm19"));
+        write_ocf(&p, &[envelope("19")], &schema).expect("write");
         let err = RecordStream::open(&p, None).expect_err("another version must be refused");
         let msg = err.to_string();
-        assert!(msg.contains("cdm20"), "it must name what it found: {msg}");
+        assert!(msg.contains("cdm19"), "it must name what it found: {msg}");
         assert!(
             msg.contains(CDM18_NAMESPACE),
             "and what it reads instead: {msg}"
@@ -503,6 +587,16 @@ mod tests {
         let msg = items[0].as_ref().expect_err("must fail").to_string();
         assert!(msg.contains("\"20\""), "it must name what it found: {msg}");
         assert!(msg.contains("\"18\""), "and what it reads: {msg}");
+        // The schema here declares no namespace, so the reader has to be told
+        // that is the thing to fix, not that the release has no table.
+        assert!(
+            msg.contains("supply one that declares its namespace"),
+            "and how to fix it: {msg}"
+        );
+        assert!(
+            !msg.contains("would be misnamed"),
+            "both releases have a table, so the message must not say otherwise: {msg}"
+        );
     }
 
     #[test]
@@ -544,5 +638,115 @@ mod tests {
                 "a control character in a one-line message: {msg:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_cdm20_namespace_is_accepted_and_names_itself() {
+        assert_eq!(
+            CdmVersion::from_namespace(CDM20_NAMESPACE),
+            Some(CdmVersion::V20)
+        );
+        assert_eq!(
+            CdmVersion::from_namespace(CDM18_NAMESPACE),
+            Some(CdmVersion::V18)
+        );
+        assert_eq!(
+            CdmVersion::from_namespace("com.bbn.tc.schema.avro.cdm19"),
+            None
+        );
+        // The source name is what a snapshot records, so an E5 build can never be
+        // mistaken for an E3 one. CDM18's string must not move: every existing
+        // golden and snapshot depends on it.
+        assert_eq!(CdmVersion::V18.source_name(), "cadets");
+        assert_eq!(CdmVersion::V20.source_name(), "cadets20");
+    }
+
+    #[test]
+    fn a_version_string_resolves_both_ways() {
+        assert_eq!(CdmVersion::from_version_string("18"), Some(CdmVersion::V18));
+        assert_eq!(CdmVersion::from_version_string("20"), Some(CdmVersion::V20));
+        assert_eq!(CdmVersion::from_version_string("19"), None);
+        assert_eq!(CdmVersion::V20.version_string(), "20");
+    }
+
+    #[test]
+    fn a_cdm20_schema_opens_and_a_cdm18_one_still_does() {
+        let p20 = tmp("ns-cdm20-opens.avro");
+        write_envelope_file(&p20, Some(CDM20_NAMESPACE), "20");
+        let mut s = RecordStream::open(&p20, None).expect("cdm20 opens");
+        assert_eq!(s.version(), CdmVersion::V20);
+        // Opening is only the schema gate. The record's own CDMVersion passes
+        // through a second one, and only reading reaches it.
+        let first = s.next();
+        assert!(matches!(first, Some(Ok(_))), "got {first:?}");
+
+        let p18 = tmp("ns-cdm18-still.avro");
+        write_envelope_file(&p18, Some(CDM18_NAMESPACE), "18");
+        let s = RecordStream::open(&p18, None).expect("cdm18 still opens");
+        assert_eq!(s.version(), CdmVersion::V18);
+    }
+
+    #[test]
+    fn a_schema_and_a_record_that_disagree_are_refused() {
+        // A cdm18 schema whose records claim 20 is not a preference to resolve.
+        // It is a contradiction, and nothing in such a read is salvageable.
+        let p = tmp("ns18-rec20.avro");
+        write_envelope_file(&p, Some(CDM18_NAMESPACE), "20");
+        let mut s = RecordStream::open(&p, None).expect("opens: the schema is fine");
+        let err = s
+            .next()
+            .expect("a record")
+            .expect_err("the record disagrees");
+        let msg = err.to_string();
+        assert!(msg.contains("\"20\""), "names what it found: {msg}");
+        assert!(msg.contains("\"18\""), "names what it expected: {msg}");
+    }
+
+    #[test]
+    fn an_unknown_version_is_still_refused_unchanged() {
+        let p = tmp("ns-cdm19.avro");
+        write_envelope_file(&p, Some("com.bbn.tc.schema.avro.cdm19"), "19");
+        let err = RecordStream::open(&p, None).expect_err("cdm19 is refused");
+        assert!(
+            format!("{err:?}").contains("cdm19"),
+            "names the version it found"
+        );
+    }
+
+    #[test]
+    fn a_build_mixing_two_releases_is_refused() {
+        let file = |name: &str, namespace: &str, version: &str| {
+            let p = tmp(name);
+            write_envelope_file(&p, Some(namespace), version);
+            p
+        };
+        let a18 = file("mix-18-a.avro", CDM18_NAMESPACE, "18");
+        let b18 = file("mix-18-b.avro", CDM18_NAMESPACE, "18");
+        let a20 = file("mix-20-a.avro", CDM20_NAMESPACE, "20");
+        let b20 = file("mix-20-b.avro", CDM20_NAMESPACE, "20");
+
+        // Several inputs of one release are one trace and still open.
+        for paths in [[a18.clone(), b18], [a20.clone(), b20]] {
+            assert!(CadetsSource::open(&paths, None).is_ok(), "{paths:?}");
+        }
+
+        let paths = [a18.clone(), a20.clone()];
+        let Err(err) = CadetsSource::open(&paths, None) else {
+            panic!("a mixed build must be refused");
+        };
+        assert!(matches!(err, SourceError::Malformed { .. }), "got {err:?}");
+        let msg = err.to_string();
+        for want in [
+            "\"18\"".to_string(),
+            "\"20\"".to_string(),
+            a18.display().to_string(),
+            a20.display().to_string(),
+        ] {
+            assert!(msg.contains(&want), "missing {want}: {msg}");
+        }
+        assert!(
+            !msg.contains("  "),
+            "a doubled space means a lost continuation: {msg:?}"
+        );
     }
 }

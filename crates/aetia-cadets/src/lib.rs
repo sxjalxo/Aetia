@@ -1,4 +1,4 @@
-//! DARPA Transparent Computing CDM18 adapter.
+//! DARPA Transparent Computing CDM18 and CDM20 adapter.
 //!
 //! For its normal build this depends on `aetia-model` only, so it cannot name
 //! `Graph` or `GraphBuilder` — that is what keeps a CADETS-specific concept
@@ -25,6 +25,8 @@ pub use reader::write_ocf;
 pub use reader::RecordStream;
 /// Public so a fixture can pin its schema against the adapter's namespace.
 pub use reader::CDM18_NAMESPACE;
+/// Which CDM release a stream is, and what each release declares itself as.
+pub use reader::{CdmVersion, CDM20_NAMESPACE, CDM20_VERSION};
 /// `CadetsSource` is the adapter itself. `EventIter` is public only because it
 /// is the `Source::Events<'_>` type that `events()` returns.
 pub use source::{CadetsSource, EventIter, ADAPTER_VERSION};
@@ -32,3 +34,6 @@ pub use source::{CadetsSource, EventIter, ADAPTER_VERSION};
 pub use value::variant;
 /// Public so a fixture can pin its schema against the adapter's branch list.
 pub use value::DATUM_BRANCHES;
+/// CDM20's branch list and the `RecordType` symbols parallel to it, public for
+/// the same reason.
+pub use value::{DATUM_BRANCHES_V20, RECORD_TYPES_V20};
