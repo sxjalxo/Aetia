@@ -304,3 +304,27 @@ fn a_void_read_is_never_yielded_as_a_stream_item() {
         "but the stream must still report it, or nothing would"
     );
 }
+
+#[test]
+fn a_build_mixing_two_releases_is_a_void_read() {
+    let dir = tmpdir("cdm20-mixed-release");
+    let cdm18 = fixtures::envelope_trace(&dir).expect("cdm18 fixture");
+    let cdm20 = fixtures::cdm20_minimal_trace(&dir).expect("cdm20 fixture");
+
+    // `expect_err` needs `CadetsSource: Debug`, which it does not implement.
+    let Err(err) = CadetsSource::open(&[cdm18, cdm20], None) else {
+        panic!("one build reads one release");
+    };
+
+    match err {
+        SourceError::Void(v) => {
+            // The wording is load-bearing: it is what tells the user why one
+            // build cannot span releases. It must not drift.
+            assert!(
+                v.reason.contains("one build reads one release"),
+                "keeps the explanation it has always given: {v:?}"
+            );
+        }
+        other => panic!("a mixed-release build is a void read, not {other:?}"),
+    }
+}

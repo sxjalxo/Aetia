@@ -756,7 +756,7 @@ mod tests {
         let Err(err) = CadetsSource::open(&paths, None) else {
             panic!("a mixed build must be refused");
         };
-        assert!(matches!(err, SourceError::Malformed { .. }), "got {err:?}");
+        assert!(matches!(err, SourceError::Void(_)), "got {err:?}");
         let msg = err.to_string();
         for want in [
             "\"18\"".to_string(),

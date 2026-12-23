@@ -131,8 +131,8 @@ impl KindIndex {
         if found == *expected {
             return Ok(());
         }
-        Err(SourceError::Malformed {
-            offset: 0,
+        Err(SourceError::Void(aetia_model::VoidRead {
+            input: path.display().to_string(),
             reason: format!(
                 "input {} is CDM {:?}, but input {} is CDM {:?}: one build reads one release, because the snapshot records a single source and would claim it for records of both, so the read stops here",
                 path.display(),
@@ -140,7 +140,7 @@ impl KindIndex {
                 first.display(),
                 expected.version_string()
             ),
-        })
+        }))
     }
 
     fn build_one(
