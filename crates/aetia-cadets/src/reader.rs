@@ -84,6 +84,15 @@ fn io<E: std::fmt::Display>(e: E) -> SourceError {
 /// in a counter, because no part of such a read is salvageable.
 const WRONG_VERSION: &str = "the TCCDMDatum union's branch order is version-specific and this build has a table for CDM18 and CDM20 only: another release's records would be misnamed rather than refused, so the read stops here";
 
+/// Why a record that contradicts its stream's release ends the read.
+///
+/// This is not the absent-table failure above: both releases may well have a
+/// table. The release was settled at open, and the data then claims another, so
+/// either the schema or the records are wrong and nothing says which. The usual
+/// cause is a `--schema` that declares no namespace, which is assumed to be
+/// CDM18, paired with data that is not, so the message gives that remedy.
+const VERSION_DISAGREEMENT: &str = "the release was settled when the stream was opened and the records disagree with it, so one of the two is wrong and neither can be trusted, and the read stops here; a schema that declares no namespace is assumed to be CDM18, so if yours declares none, supply one that declares its namespace";
+
 /// The namespace the root record of a schema declares, when it declares one.
 fn root_namespace(schema: &Schema) -> Option<&str> {
     match schema {
@@ -279,7 +288,7 @@ impl RecordStream {
                             return Some(Err(SourceError::Malformed {
                                 offset: ordinal,
                                 reason: format!(
-                                    "record declares CDMVersion {found:?}, but this stream is {:?}: {WRONG_VERSION}",
+                                    "record declares CDMVersion {found:?}, but this stream is {:?}: {VERSION_DISAGREEMENT}",
                                     self.version.version_string()
                                 ),
                             }));
@@ -574,6 +583,12 @@ mod tests {
         let msg = items[0].as_ref().expect_err("must fail").to_string();
         assert!(msg.contains("\"20\""), "it must name what it found: {msg}");
         assert!(msg.contains("\"18\""), "and what it reads: {msg}");
+        // The schema here declares no namespace, so the reader has to be told
+        // that is the thing to fix, not that the release has no table.
+        assert!(
+            msg.contains("supply one that declares its namespace"),
+            "and how to fix it: {msg}"
+        );
     }
 
     #[test]
