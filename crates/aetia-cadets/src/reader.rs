@@ -746,6 +746,22 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_namespace_voids_the_read_and_names_the_input() {
+        let p = tmp("ns-cdm19-void.avro");
+        write_envelope_file(&p, Some("com.bbn.tc.schema.avro.cdm19"), "19");
+        let err = RecordStream::open(&p, None).expect_err("cdm19 is refused");
+        let aetia_model::SourceError::Void(v) = err else {
+            panic!("a whole-read refusal is a void read, got {err:?}");
+        };
+        assert!(
+            v.reason.contains("cdm19"),
+            "names what it found: {}",
+            v.reason
+        );
+        assert_eq!(v.input, p.display().to_string());
+    }
+
+    #[test]
     fn a_build_mixing_two_releases_is_refused() {
         let file = |name: &str, namespace: &str, version: &str| {
             let p = tmp(name);
