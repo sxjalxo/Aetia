@@ -79,9 +79,11 @@ fn io<E: std::fmt::Display>(e: E) -> SourceError {
 /// `UnknownProvenanceNode` at index 3 and every later index names a different
 /// record: index 11 is `Event` under CDM18 and `SrcSinkObject` under CDM20. A
 /// lookup through the wrong release's table therefore cannot fail -- it
-/// succeeds and lies, and the result is a wrong graph built without a single
-/// error. Refusing is the only honest outcome, and it belongs here rather than
-/// in a counter, because no part of such a read is salvageable.
+/// succeeds and lies, and raises nothing. Across those two releases every
+/// `Event` lands on another name, so no edge is built and only drop counts
+/// that read as gaps remain. Refusing is the only honest outcome, and it
+/// belongs here rather than in a counter, because no part of such a read is
+/// salvageable.
 const WRONG_VERSION: &str = "the TCCDMDatum union's branch order is version-specific and this build has a table for CDM18 and CDM20 only: another release's records would be misnamed rather than refused, so the read stops here";
 
 /// Why a record that contradicts its stream's release ends the read.
@@ -107,8 +109,9 @@ fn root_namespace(schema: &Schema) -> Option<&str> {
 /// `Ok(None)` means the schema declared no namespace, which is allowed: the
 /// reduced schemas written by hand for `--schema`, and this module's own test
 /// schema, omit it. Those are NAMED V18 by the caller and still verified per
-/// record, so a reduced schema paired with CDM20 data is refused by the latch
-/// rather than mislabelled.
+/// record, so on a reduced schema paired with CDM20 data the latch ends the
+/// stream before a record is named through the wrong table. Pass one counts
+/// that as a truncated read; it does not fail the build.
 fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, SourceError> {
     let Some(ns) = root_namespace(schema) else {
         return Ok(None);

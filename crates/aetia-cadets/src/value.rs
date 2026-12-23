@@ -454,7 +454,8 @@ mod tests {
 
     /// `apache-avro` gives no type name for a union, so a reorder of the
     /// hand-copied constant would misname records silently. Pinning the
-    /// positions that matter catches a transposition.
+    /// positions that matter catches a transposition that moves one of them;
+    /// one between two unpinned positions passes.
     #[test]
     fn the_datum_branch_order_is_pinned() {
         assert_eq!(DATUM_BRANCHES.len(), 16);

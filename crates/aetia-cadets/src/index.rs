@@ -174,7 +174,7 @@ impl KindIndex {
             };
 
             // A CDM20 record that contradicts itself is damage, and neither of
-            // its two names is believed. Pass two reports the reason.
+            // its two names is believed. Pass two's error carries the reason.
             if branch_disagreement(&value, stream.version()).is_some() {
                 self.counts.malformed += 1;
                 continue;

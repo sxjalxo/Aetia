@@ -194,7 +194,7 @@ No graph library, no database, no async runtime.
 | `Process` | subject UUID | pid, ppid, cmdline, exe path, start ts |
 | `File` | file object UUID | path (may be absent) |
 | `NetworkEndpoint` | netflow UUID | local/remote address and port |
-| `Pipe` | pipe UUID | — |
+| `Pipe` | pipe UUID; under CDM20 also the UUID of a unix socket (Appendix A) | — |
 | `User` | principal UUID | uid, username |
 | `Group` | gid (auditd only) | gid |
 | `UnixSocket` | socket name, hashed over bytes; pathname and abstract sockets key in separate domains (auditd only) | path (the name, escaped for display; an abstract socket is shown and selected as `abstract:<name>`, so it cannot be read as a filesystem path) |
@@ -3117,7 +3117,10 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   never run on real data, and §9 records why E3 cannot make it: neither of its
   two arms has a defensible candidate in the one scenario this dataset covers.
   That is gated on a further dataset, below, and not on anything in this entry.
-- ATLAS adapter; further DARPA TC datasets including E5.
+- ATLAS adapter; further DARPA TC datasets including E5. The CADETS adapter
+  now reads **CDM20**, the version E5 ships (Appendix A). What has not happened
+  is a run over E5 data: that real-data gate is pending and has never executed,
+  so nothing here says how the CDM20 path behaves on a real trace.
 - PyO3 Python bindings over the stabilized Rust API.
 - Live and streaming telemetry adapters: tailing a running auditd, Sysmon,
   Falco, Tetragon. The auditd adapter in Appendix C reads a completed log file,
@@ -4239,48 +4242,82 @@ fixtures may be presented as a CADETS result.
 
 ### Known limits of this adapter
 
-#### It reads CDM18 and refuses every other version, by name
+#### It reads CDM18 and CDM20, and no other version
 
-The adapter reads `com.bbn.tc.schema.avro.cdm18` and nothing else, and it now
-**refuses** another version rather than attempting it.
+The adapter reads `com.bbn.tc.schema.avro.cdm18` and
+`com.bbn.tc.schema.avro.cdm20`. Which of the two a stream is gets settled when
+it is opened, before a record is decoded, from the namespace its schema
+declares. A schema declaring **no** namespace is taken to be CDM18, so that the
+documented `--schema` path for reduced, hand-written schemas keeps working.
+Every input of one build must be the same release: a mix is refused, naming
+both releases and both files, because a snapshot records one source name.
 
-The reason is specific, and it is not a matter of missing fields. A decoded
-Avro union carries only its branch *index*, so naming the branch means looking
-the index up in a table, and that table is CDM18's sixteen-branch order.
-CDM20 — the version E5 ships — also has exactly sixteen branches, so no length
-check can tell the two apart, but it inserts `UnknownProvenanceNode` at index 3
+That name is `cadets` for CDM18, as it always was, and `cadets20` for CDM20.
+**No schema version moved for it.** It is a new value in a string slot the
+report block already had, the reading the query, inspect and GraphML documents
+took of the new kind names that came with formats 8 and 10.
+
+The reason another release is refused is specific, and it is not a matter of
+missing fields. A decoded Avro union carries only its branch *index*, so naming
+the branch means looking the index up in a table, and a table is one release's
+order. CDM18 and CDM20 both have exactly sixteen branches, so no length check
+can tell the two apart, but CDM20 inserts `UnknownProvenanceNode` at index 3
 and shifts every later index by one: index 11 is `Event` under CDM18 and
 `SrcSinkObject` under CDM20, and index 12 turns `UnitDependency` into `Event`.
-The lookup therefore cannot fail. It succeeds and returns the wrong record
-name, and the result is a wrong graph built without a single reported error.
-That is the one failure mode this project treats as unacceptable, so the read
-stops instead.
+The lookup therefore cannot fail. It returns the wrong record name and raises
+nothing: reading either release through the other's table, every `Event` lands
+on another name, so no edge is built and all there is to see is drop counts
+that read as gaps. That is the one failure mode this project treats as
+unacceptable. A release this adapter has no table for is refused rather than
+read through one of the two it has.
 
 Two checks enforce it, because the two things that identify a version are not
-always both present:
+always both present, and they do not end the same way:
 
-1. **The schema's namespace, at open, before a record is decoded.** A container
-   carries its own schema and a `--schema` file is read up front, so a wrong
-   version is usually knowable with no records read at all.
+1. **The schema's namespace, at open.** A container carries its own schema and
+   a `--schema` file is read up front, so a wrong version is usually knowable
+   with no records read at all. The build fails and writes no snapshot.
 2. **The envelope's own `CDMVersion`, on the first record that carries one.**
-   A reduced schema written by hand for `--schema` may declare no namespace,
-   and this one is what the data itself claims. It is latched, so the
-   comparison happens once per stream rather than once per record.
+   It is latched, so the comparison happens once per input rather than once per
+   record. A value that is not the release settled at open ends the stream
+   there. Through a namespace-less schema this is what stops a CDM20 trace,
+   taken for CDM18, from being mapped through CDM18's table.
 
-A schema declaring **no** namespace is allowed through check 1 deliberately:
-refusing it would break the documented `--schema` path for reduced schemas,
-and check 2 still catches another version's data. Neither check is a counted
-anomaly and neither is governed by `--strict`: an unsupported version is not a
-damaged record among good ones, it is the wrong input, and nothing in such a
-read is salvageable.
+Check 1 is a refusal of the build. **Check 2 is not, at the command line.**
+Pass one treats the error as it treats a decode error: it counts one malformed
+record, marks the read truncated, and the build writes a PARTIAL snapshot and
+exits 0, holding only what preceded the disagreement, which for a wholly
+mismatched input is nothing. `--strict` fails such a build. The reason, with its
+advice to supply a schema that declares its namespace, is available from the
+library and is not printed (`limitations.md`). An earlier version of this
+section said that neither check was a counted anomaly or governed by
+`--strict`; that holds for the first only.
 
-What this does **not** claim is that CDM20 support is a namespace change. The
-union order, `UnnamedPipeObject` becoming `IpcObject`, the loss of
-`StartMarker`, and CDM20's additional envelope fields are all real work, and
-§11 keeps further TC datasets as a post-v0.1 item. CDM20 is in one respect
-easier than CDM18, though: its envelope carries a `RecordType type` field that
-names the branch outright, so a CDM20 reader would not need an index table at
-all.
+**CDM20 branches are named from the index and checked against the record.**
+The CDM20 envelope carries a `RecordType type` that names the branch outright.
+The adapter names the branch from CDM20's table, as it does for CDM18, then
+compares `type` with the symbol at the same index, so that on this path the
+misnaming above cannot occur silently for a record that carries `type`. A
+disagreement is damage: the record is counted malformed, neither name is
+believed, and the read goes on. The table stays because a reduced schema need
+not carry `type` at all.
+
+**The earlier scoping of this work was incomplete.** It named the union order,
+`UnnamedPipeObject` becoming `IpcObject`, the loss of `StartMarker` and CDM20's
+additional envelope fields. Comparing the two schemas shows that it missed
+`hostId` being removed from five records (`AbstractObject`, `Subject`,
+`Principal`, `Event` and `ProvenanceTagNode`), eleven fields moving from
+required to nullable, `Event.name` becoming `Event.names` with its type changed
+from `string` to `array<string>`, two fields inserted mid-record
+(`Host.ta1Version` and `NetFlowObject.initTcpSeqNum`), the removal of
+`FILE_OBJECT_NAMED_PIPE`, and new symbols in five enums. **All of those cost
+nothing**, and that was not foreseen. Fields are read by name and unions are
+unwrapped recursively, so neither position nor nullability matters. The adapter
+reads none of the three things that changed incompatibly: a search of its
+source for `hostId` finds nothing, the only `"name"` hits are schema literals
+inside tests, and a search of every crate for `NAMED_PIPE` finds nothing. A new
+enum symbol on something unmapped is never consulted, and a new event type is
+an ordinary counted gap.
 
 #### Reading the drop breakdown
 
@@ -4293,16 +4330,20 @@ matter.
 Entity-side reasons (`unsupported entity records`):
 
 - `<Type>`: GAP, a type with no mapping (e.g. `SrcSinkObject`). The mapped types
-  are `Subject`, `FileObject`, `UnnamedPipeObject`, `NetFlowObject` and
-  `Principal`.
+  are `Subject`, `FileObject`, `UnnamedPipeObject` (CDM18), `IpcObject`
+  (CDM20), `NetFlowObject` and `Principal`.
+- `IpcObject of type <T>`: GAP, an IPC object of a subtype this model has no
+  node kind for (table below).
+- `IpcObject with a missing or unreadable type`: DAMAGE.
 - `Subject of type <T>`: GAP, a subject that is not a process.
 - `<Type> with an undecodable uuid`: DAMAGE, a mapped type whose `uuid` is
   missing or does not decode.
 - `Subject with a missing or unreadable type`: DAMAGE.
 - `<Type> that could not be mapped`: DAMAGE, a mapped type that failed for a
   reason not listed above. This is a catch-all with no reachable path today —
-  every mapped type succeeds once its uuid decodes — so if you ever see it,
-  something about the input is outside everything described here.
+  once its uuid decodes, a mapped type either succeeds or has one of the
+  reasons above — so if you ever see it, something about the input is outside
+  everything described here.
 
 Event-side reasons (`unsupported events`):
 
@@ -4320,7 +4361,10 @@ Event-side reasons (`unsupported events`):
   defined`: DAMAGE, a dangling UUID, since no record in the trace defines it. A
   truncated read also produces these, because pass one never reached the
   defining records. Check the last line of the build summary, or the
-  snapshot's own `read:` line under `inspect`, to tell the two apart.
+  snapshot's own `read:` line under `inspect`, to tell the two apart. One case
+  is not damage: an entity whose record was itself refused as a gap, such as a
+  thread or a netlink socket, is absent from the index, so an event naming it
+  reads the same way (`limitations.md`).
 - `<Type> with a timestamp of zero or less`: DAMAGE, `timestampNanos` is not a
   time. The edge such an event would produce precedes every real event, so it
   would be admissible as an ancestor of anything — a false dependency
@@ -4351,8 +4395,33 @@ damage, and `--strict` rejects them.
 - `ppid` is never populated; the parent relationship reaches the graph as a
   `Spawn` edge instead.
 - A file's path comes only from an event's `predicateObjectPath`, because
-  CDM18's `FileObject` carries no path field. A file touched by no
-  path-carrying event stays unnamed.
+  `FileObject` carries no path field. A file touched by no path-carrying event
+  stays unnamed. The path is attached to a `File` only, so a `Pipe` never has
+  one.
+
+#### How a CDM20 `IpcObject` maps
+
+CDM20 replaced `UnnamedPipeObject` with `IpcObject`, one record covering pipes
+and unix sockets, told apart by a subtype.
+
+| `IpcObjectType` | Node kind |
+|---|---|
+| `IPC_OBJECT_PIPE_NAMED` | `Pipe` |
+| `IPC_OBJECT_PIPE_UNNAMED` | `Pipe` |
+| `IPC_OBJECT_SOCKET_PATHNAME` | `Pipe` |
+| `IPC_OBJECT_SOCKET_ABSTRACT` | `Pipe` |
+| `IPC_OBJECT_SOCKET_PAIR` | `Pipe` |
+| `IPC_OBJECT_SOCKET_UNNAMED` | `Pipe` |
+| `IPC_OBJECT_SOCKET_NETLINK` | gap: a channel to the kernel, not between processes |
+| `IPC_OBJECT_WINDOWS_ALPC` | gap: no node kind fits |
+| `IPC_OBJECT_WINDOWS_MAILSLOT` | gap: no node kind fits |
+
+The sockets go to `Pipe` and not to `UnixSocket` because the adapter chooses an
+edge kind from the object's node kind. `EVENT_READ` and `EVENT_WRITE` on a
+`Pipe` become `PipeRead` and `PipeWrite`; no edge kind carries data to or from a
+`UnixSocket`, so those events would all be gaps. What this costs is in
+`limitations.md`. `uuid1`, `uuid2`, `fd1` and `fd2`, which describe the two
+ends, are not read.
 
 ---
 

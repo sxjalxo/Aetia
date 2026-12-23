@@ -11,9 +11,10 @@ dependable, reusable way to construct and query security provenance, so that
 tools built on top can argue about detection instead of about plumbing.
 
 **Status: v0.1, in development.** The model, the graph, the query engine, three
-adapters — a DARPA Transparent Computing CDM18 reader, a Linux auditd reader and
-a Windows Sysmon reader over `.evtx` files — and the CLI all exist and are tested. [Limitations](docs/limitations.md) lists
-what does not exist yet. The synthetic benchmark workload has been *measured*
+adapters — a DARPA Transparent Computing CDM18 and CDM20 reader, a Linux auditd
+reader and a Windows Sysmon reader over `.evtx` files — and the CLI all exist and
+are tested; CDM20 has been read from fixtures only.
+[Limitations](docs/limitations.md) lists what does not exist yet. The synthetic benchmark workload has been *measured*
 against the real E3 trace and does not resemble it, so its figures gate
 regressions rather than predict real-trace behaviour — which is why the
 harness can now be pointed at a real trace instead, and

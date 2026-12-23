@@ -28,7 +28,7 @@ development, so there are no backports to older tags.
 
 ## What counts as a vulnerability here
 
-Aetia parses telemetry that it has no reason to trust. A CDM18 Avro container or
+Aetia parses telemetry that it has no reason to trust. A CDM Avro container or
 a Linux audit log can come from a compromised host, which means the input is
 attacker-controlled by assumption. So the following are in scope:
 

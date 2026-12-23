@@ -318,7 +318,8 @@ impl EventIter<'_> {
     /// - `<Type> whose subject was never defined` / `whose object was never
     ///   defined`: DAMAGE, a dangling UUID — no record in the file defines it.
     ///   A truncated read also produces these, because pass one never reached the
-    ///   defining records; `index_counts().truncated` tells the two apart.
+    ///   defining records; `index_counts().truncated` tells the two apart. So
+    ///   does an entity whose record was refused as a gap, which is not damage.
     /// - `<Type> with a timestamp of zero or less`: DAMAGE, `timestampNanos` is
     ///   not a time. The graph's time model is what keeps a query from
     ///   manufacturing a dependency, and an edge at or below zero would be

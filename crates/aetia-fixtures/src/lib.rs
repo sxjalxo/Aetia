@@ -1049,8 +1049,8 @@ pub(crate) fn write_envelope(
 ///
 /// The branch order and the symbols are the adapter's own tables, so this
 /// schema agrees with them by construction. It proves that the index reaches
-/// the lookup, not that the tables are right; the tables are pinned against the
-/// real schema where they are defined.
+/// the lookup, not that the tables are right; the tables are pinned where they
+/// are defined, against a hand copy of the real schema's order.
 pub fn cdm20_union_schema() -> apache_avro::Schema {
     let branches: Vec<String> = aetia_cadets::DATUM_BRANCHES_V20
         .iter()
@@ -1141,8 +1141,9 @@ pub fn cdm20_minimal_trace(dir: &std::path::Path) -> std::io::Result<std::path::
 
 /// One `IpcObject` of each of the nine `IpcObjectType` subtypes (ordinals 0-8),
 /// then a process (9) and its write to the pathname socket (10). `IpcObject`
-/// has no path field, so that event's `predicateObjectPath` is the only way one
-/// of these objects gets a name.
+/// has no path field, and the adapter attaches an event's
+/// `predicateObjectPath` to a `File` only, so the path that event carries gives
+/// the socket no name.
 ///
 /// The subtypes are in the schema's order with uuids 1 to 9, the process is 10
 /// and the event 11, so the socket the event names is uuid 5.

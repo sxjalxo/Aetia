@@ -409,6 +409,68 @@ Stated here rather than discovered later.
   exists is unit tests over synthetic sockaddrs and two tests that walk a
   shared socket in a built graph, which is implementation evidence and not a
   measurement.
+- **`UnixSocket` is auditd-only, on purpose.** No CDM-sourced snapshot contains
+  one: CDM reports unix sockets, and the CADETS adapter maps them to `Pipe` so
+  that reads and writes on them have an edge to become (`design.md` Appendix
+  A). `crates/aetia-query/tests/socket_is_a_sink.rs` asserts that no edge in a
+  built graph starts at a socket or a network endpoint, which is a property of
+  what the adapters emit, and this mapping is part of why it holds. A change
+  that maps CDM sockets to `UnixSocket` and adds an edge out of one has to
+  argue that difference between adapters. The test builds its own graphs, so it
+  does not watch the adapter's mapping table; the CADETS tests do.
+- **A CDM20 unix socket renders as `Pipe`, and its subtype survives nowhere.**
+  Pathname, abstract, paired and unnamed sockets are stored exactly as pipes
+  are, so nothing in a snapshot or an answer says which a `Pipe` was.
+- **An IPC object never receives a path, in either release.** CDM's
+  `UnnamedPipeObject` and `IpcObject` records carry none, and the adapter
+  attaches an event's `predicateObjectPath` to a `File` only, so the node is
+  identified by its uuid alone, including for a socket whose event names a
+  path.
+- **CDM can hold the unnamed sockets auditd refuses.** auditd derives a
+  socket's identity from its name, so it refuses one with no name rather than
+  merge them all. CDM assigns every object its own `uuid`, so
+  `IPC_OBJECT_SOCKET_PAIR` and `IPC_OBJECT_SOCKET_UNNAMED` objects are kept as
+  distinct nodes. The difference between the two adapters follows from where
+  identity comes from.
+- **Socket operations on a CDM20 IPC object are gaps.** `EVENT_SENDTO`,
+  `EVENT_RECVFROM`, `EVENT_SENDMSG`, `EVENT_RECVMSG`, `EVENT_CONNECT` and
+  `EVENT_ACCEPT` have no legal edge against a `Pipe`, whose only edges are
+  `PipeRead` and `PipeWrite`, so each is counted as `<Type> on Pipe` and
+  attributes severance to both ends. This is the accepted cost of mapping the
+  socket subtypes to `Pipe` rather than giving each a node kind of its own,
+  which would have moved the snapshot format.
+- **`EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` are gaps, and they lose
+  real causality.** They move data between pipes, files and memory. They are
+  counted and named in the drop breakdown, but the adapter does not treat them
+  as modelled flows, so they mark no node severed: an answer can be reported
+  complete with such a transfer missing from it.
+- **An event on a refused object reports that the object was never defined.**
+  A record the adapter refuses as a gap, such as a netlink `IpcObject` or a
+  thread, is not indexed, so an event naming it is counted `whose object was
+  never defined`, or `whose subject was never defined`, which the taxonomy
+  otherwise calls damage. The entity lines of the build summary show what was
+  refused; they do not say which events named it.
+- **A CDM20 record that contradicts itself is counted, and its reason is never
+  printed.** A `RecordType` that disagrees with the union index is damage. The
+  CADETS build prints `malformed` as a bare count, so the reason, which names
+  both, reaches a library caller and not the command line.
+- **A CDM version disagreement leaves a partial snapshot, not a refused
+  build.** Pass one records a per-record error as `malformed` and `truncated`
+  and discards its message. So a stream whose `CDMVersion` disagrees with the
+  release settled at open, the usual case being CDM20 data through a
+  `--schema` that declares no namespace, builds a PARTIAL snapshot and exits 0
+  unless `--strict` is given. Its source reads as the release settled at open,
+  and the advice to supply a schema that declares its namespace is never
+  printed. A namespace the adapter does not read, or a mix of releases across
+  inputs, does fail the build with its message.
+- **CDM20 has been read from fixtures only.** No E5 record has been read: the
+  real-data gate is pending and has never executed. The CDM20 fixtures generate
+  their schema from the adapter's own branch and `RecordType` tables, so they
+  follow a table that is wrong; what holds the tables is a unit test comparing
+  every entry with a hand copy from the CDM20 schema, which is fetched and not
+  committed. Neither CDM20 fixture holds a record whose `type` contradicts its index, a
+  null `localPrincipal`, null `NetFlowObject` fields or an
+  `UnknownProvenanceNode`; unit tests cover each instead.
 - **CDM group membership is unread, not unrepresentable.** `Principal` in
   `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
   CADETS adapter reads none of it, so a `Group` node is only ever created by

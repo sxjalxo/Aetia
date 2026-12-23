@@ -37,6 +37,36 @@ structure is untouched, and the golden suite in
 `crates/aetia-cli/tests/golden.rs` still checks every one against its
 committed copy.
 
+### CDM20 is read
+
+The CADETS adapter now reads CDM20, the version DARPA TC E5 ships, as well as
+CDM18. CDM20 has been read from fixtures only: the gate over real E5 data is
+pending and has never executed, so there is no figure to report.
+
+**No schema version moved for it**, which is worth saying with seven of them:
+the one move in the table above belongs to the unix socket work below. CDM20
+adds no node kind, edge kind or counter. What tells an E5 build from an E3 one
+is the source name, `cadets20` against `cadets`, a new value in a string slot
+that already existed. The adapter version does not: it is the workspace
+version, which has not moved since 0.3.0.
+
+- The release is taken from the schema's namespace at open. A schema that
+  declares none is taken to be CDM18. One build reads one release, and a mix is
+  refused.
+- CDM20 inserts a branch at index 3 of the record union, so it has its own
+  branch table, checked against the envelope's `RecordType`. A disagreement is
+  damage.
+- CDM20's `IpcObject` maps to `Pipe` for its two pipe and four unix-socket
+  subtypes. Netlink and the two Windows subtypes are gaps. A unix socket's
+  subtype is kept nowhere, and it gets no path.
+- `EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` are gaps although they move
+  data.
+- For library callers, `aetia_cadets::variant` now takes a `CdmVersion`.
+
+[Limitations](docs/limitations.md) has the rest, including one that predates
+this change: a record that contradicts its stream's version leaves a partial
+snapshot rather than failing the build.
+
 ### Unix-domain sockets are representable
 
 A unix-domain `connect` is a real IPC flow. 195 of the 290 `connect` calls on
