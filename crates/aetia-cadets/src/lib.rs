@@ -34,3 +34,6 @@ pub use source::{CadetsSource, EventIter, ADAPTER_VERSION};
 pub use value::variant;
 /// Public so a fixture can pin its schema against the adapter's branch list.
 pub use value::DATUM_BRANCHES;
+/// CDM20's branch list and the `RecordType` symbols parallel to it, public for
+/// the same reason.
+pub use value::{DATUM_BRANCHES_V20, RECORD_TYPES_V20};

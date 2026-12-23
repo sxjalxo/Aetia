@@ -1321,7 +1321,7 @@ mod tests {
         let names: Vec<&str> = records
             .iter()
             .map(|r| {
-                aetia_cadets::variant(r)
+                aetia_cadets::variant(r, aetia_cadets::CdmVersion::V18)
                     .unwrap_or_else(|| panic!("the envelope must resolve: {r:?}"))
                     .0
             })

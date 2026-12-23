@@ -554,7 +554,9 @@ mod tests {
         let mut events = 0usize;
         for rec in aetia_cadets::RecordStream::open(&path, None).expect("open") {
             let value = rec.expect("record").1;
-            let Some(("Event", inner)) = aetia_cadets::variant(&value) else {
+            let Some(("Event", inner)) =
+                aetia_cadets::variant(&value, aetia_cadets::CdmVersion::V18)
+            else {
                 continue;
             };
             let apache_avro::types::Value::Record(fields) = inner else {

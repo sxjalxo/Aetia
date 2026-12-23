@@ -8,7 +8,9 @@ use aetia_model::{
 use crate::events::edge_for;
 use crate::index::{IndexCounts, KindIndex};
 use crate::reader::{CdmVersion, RecordStream};
-use crate::value::{as_enum, as_i64, as_str, as_uuid, attr, field, variant, Acct};
+use crate::value::{
+    as_enum, as_i64, as_str, as_uuid, attr, branch_disagreement, field, variant, Acct,
+};
 
 pub const ADAPTER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -91,6 +93,7 @@ impl Source for CadetsSource {
         // now the caller needs to hear why.
         EventIter {
             index: &self.index,
+            version: self.version,
             paths: &self.paths,
             schema: self.schema.as_deref(),
             next_file: 0,
@@ -114,6 +117,9 @@ impl Source for CadetsSource {
 
 pub struct EventIter<'a> {
     index: &'a KindIndex,
+    /// Every input's release, which pass one held them all to. Carried here
+    /// because `Take` does not hand back the stream it wraps.
+    version: CdmVersion,
     paths: &'a [PathBuf],
     schema: Option<&'a Path>,
     next_file: usize,
@@ -205,7 +211,15 @@ impl Iterator for EventIter<'_> {
                 Err(e) => return Some(Err(self.rebase(e))),
             };
             let ordinal = self.base + ordinal;
-            let Some((name, record)) = variant(&value) else {
+            if self.version == CdmVersion::V20 {
+                if let Some(reason) = branch_disagreement(&value) {
+                    return Some(Err(SourceError::Malformed {
+                        offset: ordinal,
+                        reason,
+                    }));
+                }
+            }
+            let Some((name, record)) = variant(&value, self.version) else {
                 return Some(Err(SourceError::Malformed {
                     offset: ordinal,
                     reason: "datum is not a recognisable union branch".to_string(),
@@ -475,6 +489,98 @@ impl EventIter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A genuine sixteen-branch union in the cdm20 namespace, generated from
+    /// the adapter's own tables. The map-of-map fixtures resolve by name, so
+    /// only a union shows that both passes look the index up in the table for
+    /// the stream's release and cross-check it: index 9 is a `NetFlowObject`
+    /// and index 12 an `Event` under CDM20, and neither is under CDM18.
+    #[test]
+    fn both_passes_name_a_cdm20_union_and_count_a_contradiction_as_damage() {
+        use apache_avro::types::Value;
+
+        let branches: Vec<String> = crate::value::DATUM_BRANCHES_V20
+            .iter()
+            .map(|b| {
+                format!(
+                    r#"{{"type":"record","name":"{b}","fields":[
+                        {{"name":"uuid","type":["null",{{"type":"fixed","name":"UUID_{b}","size":16}}]}},
+                        {{"name":"type","type":["null","string"]}}]}}"#
+                )
+            })
+            .collect();
+        let symbols: Vec<String> = crate::value::RECORD_TYPES_V20
+            .iter()
+            .map(|s| format!("\"{s}\""))
+            .collect();
+        let schema = apache_avro::Schema::parse_str(&format!(
+            r#"{{"type":"record","name":"TCCDMDatum","namespace":"{}","fields":[
+                {{"name":"datum","type":[{}]}},
+                {{"name":"type","type":{{"type":"enum","name":"RecordType","symbols":[{}]}}}}]}}"#,
+            crate::CDM20_NAMESPACE,
+            branches.join(","),
+            symbols.join(",")
+        ))
+        .expect("union schema");
+
+        let record = |index: u32, declared: u32, ty: Option<&str>| {
+            let inner = Value::Record(vec![
+                (
+                    "uuid".to_string(),
+                    Value::Union(1, Box::new(Value::Fixed(16, vec![7; 16]))),
+                ),
+                (
+                    "type".to_string(),
+                    match ty {
+                        Some(t) => Value::Union(1, Box::new(Value::String(t.to_string()))),
+                        None => Value::Union(0, Box::new(Value::Null)),
+                    },
+                ),
+            ]);
+            let symbol = crate::value::RECORD_TYPES_V20[declared as usize];
+            Value::Record(vec![
+                ("datum".to_string(), Value::Union(index, Box::new(inner))),
+                (
+                    "type".to_string(),
+                    Value::Enum(declared, symbol.to_string()),
+                ),
+            ])
+        };
+
+        let dir = std::env::temp_dir().join("aetia-cadets-source");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("cdm20-union.bin");
+        crate::write_ocf(
+            &path,
+            &[
+                record(9, 9, None),
+                record(12, 12, Some("EVENT_WRITE")),
+                record(9, 12, None),
+            ],
+            &schema,
+        )
+        .expect("write");
+
+        let mut source = CadetsSource::open(std::slice::from_ref(&path), None).expect("opens");
+        let counts = source.index_counts();
+        assert_eq!(counts.records, 3);
+        assert_eq!(counts.entities, 1, "index 9 is a NetFlowObject");
+        assert_eq!(counts.unsupported, 0);
+        assert_eq!(counts.malformed, 1, "the contradiction is damage");
+
+        let items: Vec<_> = source.events().collect();
+        assert_eq!(items.len(), 2, "got {items:?}");
+        assert!(
+            matches!(&items[0], Err(SourceError::UnsupportedRecord { kind, .. })
+                if kind == "EVENT_WRITE without a subject"),
+            "index 12 is an Event: {items:?}"
+        );
+        assert!(
+            matches!(&items[1], Err(SourceError::Malformed { offset: 2, reason })
+                if reason.contains("contradicts union index 9")),
+            "got {items:?}"
+        );
+    }
 
     /// The `attrs_lost` -> `values_dropped` wiring, end to end. A `userId` that
     /// is a non-numeric NAME is an unusable value; `"-1"` is the absence

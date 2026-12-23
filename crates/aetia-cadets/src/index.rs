@@ -6,7 +6,7 @@ use aetia_model::{EntityId, EntityRef, SourceError};
 
 use crate::entity::entity_from_record;
 use crate::reader::{CdmVersion, RecordStream};
-use crate::value::{as_i64, as_str, attr, field, variant, Acct};
+use crate::value::{as_i64, as_str, attr, branch_disagreement, field, variant, Acct};
 
 /// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,7 +173,14 @@ impl KindIndex {
                 }
             };
 
-            let Some((name, record)) = variant(&value) else {
+            // A CDM20 record that contradicts itself is damage, and neither of
+            // its two names is believed. Pass two reports the reason.
+            if stream.version() == CdmVersion::V20 && branch_disagreement(&value).is_some() {
+                self.counts.malformed += 1;
+                continue;
+            }
+
+            let Some((name, record)) = variant(&value, stream.version()) else {
                 self.counts.malformed += 1;
                 continue;
             };
