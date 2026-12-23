@@ -472,9 +472,13 @@ Stated here rather than discovered later.
   their schema from the adapter's own branch and `RecordType` tables, so they
   follow a table that is wrong; what holds the tables is a unit test comparing
   every entry with a hand copy from the CDM20 schema, which is fetched and not
-  committed. Neither CDM20 fixture holds a record whose `type` contradicts its index, a
-  null `localPrincipal`, null `NetFlowObject` fields or an
-  `UnknownProvenanceNode`; unit tests cover each instead.
+  committed. Neither CDM20 fixture holds a record whose `type` contradicts its
+  index, a null `localPrincipal`, null `NetFlowObject` fields or an
+  `UnknownProvenanceNode`; unit tests cover each instead. Nor does either
+  present `IpcObjectType` as an Avro enum, which is what the CDM20 schema
+  declares: every type inside a fixture's datum is a plain string. The adapter
+  reads both spellings, and the enum one is covered by unit tests and not
+  through a container.
 - **CDM group membership is unread, not unrepresentable.** `Principal` in
   `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
   CADETS adapter reads none of it, so a `Group` node is only ever created by

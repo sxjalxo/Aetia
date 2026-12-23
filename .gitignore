@@ -11,6 +11,14 @@
 # The CDM20 schema is not part of the E3 release. Fetch avro/CDM20.avdl from
 # github.com/raytheonbbn/tc-ta3-serialization-schema at commit
 # 0b3f7a5b7741e22f50b231c9c5c9ef1c96f9e69f and save it as docs/CDM20.avdl.
+#
+# The adapter's CDM20 tables are pinned to a hand copy of that file, so a
+# differing file must be noticed rather than absorbed. Check a copy before
+# trusting or re-copying from it; this hashes from the BBN copyright line down,
+# without carriage returns, so a header added above it does not matter:
+#   tr -d '\r' < docs/CDM20.avdl |
+#     sed -n '/Copyright (c) 2020 Raytheon BBN Technologies Corp\./,$p' | sha256sum
+# e0e646b6dae78434dc18f5091b5c5ccd8f02f449e58a1aac894e67802f4bd083
 /docs/CDM20.avdl
 
 # Created by `aetia bench`: the generated trace and snapshot it measured.

@@ -593,6 +593,10 @@ mod tests {
             msg.contains("supply one that declares its namespace"),
             "and how to fix it: {msg}"
         );
+        assert!(
+            !msg.contains("would be misnamed"),
+            "both releases have a table, so the message must not say otherwise: {msg}"
+        );
     }
 
     #[test]

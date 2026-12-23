@@ -65,8 +65,8 @@ version, which has not moved since 0.3.0.
 
 [Limitations](docs/limitations.md) has the rest, including one that predates
 this change. When the first `CDMVersion` an input declares is not the release
-settled at open, the build does not fail: it exits 0 with a truncated snapshot,
-empty in the usual case, and blames a decode error.
+settled at open, the build does not fail unless `--strict` is given: it exits 0
+with a truncated snapshot, empty in the usual case, and blames a decode error.
 
 ### Unix-domain sockets are representable
 
