@@ -21,6 +21,23 @@ pub struct Attribution {
     pub severed: Severed,
 }
 
+/// A read whose results cannot be trusted, as distinct from damage inside a
+/// trustworthy read.
+///
+/// Damage means some records were unusable and the rest mean what they say; a
+/// partial graph from a damaged read is a usable result. A void read means the
+/// records that decoded cannot be relied on at all — a CADETS stream read
+/// under the wrong release's branch table decodes cleanly and yields wrongly
+/// named records — so a graph built from one is not a usable result, and the
+/// only honest outcome is to fail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoidRead {
+    /// The input that was found void, so a message can name a file.
+    pub input: String,
+    /// Why it cannot be trusted, in full. A consumer must not discard this.
+    pub reason: String,
+}
+
 /// Source-agnostic ingestion failures. Adapter-specific error types
 /// (`CadetsError` and friends) stay in their own crates.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -38,6 +55,15 @@ pub enum SourceError {
         /// contract a reusable seam rather than a CADETS-shaped hole.
         touched: Vec<Attribution>,
     },
+    /// Nothing in this read can be trusted. NOT per-record damage: a consumer
+    /// that counts this and continues has built a graph it cannot stand
+    /// behind.
+    ///
+    /// `Source::events` must NEVER yield this variant. A void read is reported
+    /// by failing construction, so a consumer cannot reach a built source
+    /// whose contents are void.
+    #[error("void read of {}: {}", .0.input, .0.reason)]
+    Void(VoidRead),
 }
 
 /// A telemetry adapter. The associated iterator type keeps dispatch static,
@@ -48,6 +74,14 @@ pub trait Source {
         Self: 'a;
 
     fn name(&self) -> &'static str;
+
+    /// The events this source yields, each either an event or a per-record
+    /// failure.
+    ///
+    /// An adapter must NOT yield `SourceError::Void` from this iterator. A
+    /// void read is a failure of construction, not an item in a stream.
+    /// Yielding it invites a consumer to count it as damage and carry on,
+    /// which is the one outcome that variant exists to prevent.
     fn events(&mut self) -> Self::Events<'_>;
 
     /// What this source qualified about its own output.
@@ -114,5 +148,21 @@ mod tests {
             collected[1],
             Err(SourceError::Malformed { offset: 7, .. })
         ));
+    }
+
+    #[test]
+    fn a_void_read_says_it_is_void_and_names_its_input() {
+        let e = SourceError::Void(VoidRead {
+            input: "trace.avro".to_string(),
+            reason: "record declares CDMVersion \"18\", but this stream is \"20\"".to_string(),
+        });
+        let s = e.to_string();
+        assert!(s.contains("trace.avro"), "names the input: {s}");
+        assert!(s.contains("CDMVersion"), "carries the whole reason: {s}");
+        assert!(
+            s.contains("void read"),
+            "says the read is void rather than that a record is malformed, because \
+             the two call for opposite responses: {s}"
+        );
     }
 }
