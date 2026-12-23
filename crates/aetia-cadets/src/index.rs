@@ -131,8 +131,8 @@ impl KindIndex {
         if found == *expected {
             return Ok(());
         }
-        Err(SourceError::Malformed {
-            offset: 0,
+        Err(SourceError::Void(aetia_model::VoidRead {
+            input: path.display().to_string(),
             reason: format!(
                 "input {} is CDM {:?}, but input {} is CDM {:?}: one build reads one release, because the snapshot records a single source and would claim it for records of both, so the read stops here",
                 path.display(),
@@ -140,7 +140,7 @@ impl KindIndex {
                 first.display(),
                 expected.version_string()
             ),
-        })
+        }))
     }
 
     fn build_one(
@@ -231,6 +231,13 @@ impl KindIndex {
                     *self.unsupported_reasons.entry(reason).or_default() += 1;
                 }
             }
+        }
+
+        // After the loop, not inside it: this catches the void whichever
+        // `break` ended iteration — limit reached, decode error, or the
+        // stream running out.
+        if let Some(v) = stream.void() {
+            return Err(SourceError::Void(v.clone()));
         }
 
         Ok(span)
@@ -560,6 +567,20 @@ mod tests {
             kind_of(&idx, EntityId(3)),
             None,
             "read after the error: never seen"
+        );
+    }
+
+    #[test]
+    fn a_void_found_by_the_limit_probe_still_fails_the_build() {
+        // With a limit of zero the only read is the probe for `cut_short`, so
+        // it is the probe that latches the void and gets `None` back.
+        let dir = fixture_dir("a_void_found_by_the_limit_probe_still_fails_the_build");
+        let p = aetia_fixtures::cdm20_trace_declaring_version(&dir, "18").expect("fixture");
+        let got = KindIndex::build_limited(&[p], None, Some(0));
+        assert!(
+            matches!(got, Err(SourceError::Void(_))),
+            "got {:?}",
+            got.err()
         );
     }
 

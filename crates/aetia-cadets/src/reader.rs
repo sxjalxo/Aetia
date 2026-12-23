@@ -110,21 +110,20 @@ fn root_namespace(schema: &Schema) -> Option<&str> {
 /// reduced schemas written by hand for `--schema`, and this module's own test
 /// schema, omit it. Those are NAMED V18 by the caller, and the first record
 /// carrying a `CDMVersion` is checked against that. So a reduced schema that
-/// has the field, paired with CDM20 data, ends the stream there, which pass
-/// one counts as a truncated read rather than failing the build. One without
-/// the field is never checked.
-fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, SourceError> {
+/// has the field, paired with CDM20 data, makes the read void, which fails
+/// the build. One without the field is never checked.
+///
+/// The error is only the reason: a refusal voids the whole read, and the caller
+/// is the one that knows which input to name.
+fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, String> {
     let Some(ns) = root_namespace(schema) else {
         return Ok(None);
     };
     match CdmVersion::from_namespace(ns) {
         Some(v) => Ok(Some(v)),
-        None => Err(SourceError::Malformed {
-            offset: 0,
-            reason: format!(
-                "schema namespace is {ns:?}, but this adapter reads {CDM18_NAMESPACE:?} or {CDM20_NAMESPACE:?}: {WRONG_VERSION}"
-            ),
-        }),
+        None => Err(format!(
+            "schema namespace is {ns:?}, but this adapter reads {CDM18_NAMESPACE:?} or {CDM20_NAMESPACE:?}: {WRONG_VERSION}"
+        )),
     }
 }
 
@@ -169,6 +168,10 @@ pub struct RecordStream {
     /// checked too. Latched, so the comparison happens once per stream rather
     /// than once per record.
     version_checked: bool,
+    /// The input this stream reads, for a void read that must name a file.
+    input: String,
+    /// Set when this stream is found void. Iteration ends; nothing is yielded.
+    void: Option<aetia_model::VoidRead>,
 }
 
 enum Inner {
@@ -210,7 +213,12 @@ impl RecordStream {
             })?;
             // A container carries its own schema, so the version is knowable
             // before any record is decoded.
-            let declared = check_schema_namespace(r.writer_schema())?;
+            let declared = check_schema_namespace(r.writer_schema()).map_err(|reason| {
+                SourceError::Void(aetia_model::VoidRead {
+                    input: path.display().to_string(),
+                    reason,
+                })
+            })?;
             (Inner::Container(r), declared)
         } else {
             let Some(schema_path) = schema else {
@@ -226,7 +234,12 @@ impl RecordStream {
                 offset: 0,
                 reason: format!("schema will not parse: {e}"),
             })?;
-            let declared = check_schema_namespace(&schema)?;
+            let declared = check_schema_namespace(&schema).map_err(|reason| {
+                SourceError::Void(aetia_model::VoidRead {
+                    input: path.display().to_string(),
+                    reason,
+                })
+            })?;
             (Inner::Raw { reader, schema }, declared)
         };
 
@@ -236,11 +249,22 @@ impl RecordStream {
             done: false,
             version: declared.unwrap_or(CdmVersion::V18),
             version_checked: false,
+            input: path.display().to_string(),
+            void: None,
         })
     }
 
     pub fn version(&self) -> CdmVersion {
         self.version
+    }
+
+    /// Why this stream's records cannot be trusted, if they cannot.
+    ///
+    /// A caller that has finished iterating MUST check this: iteration ending
+    /// does not distinguish a stream that ran out from one that was abandoned
+    /// as untrustworthy.
+    pub fn void(&self) -> Option<&aetia_model::VoidRead> {
+        self.void.as_ref()
     }
 }
 
@@ -289,13 +313,23 @@ impl RecordStream {
                     if let Some(found) = envelope_version(&v) {
                         self.version_checked = true;
                         if found != self.version.version_string() {
-                            return Some(Err(SourceError::Malformed {
-                                offset: ordinal,
+                            // A void read, not damage. The branch table is
+                            // release-specific, so every record this stream
+                            // has already decoded was named from a table this
+                            // record says is the wrong one — the part we have
+                            // is wrong, not merely short. Ending iteration
+                            // rather than yielding an error is what keeps
+                            // `SourceError::Void` out of the stream, where a
+                            // consumer could count it as damage and carry on.
+                            self.void = Some(aetia_model::VoidRead {
+                                input: self.input.clone(),
                                 reason: format!(
                                     "record declares CDMVersion {found:?}, but this stream is {:?}: {VERSION_DISAGREEMENT}",
                                     self.version.version_string()
                                 ),
-                            }));
+                            });
+                            self.done = true;
+                            return None;
                         }
                     }
                 }
@@ -582,9 +616,13 @@ mod tests {
             &envelope_schema(None),
         )
         .expect("write");
-        let items: Vec<_> = RecordStream::open(&p, None).expect("open").collect();
-        assert_eq!(items.len(), 1, "the stream must stop, not read on");
-        let msg = items[0].as_ref().expect_err("must fail").to_string();
+        let mut s = RecordStream::open(&p, None).expect("open");
+        let items: Vec<_> = s.by_ref().collect();
+        assert!(
+            items.is_empty(),
+            "the stream must stop, not read on: {items:?}"
+        );
+        let msg = s.void().expect("must be void").reason.clone();
         assert!(msg.contains("\"20\""), "it must name what it found: {msg}");
         assert!(msg.contains("\"18\""), "and what it reads: {msg}");
         // The schema here declares no namespace, so the reader has to be told
@@ -621,12 +659,9 @@ mod tests {
 
         let p = tmp("continuation.avro");
         write_ocf(&p, &[envelope("20")], &envelope_schema(None)).expect("write");
-        let from_record = RecordStream::open(&p, None)
-            .expect("open")
-            .next()
-            .expect("one item")
-            .expect_err("must refuse")
-            .to_string();
+        let mut s = RecordStream::open(&p, None).expect("open");
+        assert!(s.next().is_none(), "a void read yields nothing");
+        let from_record = s.void().expect("must refuse").reason.clone();
 
         for msg in [from_schema, from_record] {
             assert!(
@@ -693,11 +728,8 @@ mod tests {
         let p = tmp("ns18-rec20.avro");
         write_envelope_file(&p, Some(CDM18_NAMESPACE), "20");
         let mut s = RecordStream::open(&p, None).expect("opens: the schema is fine");
-        let err = s
-            .next()
-            .expect("a record")
-            .expect_err("the record disagrees");
-        let msg = err.to_string();
+        assert!(s.next().is_none(), "a void read yields nothing");
+        let msg = s.void().expect("the record disagrees").reason.clone();
         assert!(msg.contains("\"20\""), "names what it found: {msg}");
         assert!(msg.contains("\"18\""), "names what it expected: {msg}");
     }
@@ -711,6 +743,22 @@ mod tests {
             format!("{err:?}").contains("cdm19"),
             "names the version it found"
         );
+    }
+
+    #[test]
+    fn an_unreadable_namespace_voids_the_read_and_names_the_input() {
+        let p = tmp("ns-cdm19-void.avro");
+        write_envelope_file(&p, Some("com.bbn.tc.schema.avro.cdm19"), "19");
+        let err = RecordStream::open(&p, None).expect_err("cdm19 is refused");
+        let aetia_model::SourceError::Void(v) = err else {
+            panic!("a whole-read refusal is a void read, got {err:?}");
+        };
+        assert!(
+            v.reason.contains("cdm19"),
+            "names what it found: {}",
+            v.reason
+        );
+        assert_eq!(v.input, p.display().to_string());
     }
 
     #[test]
@@ -734,7 +782,7 @@ mod tests {
         let Err(err) = CadetsSource::open(&paths, None) else {
             panic!("a mixed build must be refused");
         };
-        assert!(matches!(err, SourceError::Malformed { .. }), "got {err:?}");
+        assert!(matches!(err, SourceError::Void(_)), "got {err:?}");
         let msg = err.to_string();
         for want in [
             "\"18\"".to_string(),

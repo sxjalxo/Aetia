@@ -255,3 +255,76 @@ fn conservation_holds_on_a_cdm20_trace() {
         ]
     );
 }
+
+#[test]
+fn a_record_contradicting_its_stream_fails_the_read_rather_than_counting_as_damage() {
+    let dir = tmpdir("cdm20-version-disagreement");
+    let p = fixtures::cdm20_trace_declaring_version(&dir, "18").expect("fixture");
+
+    // No --strict anywhere: a void read fails on its own terms.
+    let Err(err) = CadetsSource::open(std::slice::from_ref(&p), None) else {
+        panic!("a stream that contradicts itself must not open");
+    };
+
+    match err {
+        SourceError::Void(v) => {
+            assert!(
+                v.reason.contains("\"18\""),
+                "names the version the record declared: {v:?}"
+            );
+            assert!(
+                v.reason.contains("\"20\""),
+                "names the release the stream is: {v:?}"
+            );
+            assert!(
+                v.input.contains("cdm20-declaring-18"),
+                "names the input it read: {v:?}"
+            );
+        }
+        other => panic!("a version disagreement is a void read, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_void_read_is_never_yielded_as_a_stream_item() {
+    let dir = tmpdir("cdm20-void-not-an-item");
+    let p = fixtures::cdm20_trace_declaring_version(&dir, "18").expect("fixture");
+    let mut stream = RecordStream::open(&p, None).expect("the container itself opens");
+
+    let items: Vec<_> = stream.by_ref().collect();
+
+    // The contract: a consumer matching on Err cannot mistake a void read for
+    // damage, because it never arrives as one.
+    assert!(
+        !items.iter().any(|i| matches!(i, Err(SourceError::Void(_)))),
+        "the void must not be a stream item: {items:?}"
+    );
+    assert!(
+        stream.void().is_some(),
+        "but the stream must still report it, or nothing would"
+    );
+}
+
+#[test]
+fn a_build_mixing_two_releases_is_a_void_read() {
+    let dir = tmpdir("cdm20-mixed-release");
+    let cdm18 = fixtures::envelope_trace(&dir).expect("cdm18 fixture");
+    let cdm20 = fixtures::cdm20_minimal_trace(&dir).expect("cdm20 fixture");
+
+    // `expect_err` needs `CadetsSource: Debug`, which it does not implement.
+    let Err(err) = CadetsSource::open(&[cdm18, cdm20], None) else {
+        panic!("one build reads one release");
+    };
+
+    match err {
+        SourceError::Void(v) => {
+            // The wording is load-bearing: it is what tells the user why one
+            // build cannot span releases. It must not drift.
+            assert!(
+                v.reason.contains("one build reads one release"),
+                "keeps the explanation it has always given: {v:?}"
+            );
+        }
+        other => panic!("a mixed-release build is a void read, not {other:?}"),
+    }
+}

@@ -347,12 +347,14 @@ A generic associated type keeps dispatch static and avoids `Box<dyn Iterator>`
 inside the model crate. The CLI selects the concrete adapter from `--source`.
 
 `SourceError` carries only source-agnostic shapes: `Io`,
-`Malformed { offset, reason }`, and
-`UnsupportedRecord { kind, touched: Vec<Attribution> }`. `touched` names the
-entities the dropped record would have joined; empty means the adapter cannot
-say, and that degradation is what keeps this contract a reusable seam rather
-than a CADETS-shaped hole. §12.4 reports what a second adapter did to that
-claim.
+`Malformed { offset, reason }`,
+`UnsupportedRecord { kind, touched: Vec<Attribution> }`, and
+`Void(VoidRead { input, reason })`. `touched` names the entities the dropped
+record would have joined; empty means the adapter cannot say, and that
+degradation is what keeps this contract a reusable seam rather than a
+CADETS-shaped hole. §12.4 reports what a second adapter did to that claim.
+`Void` is not per-record damage: it says the read's records cannot be trusted,
+so it is reported by failing construction and `events` never yields it.
 
 ## 5. Ingestion, Construction, and Storage (`aetia-graph`)
 
@@ -4277,7 +4279,7 @@ unacceptable. A release this adapter has no table for is refused rather than
 read through one of the two it has.
 
 Two checks enforce it, because the two things that identify a version are not
-always both present, and they do not end the same way:
+always both present:
 
 1. **The schema's namespace, at open.** A container carries its own schema and
    a `--schema` file is read up front, so a wrong version is usually knowable
@@ -4290,17 +4292,17 @@ always both present, and they do not end the same way:
    through CDM18's table, provided the schema carries `CDMVersion`. With
    neither a namespace nor that field, nothing checks the assumption.
 
-Check 1 is a refusal of the build. **Check 2 is not, at the command line.**
-Pass one treats the error as it treats a decode error: it counts one malformed
-record, marks the read truncated, and the build writes a snapshot marked
-PARTIAL and exits 0, holding only what preceded the disagreement. For a wholly
-mismatched input that is nothing: the snapshot is empty. The summary blames a
-decode error (`READ TRUNCATED: a decode error stopped the Avro stream`) though
-the fault is the version. `--strict` fails such a build. The reason, with its
-advice to supply a schema that declares its namespace, is available from the
-library and is not printed (`limitations.md`). An earlier version of this
-section said that neither check was a counted anomaly or governed by
-`--strict`; that holds for the first only.
+**Both are refusals of the build.** Neither writes a snapshot, neither is a
+counted anomaly and neither is governed by `--strict`. Check 2 makes the read
+void (`SourceError::Void`): the records cannot be trusted, which is not damage
+among records that can. The branch table is chosen per release, so whatever was
+decoded before the disagreement was named from a table the record says is
+wrong, and keeping it would keep a graph that is wrong rather than short. The
+stream stores the reason and ends without yielding it, so that no consumer can
+count it and carry on, and opening the source returns it. The message names
+both releases and advises a schema that declares its namespace. A mid-stream
+decode error is a different thing and is unchanged: it still leaves a partial
+graph, counted `malformed` and truncated, and exits 0 without `--strict`.
 
 **CDM20 branches are named from the index and checked against the record.**
 The CDM20 envelope carries a `RecordType type` that names the branch outright.

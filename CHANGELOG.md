@@ -63,10 +63,9 @@ version, which has not moved since 0.3.0.
   data.
 - For library callers, `aetia_cadets::variant` now takes a `CdmVersion`.
 
-[Limitations](docs/limitations.md) has the rest, including one that predates
-this change. When the first `CDMVersion` an input declares is not the release
-settled at open, the build does not fail unless `--strict` is given: it exits 0
-with a truncated snapshot, empty in the usual case, and blames a decode error.
+[Limitations](docs/limitations.md) has the rest. When the first `CDMVersion`
+an input declares is not the release settled at open, the build fails and
+writes no snapshot (see Changed, below).
 
 ### Unix-domain sockets are representable
 
@@ -142,6 +141,24 @@ count actually moves is an expectation and not a reading.
   well-formedness, key declaration and scope, unique ids and that each edge's
   endpoints resolve within its own graph. It does not check that a datum's text
   matches its key's `attr.type`.
+
+### Changed
+
+- **Breaking:** a CDM version disagreement now fails the build, with or without
+  `--strict`. Without it, such a build used to exit 0 with a truncated snapshot,
+  empty in the usual case. An input whose first declared `CDMVersion` disagrees
+  with its stream's release is reported as a void read — a read whose records
+  cannot be trusted, as distinct from damage among trustworthy ones — and no
+  snapshot is written. The message names both versions instead of reporting
+  `READ TRUNCATED: a decode error stopped the Avro stream`. A build whose inputs
+  are different releases, which was already refused, is reported in the same
+  category. A mid-stream decode error is unchanged: it still yields a partial
+  graph and still exits 0 without `--strict`. Anyone scripting against exit 0
+  from a version-mismatched read is affected; a clean read is not.
+- For library callers, `SourceError` has a new variant, `Void`, so an
+  exhaustive match needs another arm. `aetia_cadets`'s `RecordStream` no longer
+  yields a version disagreement as an item: iteration ends, and `void()` says
+  why.
 
 ## 0.3.0 — 2026-12-20
 
