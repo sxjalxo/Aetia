@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use aetia_model::{EntityId, EntityRef, SourceError};
 
 use crate::entity::entity_from_record;
-use crate::reader::RecordStream;
+use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{as_i64, as_str, attr, field, variant, Acct};
 
 /// What a `KindIndex::build` pass saw, field by field.
@@ -66,6 +66,9 @@ pub struct KindIndex {
     /// Source records read from each input, in the order given. Zero for an
     /// input the read never reached, or reached with nothing left of a limit.
     pub(crate) input_records: Vec<u64>,
+    /// The release of the first input opened, and that input, which every
+    /// later one must match. `None` when there were no inputs.
+    pub(crate) release: Option<(CdmVersion, PathBuf)>,
 }
 
 impl KindIndex {
@@ -117,6 +120,29 @@ impl KindIndex {
         Ok(index)
     }
 
+    /// Hold every input to the first one's release. A snapshot records one
+    /// source name, so a mixed read would claim one release for a graph built
+    /// from both. That is a wrong input rather than damage among good records,
+    /// so it fails the build and is not counted.
+    fn check_release(&mut self, path: &Path, found: CdmVersion) -> Result<(), SourceError> {
+        let (expected, first) = self
+            .release
+            .get_or_insert_with(|| (found, path.to_path_buf()));
+        if found == *expected {
+            return Ok(());
+        }
+        Err(SourceError::Malformed {
+            offset: 0,
+            reason: format!(
+                "input {} is CDM {:?}, but input {} is CDM {:?}: one build reads one release, because the snapshot records a single source and would claim it for records of both, so the read stops here",
+                path.display(),
+                found.version_string(),
+                first.display(),
+                expected.version_string()
+            ),
+        })
+    }
+
     fn build_one(
         &mut self,
         path: &Path,
@@ -124,6 +150,7 @@ impl KindIndex {
         limit: Option<u64>,
     ) -> Result<Option<(i64, i64)>, SourceError> {
         let mut stream = RecordStream::open(path, schema)?;
+        self.check_release(path, stream.version())?;
         // First and last positive event timestamp in this file. Pass two drops
         // a zero or negative one, so it is no part of the span.
         let mut span: Option<(i64, i64)> = None;

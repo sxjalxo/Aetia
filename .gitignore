@@ -7,6 +7,11 @@
 /docs/ta3-java-consumer.tar.gz
 /docs/CDM18.avdl
 /docs/TCCDMDatum.avsc
+#
+# The CDM20 schema is not part of the E3 release. Fetch avro/CDM20.avdl from
+# github.com/raytheonbbn/tc-ta3-serialization-schema at commit
+# 0b3f7a5b7741e22f50b231c9c5c9ef1c96f9e69f and save it as docs/CDM20.avdl.
+/docs/CDM20.avdl
 
 # Created by `aetia bench`: the generated trace and snapshot it measured.
 /bench-work/

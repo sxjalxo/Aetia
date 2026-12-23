@@ -7,12 +7,12 @@ use aetia_model::{
 
 use crate::events::edge_for;
 use crate::index::{IndexCounts, KindIndex};
-use crate::reader::RecordStream;
+use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{as_enum, as_i64, as_str, as_uuid, attr, field, variant, Acct};
 
 pub const ADAPTER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Reads DARPA TC CDM18 Avro and emits canonical events.
+/// Reads DARPA TC CDM Avro and emits canonical events.
 ///
 /// Two passes: `open` indexes every entity's kind, and `events` re-reads the
 /// file emitting one canonical event per mappable CDM event. The second read
@@ -23,6 +23,8 @@ pub struct CadetsSource {
     paths: Vec<PathBuf>,
     schema: Option<PathBuf>,
     index: KindIndex,
+    /// The release every input read shares, which is what `name` reports.
+    version: CdmVersion,
 }
 
 impl CadetsSource {
@@ -39,8 +41,10 @@ impl CadetsSource {
         schema: Option<&Path>,
         limit: Option<u64>,
     ) -> Result<CadetsSource, SourceError> {
+        let index = KindIndex::build_limited(paths, schema, limit)?;
         Ok(CadetsSource {
-            index: KindIndex::build_limited(paths, schema, limit)?,
+            version: index.release.as_ref().map_or(CdmVersion::V18, |(v, _)| *v),
+            index,
             paths: paths.to_vec(),
             schema: schema.map(Path::to_path_buf),
         })
@@ -69,7 +73,7 @@ impl Source for CadetsSource {
         Self: 'a;
 
     fn name(&self) -> &'static str {
-        "cadets"
+        self.version.source_name()
     }
 
     /// One item per CDM `Event` record; entity records produce nothing.

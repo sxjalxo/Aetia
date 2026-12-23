@@ -25,6 +25,8 @@ pub use reader::write_ocf;
 pub use reader::RecordStream;
 /// Public so a fixture can pin its schema against the adapter's namespace.
 pub use reader::CDM18_NAMESPACE;
+/// Which CDM release a stream is, and what each release declares itself as.
+pub use reader::{CdmVersion, CDM20_NAMESPACE, CDM20_VERSION};
 /// `CadetsSource` is the adapter itself. `EventIter` is public only because it
 /// is the `Source::Events<'_>` type that `events()` returns.
 pub use source::{CadetsSource, EventIter, ADAPTER_VERSION};
