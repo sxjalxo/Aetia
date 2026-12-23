@@ -455,17 +455,17 @@ Stated here rather than discovered later.
   it. The CADETS build prints `malformed` as a bare count, so the reason, which
   names both, reaches a library caller and not the command line.
 - **A CDM version disagreement fails the build, but only the first declaration
-  is compared.** A record whose `CDMVersion` is not the release settled at open
-  makes the read void: no snapshot is written and the exit code is non-zero,
-  with or without `--strict`. That is deliberate, because a graph built under
-  the wrong branch table is wrong rather than merely incomplete. The usual case
-  is CDM20 data through a `--schema` that declares no namespace, so is taken
-  for CDM18; the message names both releases and advises supplying a schema
-  that declares its namespace. A namespace the adapter does not read, or a mix
-  of releases across inputs, also fails the build with its message. What is
-  left unchecked: only the first `CDMVersion` in each input is compared, so a
-  later record declaring another release is not noticed, and a schema that
-  carries no `CDMVersion` is never checked against its records.
+  is compared.** An input whose first declared `CDMVersion` is not the release
+  settled at open makes the read void: no snapshot is written and the exit code
+  is non-zero, with or without `--strict`. That is deliberate, because a graph
+  built under the wrong branch table is wrong rather than merely incomplete.
+  The usual case is CDM20 data through a `--schema` that declares no namespace,
+  so is taken for CDM18; the message names both releases and advises supplying
+  a schema that declares its namespace. A namespace the adapter does not read,
+  or a mix of releases across inputs, also fails the build with its message.
+  What is left unchecked: only the first `CDMVersion` in each input is
+  compared, so a later record declaring another release is not noticed, and a
+  schema that carries no `CDMVersion` is never checked against its records.
 - **CDM20 has been read from fixtures only.** No E5 record has been read: the
   real-data gate is pending and has never executed. The CDM20 fixtures generate
   their schema from the adapter's own branch and `RecordType` tables, so they

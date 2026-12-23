@@ -144,12 +144,12 @@ count actually moves is an expectation and not a reading.
 
 ### Changed
 
-- **Breaking:** a CDM version disagreement now fails the build instead of
-  exiting 0 with a truncated snapshot, empty in the usual case, with or without
-  `--strict`. A record declaring a `CDMVersion` that disagrees with its
-  stream's release is reported as a void read — a read whose records cannot be
-  trusted, as distinct from damage among trustworthy ones — and no snapshot is
-  written. The message names both versions instead of reporting
+- **Breaking:** a CDM version disagreement now fails the build, with or without
+  `--strict`. Without it, such a build used to exit 0 with a truncated snapshot,
+  empty in the usual case. An input whose first declared `CDMVersion` disagrees
+  with its stream's release is reported as a void read — a read whose records
+  cannot be trusted, as distinct from damage among trustworthy ones — and no
+  snapshot is written. The message names both versions instead of reporting
   `READ TRUNCATED: a decode error stopped the Avro stream`. A build whose inputs
   are different releases, which was already refused, is reported in the same
   category. A mid-stream decode error is unchanged: it still yields a partial
