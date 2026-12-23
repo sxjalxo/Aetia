@@ -8,8 +8,8 @@ use apache_avro::{Reader, Schema, Writer};
 
 pub const CDM18_NAMESPACE: &str = "com.bbn.tc.schema.avro.cdm18";
 
-/// The only value this adapter accepts in a `TCCDMDatum` envelope's
-/// `CDMVersion`. Spelt as the schema spells it: a string, not a number.
+/// The `CDMVersion` a CDM18 envelope declares. Spelt as the schema spells it:
+/// a string, not a number.
 pub const CDM18_VERSION: &str = "18";
 
 pub const CDM20_NAMESPACE: &str = "com.bbn.tc.schema.avro.cdm20";
@@ -69,19 +69,20 @@ fn io<E: std::fmt::Display>(e: E) -> SourceError {
     SourceError::Io(e.to_string())
 }
 
-/// Why a version from another CDM release must be refused and cannot be read
-/// as a best effort.
+/// Why a release this build has no table for must be refused and cannot be
+/// read as a best effort.
 ///
-/// `value::DATUM_BRANCHES` names a decoded union branch by its index, because
-/// a decoded `Value::Union` carries nothing else. That table is CDM18's.
-/// CDM20 also has exactly sixteen branches, so no length check can tell them
-/// apart, but it inserts `UnknownProvenanceNode` at index 3 and every later
-/// index names a different record: index 11 is `Event` under CDM18 and
-/// `SrcSinkObject` under CDM20. An index lookup therefore cannot fail -- it
+/// A decoded `Value::Union` carries only its branch index, so naming the
+/// branch takes a table, and a table is specific to its release.
+/// `value::DATUM_BRANCHES` is CDM18's. CDM20 also has exactly sixteen branches,
+/// so no length check can tell the two apart, but it inserts
+/// `UnknownProvenanceNode` at index 3 and every later index names a different
+/// record: index 11 is `Event` under CDM18 and `SrcSinkObject` under CDM20. A
+/// lookup through the wrong release's table therefore cannot fail -- it
 /// succeeds and lies, and the result is a wrong graph built without a single
 /// error. Refusing is the only honest outcome, and it belongs here rather than
 /// in a counter, because no part of such a read is salvageable.
-const WRONG_VERSION: &str = "the TCCDMDatum union's branch order is version-specific and this build reads CDM18's: another version's records would be misnamed rather than refused, so the read stops here";
+const WRONG_VERSION: &str = "the TCCDMDatum union's branch order is version-specific and this build has a table for CDM18 and CDM20 only: another release's records would be misnamed rather than refused, so the read stops here";
 
 /// The namespace the root record of a schema declares, when it declares one.
 fn root_namespace(schema: &Schema) -> Option<&str> {
@@ -649,8 +650,12 @@ mod tests {
     fn a_cdm20_schema_opens_and_a_cdm18_one_still_does() {
         let p20 = tmp("ns-cdm20-opens.avro");
         write_envelope_file(&p20, Some(CDM20_NAMESPACE), "20");
-        let s = RecordStream::open(&p20, None).expect("cdm20 opens");
+        let mut s = RecordStream::open(&p20, None).expect("cdm20 opens");
         assert_eq!(s.version(), CdmVersion::V20);
+        // Opening is only the schema gate. The record's own CDMVersion passes
+        // through a second one, and only reading reaches it.
+        let first = s.next();
+        assert!(matches!(first, Some(Ok(_))), "got {first:?}");
 
         let p18 = tmp("ns-cdm18-still.avro");
         write_envelope_file(&p18, Some(CDM18_NAMESPACE), "18");

@@ -1,10 +1,10 @@
 [package]
 name = "aetia-cadets"
-version = "0.4.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "DARPA Transparent Computing CDM18 adapter for Aetia"
+description = "DARPA Transparent Computing CDM18 and CDM20 adapter for Aetia"
 
 [dependencies]
 aetia-model = { workspace = true }

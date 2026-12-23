@@ -1,4 +1,4 @@
-//! DARPA Transparent Computing CDM18 adapter.
+//! DARPA Transparent Computing CDM18 and CDM20 adapter.
 //!
 //! For its normal build this depends on `aetia-model` only, so it cannot name
 //! `Graph` or `GraphBuilder` — that is what keeps a CADETS-specific concept
