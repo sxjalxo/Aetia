@@ -1139,6 +1139,40 @@ pub fn cdm20_minimal_trace(dir: &std::path::Path) -> std::io::Result<std::path::
     Ok(p)
 }
 
+/// A CDM20 container whose record declares `version` as its `CDMVersion`.
+///
+/// With any `version` other than `CDM20_VERSION` this is the exact
+/// self-contradiction the version latch exists to catch: the container's own
+/// schema says one release, the record inside says another, and the branch
+/// table that named the record may therefore be the wrong one. Branch index 11
+/// is `SrcSinkObject` under CDM20 and `Event` under CDM18, so reading this
+/// under the wrong table is silently wrong rather than an error.
+pub fn cdm20_trace_declaring_version(
+    dir: &std::path::Path,
+    version: &str,
+) -> std::io::Result<std::path::PathBuf> {
+    let p = dir.join(format!("cdm20-declaring-{version}.avro"));
+    let schema = cdm20_union_schema();
+    let mut w = apache_avro::Writer::new(&schema, std::fs::File::create(&p)?);
+    let Value::Record(mut fields) = cdm20_envelope(11, vec![]) else {
+        unreachable!("cdm20_envelope returns a record");
+    };
+    let mut replaced = 0;
+    for (k, v) in fields.iter_mut() {
+        if k == "CDMVersion" {
+            *v = Value::String(version.to_string());
+            replaced += 1;
+        }
+    }
+    assert_eq!(
+        replaced, 1,
+        "the envelope must carry exactly one CDMVersion"
+    );
+    w.append(Value::Record(fields)).expect("append");
+    w.flush().expect("flush");
+    Ok(p)
+}
+
 /// One `IpcObject` of each of the nine `IpcObjectType` subtypes (ordinals 0-8),
 /// then a process (9) and its write to the pathname socket (10). `IpcObject`
 /// has no path field, and the adapter attaches an event's

@@ -233,6 +233,13 @@ impl KindIndex {
             }
         }
 
+        // After the loop, not inside it: this catches the void whichever
+        // `break` ended iteration — limit reached, decode error, or the
+        // stream running out.
+        if let Some(v) = stream.void() {
+            return Err(SourceError::Void(v.clone()));
+        }
+
         Ok(span)
     }
 
