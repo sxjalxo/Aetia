@@ -13,14 +13,20 @@ snapshots must be rebuilt rather than converted.
 ## Unreleased
 
 **A created pipe no longer marks its endpoints severed** (CADETS). The model
-has no edge for `EVENT_CREATE_OBJECT` on a `Pipe`, but nothing is lost with it:
-the fork edge already links the processes sharing the pipe. The event is still
-counted and named in the drop breakdown. On a trace that contains created
+has no edge for `EVENT_CREATE_OBJECT` on a `Pipe`, and for a pipe nothing is
+lost with it: the fork edge already links the processes sharing it. The event is still counted
+and named in the drop breakdown. On a trace that contains created
 pipes, `severed nodes` can be lower, and a query that reported `complete: false`
 may now report `complete: true`, which also changes what `--fail-on-truncated`
 exits with. The cost is that if a created pipe does lose causality, the answer
-now looks complete when it is not. CDM20 unix sockets are `Pipe` nodes, so their
-creation is covered too.
+now looks complete when it is not.
+
+CDM20 `IpcObject` sockets and pipes are `Pipe` nodes, so their creation is
+covered too, and the reason above does not hold for all of them. A pathname or
+abstract socket, or a named pipe, is reached by name by processes with no fork
+relationship. For those the error runs in the unsafe direction: an answer can be
+reported complete with that creation's causality missing. CDM18 input, the
+DARPA E3 trace included, has no `IpcObject` and cannot reach this.
 
 No schema version moved and the snapshot format is unchanged, so existing
 snapshots still open. Severance is written at build time, so they keep their old
