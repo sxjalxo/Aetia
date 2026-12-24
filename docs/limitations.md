@@ -560,9 +560,9 @@ Stated here rather than discovered later.
   bound itself, a line of exactly 1 MiB ending `\r\n` is refused by the stream
   reader, since the `\r` needs a byte of its own, while the same line ending
   `\n` frames. What the follow reader does at that exact size depends on where
-  its 8 KiB reads land, so there is no precise behaviour to match. A read build
-  has no line bound at all. The bound is a memory guard, and no auditd line
-  comes near it.
+  its 8 KiB reads land, so there is no precise behaviour to match. The bound is
+  a memory guard, and no auditd line comes near it. A read build has no line
+  bound at all.
 - **A follow or a stream can reach a memory ceiling that a file read never
   could, and the report does not show it coming.** The grouper keeps a set of
   closed serials that grows with every distinct serial, the drop-reason map

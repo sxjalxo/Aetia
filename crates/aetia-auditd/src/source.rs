@@ -57,7 +57,9 @@ pub struct AuditdCounts {
     ///
     /// Under a follow or a stream the end of the iterator is the stop
     /// condition, not necessarily the end of the input. Why it stopped is
-    /// carried by `follow_end` or `stream_end`, never by this field.
+    /// carried by `follow_end` or `stream_end`, never by this field;
+    /// whether the read was partial is what the build's `truncated` flag
+    /// records.
     pub drained: bool,
     /// Whether a read pass stopped at `--limit` with input still unread,
     /// which is what makes a bounded read partial. False for a limit the
@@ -247,8 +249,10 @@ impl AuditdSource {
                 r.invalid_utf8_lines(),
                 None,
             ),
-            // `partial` is 0 and stays 0: nothing is held at a stream's stop,
-            // because the unterminated tail became a record.
+            // `partial` is 0 because the stream reader has no such counter. At
+            // `eof` the unterminated tail became a record, so there is nothing
+            // to hold. The bytes an `unframed` or `error` stop discards are not
+            // counted; the stream block reports the `unframed` case in prose.
             Input::Stream(r) => (None, r.records(), 0, r.invalid_utf8_lines(), r.end()),
         };
         AuditdCounts {

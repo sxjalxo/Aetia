@@ -287,15 +287,6 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
     s
 }
 
-/// The follow block of a build report, empty for a read build. A free
-/// What `--limit` did to a read of a finished log. Nothing for an unbounded
-/// read, nothing for a follow, which reports its own stop as a `FollowEnd`
-/// instead, and nothing for a stream the limit stopped, which its
-/// `StreamEnd` already says.
-///
-/// A free function over `AuditdCounts` for the same reason as
-/// `render_follow_end`: both branches stay reachable from a unit test with
-/// synthetic counts.
 /// What the ingest lost at ATTRIBUTE level, which no record counter can show.
 ///
 /// Printed even when nothing was lost. Every other line here reports a
@@ -325,6 +316,14 @@ fn render_attr_loss(l: &AttrLoss) -> String {
     s
 }
 
+/// What `--limit` did to a read of a finished log. Nothing for an unbounded
+/// read, nothing for a follow, which reports its own stop as a `FollowEnd`
+/// instead, and nothing for a stream the limit stopped, which its
+/// `StreamEnd` already says.
+///
+/// A free function over `AuditdCounts` for the same reason as
+/// `render_follow_end`: both branches stay reachable from a unit test with
+/// synthetic counts.
 fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
     let mut s = String::new();
     let (Some(n), None) = (limit, a.follow_end) else {
@@ -395,6 +394,7 @@ fn render_stream_end(a: &AuditdCounts) -> String {
     s
 }
 
+/// The follow block of a build report, empty for a read build. A free
 /// function taking `AuditdCounts`, like `render_auditd_counts`, so each
 /// branch is reachable from a unit test with synthetic counts.
 fn render_follow_end(a: &AuditdCounts) -> String {

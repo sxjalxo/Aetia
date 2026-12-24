@@ -394,7 +394,7 @@ blocking read that reaches the end of its stream knows no further byte can
 come. So the two differ on an unterminated final record. The follow reader
 discards it as a write in progress; the stream reader yields it, as
 `str::lines` already does on the resident path, so file and pipe agree on that
-record; `limitations.md` gives two places where they still differ. A stream
+record; `limitations.md` gives three places where they still differ. A stream
 stops for one of four reasons, rendered `eof`, `limit`, `error` and `unframed`.
 `eof` is the only one that leaves the read complete; the other three mark the
 snapshot a truncated read. A stream cannot be read twice, so a second pass is
