@@ -580,8 +580,8 @@ multiset by `(src, dst, kind, ts)` of the two `why` answers are identical, and
 so is the sorted list of every `source_offset`; the closure is 280,584 records
 reached through 104,110 edges instead of 280,584. `duplicate_edges` is the same
 5,104,753 in both, the baseline surviving as stated above. Both answers are
-`complete: false` for the eleven severed frontiers §10 describes, which is a
-property of the adapter and is unchanged.
+`complete: false` for the eleven severed frontiers §10 describes, which was a
+property of the adapter as it then stood and not of the collapse.
 
 The figures come from a single build of each form on one machine; sizes are
 deterministic for a given binary and input, and no timing is claimed.
@@ -866,26 +866,50 @@ in the answer would make every answer incomplete and the flag worthless.
 `severed_at` is computed whether or not the query labels roots: `ancestors` and
 `descendants` do not classify, but their `complete` must be honest too.
 
-**Known limitation: one gap class still attributes severance.** Severance is
-attributed only for event types the adapter models as influence, so a dropped
-bookkeeping event marks nothing. The discriminator is the event TYPE, not the
-(type, object kind) combination, and one combination therefore over-attributes:
-`EVENT_CREATE_OBJECT` on a `Pipe`. It loses nothing by this design's own
-argument — the fork edge already carries the link between processes sharing a
-pipe, which is why there is no `PipeCreate` — yet its type is directional,
-because the same type maps to `Create` on a `File`. It is parked rather than
-fixed, for three reasons. The blast radius is small and the frontier-only rule
-absorbs most of it: a process that created a pipe almost always has outbound
-edges, and a pipe with a real `PipeWrite` has an inbound one, so neither is
-usually a terminal — unlike `EVENT_OPEN`, which touches nearly every entity on
-E3. Narrowing it would require a hand-maintained table of excluded
-(type, kind) combinations, and this project has been bitten three times by
-exactly that kind of drift (section 4's direction table against its executable
-test, the adapter's `EXPECTED` table against `edge_for`, and `sides` against
-`edge_for`); trading a small over-attribution for a new drift surface is the
-wrong trade today. And the error is in the safe direction: it can only make an
-answer look less complete than it is, never more. A later reader is welcome to
-overrule this with the per-combination table, knowing the cost.
+**One gap class attributes nothing, pipe creation. It was parked, and no longer
+is.** Severance is attributed only for event types the adapter models as
+influence, so a dropped bookkeeping event marks nothing. When the type is
+directional but the model has no edge for the object it names, the CADETS
+adapter discriminates on the (type, object kind) combination. Exactly one pair
+attributes nothing: `EVENT_CREATE_OBJECT` on a `Pipe`. The drop is still counted
+and named in the breakdown, but it loses nothing by this design's own argument:
+the fork edge already carries the link between the processes sharing the pipe,
+which is why there is no `PipeCreate`. The type alone cannot say so, because the
+same type maps to `Create` on a `File`. Every other such pair still attributes
+both ends.
+
+This pair was once left attributed, for three reasons. Each is answered here
+rather than dropped.
+
+*"The blast radius is small and the frontier-only rule absorbs most of it."* The
+expectation was that a process that created a pipe has outbound edges, and a
+pipe with a real `PipeWrite` has an inbound one, so neither would usually be a
+terminal. The real DARPA E3 CADETS trace did not bear that out. On the
+documented query, `why path:/tmp/vUgefal`, measured 2026-12-24 on a format 10
+rebuild, `EVENT_CREATE_OBJECT on Pipe` was the reason on all 11 of the 11
+severed frontiers. The rule absorbed none of it there.
+
+*"Narrowing it would require a hand-maintained table of excluded (type, kind)
+combinations"*, a kind of drift this project had been bitten by three times
+(section 4's direction table against its executable test, the adapter's
+`EXPECTED` table against `edge_for`, and `sides` against `edge_for`). The
+exclusion is one explicit pair, in `attribution_for_unrepresentable`, and
+`a_directional_pair_is_empty_exactly_when_it_is_the_documented_exclusion` holds
+it to an equivalence: a directional pair attributes nothing if and only if it is
+that pair, and a failure names the pair that drifted. The test checks that every
+type in `EXPECTED` is among the ones it walks, and an exhaustive `match` makes a
+new `NodeKind` a compile error until the test is revisited. One gap remains: a
+directional type added to `sides` alone, with no `edge_for` arm, is not noticed.
+The exclusion is deliberately not derived from `edge_for`, which also declines
+pairs that lost a real flow, such as a socket send against a `Pipe`.
+
+*"The error is in the safe direction: it can only make an answer look less
+complete than it is, never more."* This was the strongest of the three, and the
+change gives it up for this pair. The premise above is now load-bearing: if a
+created pipe does lose causality, answers now look complete when they are not.
+`Pipe` is also what the CDM20 socket subtypes map to (Appendix A), so the
+premise has to hold for creating one of those as well. Their send and receive
+events still attribute.
 
 **Known limitation: severance carries no timestamp.** A drop is a property of a
 node, not of a point in time, so a record dropped at `ts 9000` makes
@@ -2412,7 +2436,7 @@ preference.** Every figure `aetia eval` reports is build-independent:
 `result_size` is the length of a closure over a set of **nodes**, and recall
 resolves labels to nodes, while the collapse removes only **edges**. §5 measures
 precisely that, on this dataset and on this very path — `why path:/tmp/vUgefal`
-returns the same 7,296 nodes, 1,105 roots and 11 severed frontiers in either
+returned the same 7,296 nodes, 1,105 roots and 11 severed frontiers in either
 build. So §10's `--no-dedupe` instruction governs the ingest half's **edge**
 counts and does not govern this half; the deduplicated build is additionally
 what a user gets by default, and 160 MB rather than 292 MB.
@@ -2998,8 +3022,9 @@ summary: 13,911,713 records, 503,726 nodes, 6,336,441 edges, zero malformed
 records on either pass, zero kind conflicts, and a complete read, so `--strict`
 would have passed. Appendix A §4's
 motivating query returned `complete: false` with eleven severed frontiers, all
-carrying the same reason — `EVENT_CREATE_OBJECT on Pipe`, the modelling gap this
-document describes in §6 — and no damaged input anywhere in the answer.
+carrying the same reason — `EVENT_CREATE_OBJECT on Pipe`, a modelling gap that
+attributed severance then and no longer does (§6) — and no damaged input anywhere
+in the answer.
 
 **The fourth checklist item, ground-truth evaluation, has now been executed.**
 It ran on 2026-12-05 against a binary from commit `0bba8b7`, the three Avro
