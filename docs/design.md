@@ -907,9 +907,20 @@ pairs that lost a real flow, such as a socket send against a `Pipe`.
 complete than it is, never more."* This was the strongest of the three, and the
 change gives it up for this pair. The premise above is now load-bearing: if a
 created pipe does lose causality, answers now look complete when they are not.
-`Pipe` is also what the CDM20 socket subtypes map to (Appendix A), so the
-premise has to hold for creating one of those as well. Their send and receive
-events still attribute.
+
+**For some CDM20 objects it does not hold.** `Pipe` is also what the CDM20
+`IpcObject` socket and pipe subtypes map to (Appendix A), and the node does not
+carry the subtype, so creating any of them attributes nothing. A socket pair,
+and arguably an unnamed socket, is created and inherited much as a pipe is, and
+the fork-edge argument covers it. It does not cover
+`IPC_OBJECT_SOCKET_PATHNAME` or `IPC_OBJECT_SOCKET_ABSTRACT`, which processes
+with no fork relationship reach by name, nor `IPC_OBJECT_PIPE_NAMED`, which
+they reach by path. For those objects the error runs in the unsafe direction:
+an answer can be reported complete with that creation's causality missing. Their
+send and receive events on a socket still attribute. CDM18, which the DARPA E3
+trace uses, has `UnnamedPipeObject` and no `IpcObject`, so every
+`EVENT_CREATE_OBJECT on Pipe` there is a genuine pipe. No CDM20 input has been
+read outside fixtures.
 
 **Known limitation: severance carries no timestamp.** A drop is a property of a
 node, not of a point in time, so a record dropped at `ts 9000` makes

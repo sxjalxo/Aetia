@@ -145,8 +145,16 @@ Stated here rather than discovered later.
   already carries the causal link. The drop is counted and attributes no
   severance, so it never makes an answer incomplete. That rests on the fork-edge
   argument: if a created pipe does lose causality, answers look complete when
-  they are not (§6). The CDM20 socket subtypes are `Pipe` too, so creating one
-  is treated the same way.
+  they are not (§6).
+- **For a named CDM20 channel, that exclusion errs in the unsafe direction.**
+  CDM20 socket and pipe subtypes of `IpcObject` are `Pipe` nodes, so creating one
+  attributes nothing either. The fork-edge argument holds for a socket pair, and
+  arguably an unnamed socket, but not for `IPC_OBJECT_SOCKET_PATHNAME`,
+  `IPC_OBJECT_SOCKET_ABSTRACT` or `IPC_OBJECT_PIPE_NAMED`, which unrelated
+  processes reach by name. For those, an answer can be reported complete with
+  that creation's causality missing. CDM18, which the DARPA E3 trace uses, has
+  no `IpcObject` and cannot reach this; no CDM20 input has been read outside
+  fixtures.
 - **Severance marking is best-effort in one respect.** It no longer depends on
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
