@@ -266,7 +266,10 @@ pub enum Command {
         /// lands is accounted for from the lines it got, so an event there can
         /// be thinner than the log supports. A cap that cuts the input short
         /// marks the snapshot a partial read; a cap the input never reaches
-        /// does not.
+        /// does not. A streamed read (`-`) is the exception at the boundary: a
+        /// cap reached exactly as the stream ends still marks it partial,
+        /// because telling that apart from a cut would mean blocking for a
+        /// record that may never come.
         #[arg(long)]
         limit: Option<u64>,
         /// Schema for a raw Avro datum stream, applied to every input. Not

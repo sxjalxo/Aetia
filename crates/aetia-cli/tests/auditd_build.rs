@@ -512,6 +512,22 @@ fn a_piped_build_stopped_before_eof_is_a_partial_snapshot() {
     }
 }
 
+/// Deliberate, and unlike the resident path: a FILE of exactly N lines under
+/// `--limit N` is complete, because `open_limited` can count the lines. A
+/// stream cannot tell a cap that cut it from one it ended on without reading
+/// again, which blocks for as long as a live producer stays quiet.
+#[test]
+fn a_piped_build_of_exactly_the_limit_is_still_a_partial_snapshot() {
+    let out = dir("pipe-exact-limit").join("t.aetia");
+    let report = stdout_of_success(&build_from_pipe(TWO_LINES, &out, &["--limit", "2"]));
+    let g = aetia_graph::Graph::open(&out).expect("open");
+    assert!(g.report().truncated, "the cap was reached: {report}");
+    assert!(
+        report.contains("stream: stopped (limit) after 2 lines"),
+        "{report}"
+    );
+}
+
 /// The new late hook must change nothing for the paths that compute their
 /// flag before the pass. Asserts the snapshot's own flag: the report's
 /// cut-short line comes from the reader and would survive losing the flag.
