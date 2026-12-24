@@ -52,8 +52,8 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 /// from the default.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BuildOptions<'a> {
-    /// Abort the build on malformed records, kind conflicts or a truncated
-    /// read. Unsupported records and duplicates are never fatal.
+    /// Abort the build on input that is not clean. What that covers differs
+    /// by adapter: see [`build`].
     pub strict: bool,
     /// Stop after this many source records. For auditd a source record is a
     /// log line, and one audit event spans several.
@@ -67,13 +67,26 @@ pub struct BuildOptions<'a> {
     pub follow: Option<u64>,
 }
 
-/// Ingest a telemetry file into a snapshot, returning the summary printed.
+/// Ingest telemetry into a snapshot, returning the summary printed.
 ///
 /// A record the adapter cannot use is counted and ingestion continues. With
-/// `strict`, malformed records, kind conflicts and a truncated read abort the
-/// build and no snapshot is written; unsupported records and duplicates never
-/// do. A truncated read is written when lenient, and the summary says so: CADETS
-/// prints PARTIAL, auditd says the snapshot is a partial read.
+/// `strict` some findings abort the build instead, and no snapshot is written:
+///
+/// - for every adapter, a malformed record reaching the event stream, or an
+///   event the graph rejects;
+/// - CADETS, from its first pass: a read truncated by a decode error, an
+///   entity kind conflict, a malformed record, or inputs out of order;
+/// - Sysmon: an unreadable record.
+///
+/// Unsupported records and duplicates are never fatal. auditd counts
+/// unparseable lines and damaged groups without yielding a malformed record,
+/// so neither aborts.
+///
+/// Only the CADETS truncation aborts. An auditd read is partial when `--limit`
+/// cuts a file, when it is followed, or when a stream stops before its end;
+/// that snapshot is written under `strict` too, and the summary says it is a
+/// partial read. A lenient CADETS build over a decode error writes it and
+/// prints PARTIAL.
 ///
 /// Each adapter's pre-flight and its own counts live in its own arm; only the
 /// tail after the source is open is shared. See `ingest_and_write`.
