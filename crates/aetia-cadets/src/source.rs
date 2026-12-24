@@ -310,6 +310,8 @@ fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec
 ///   is attributed. `EVENT_CREATE_OBJECT` on a `Pipe` is this and is the only
 ///   member today: `docs/design.md` declines to model `PipeCreate` precisely
 ///   because the fork edge carries the link between processes sharing a pipe.
+///   The pair also covers the CDM20 socket subtypes, where that argument does
+///   not always hold; `map_event` gives the fuller account.
 /// - **Lost.** The event is a real flow this model cannot hold, so both ends
 ///   are marked and the answer stops claiming to be whole. Every other
 ///   *influence* event `edge_for` declines is this.
@@ -379,6 +381,15 @@ impl EventIter<'_> {
     /// direction. That no longer protects this pair, so the premise is
     /// load-bearing: if a created pipe does lose causality, answers now look
     /// complete when they are not. See `attribution_for_unrepresentable`.
+    ///
+    /// `Pipe` is also what the CDM20 socket subtypes of `IpcObject` map to, and
+    /// the subtype is not carried on the node, so creating one of those
+    /// attributes nothing too. The fork-edge argument does not hold for a
+    /// pathname socket, which unrelated processes reach by path. For those
+    /// objects this is the unsafe direction: an answer can be reported complete
+    /// with the creation's causality missing. CDM18 input cannot reach this,
+    /// since it has no `IpcObject` and its only pipe-like objects are real
+    /// pipes.
     fn map_event(
         &self,
         ordinal: u64,
