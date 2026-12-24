@@ -24,6 +24,8 @@ pub mod identity;
 pub mod map;
 pub mod parse;
 pub mod source;
+pub mod stream;
 
 pub use follow::{FollowBounds, FollowEnd, FollowReader, MAX_UNFRAMED};
 pub use source::{AuditdCounts, AuditdEvents, AuditdSource, ADAPTER_VERSION};
+pub use stream::{StreamEnd, StreamReader};
