@@ -441,8 +441,17 @@ fn a_piped_input_beside_another_input_is_refused_for_cadets_and_sysmon() {
 
 #[test]
 fn a_piped_input_is_refused_together_with_follow() {
+    // Under this test's own directory: if the guard regressed, the build
+    // would succeed on an empty stdin and write its snapshot.
+    let snap = dir("pipe-follow-refused").join("x.aetia");
     let out = aetia(&[
-        "build", "-", "--source", "auditd", "--follow", "-o", "x.aetia",
+        "build",
+        "-",
+        "--source",
+        "auditd",
+        "--follow",
+        "-o",
+        snap.to_str().expect("utf-8"),
     ]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
@@ -492,6 +501,16 @@ fn a_piped_build_stopped_by_the_limit_does_not_call_it_unreached() {
         report.contains("stream: stopped (limit)"),
         "names the stop: {report}"
     );
+}
+
+/// The limit was passed and the stream ended first: said rather than left to
+/// be inferred from a missing cut-short line.
+#[test]
+fn a_piped_build_ending_under_the_limit_says_it_was_not_reached() {
+    let out = dir("pipe-under-limit").join("t.aetia");
+    let report = stdout_of_success(&build_from_pipe(TWO_LINES, &out, &["--limit", "3"]));
+    assert!(report.contains("stream: stopped (eof)"), "{report}");
+    assert!(report.contains("limit: 3 lines (not reached)"), "{report}");
 }
 
 /// A stream's stop is known only after the pass, so only the late hook can

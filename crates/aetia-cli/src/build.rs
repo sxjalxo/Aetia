@@ -72,7 +72,8 @@ pub struct BuildOptions<'a> {
 /// A record the adapter cannot use is counted and ingestion continues. With
 /// `strict`, malformed records, kind conflicts and a truncated read abort the
 /// build and no snapshot is written; unsupported records and duplicates never
-/// do. A truncated read is written when lenient, but the summary says PARTIAL.
+/// do. A truncated read is written when lenient, and the summary says so: CADETS
+/// prints PARTIAL, auditd says the snapshot is a partial read.
 ///
 /// Each adapter's pre-flight and its own counts live in its own arm; only the
 /// tail after the source is open is shared. See `ingest_and_write`.
@@ -275,8 +276,9 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
 
 /// The follow block of a build report, empty for a read build. A free
 /// What `--limit` did to a read of a finished log. Nothing for an unbounded
-/// read, and nothing for a follow or a stream, which report their own stop as
-/// a `FollowEnd` or a `StreamEnd` instead.
+/// read, nothing for a follow, which reports its own stop as a `FollowEnd`
+/// instead, and nothing for a stream the limit stopped, which its
+/// `StreamEnd` already says.
 ///
 /// A free function over `AuditdCounts` for the same reason as
 /// `render_follow_end`: both branches stay reachable from a unit test with
@@ -312,9 +314,14 @@ fn render_attr_loss(l: &AttrLoss) -> String {
 
 fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
     let mut s = String::new();
-    let (Some(n), None, None) = (limit, a.follow_end, a.stream_end) else {
+    let (Some(n), None) = (limit, a.follow_end) else {
         return s;
     };
+    // Only the limit stop is the stream block's to report. A stream that
+    // stopped any other way did not reach the cap, and is told so below.
+    if a.stream_end == Some(StreamEnd::Limit) {
+        return s;
+    }
     if a.read_capped {
         let _ = writeln!(
             s,
@@ -326,8 +333,8 @@ fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
         );
     } else {
         // Said rather than left silent: an operator who passed --limit and
-        // sees no cut-short line should learn the log ended first, not be
-        // left to infer it from the absence of a warning.
+        // sees no cut-short line should learn the cap was never reached, not
+        // be left to infer it from the absence of a warning.
         let _ = writeln!(s, "limit: {n} lines (not reached)");
     }
     s
@@ -345,7 +352,8 @@ fn render_stream_end(a: &AuditdCounts) -> String {
                 "stream: stopped (eof) after {} lines; the stream ended, so the read is complete",
                 a.follow_records,
             );
-            // The same verdict line the other complete reads print.
+            // The verdict line CADETS builds and `inspect` print. A complete
+            // auditd file build prints no `read:` line.
             s.push_str("read: complete\n");
         } else {
             let _ = writeln!(
@@ -672,6 +680,10 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         // truncated is the safe direction for it. Non-stream inputs report
         // `stream_end: None` and so would be marked truncated by this
         // predicate -- which is why it only applies on the piped path.
+        // A stream of exactly N lines under `--limit N` is deliberately
+        // partial, unlike a file (`cut_short`): the reader cannot tell a cap
+        // that cut it from one it ended on without blocking for a record that
+        // may never arrive.
         |s: &AuditdSource| piped && !matches!(s.counts().stream_end, Some(StreamEnd::Eof)),
         dedupe,
         Vec::new(),
@@ -1224,12 +1236,22 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     }
 
     #[test]
-    fn the_read_limit_line_is_silent_for_a_stream() {
-        for end in [StreamEnd::Limit, StreamEnd::Eof] {
+    fn the_read_limit_line_is_silent_for_a_stream_the_limit_stopped() {
+        assert_eq!(
+            render_read_limit(&streamed(StreamEnd::Limit), Some(7)),
+            "",
+            "a stream's stop belongs to render_stream_end"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_stopped_under_the_cap_says_the_limit_was_not_reached() {
+        for end in [StreamEnd::Eof, StreamEnd::Error, StreamEnd::Unframed] {
             assert_eq!(
-                render_read_limit(&streamed(end), Some(7)),
-                "",
-                "a stream's stop belongs to render_stream_end"
+                render_read_limit(&streamed(end), Some(9)),
+                "limit: 9 lines (not reached)\n",
+                "{}",
+                end.as_str()
             );
         }
     }
