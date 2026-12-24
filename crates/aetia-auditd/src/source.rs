@@ -9,6 +9,7 @@ use crate::follow::{FollowBounds, FollowEnd, FollowReader};
 use crate::group::{Group, Grouper, Push};
 use crate::identity::Identities;
 use crate::map::{group_ts, map_group, Mapped};
+use crate::stream::{StreamEnd, StreamReader};
 use aetia_model::{Event, Fidelity, FidelityError, Source, SourceError, Timestamp};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
@@ -54,19 +55,26 @@ pub struct AuditdCounts {
     /// pass is internally consistent, so conservation alone cannot reveal
     /// the undercount. This is the field that can.
     ///
-    /// Under a follow the end of the iterator is the stop condition, not
-    /// the end of the input. That the input itself did not end is carried
-    /// by `follow_end` and by the build's `truncated`, never by this
-    /// field.
+    /// Under a follow or a stream the end of the iterator is the stop
+    /// condition, not necessarily the end of the input. Why it stopped is
+    /// carried by `follow_end` or `stream_end`, never by this field;
+    /// whether the read was partial is what the build's `truncated` flag
+    /// records.
     pub drained: bool,
     /// Whether a read pass stopped at `--limit` with input still unread,
     /// which is what makes a bounded read partial. False for a limit the
-    /// input never reached, and false for a follow, which reports its own
-    /// stop through `follow_end` instead.
+    /// input never reached, and false for a follow or a stream, which report
+    /// their own stop through `follow_end` or `stream_end` instead.
     pub read_capped: bool,
     /// Why a followed read stopped, or `None` for a read file.
     pub follow_end: Option<FollowEnd>,
-    /// Complete lines the follow reader framed, valid or not.
+    /// Why a stream read stopped, or `None` for a non-stream input. A
+    /// separate field from `follow_end` because the two enums are different
+    /// types and `FollowEnd` has no variant for a clean end. `Some(Eof)` is
+    /// the only value that leaves the read complete.
+    pub stream_end: Option<StreamEnd>,
+    /// Lines the follow or stream reader framed, valid or not. Non-zero does
+    /// not by itself mean a follow.
     pub follow_records: u64,
     /// A partial line still buffered when the stop fired, at most one. In
     /// neither `lines` nor `unparseable_lines`: it is not a line.
@@ -115,21 +123,27 @@ enum Input {
     /// validated per line instead, so one bad line is rejected rather than
     /// the whole log. That divergence is stated in `docs/limitations.md`.
     Follow(FollowReader),
+    /// A stream the caller pushed, read blocking to its end. Nothing is
+    /// resident and UTF-8 is validated per line, as under `Follow`. Unlike
+    /// `Follow`, an unterminated final record is yielded rather than
+    /// discarded: see `stream.rs`'s module doc.
+    Stream(StreamReader<Box<dyn std::io::BufRead>>),
 }
 
 pub struct AuditdSource {
     input: Input,
     /// Framed lines a read pass may consume, or `None` for all of them.
-    /// Ignored for a followed input, which carries its own cap in
-    /// `FollowBounds` and reports it as a `FollowEnd`.
+    /// Ignored for a followed or streamed input, whose reader carries its own
+    /// cap and reports it as a `FollowEnd` or a `StreamEnd`.
     limit: Option<u64>,
     /// Whether that cap will cut this input short. Decided at open rather
     /// than at the stop, because the caller marks the snapshot truncated
     /// BEFORE the pass runs and a flag only the stop could set would
     /// arrive after the freeze.
     read_capped: bool,
-    /// Passes begun. A followed file cannot be re-read, so the second pass
-    /// reports an error instead of silently accounting for nothing.
+    /// Passes begun. A followed file or a stream cannot be re-read, so the
+    /// second pass reports an error instead of silently accounting for
+    /// nothing.
     passes: u32,
     state: State,
 }
@@ -140,6 +154,7 @@ impl std::fmt::Debug for AuditdSource {
         match &self.input {
             Input::Memory(t) => d.field("bytes", &t.len()),
             Input::Follow(r) => d.field("followed_records", &r.records()),
+            Input::Stream(r) => d.field("stream_records", &r.records()),
         };
         d.finish()
     }
@@ -194,6 +209,25 @@ impl AuditdSource {
         })
     }
 
+    /// Read a stream the caller pushes, stopping at its end or after `limit`
+    /// framed lines. Blocking: a producer that never closes never returns,
+    /// unless `limit` is reached first.
+    ///
+    /// Unlike `follow`, the graph built from this is NOT partial by
+    /// construction. A clean end leaves the read complete, so the caller can
+    /// decide that only AFTER the pass, from `AuditdCounts::stream_end`.
+    pub fn stream(reader: Box<dyn std::io::BufRead>, limit: Option<u64>) -> Self {
+        Self {
+            input: Input::Stream(StreamReader::new(reader, limit)),
+            // The stream reader holds the cap itself and reports its own stop
+            // as a `StreamEnd`, exactly as the follow reader does.
+            limit: None,
+            read_capped: false,
+            passes: 0,
+            state: State::default(),
+        }
+    }
+
     /// What the current pass accounted for. The counts describe however much
     /// of `events()` was consumed, not necessarily the whole input, and
     /// `drained` says whether that was all of it. A partially consumed pass
@@ -206,14 +240,20 @@ impl AuditdSource {
         // used, and `lines == unparseable + grouped` must still hold. A
         // partial line held at the stop is added to neither, because it is
         // not a line.
-        let (end, records, partial, invalid) = match &self.input {
-            Input::Memory(_) => (None, 0, 0, 0),
+        let (end, records, partial, invalid, stream_end) = match &self.input {
+            Input::Memory(_) => (None, 0, 0, 0, None),
             Input::Follow(r) => (
                 r.end(),
                 r.records(),
                 r.partial_at_stop(),
                 r.invalid_utf8_lines(),
+                None,
             ),
+            // `partial` is 0 because the stream reader has no such counter. At
+            // `eof` the unterminated tail became a record, so there is nothing
+            // to hold. The bytes an `unframed` or `error` stop discards are not
+            // counted; the stream block reports the `unframed` case in prose.
+            Input::Stream(r) => (None, r.records(), 0, r.invalid_utf8_lines(), r.end()),
         };
         AuditdCounts {
             lines: s.lines + invalid,
@@ -232,6 +272,7 @@ impl AuditdSource {
             drained: s.drained,
             read_capped: self.read_capped,
             follow_end: end,
+            stream_end,
             follow_records: records,
             partial_line_at_stop: partial,
             invalid_utf8_lines: invalid,
@@ -244,7 +285,7 @@ impl AuditdSource {
     }
 }
 
-/// Where lines come from. A two-variant enum rather than a trait object:
+/// Where lines come from. An enum rather than a trait object:
 /// dispatch stays static, and the batch path keeps handing out borrows of
 /// the resident string with no per-line allocation.
 enum Lines<'a> {
@@ -259,6 +300,9 @@ enum Lines<'a> {
     /// Borrowed, not owned: the reader outlives the pass so that its
     /// counters survive into `counts()`.
     Follow(&'a mut FollowReader),
+    /// Borrowed for the same reason `Follow` is: the reader outlives the pass
+    /// so that its counters survive into `counts()`.
+    Stream(&'a mut StreamReader<Box<dyn std::io::BufRead>>),
 }
 
 impl Lines<'_> {
@@ -288,6 +332,7 @@ impl Lines<'_> {
             // Both are reported through `counts()`. That is why this
             // signature has no error channel.
             Lines::Follow(r) => r.next_line(),
+            Lines::Stream(r) => r.next_line(),
         }
     }
 }
@@ -412,7 +457,7 @@ impl Source for AuditdSource {
         // record count, which reads as a clean empty result rather than as
         // the caller error it is. Telling those two apart is the whole
         // reason this guard exists.
-        let rejected = self.passes > 0 && matches!(self.input, Input::Follow(_));
+        let rejected = self.passes > 0 && matches!(self.input, Input::Follow(_) | Input::Stream(_));
         if !rejected {
             // A fresh pass starts from fresh state, so counts never double.
             self.state = State::default();
@@ -442,6 +487,16 @@ impl Source for AuditdSource {
                     )));
                 }
                 Lines::Follow(r)
+            }
+            Input::Stream(r) => {
+                if rejected {
+                    pending.push_back(Err(SourceError::Io(
+                        "a streamed auditd log cannot be read twice: the bytes of the first \
+                         pass are consumed"
+                            .to_string(),
+                    )));
+                }
+                Lines::Stream(r)
             }
         };
         AuditdEvents {
@@ -1236,5 +1291,54 @@ type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
             (b.lines, b.groups, b.mapped_groups)
         );
         assert!(!b.read_capped, "nothing was capped");
+    }
+
+    /// A stream cannot be rewound, so the second pass must be refused -- and
+    /// the refusal must not disturb the accounting of the pass that read.
+    /// This is the `Follow` contract applied to the third input kind.
+    #[test]
+    fn a_second_pass_over_a_stream_is_refused_without_disturbing_the_first() {
+        let body: Box<dyn std::io::BufRead> = Box::new(std::io::Cursor::new(
+            b"type=SYSCALL msg=audit(1:2): arch=c000003e syscall=59\n".to_vec(),
+        ));
+        let mut s = AuditdSource::stream(body, None);
+
+        for _ in s.events() {}
+        let after_first = s.counts();
+        assert!(after_first.drained, "the first pass read to the end");
+        assert_eq!(after_first.lines, 1);
+        assert_eq!(after_first.stream_end, Some(StreamEnd::Eof));
+
+        let second: Vec<_> = s.events().collect();
+
+        let after_second = s.counts();
+        assert_eq!(
+            after_second.lines, after_first.lines,
+            "a refused pass must not overwrite the real pass's counts"
+        );
+        assert!(
+            after_second.drained,
+            "and must not turn a drained pass back into an abandoned one"
+        );
+        assert_eq!(
+            after_second.stream_end, after_first.stream_end,
+            "nor change why the real pass stopped"
+        );
+        assert_eq!(second.len(), 1, "one error and nothing else");
+        assert!(
+            matches!(second[0], Err(SourceError::Io(_))),
+            "an empty pass would be mistaken for a stream with no records"
+        );
+    }
+
+    #[test]
+    fn a_limited_stream_stops_at_the_limit_and_says_so() {
+        let body: Box<dyn std::io::BufRead> = Box::new(std::io::Cursor::new(TRACE));
+        let mut s = AuditdSource::stream(body, Some(3));
+
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.lines, 3, "the limit reached the reader");
+        assert_eq!(c.stream_end, Some(StreamEnd::Limit));
     }
 }

@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use aetia_auditd::{AuditdCounts, AuditdSource, FollowBounds, ADAPTER_VERSION as AUDITD_VERSION};
+use aetia_auditd::{
+    AuditdCounts, AuditdSource, FollowBounds, StreamEnd, ADAPTER_VERSION as AUDITD_VERSION,
+};
 use aetia_cadets::{AttrLoss, CadetsSource, ADAPTER_VERSION as CADETS_VERSION};
 use aetia_graph::{Graph, GraphBuilder, PushOutcome};
 use aetia_model::{EdgeKind, Event, InputRecord, NodeKind, Source, SourceError};
@@ -50,8 +52,8 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 /// from the default.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BuildOptions<'a> {
-    /// Abort the build on malformed records, kind conflicts or a truncated
-    /// read. Unsupported records and duplicates are never fatal.
+    /// Abort the build on input that is not clean. What that covers differs
+    /// by adapter: see [`build`].
     pub strict: bool,
     /// Stop after this many source records. For auditd a source record is a
     /// log line, and one audit event spans several.
@@ -65,12 +67,26 @@ pub struct BuildOptions<'a> {
     pub follow: Option<u64>,
 }
 
-/// Ingest a telemetry file into a snapshot, returning the summary printed.
+/// Ingest telemetry into a snapshot, returning the summary printed.
 ///
 /// A record the adapter cannot use is counted and ingestion continues. With
-/// `strict`, malformed records, kind conflicts and a truncated read abort the
-/// build and no snapshot is written; unsupported records and duplicates never
-/// do. A truncated read is written when lenient, but the summary says PARTIAL.
+/// `strict` some findings abort the build instead, and no snapshot is written:
+///
+/// - for every adapter, a malformed record reaching the event stream, or an
+///   event the graph rejects;
+/// - CADETS, from its first pass: a read truncated by a decode error, an
+///   entity kind conflict, a malformed record, or inputs out of order;
+/// - Sysmon: an unreadable record.
+///
+/// Unsupported records and duplicates are never fatal. auditd counts
+/// unparseable lines and damaged groups without yielding a malformed record,
+/// so neither aborts.
+///
+/// Only the CADETS truncation aborts. An auditd read is partial when `--limit`
+/// cuts a file, when it is followed, or when a stream stops before its end;
+/// that snapshot is written under `strict` too, and the summary says it is a
+/// partial read. A lenient CADETS build over a decode error writes it and
+/// prints PARTIAL.
 ///
 /// Each adapter's pre-flight and its own counts live in its own arm; only the
 /// tail after the source is open is shared. See `ingest_and_write`.
@@ -95,6 +111,27 @@ pub fn build(
                 .to_string(),
         ));
     }
+    // Anywhere in the list, so `-` beside a file is refused for what it is
+    // rather than opened as a path. auditd with two inputs is refused by
+    // `build_auditd`.
+    let piped = inputs.iter().any(|p| p.as_os_str() == "-");
+    if piped && !matches!(kind, SourceKind::Auditd) {
+        return Err(CliError::Ingest(
+            "reading `-` is only supported for --source auditd: the CADETS and Sysmon readers \
+             need the whole input before they can map it (CADETS indexes every entity first; an \
+             evtx file is a chunked binary container), and a stream cannot be read twice. Write \
+             the stream to a file and build from that"
+                .to_string(),
+        ));
+    }
+    if piped && opts.follow.is_some() {
+        return Err(CliError::Ingest(
+            "`-` cannot be combined with --follow: a pipe is not a file, so it has no length, no \
+             stable offset and no identity, which is what follow's rotation and idle bounds are \
+             defined over. A pipe already blocks until its writer closes; bound it with --limit"
+                .to_string(),
+        ));
+    }
     match kind {
         SourceKind::Cadets => build_cadets(inputs, out, opts),
         SourceKind::Auditd => build_auditd(inputs, out, opts),
@@ -112,7 +149,7 @@ pub fn build(
 /// to hold one adapter's idea of a pre-flight is how a seam becomes a hole.
 // One parameter per fact about the build. `build` above bundles the same
 // pattern into `BuildOptions`, and what separates them is reach: this one is
-// private with two production callers, both in this file, each passing the
+// private with three production callers, all in this file, each passing the
 // values through from a `BuildOptions` destructured at the top of the same
 // function, so the names a transposition would swap are in view. `build` is
 // the public entry point the CLI and dozens of tests call, where they were
@@ -125,6 +162,7 @@ fn ingest_and_write<S: Source>(
     strict: bool,
     limit: Option<u64>,
     truncated: bool,
+    post_truncated: impl Fn(&S) -> bool,
     dedupe: bool,
     inputs: Vec<InputRecord>,
 ) -> Result<(Graph, BTreeMap<String, u64>), CliError> {
@@ -154,6 +192,14 @@ fn ingest_and_write<S: Source>(
     builder.set_inputs(inputs);
 
     let reasons = ingest(source.events(), &mut builder, strict)?;
+    // Decided AFTER the pass, for an input whose stop reason is not knowable
+    // before it. Sound because the borrow `source.events()` took ends with
+    // the statement above -- `source.fidelity()` below relies on the same
+    // thing. A pre-pass flag cannot express "complete unless the stream
+    // ended badly", which is what a pushed stream needs.
+    if post_truncated(source) {
+        builder.mark_truncated();
+    }
 
     let graph = builder.freeze(
         source
@@ -241,14 +287,6 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
     s
 }
 
-/// The follow block of a build report, empty for a read build. A free
-/// What `--limit` did to a read of a finished log. Nothing for an unbounded
-/// read, and nothing for a follow, which reports its own stop as a
-/// `FollowEnd` instead.
-///
-/// A free function over `AuditdCounts` for the same reason as
-/// `render_follow_end`: both branches stay reachable from a unit test with
-/// synthetic counts.
 /// What the ingest lost at ATTRIBUTE level, which no record counter can show.
 ///
 /// Printed even when nothing was lost. Every other line here reports a
@@ -278,11 +316,24 @@ fn render_attr_loss(l: &AttrLoss) -> String {
     s
 }
 
+/// What `--limit` did to a read of a finished log. Nothing for an unbounded
+/// read, nothing for a follow, which reports its own stop as a `FollowEnd`
+/// instead, and nothing for a stream the limit stopped, which its
+/// `StreamEnd` already says.
+///
+/// A free function over `AuditdCounts` for the same reason as
+/// `render_follow_end`: both branches stay reachable from a unit test with
+/// synthetic counts.
 fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
     let mut s = String::new();
     let (Some(n), None) = (limit, a.follow_end) else {
         return s;
     };
+    // Only the limit stop is the stream block's to report. A stream that
+    // stopped any other way did not reach the cap, and is told so below.
+    if a.stream_end == Some(StreamEnd::Limit) {
+        return s;
+    }
     if a.read_capped {
         let _ = writeln!(
             s,
@@ -294,13 +345,56 @@ fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
         );
     } else {
         // Said rather than left silent: an operator who passed --limit and
-        // sees no cut-short line should learn the log ended first, not be
-        // left to infer it from the absence of a warning.
+        // sees no cut-short line should learn the cap was never reached, not
+        // be left to infer it from the absence of a warning.
         let _ = writeln!(s, "limit: {n} lines (not reached)");
     }
     s
 }
 
+/// The stream block of a build report, empty for every other input. A free
+/// function over `AuditdCounts` for the same reason as `render_follow_end`:
+/// both branches stay reachable from a unit test with synthetic counts.
+fn render_stream_end(a: &AuditdCounts) -> String {
+    let mut s = String::new();
+    if let Some(end) = a.stream_end {
+        if end == StreamEnd::Eof {
+            let _ = writeln!(
+                s,
+                "stream: stopped (eof) after {} lines; the stream ended, so the read is complete",
+                a.follow_records,
+            );
+            // The verdict line CADETS builds and `inspect` print. A complete
+            // auditd file build prints no `read:` line.
+            s.push_str("read: complete\n");
+        } else {
+            let _ = writeln!(
+                s,
+                "stream: stopped ({}) after {} lines; the snapshot is a partial read",
+                end.as_str(),
+                a.follow_records,
+            );
+        }
+        if a.invalid_utf8_lines > 0 {
+            let _ = writeln!(
+                s,
+                "  {} line(s) could not be decoded and are counted unparseable. A read build \
+                 rejects the whole file for one such byte; a streamed build rejects the line.",
+                a.invalid_utf8_lines,
+            );
+        }
+        if end == StreamEnd::Unframed {
+            let _ = writeln!(
+                s,
+                "  more than {} bytes arrived with no line terminator, and were discarded",
+                aetia_auditd::MAX_UNFRAMED,
+            );
+        }
+    }
+    s
+}
+
+/// The follow block of a build report, empty for a read build. A free
 /// function taking `AuditdCounts`, like `render_auditd_counts`, so each
 /// branch is reachable from a unit test with synthetic counts.
 fn render_follow_end(a: &AuditdCounts) -> String {
@@ -459,6 +553,7 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         strict,
         limit,
         index.truncated,
+        |_| false,
         dedupe,
         inputs_recorded,
     )?;
@@ -549,6 +644,7 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         ));
     }
     let input = &inputs[0];
+    let piped = input.as_os_str() == "-";
     // A schema is a CADETS pre-flight concept this reader cannot honour, so
     // it is refused rather than silently given another meaning. `--limit` is
     // not one: it means the same thing on both paths here, a cap on framed
@@ -560,20 +656,26 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         ));
     }
 
-    let mut source = match follow {
-        None => AuditdSource::open_limited(input, limit)?,
-        Some(idle_ms) => AuditdSource::follow(
-            input,
-            FollowBounds {
-                limit,
-                idle: std::time::Duration::from_millis(idle_ms),
-            },
-        )?,
+    let mut source = if piped {
+        // Locked for the whole read: a build is the only reader of stdin, and
+        // `StdinLock` implements `BufRead` without a second buffer.
+        AuditdSource::stream(Box::new(std::io::stdin().lock()), limit)
+    } else {
+        match follow {
+            None => AuditdSource::open_limited(input, limit)?,
+            Some(idle_ms) => AuditdSource::follow(
+                input,
+                FollowBounds {
+                    limit,
+                    idle: std::time::Duration::from_millis(idle_ms),
+                },
+            )?,
+        }
     };
-    // Read BEFORE the pass, which is the only time it can be: the builder is
-    // marked truncated before it is frozen, so a flag the stop set would
-    // arrive too late. On a fresh source this reports the configured read
-    // rather than a consumed one, which is exactly the question.
+    // Read BEFORE the pass, for the pre-pass flag below: the cap's effect on
+    // a finished log is decided at open. On a fresh source this reports the
+    // configured read rather than a consumed one, which is exactly the
+    // question. A stream's stop is the late predicate's job instead.
     let cut_short = source.counts().read_capped;
     let (graph, reasons) = ingest_and_write(
         &mut source,
@@ -586,6 +688,16 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         // marking that snapshot partial would be a permanent claim about a
         // complete read.
         follow.is_some() || cut_short,
+        // Anything other than a clean end is truncated, `None` included: a
+        // reader that never stopped is a case that should be unreachable, and
+        // truncated is the safe direction for it. Non-stream inputs report
+        // `stream_end: None` and so would be marked truncated by this
+        // predicate -- which is why it only applies on the piped path.
+        // A stream of exactly N lines under `--limit N` is deliberately
+        // partial, unlike a file (`cut_short`): the reader cannot tell a cap
+        // that cut it from one it ended on without blocking for a record that
+        // may never arrive.
+        |s: &AuditdSource| piped && !matches!(s.counts().stream_end, Some(StreamEnd::Eof)),
         dedupe,
         Vec::new(),
     )?;
@@ -595,6 +707,7 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     s.push_str(&render_auditd_counts(a));
     s.push_str(&render_read_limit(&a, limit));
     s.push_str(&render_follow_end(&a));
+    s.push_str(&render_stream_end(&a));
     s.push_str(&render_graph_report(&graph));
     s.push_str(
         "note: `events unsupported` counts gaps and damaged groups together, because the model \
@@ -654,6 +767,7 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         strict,
         None,
         false,
+        |_| false,
         dedupe,
         inputs_recorded,
     )?;
@@ -1069,6 +1183,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             true,
             None,
             false,
+            |_| false,
             false,
             Vec::new(),
         )
@@ -1087,6 +1202,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             false,
             None,
             false,
+            |_| false,
             false,
             Vec::new(),
         )
@@ -1117,10 +1233,86 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             drained: true,
             read_capped: false,
             follow_end: None,
+            stream_end: None,
             follow_records: 0,
             partial_line_at_stop: 0,
             invalid_utf8_lines: 0,
         }
+    }
+
+    fn streamed(end: StreamEnd) -> AuditdCounts {
+        AuditdCounts {
+            stream_end: Some(end),
+            follow_records: 7,
+            ..auditd_counts()
+        }
+    }
+
+    #[test]
+    fn the_read_limit_line_is_silent_for_a_stream_the_limit_stopped() {
+        assert_eq!(
+            render_read_limit(&streamed(StreamEnd::Limit), Some(7)),
+            "",
+            "a stream's stop belongs to render_stream_end"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_stopped_under_the_cap_says_the_limit_was_not_reached() {
+        for end in [StreamEnd::Eof, StreamEnd::Error, StreamEnd::Unframed] {
+            assert_eq!(
+                render_read_limit(&streamed(end), Some(9)),
+                "limit: 9 lines (not reached)\n",
+                "{}",
+                end.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn the_stream_block_is_empty_for_other_inputs() {
+        assert_eq!(render_stream_end(&auditd_counts()), "");
+        assert_eq!(
+            render_stream_end(&followed(aetia_auditd::FollowEnd::Idle)),
+            ""
+        );
+    }
+
+    #[test]
+    fn a_stream_that_ended_is_reported_complete() {
+        assert_eq!(
+            render_stream_end(&streamed(StreamEnd::Eof)),
+            "stream: stopped (eof) after 7 lines; the stream ended, so the read is complete\n\
+             read: complete\n"
+        );
+    }
+
+    #[test]
+    fn a_stream_stopped_early_is_reported_partial_and_never_complete() {
+        for end in [StreamEnd::Limit, StreamEnd::Error, StreamEnd::Unframed] {
+            let s = render_stream_end(&streamed(end));
+            let head = format!(
+                "stream: stopped ({}) after 7 lines; the snapshot is a partial read\n",
+                end.as_str()
+            );
+            assert!(s.starts_with(&head), "{s}");
+            assert!(!s.contains("read: complete"), "{s}");
+            assert_eq!(
+                s.contains("no line terminator"),
+                end == StreamEnd::Unframed,
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_stream_block_counts_undecodable_lines_only_when_there_are_any() {
+        let a = AuditdCounts {
+            invalid_utf8_lines: 2,
+            ..streamed(StreamEnd::Eof)
+        };
+        assert!(render_stream_end(&a).contains("2 line(s) could not be decoded"));
+        assert!(!render_stream_end(&streamed(StreamEnd::Eof)).contains("decoded"));
     }
 
     fn followed(end: aetia_auditd::FollowEnd) -> AuditdCounts {

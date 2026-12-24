@@ -106,6 +106,15 @@ count actually moves is an expectation and not a reading.
 
 ### Added
 
+- **Build from a pushed auditd stream.** `build - --source auditd` reads the log
+  from stdin, blocking until the stream ends, and freezes one snapshot. A clean
+  end (`eof`) reports `read: complete`; a `--limit`, a read error or more than
+  1 MiB with no line terminator (`limit`, `error`, `unframed`) marks the
+  snapshot a partial read. An unterminated final record is kept. `--limit`
+  counts lines, and a stream of exactly that many is still marked partial.
+  CADETS and Sysmon refuse `-`, and it cannot be combined with `--follow` or
+  with another input. **No schema version moves for it.** What a clean end does
+  not establish is in `docs/limitations.md`.
 - **`--format graphml` on `why`, `ancestors`, `descendants`, `impact` and
   `path`.** One GraphML document describing the answer the query computed, as
   an interface rather than a picture: its own document version
