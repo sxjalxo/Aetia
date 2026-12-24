@@ -1117,6 +1117,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             drained: true,
             read_capped: false,
             follow_end: None,
+            stream_end: None,
             follow_records: 0,
             partial_line_at_stop: 0,
             invalid_utf8_lines: 0,
