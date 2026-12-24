@@ -10,11 +10,34 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.4.0 — 2026-12-24
+
+Three things a consumer must act on. **The snapshot format moved 9 to 10** for
+the `UnixSocket` node kind and the `ConnectUnix` edge kind, so a snapshot a
+0.3.0 build wrote is refused by this one, under the strict `!=` check that has
+no migration path by design — those snapshots are rebuilt from their inputs,
+not converted. **`aetia_cadets::variant` now takes a `CdmVersion`**, because a
+record union index means different things in CDM18 and CDM20 and the function
+can no longer guess which it was handed. **A CADETS read that cannot be
+trusted now fails the build** instead of writing a snapshot and exiting 0: the
+exit code changed for inputs that were already broken, so a pipeline that
+swallowed them will start reporting them.
+
+What the release adds is reach. CDM20 traces read, with the release taken from
+the schema's own namespace rather than assumed. Unix-domain sockets are
+representable, which is what the format bump bought: 195 `connect` calls that
+previously had nowhere to land. A query answer exports to GraphML, the seventh
+independently versioned document. And an auditd log can be pushed down a pipe —
+`build - --source auditd` — read blocking until the stream ends, which is the
+first input this project accepts that it cannot re-read.
+
+The documentation was corrected throughout. Several claims about "the build"
+were true of CADETS alone and had quietly become false as the third adapter
+arrived; each now sits beside the adapter it describes.
 
 ### Schema versions
 
-| Schema | 0.3.0 | Unreleased | |
+| Schema | 0.3.0 | 0.4.0 | |
 |---|---|---|---|
 | Snapshot format | 9 | **10** | the `UnixSocket` node kind and the `ConnectUnix` edge kind |
 | Query JSON | 4 | 4 | unchanged |
