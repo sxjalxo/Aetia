@@ -7,6 +7,7 @@ Back to the [README](../README.md).
 ```
 aetia build    <input>... -o snapshot.aetia [--source cadets|auditd|sysmon] [--strict] [--limit N] [--schema S] [--no-dedupe]
                [--follow [--follow-idle MS]]
+aetia build    - -o snapshot.aetia --source auditd [--strict] [--limit N] [--no-dedupe]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
 aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot|graphml]
 aetia impact   snapshot.aetia <selector> [--at T]
@@ -77,6 +78,35 @@ from this repository. The gate row is *executed*, which is not *passed*: it ran
 and reported truthfully, and what it reported includes that this dataset
 supports one of the four scenarios. So the figure is a claim about Aetia's
 retrieval behaviour on §3.1 of real telemetry, and about nothing wider.
+
+### Piping a log into a build
+
+`-` as the input reads an audit log from stdin, so a rotated, compressed log
+needs no temporary file:
+
+```bash
+zcat /var/log/audit/audit.log.1.gz | aetia build - --source auditd -o audit.aetia
+```
+
+The build reads until the stream ends, then writes one snapshot. A clean end
+prints a `stream: stopped (eof)` line and `read: complete`, which means the pipe
+closed, not that the producer succeeded: check its exit status separately.
+
+A producer that never closes, such as `tail -f`, keeps the build waiting.
+Interrupting the pipeline does not produce a snapshot. Bound it with `--limit N`,
+which counts **lines, not events** (one audit event spans several lines):
+
+```bash
+tail -n +1 -f /var/log/audit/audit.log | aetia build - --source auditd --limit 100000 -o audit.aetia
+```
+
+This stops after 100,000 lines and marks the snapshot a partial read. If fewer
+lines than that ever arrive, it goes on waiting. To read a growing file and stop
+when it goes quiet, use `--follow` on the file instead.
+
+`-` is for `--source auditd` only, takes no other input beside it, and cannot be
+combined with `--follow`. [Limitations](limitations.md) says where a streamed
+read differs from a file read.
 
 ### Naming an entity
 

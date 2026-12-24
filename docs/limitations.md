@@ -242,35 +242,51 @@ Stated here rather than discovered later.
   cause given for it was not. CDM's own schema makes the case unreachable,
   so the figure is zero on conformant input and the E3 rebuild measured
   zero; a schema supplied through `build --schema` can reach it.
-- **Live reading exists for auditd only, and a followed snapshot is a partial
-  read by construction.** `build --source auditd --follow` tails a log that is
-  still being written. It stops at the first of: a record limit (`--limit`),
-  an idle timeout (`--follow-idle <MS>`, default 5000, valid only with
-  `--follow`), a detected truncation of the file, a read error, or more than
-  1 MiB held with no line terminator. The report
-  names the reason (`limit`, `idle`, `rotation`, `error`, `unframed`) and says the snapshot
-  is a partial read, and the snapshot is stored with its truncated flag set.
-  This is true on every exit path, including the ones that went well. An idle
-  stop over a log that genuinely ended produces a snapshot that is in fact
-  complete, but the reader cannot tell a quiet log from a finished one, so it
-  reports partial either way. That is deliberate and conservative: the tool
+- **Live reading exists for auditd only. A followed snapshot is a partial
+  read by construction; a streamed one is not.** `build --source auditd
+  --follow` tails a log that is still being written. It stops at the first of:
+  a record limit (`--limit`), an idle timeout (`--follow-idle <MS>`, default
+  5000, valid only with `--follow`), a detected truncation of the file, a read
+  error, or more than 1 MiB held with no line terminator. The report names the
+  reason (`limit`, `idle`, `rotation`, `error`, `unframed`) and says the
+  snapshot is a partial read, and the snapshot is stored with its truncated
+  flag set. This is true on every exit path, including the ones that went well.
+  An idle stop over a log that genuinely ended produces a snapshot that is in
+  fact complete, but the reader cannot tell a quiet log from a finished one, so
+  it reports partial either way. That is deliberate and conservative: the tool
   never claims a completeness it cannot know. Under `--strict` the truncation
-  is the operator's own request, not damage, and by itself does not violate
-  it. A line with no terminating newline when the read stops is a write in
-  progress; it is always discarded, never parsed. It is reported (the
-  follow block says a partial line was held) on an idle, rotation or error
-  stop, but not on a `limit` stop: there the buffer can hold whole lines the
-  limit merely declined to read, so no count is made. Snapshots stay
-  immutable and single-freeze: a follow builds one snapshot when it stops, and
-  nothing updates it afterwards.
+  is the operator's own request, not damage, and by itself does not violate it.
+  A line with no terminating newline when the read stops is a write in
+  progress; it is always discarded, never parsed. It is reported (the follow
+  block says a partial line was held) on an idle, rotation or error stop, but
+  not on a `limit` stop: there the buffer can hold whole lines the limit merely
+  declined to read, so no count is made. Snapshots stay immutable and
+  single-freeze: a follow builds one snapshot when it stops, and nothing
+  updates it afterwards.
 
-  **CADETS stays batch, and cannot be tailed.** Its pass one indexes entities
-  across every input before pass two maps any event. A tail would report every
-  entity not yet defined as damage and sever the causal chain at each cut.
-  The auditd adapter has no such first pass, which is why it can follow.
+  `build - --source auditd` reads a log pushed to stdin instead, blocking until
+  the stream ends. It stops at the first of: the end of the stream (`eof`), a
+  record limit, a read error, or more than 1 MiB with no line terminator. Only
+  `eof` leaves the read complete, and that completeness is weaker than it
+  sounds. A closed pipe cannot say whether its producer finished or died, so a
+  producer killed partway through is reported complete. An unterminated final
+  record is yielded rather than discarded, so nothing the producer did send is
+  thrown away at `eof`, but that removes only the discarded-bytes half of the
+  problem. What was never sent cannot be detected, and a producer that died
+  mid-line leaves a fragment that is parsed as if it were a whole record. Check
+  the producer's own exit status if it matters.
 
-  What the wider axis still lacks: the live reader is a polling file tail
-  (100 ms, not configurable). Nothing receives pushed records, and Falco and
+  **CADETS stays batch, and cannot be tailed or piped.** Its pass one indexes
+  entities across every input before pass two maps any event. A tail would
+  report every entity not yet defined as damage and sever the causal chain at
+  each cut. The auditd adapter has no such first pass, which is why it can
+  follow and read a stream.
+
+  What the wider axis still lacks: following is a polling file tail (100 ms,
+  not configurable). Pushed records are received for auditd only, over a pipe
+  only, with no socket and no daemon. A stream has no idle timeout, so a
+  producer that never closes its end keeps the build waiting, and `--limit` is
+  what bounds it, provided that many lines arrive. Falco and
   Tetragon sources are recorded in §11, as is live reading of Sysmon (the
   Sysmon adapter reads finished `.evtx` files only). `Source` carries three
   structurally unalike adapters: an Avro container of typed CDM records with a
@@ -278,13 +294,14 @@ Stated here rather than discovered later.
   with a unique key for processes only. `design.md` §12 is the evidence for the
   first two, and says why the third is weaker evidence; the deferral §11
   carried for Sysmon is resolved, and Appendix D is the adapter.
-- **A followed build and a read build decode UTF-8 differently.** A read build
-  decodes the whole file at once, so one invalid byte rejects every line. A
-  followed build validates per line, so one invalid line is rejected and
-  counted unparseable while the rest survive. The same bytes therefore give
-  different results through the two readers. The follow report prints how many
-  lines it rejected this way. Unifying them would change a shipped path with
-  golden tests and the E3 snapshot behind it, so the divergence was accepted.
+- **A followed or streamed build and a read build decode UTF-8 differently.** A
+  read build decodes the whole file at once, so one invalid byte rejects every
+  line. A followed or streamed build validates per line, so one invalid line is
+  rejected and counted unparseable while the rest survive. The same bytes
+  therefore give different results, two readers against one. The follow and
+  stream reports print how many lines they rejected this way. Unifying them
+  would change a shipped path with golden tests and the E3 snapshot behind it,
+  so the divergence was accepted.
 - **Rotation detection is partial, and one case misleads.** Rotation is
   checked only when a read returns no bytes, by comparing the file's length
   with the reader's offset and, on Unix, the file's identity against the
@@ -489,10 +506,10 @@ Stated here rather than discovered later.
   would be its own design pass, and probably an attribute or a section and not
   an edge.
 - **`--limit` cuts an auditd read at a line, not at an event boundary, and
-  the group it lands in is kept.** The cap counts framed lines, on the read
-  path and the followed one alike, because one audit event spans several lines
-  and a cap that meant events here and lines under `--follow` would be two
-  flags wearing one name. The consequence is that a cap can land inside a
+  the group it lands in is kept.** The cap counts framed lines, on the read,
+  followed and streamed paths alike, because one audit event spans several
+  lines and a cap that meant events here and lines under `--follow` would be
+  two flags wearing one name. The consequence is that a cap can land inside a
   group. `Grouper::finish` flushes the group still open at that point rather
   than discarding it, so the group is accounted for from the lines it got and
   an event built from it can be thinner than the log supports: a SYSCALL whose
@@ -501,11 +518,20 @@ Stated here rather than discovered later.
   `damaged` on the build's `groups:` line — but no counter says the cap is why,
   so a bounded run's damage count cannot be compared with an unbounded one's.
   Rounding the cap up to the next group boundary was rejected: it would make
-  `--limit N` read more than N lines, which is not what the flag means
-  anywhere else. What marks the difference instead is the snapshot's truncated
-  flag, set whenever the cap cuts the input, so a bounded run's counts are
-  never mistaken for a whole log's. A cap the input never reaches cuts
-  nothing, is reported as unreached, and leaves the snapshot complete.
+  `--limit N` read more than N lines, which is not what the flag means anywhere
+  else. What marks the difference instead is the snapshot's truncated flag, set
+  whenever the cap cuts the input, so a bounded run's counts are never mistaken
+  for a whole log's. A cap the input never reaches cuts nothing, is reported as
+  unreached, and leaves the snapshot complete.
+
+  A stream differs at the boundary. A file of exactly N lines under `--limit N`
+  is complete, because the read path counts the lines before parsing and knows
+  the input ended on the cap. A stream of exactly N lines is marked partial: the
+  reader stops after line N, and learning whether line N+1 exists would mean
+  blocking on a pipe for a record that may never arrive, which would hang the
+  one control that bounds an endless stream. It answers conservatively because a
+  snapshot wrongly called partial is recoverable and one wrongly called complete
+  is not.
 - **A followed input with no newline stops at a byte bound, not at a time
   bound.** The idle clock runs from the last byte read, not the last line
   framed, because a follow that stopped while records were still arriving
@@ -527,22 +553,30 @@ Stated here rather than discovered later.
   expected; following a binary file, or a log with one corrupt and very long
   record, is how it would happen. Do not follow a file you have not already
   confirmed is a text auditd log.
-- **A follow can reach a memory ceiling that a file read never could, and
-  the report does not show it coming.** The grouper keeps a set of closed
-  serials that grows with every distinct serial, the drop-reason map
+
+  A stream has the same 1 MiB bound and the same `unframed` reason, and its
+  report says the bytes were discarded. The stream reader applies the bound
+  exactly. The follow reader checks it only between 8 KiB reads, so it can frame
+  a line somewhat over the bound, depending on where those reads land. At the
+  bound itself, a line of exactly 1 MiB ending `\r\n` is refused by the stream
+  reader, since the `\r` needs a byte of its own, while the same line ending
+  `\n` frames. The bound is a memory guard, and no auditd line comes near it.
+- **A follow or a stream can reach a memory ceiling that a file read never
+  could, and the report does not show it coming.** The grouper keeps a set of
+  closed serials that grows with every distinct serial, the drop-reason map
   grows with the number of distinct reasons, and the identity table keeps a set
   of weakly keyed `EntityId`s that grows with every distinct path-keyed file —
   the set `weakly_keyed_entities` is the size of, which must hold every id it
   has issued for the count to mean distinct entities rather than fallback uses.
   All three were accepted because a file read keeps the whole input resident
-  anyway. A follow can run
-  indefinitely, since nothing in the input bounds it, so the ceiling is now
-  reachable. The growth is not observable from the build report: it prints
-  `reopened serials`, which counts reopen events, one per time a serial
-  returns after its group closed (a serial split into N fragments gives N-1).
-  That is a different measurement and not a proxy for the size of the set, so
-  a log with no reopen events can still hold an enormous one. Bounding the set
-  would make the reopened count inexact, which is why it was not bounded.
+  anyway. A follow or a stream can run indefinitely, since nothing in the input
+  bounds it, so the ceiling is now reachable. The growth is not observable from
+  the build report: it prints `reopened serials`, which counts reopen events,
+  one per time a serial returns after its group closed (a serial split into N
+  fragments gives N-1). That is a different measurement and not a proxy for the
+  size of the set, so a log with no reopen events can still hold an enormous
+  one. Bounding the set would make the reopened count inexact, which is why it
+  was not bounded.
 - **The three fidelity counters are three facts in three units, and are never
   summed.** A snapshot records `values_dropped` (source attribute values the
   adapter read, could not convert, and discarded, per value: for CADETS the
