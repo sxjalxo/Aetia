@@ -393,12 +393,12 @@ this line finished arriving? A poll cannot tell *not yet* from *never*, while a
 blocking read that reaches the end of its stream knows no further byte can
 come. So the two differ on an unterminated final record. The follow reader
 discards it as a write in progress; the stream reader yields it, as
-`str::lines` already does on the resident path, so the same bytes give the same
-records whether they are read from a file or piped. A stream stops for one of
-four reasons, rendered `eof`, `limit`, `error` and `unframed`. `eof` is the
-only one that leaves the read complete; the other three mark the snapshot a
-truncated read. A stream cannot be read twice, so a second pass is refused,
-which costs auditd nothing because its build makes one.
+`str::lines` already does on the resident path, so file and pipe agree on that
+record; `limitations.md` gives two places where they still differ. A stream
+stops for one of four reasons, rendered `eof`, `limit`, `error` and `unframed`.
+`eof` is the only one that leaves the read complete; the other three mark the
+snapshot a truncated read. A stream cannot be read twice, so a second pass is
+refused, which costs auditd nothing because its build makes one.
 
 CADETS has no follow reader and takes no stream, because its pass one must see
 every input before pass two maps any event. What a follow or a stream does and
@@ -693,18 +693,17 @@ any price: it exists only at build time and nothing in the snapshot implies it.
 kept distinct from `limit_applied` for a CADETS read, because there one is a
 decode error that ended the read and the other is a bound the operator asked
 for; conflating them is the confusion Appendix A §2 exists to prevent. The
-flag itself means only that the read did not reach the end of its input: a
-decode error sets it, and so do any follow stop, a `--limit` that cuts an
-auditd file, and any stream stop other than `eof`. A limit or idle stop is not
-damage; a rotation or error stop may be, and the stop reason in the build
-report says which. Under `--follow --limit N` both flags are set on every
+flag itself means only that the read is not known to have reached the end of
+its input: a decode error sets it, and so do any follow stop, a `--limit` that
+cuts an auditd file, and any stream stop other than `eof`. A limit or idle stop
+is not damage; a rotation or error stop may be, and the stop reason in the
+build report says which. Under `--follow --limit N` both flags are set on every
 snapshot, whichever stop fired first, so `truncated` alone says nothing about
-damage. A read that nothing cut
-short, such as a read-once auditd build with no cap, leaves the flag false: so
-`read: complete` means no adapter reported a truncated read, not that the input
-was proven whole, and a stream that reached `eof` says only that its writer
-closed it. A followed auditd build always sets it,
-including after an idle stop over a log that had in fact ended, because the
+damage. A read that nothing cut short, such as a read-once auditd build with no
+cap, leaves the flag false: so `read: complete` means no adapter reported a
+truncated read, not that the input was proven whole, and a stream that reached
+`eof` says only that its writer closed it. A followed auditd build always sets
+it, including after an idle stop over a log that had in fact ended, because the
 reader cannot tell a quiet log from a finished one.
 
 **The report says whether the edge table was collapsed.** `ReportBlock` stores

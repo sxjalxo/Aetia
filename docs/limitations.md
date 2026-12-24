@@ -532,27 +532,26 @@ Stated here rather than discovered later.
   one control that bounds an endless stream. It answers conservatively because a
   snapshot wrongly called partial is recoverable and one wrongly called complete
   is not.
-- **A followed input with no newline stops at a byte bound, not at a time
-  bound.** The idle clock runs from the last byte read, not the last line
-  framed, because a follow that stopped while records were still arriving
-  would be a bug. So a writer that emits bytes forever without completing a
-  line keeps the idle clock from ever firing, and `--limit` is no escape
-  either, since it counts framed lines and none are ever framed. What ends
-  such a read is the unframed-buffer bound: once more than 1 MiB is held with
-  no line terminator, the follow stops with reason `unframed`, discards the
-  held bytes, counts them in `partial line at stop` exactly as every other
+- **A followed or streamed input with no newline stops at a byte bound, not at
+  a time bound.** Under `--follow` the idle clock runs from the last byte read,
+  not the last line framed, because a follow that stopped while records were
+  still arriving would be a bug. So a writer that emits bytes forever without
+  completing a line keeps the idle clock from ever firing, and `--limit` is no
+  escape either, since it counts framed lines and none are ever framed. What
+  ends such a read is the unframed-buffer bound: once more than 1 MiB is held
+  with no line terminator, the follow stops with reason `unframed`, discards
+  the held bytes, counts them in `partial line at stop` exactly as every other
   non-limit stop does, and writes the snapshot. The bound is reached, not
-  exceeded, by a line of exactly 1 MiB, so a legitimate record of any
-  plausible size still frames.
-  That bounds memory absolutely. It bounds time only in proportion to how
-  fast the bytes arrive: a hostile writer fills the buffer in moments, while
-  a slow trickle of unterminated bytes can keep a follow alive for hours
-  before the bound fires. It is finite, not prompt. There is still no signal
-  handling, so killing the process in the meantime produces no snapshot.
-  auditd writes whole lines, so this remains pathological rather than
-  expected; following a binary file, or a log with one corrupt and very long
-  record, is how it would happen. Do not follow a file you have not already
-  confirmed is a text auditd log.
+  exceeded, by a line of exactly 1 MiB, so a legitimate record of any plausible
+  size still frames. That bounds memory absolutely. It bounds time only in
+  proportion to how fast the bytes arrive: a hostile writer fills the buffer in
+  moments, while a slow trickle of unterminated bytes can keep a follow alive
+  for hours before the bound fires. It is finite, not prompt. There is still no
+  signal handling, so killing the process in the meantime produces no snapshot.
+  auditd writes whole lines, so this remains pathological rather than expected;
+  following a binary file, or a log with one corrupt and very long record, is
+  how it would happen. Do not follow a file you have not already confirmed is a
+  text auditd log.
 
   A stream has the same 1 MiB bound and the same `unframed` reason, and its
   report says the bytes were discarded. The stream reader applies the bound
@@ -560,7 +559,10 @@ Stated here rather than discovered later.
   a line somewhat over the bound, depending on where those reads land. At the
   bound itself, a line of exactly 1 MiB ending `\r\n` is refused by the stream
   reader, since the `\r` needs a byte of its own, while the same line ending
-  `\n` frames. The bound is a memory guard, and no auditd line comes near it.
+  `\n` frames. What the follow reader does at that exact size depends on where
+  its 8 KiB reads land, so there is no precise behaviour to match. A read build
+  has no line bound at all. The bound is a memory guard, and no auditd line
+  comes near it.
 - **A follow or a stream can reach a memory ceiling that a file read never
   could, and the report does not show it coming.** The grouper keeps a set of
   closed serials that grows with every distinct serial, the drop-reason map

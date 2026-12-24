@@ -100,9 +100,11 @@ which counts **lines, not events** (one audit event spans several lines):
 tail -n +1 -f /var/log/audit/audit.log | aetia build - --source auditd --limit 100000 -o audit.aetia
 ```
 
-This stops after 100,000 lines and marks the snapshot a partial read. If fewer
-lines than that ever arrive, it goes on waiting. To read a growing file and stop
-when it goes quiet, use `--follow` on the file instead.
+This stops after 100,000 lines and marks the snapshot a partial read; on a
+quiet log the shell may then appear to hang, although the snapshot is written,
+until `tail` next writes and finds the pipe closed. If fewer lines than that
+ever arrive, the build goes on waiting. To read a growing file and stop when it
+goes quiet, use `--follow` on the file instead.
 
 `-` is for `--source auditd` only, takes no other input beside it, and cannot be
 combined with `--follow`. [Limitations](limitations.md) says where a streamed
