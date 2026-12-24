@@ -1223,7 +1223,7 @@ a different set, which is exactly what the gap used to hide.
 ## 7. Command-Line Interface (`aetia-cli`)
 
 ```
-aetia build       <input>...|- [--source cadets|auditd] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored] [--follow [--follow-idle MS]]
+aetia build       <input>...|- [--source cadets|auditd|sysmon] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored] [--follow [--follow-idle MS]]
 aetia inspect     trace.aetia [--verify] [--format text|json]
 aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
 aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
@@ -1243,54 +1243,60 @@ printed. `--format` is `InspectFormat`, reused rather than redefined — `dot` i
 meaningless for an evaluation and is therefore not offered.
 
 `<input>...` is one or more files **in stream order**. One input behaves exactly
-as it always did. Several are read as one logical trace: pass one indexes
-entities across every input before pass two maps any event, `source_offset`
-ordinals run continuously across them (§4), and a decode error in any input
-stops the whole read and marks it truncated, because it is one stream and
-records after a break are not a trustworthy continuation. The shell expands
-globs, not `build`, and shells sort `…bin.10` before `…bin.2`, so `build` checks
-the order itself: each input's first event timestamp is compared with the
-last of the previous input that had any event timestamps (the previous *spanned*
-input). When an input begins before that one ends, a lenient build prints
-`INPUTS OUT OF ORDER` in its summary, naming both files, and writes the
-snapshot. Under `--strict` the build fails, when that is the first condition
-tripped, with
-`strict: out_of_order = 1 while indexing the input` and writes no snapshot; that
-error is raised before any summary is rendered, so it names no files. It is
-fatal only under `--strict`, in line with the other
+as it always did. Under CADETS, several are read as one logical trace: pass one
+indexes entities across every input before pass two maps any event,
+`source_offset` ordinals run continuously across them (§4), and a decode error
+in any input stops the whole read and marks it truncated, because it is one
+stream and records after a break are not a trustworthy continuation. The shell
+expands globs, not `build`, and shells sort `…bin.10` before `…bin.2`, so a
+CADETS build checks the order itself: each input's first event timestamp is
+compared with the last of the previous input that had any event timestamps (the
+previous *spanned* input). When an input begins before that one ends, a lenient
+build prints `INPUTS OUT OF ORDER` in its summary, naming both files, and writes
+the snapshot. Under `--strict` the build fails, when that is the first condition
+tripped, with `strict: out_of_order = 1 while indexing the input` and writes no
+snapshot; that error is raised before any summary is rendered, so it names no
+files. It is fatal only under `--strict`, in line with the other
 suspicious-but-not-certainly-wrong conditions. The check is conservative by
 design and is a guard, not a proof of order (Appendix A §2).
+
+The other two adapters do not read one logical trace. `--source sysmon` reads
+several files in turn into one graph. It has no entity index: identity comes from
+the record itself, so a process or file named in two files is one node. A
+`source_offset` does not run on across files (§4), and no order check is made.
+`--source auditd` reads one input only.
 
 `-` in place of a file reads the log from stdin (§5). It is accepted under
 `--source auditd` only, alone, and without `--follow`: CADETS and Sysmon need
 the whole input before they can map it.
 
-`--limit N` on `build` bounds both passes to the first N source records
-(counting malformed ones), for fast iteration over a large trace. With several
-inputs N bounds the **whole trace**, not each file. Both passes
-read the same prefix, so the entity set is bounded too: an event in that prefix
-whose subject or object is defined later in the trace is counted as "never
-defined", which a bounded run expects and which is not evidence of damage. It is
-recorded in the `IngestReport`, so a bounded build can never be mistaken for
-a full one — and, for a CADETS read, it is kept distinct there from
-`truncated`, which records a decode error that ended the read rather than a
-bound the operator asked for. (A followed auditd build with `--limit` sets both
-on every snapshot; see the `truncated` paragraph above.)
+Under CADETS, `--limit N` on `build` bounds both passes to the first N source
+records (counting malformed ones), for fast iteration over a large trace. With
+several inputs N bounds the **whole trace**, not each file. Both passes read the
+same prefix, so the entity set is bounded too: an event in that prefix whose
+subject or object is defined later in the trace is counted as "never defined",
+which a bounded run expects and which is not evidence of damage. It is recorded
+in the `IngestReport`, so a bounded build can never be mistaken for a full one —
+and, for a CADETS read, it is kept distinct there from `truncated`, which
+records a decode error that ended the read rather than a bound the operator
+asked for. (A followed auditd build with `--limit` sets both on every snapshot;
+see the `truncated` paragraph above.)
 
 `--schema FILE` on `build` supplies the Avro schema for a raw datum stream (no
 container header). A container file carries its own schema, so the flag is
 unneeded for one; a raw stream without it is rejected. With several inputs the
 one schema applies to all of them, which are chunks of one topic.
 
-`--source` selects the adapter and defaults to `cadets`. `--schema`
-describes a raw Avro datum stream, so under `--source auditd` it is **refused
-with an error, not ignored**. `--limit` is accepted, and under auditd it caps
-framed lines, not events, whether the log is read once, followed or streamed.
-Accepting a flag that cannot mean what it says is the
-same class of dishonesty as reporting an unmeasured number as zero, and silently
-giving it a different meaning per adapter is worse. The same holds for more
-than one input: `--source auditd` reads one log and **refuses several**, saying
-so. An empty input list is an error under either adapter. Under `--source auditd`,
+`--source` selects the adapter and defaults to `cadets`. `--schema` describes a
+raw Avro datum stream, so under `--source auditd` and `--source sysmon` it is
+**refused with an error, not ignored**. `--limit` is accepted under CADETS and
+auditd, and under auditd it caps framed lines, not events, whether the log is
+read once, followed or streamed. Under sysmon it is refused rather than accepted
+and not applied. Accepting a flag that cannot mean what it says is the same
+class of dishonesty as reporting an unmeasured number as zero, and silently
+giving it a different meaning per adapter is worse. The same holds for more than
+one input: `--source auditd` reads one log and **refuses several**, saying so.
+An empty input list is an error under every adapter. Under `--source auditd`,
 `--strict` has exactly one live effect, an event the graph rejects: that adapter
 reports no kind conflict and no malformed record, and its truncated reads are
 not held against `--strict`. Under `--follow` the read is always truncated, by
