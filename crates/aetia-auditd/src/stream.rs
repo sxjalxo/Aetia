@@ -44,7 +44,7 @@ pub struct StreamReader<R: BufRead> {
     line: String,
     records: u64,
     invalid_utf8_lines: u64,
-    /// Framed lines this reader may yield, or `None` for all of them.
+    /// Framed lines this reader may consume, or `None` for all of them.
     /// Compared against `records` rather than decremented, mirroring
     /// `follow.rs`'s loop head.
     limit: Option<u64>,
@@ -188,9 +188,7 @@ mod tests {
 
     #[test]
     fn a_line_split_across_two_reads_is_reassembled() {
-        // `Cursor` hands out everything at once, so the split that matters is
-        // the one `read_until` makes internally; a chained reader proves the
-        // reassembly across two source chunks.
+        // `chain` under `BufReader` delivers the line in two chunks.
         let first = Cursor::new(b"type=SYSCALL ms".to_vec());
         let second = Cursor::new(b"g=audit(1:2):\n".to_vec());
         let mut r = StreamReader::new(std::io::BufReader::new(first.chain(second)), None);
@@ -227,7 +225,7 @@ mod tests {
         assert_eq!(
             end,
             Some(StreamEnd::Unframed),
-            "decided by the missing delimiter, not by the byte count"
+            "bytes past the bound with no terminator are discarded, not yielded"
         );
     }
 
@@ -320,9 +318,9 @@ mod tests {
         assert_eq!(records, 4);
     }
 
-    /// Pins step 4's ordering -- the one place the two live readers could
-    /// silently come to disagree. `follow.rs` counts a framed undecodable
-    /// line as a record, so it spends limit budget; this must too.
+    /// `records` is incremented before UTF-8 validation, so a framed
+    /// undecodable line spends limit budget, matching `follow.rs`. This is
+    /// the one place the two live readers could silently come to disagree.
     #[test]
     fn an_undecodable_line_spends_limit_budget() {
         let (lines, end, records, invalid) = drain(b"a\n\xff\nb\n", Some(2));
@@ -345,7 +343,7 @@ mod tests {
         assert_eq!(end, Some(StreamEnd::Eof));
     }
 
-    /// §5: the limit fires on the call AFTER the Nth line, because the reader
+    /// The limit fires on the call AFTER the Nth line, because the reader
     /// cannot know the producer was about to close without consuming another
     /// byte. So a stream of exactly N lines read with `--limit N` reports
     /// `Limit`, not `Eof`, and is therefore truncated.
@@ -405,5 +403,23 @@ mod tests {
         );
         assert_eq!(r.end(), Some(StreamEnd::Error));
         assert_eq!(r.records(), 2);
+    }
+
+    /// Bytes are deliberately left unread after the stop: at end of stream a
+    /// second `None` would come back anyway and pin nothing.
+    #[test]
+    fn none_is_final_after_a_stop() {
+        let mut body = vec![b'a'; MAX_UNFRAMED + 1];
+        body.extend_from_slice(b"rest of the oversized line\n");
+        let mut r = StreamReader::new(Cursor::new(body), None);
+        assert_eq!(r.next_line(), None);
+        assert_eq!(r.end(), Some(StreamEnd::Unframed));
+        assert_eq!(
+            r.next_line(),
+            None,
+            "the leftover bytes must not surface as a record"
+        );
+        assert_eq!(r.next_line(), None);
+        assert_eq!(r.records(), 0);
     }
 }
