@@ -1,4 +1,7 @@
 use aetia_cli::{build, BuildOptions, SourceKind};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
 
 fn dir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join("aetia-cli-auditd").join(name);
@@ -365,4 +368,154 @@ fn schema_is_refused_for_auditd_and_limit_is_not() {
     )
     .expect_err("--schema must be refused");
     assert!(err.to_string().contains("schema"), "{err}");
+}
+
+fn aetia(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_aetia"))
+        .args(args)
+        .output()
+        .expect("run aetia")
+}
+
+/// `aetia build - --source auditd` with `input` written down a real pipe.
+fn build_from_pipe(input: &[u8], out: &Path, extra: &[&str]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aetia"))
+        .args(["build", "-", "--source", "auditd"])
+        .args(extra)
+        .arg("-o")
+        .arg(out)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(input)
+        .expect("write");
+    child.wait_with_output().expect("wait")
+}
+
+fn stdout_of_success(o: &Output) -> String {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+const TWO_LINES: &[u8] = b"type=SYSCALL msg=audit(1.000:2): arch=c000003e syscall=59\n\
+      type=SYSCALL msg=audit(1.000:3): arch=c000003e syscall=59\n";
+
+#[test]
+fn a_piped_input_is_refused_for_cadets_and_names_the_alternative() {
+    for source in ["cadets", "sysmon"] {
+        let out = aetia(&["build", "-", "--source", source, "-o", "x.aetia"]);
+        assert!(
+            !out.status.success(),
+            "a pipe cannot feed a two-pass reader"
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("--source auditd"),
+            "names the adapter that can: {err}"
+        );
+    }
+}
+
+#[test]
+fn a_piped_input_is_refused_together_with_follow() {
+    let out = aetia(&[
+        "build", "-", "--source", "auditd", "--follow", "-o", "x.aetia",
+    ]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("pipe"),
+        "says why a pipe cannot be followed: {err}"
+    );
+}
+
+/// The claim the sub-project exists to make, through a real pipe.
+#[test]
+fn a_build_from_a_pipe_reports_a_complete_read() {
+    let d = dir("pipe-complete");
+    let trace = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let mut bytes = std::fs::read(trace).expect("read");
+    // No trailing newline: the final record must still be framed.
+    assert_eq!(bytes.pop(), Some(b'\n'));
+    let out = d.join("t.aetia");
+    let report = stdout_of_success(&build_from_pipe(&bytes, &out, &[]));
+    assert!(
+        report.contains("auditd: lines: 12   unparseable: 0   grouped: 12"),
+        "every record arrived, the unterminated one included: {report}"
+    );
+    assert!(
+        report.contains("read: complete"),
+        "a clean pipe end is complete: {report}"
+    );
+    assert!(
+        report.contains("stream: stopped (eof)"),
+        "names the stop: {report}"
+    );
+    let g = aetia_graph::Graph::open(&out).expect("open");
+    assert!(!g.report().truncated, "and the snapshot says so too");
+}
+
+/// The report must not contradict itself about a limit a stream stopped on.
+#[test]
+fn a_piped_build_stopped_by_the_limit_does_not_call_it_unreached() {
+    let out = dir("pipe-limit-report").join("t.aetia");
+    let done = build_from_pipe(TWO_LINES, &out, &["--limit", "1"]);
+    let report = stdout_of_success(&done);
+    assert!(
+        !report.contains("not reached"),
+        "the limit is what stopped it: {report}"
+    );
+    assert!(
+        report.contains("stream: stopped (limit)"),
+        "names the stop: {report}"
+    );
+}
+
+/// A stream's stop is known only after the pass, so only the late hook can
+/// put it in the snapshot.
+#[test]
+fn a_piped_build_stopped_before_eof_is_a_partial_snapshot() {
+    let d = dir("pipe-partial");
+    let unframed = vec![b'a'; aetia_auditd::MAX_UNFRAMED + 1];
+    let cases: [(&str, &[u8], &[&str]); 2] = [
+        ("limit", TWO_LINES, &["--limit", "1"]),
+        ("unframed", &unframed, &[]),
+    ];
+    for (end, input, extra) in cases {
+        let out = d.join(format!("{end}.aetia"));
+        stdout_of_success(&build_from_pipe(input, &out, extra));
+        let g = aetia_graph::Graph::open(&out).expect("open");
+        assert!(g.report().truncated, "stopped ({end}) is a partial read");
+    }
+}
+
+/// The new late hook must change nothing for the paths that compute their
+/// flag before the pass. Asserts the snapshot's own flag: the report's
+/// cut-short line comes from the reader and would survive losing the flag.
+#[test]
+fn a_read_build_cut_short_by_the_limit_still_reports_partial() {
+    let d = dir("limit-still-partial");
+    let log = d.join("audit.log");
+    std::fs::write(&log, TWO_LINES).expect("write");
+    let out = d.join("t.aetia");
+    let got = aetia(&[
+        "build",
+        log.to_str().expect("utf-8"),
+        "--source",
+        "auditd",
+        "--limit",
+        "1",
+        "-o",
+        out.to_str().expect("utf-8"),
+    ]);
+    let report = stdout_of_success(&got);
+    assert!(report.contains("CUT SHORT BY LIMIT"), "{report}");
+    let g = aetia_graph::Graph::open(&out).expect("open");
+    assert!(g.report().truncated, "the pre-pass flag still fires");
 }
