@@ -311,14 +311,17 @@ fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec
 ///   member today: `docs/design.md` declines to model `PipeCreate` precisely
 ///   because the fork edge carries the link between processes sharing a pipe.
 /// - **Lost.** The event is a real flow this model cannot hold, so both ends
-///   are marked and the answer stops claiming to be whole. Everything else
-///   `edge_for` declines is this.
+///   are marked and the answer stops claiming to be whole. Every other
+///   *influence* event `edge_for` declines is this.
+///
+/// A third case needs no arm here: a non-influence event such as `EVENT_OPEN`,
+/// `EVENT_CLOSE` or `EVENT_LSEEK` is also declined by `edge_for`, and
+/// `attribution_for` already returns empty for it because `sides` classifies it
+/// as bookkeeping. So an empty return does NOT imply the pair is the documented
+/// exclusion — it means either that or a non-influence type.
 ///
 /// Deliberately NOT derived from `edge_for`: both cases have no edge, so a
-/// derivation would silence the second along with the first. See §3.3.
-// Only the tests call this until the drop path is wired to it; the expectation
-// fails the lint once it is, so it cannot outlive its reason.
-#[cfg_attr(not(test), expect(dead_code))]
+/// derivation would silence the second along with the first.
 fn attribution_for_unrepresentable(
     event_type: &str,
     object_kind: NodeKind,
@@ -366,7 +369,9 @@ impl EventIter<'_> {
     /// causal edge, so it appears in the drop breakdown and marks no node, at
     /// every site above. A modelled flow whose object kind this model cannot
     /// represent — an `EVENT_WRITE` onto a `Process`, say — DOES attribute
-    /// both ends: that drop lost a real edge.
+    /// both ends: that drop lost a real edge. The one exception is
+    /// `EVENT_CREATE_OBJECT` on a `Pipe`, which is counted and marks neither
+    /// end; see `attribution_for_unrepresentable`.
     ///
     /// KNOWN LIMITATION, parked deliberately. The discriminator is the event
     /// TYPE, not the (type, object kind) combination, so one gap still marks
@@ -443,8 +448,12 @@ impl EventIter<'_> {
             unsupported(format!("{ty} whose object was never defined"), attributed())
         })?;
 
-        let kind = edge_for(ty, object.kind)
-            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind), attributed()))?;
+        let kind = edge_for(ty, object.kind).ok_or_else(|| {
+            unsupported(
+                format!("{ty} on {:?}", object.kind),
+                attribution_for_unrepresentable(ty, object.kind, subject_id, object_id),
+            )
+        })?;
 
         let ts = Timestamp(
             field(record, "timestampNanos")
@@ -735,8 +744,8 @@ mod tests {
     /// An event type this adapter does not model as influence attributes
     /// NOTHING. Its drop is still counted and reported; it just lost no causal
     /// edge, so there is no severance to place. `sides` returning `(Both, Both)`
-    /// is the discriminator, and the drift test in `events.rs` guarantees it
-    /// means "unmapped by `edge_for`".
+    /// is what identifies such a type, and the drift test in `events.rs`
+    /// guarantees it means "unmapped by `edge_for`".
     #[test]
     fn a_drop_of_an_unmodelled_event_type_attributes_nothing() {
         for ty in ["EVENT_OPEN", "EVENT_CLOSE", "EVENT_LSEEK", "EVENT_OTHER"] {
@@ -748,9 +757,11 @@ mod tests {
         }
     }
 
-    /// A modelled flow still attributes both ends, whatever the drop's reason:
-    /// `EVENT_WRITE` is influence even where `edge_for` has no edge for the
-    /// object kind it landed on, and that drop did lose an edge.
+    /// A modelled flow attributes both ends unless its causal content is carried
+    /// by another edge: `EVENT_WRITE` is influence even where `edge_for` has no
+    /// edge for the object kind it landed on, and that drop did lose an edge. The
+    /// only carried case is `EVENT_CREATE_OBJECT` on a `Pipe`; see
+    /// `attribution_for_unrepresentable`.
     #[test]
     fn a_modelled_event_type_keeps_its_directional_attribution() {
         assert_eq!(
@@ -858,7 +869,7 @@ mod tests {
     /// The guard against deriving this from `edge_for`. No edge maps
     /// `("EVENT_SENDTO", Pipe)` either, but that drop DOES lose a real flow, so it
     /// must still attribute. An implementation that asked `edge_for` whether to
-    /// attribute would return empty here and fail this test. See spec §3.3.
+    /// attribute would return empty here and fail this test.
     #[test]
     fn a_socket_operation_on_a_pipe_still_attributes() {
         assert_eq!(
@@ -887,8 +898,8 @@ mod tests {
         }
     }
 
-    /// The drift guard `design.md` asked for, and the reason this is not a
-    /// hand-maintained table in the sense it warned about.
+    /// The guard against the drift `design.md` warned about, and the reason this
+    /// is not a hand-maintained table in the sense it warned about.
     ///
     /// The assertion is an EQUIVALENCE, not a disjunction: a directional pair
     /// returns an empty attribution **if and only if** it is the one documented
@@ -897,8 +908,14 @@ mod tests {
     /// new pair could ever fail it.
     ///
     /// This catches all three ways the classifier can rot: widening (another pair
-    /// goes empty), the `edge_for` derivation of spec §3.3 (many pairs go empty at
-    /// once), and narrowing (the exclusion stops being empty).
+    /// goes empty), an `edge_for` derivation (many pairs go empty at once), and
+    /// narrowing (the exclusion stops being empty).
+    ///
+    /// The lists it walks are held to the adapter's own. A type mapped in
+    /// `EXPECTED` but missing from `DIRECTIONAL` fails here by name, and a new
+    /// `NodeKind` variant does not compile until `KINDS` is revisited. One gap
+    /// remains: a type added to `sides` alone, with no `edge_for` arm and so no
+    /// `EXPECTED` row, is not noticed, because match arms cannot be enumerated.
     #[test]
     fn a_directional_pair_is_empty_exactly_when_it_is_the_documented_exclusion() {
         const DIRECTIONAL: [&str; 17] = [
@@ -920,6 +937,17 @@ mod tests {
             "EVENT_LOADLIBRARY",
             "EVENT_CHANGE_PRINCIPAL",
         ];
+        // No wildcard arm: a new variant stops compiling here. Add it to this
+        // match and to `KINDS` together.
+        let _listed_below = |kind: NodeKind| match kind {
+            NodeKind::Process
+            | NodeKind::File
+            | NodeKind::NetworkEndpoint
+            | NodeKind::Pipe
+            | NodeKind::User
+            | NodeKind::Group
+            | NodeKind::UnixSocket => (),
+        };
         const KINDS: [NodeKind; 7] = [
             NodeKind::Process,
             NodeKind::File,
@@ -929,6 +957,12 @@ mod tests {
             NodeKind::Group,
             NodeKind::UnixSocket,
         ];
+        for &(ty, _, _) in crate::events::tests::EXPECTED {
+            assert!(
+                DIRECTIONAL.contains(&ty),
+                "{ty} is mapped by edge_for but missing from DIRECTIONAL"
+            );
+        }
         for ty in DIRECTIONAL {
             assert!(
                 modelled_sides(ty).is_some(),
