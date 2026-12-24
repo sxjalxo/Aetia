@@ -22,7 +22,8 @@ pub enum StreamEnd {
     Eof,
     Limit,
     Error,
-    /// `MAX_UNFRAMED` bytes with no line terminator. The bytes are discarded.
+    /// More than `MAX_UNFRAMED` bytes with no line terminator. The bytes are
+    /// discarded.
     Unframed,
 }
 
@@ -100,7 +101,10 @@ impl<R: BufRead> StreamReader<R> {
             }
             self.buf.clear();
             let read = (&mut self.reader)
-                .take(MAX_UNFRAMED as u64)
+                // The `+ 1` is load-bearing. `follow.rs` bounds CONTENT bytes,
+                // terminator excluded, so a line of `MAX_UNFRAMED` content
+                // bytes plus its newline must be allowed to frame here too.
+                .take(MAX_UNFRAMED as u64 + 1)
                 .read_until(b'\n', &mut self.buf);
             let n = match read {
                 Ok(n) => n,
@@ -118,10 +122,10 @@ impl<R: BufRead> StreamReader<R> {
                 self.stop(StreamEnd::Eof);
                 break;
             }
-            // Branch on whether the DELIMITER was consumed, NEVER on `n`. A
-            // line of exactly MAX_UNFRAMED bytes INCLUDING its newline is
-            // framed; the same length without one is the bound being hit.
-            // Deciding from the count alone conflates them.
+            // Branch on whether the DELIMITER was consumed, NEVER on `n`
+            // alone. `MAX_UNFRAMED + 1` bytes ending in a newline are a
+            // framed line; the same count without one is the bound being
+            // exceeded. Deciding from the count alone conflates them.
             let framed = self.buf.last() == Some(&b'\n');
             let end = if framed {
                 let mut e = self.buf.len() - 1;
@@ -131,7 +135,7 @@ impl<R: BufRead> StreamReader<R> {
                     e -= 1;
                 }
                 e
-            } else if self.buf.len() == MAX_UNFRAMED {
+            } else if self.buf.len() == MAX_UNFRAMED + 1 {
                 self.stop(StreamEnd::Unframed);
                 break;
             } else {
@@ -196,19 +200,25 @@ mod tests {
     }
 
     #[test]
-    fn a_line_exactly_at_the_bound_including_its_newline_still_frames() {
-        let mut body = vec![b'a'; MAX_UNFRAMED - 1];
+    fn a_line_of_exactly_the_bound_in_content_bytes_still_frames() {
+        let mut body = vec![b'a'; MAX_UNFRAMED];
         body.push(b'\n');
         let (lines, end, records, _) = drain(&body, None);
-        assert_eq!(lines.len(), 1, "a line that fits with its newline frames");
-        assert_eq!(lines[0].len(), MAX_UNFRAMED - 1);
+        assert_eq!(
+            lines.len(),
+            1,
+            "the newline does not count against the bound"
+        );
+        assert_eq!(lines[0].len(), MAX_UNFRAMED);
         assert_eq!(end, Some(StreamEnd::Eof));
         assert_eq!(records, 1);
     }
 
     #[test]
     fn the_bound_filled_with_no_newline_stops_unframed() {
-        let body = vec![b'a'; MAX_UNFRAMED + 16];
+        // One byte over the bound: the same body size as `follow.rs`'s test of
+        // its own bound, so the two readers are pinned at the same edge.
+        let body = vec![b'a'; MAX_UNFRAMED + 1];
         let (lines, end, _, _) = drain(&body, None);
         assert!(
             lines.is_empty(),
@@ -219,6 +229,16 @@ mod tests {
             Some(StreamEnd::Unframed),
             "decided by the missing delimiter, not by the byte count"
         );
+    }
+
+    #[test]
+    fn an_unterminated_tail_at_exactly_the_bound_is_still_a_record() {
+        let body = vec![b'a'; MAX_UNFRAMED];
+        let (lines, end, records, _) = drain(&body, None);
+        assert_eq!(lines.len(), 1, "at the bound, not over it");
+        assert_eq!(lines[0].len(), MAX_UNFRAMED);
+        assert_eq!(end, Some(StreamEnd::Eof));
+        assert_eq!(records, 1);
     }
 
     #[test]
