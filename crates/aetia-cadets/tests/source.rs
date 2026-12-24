@@ -602,6 +602,42 @@ fn a_modelled_flow_on_an_unrepresentable_object_kind_attributes_both_ends() {
     );
 }
 
+/// A created pipe has no edge, but loses nothing: the fork edge already carries
+/// the link between the processes sharing it. The drop is still reported under
+/// its reason, so it still reaches the unsupported tally, and marks neither end.
+#[test]
+fn a_dropped_pipe_creation_is_counted_but_severs_neither_end() {
+    let (kind, touched) = dropped(
+        "att-pipe-create.bin",
+        &[
+            process(1, 4991),
+            datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
+            event("EVENT_CREATE_OBJECT", 1, 2, 3000, None),
+        ],
+    );
+    assert_eq!(kind, "EVENT_CREATE_OBJECT on Pipe");
+    assert!(touched.is_empty(), "{touched:?}");
+}
+
+/// The sibling: a send onto the same pipe has no edge either, and that one is a
+/// real flow this model cannot hold, so both ends are still marked.
+#[test]
+fn a_dropped_send_on_a_pipe_still_severs_both_ends() {
+    let (kind, touched) = dropped(
+        "att-pipe-sendto.bin",
+        &[
+            process(1, 4991),
+            datum("UnnamedPipeObject", vec![("uuid", uuid(2))]),
+            event("EVENT_SENDTO", 1, 2, 3000, None),
+        ],
+    );
+    assert_eq!(kind, "EVENT_SENDTO on Pipe");
+    assert_eq!(
+        touched,
+        vec![att(1, Severed::Outbound), att(2, Severed::Inbound)]
+    );
+}
+
 fn tmp(test: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join("aetia-cadets-multi").join(test);
     std::fs::create_dir_all(&dir).expect("dir");
