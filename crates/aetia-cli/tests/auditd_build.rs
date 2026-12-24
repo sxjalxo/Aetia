@@ -423,6 +423,23 @@ fn a_piped_input_is_refused_for_cadets_and_names_the_alternative() {
 }
 
 #[test]
+fn a_piped_input_beside_another_input_is_refused_for_cadets_and_sysmon() {
+    for source in ["cadets", "sysmon"] {
+        for inputs in [["-", "other.json"], ["other.json", "-"]] {
+            let out = aetia(&[
+                "build", inputs[0], inputs[1], "--source", source, "-o", "x.aetia",
+            ]);
+            assert!(!out.status.success());
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.contains("--source auditd"),
+                "the refusal, not a missing file ({source} {inputs:?}): {err}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_piped_input_is_refused_together_with_follow() {
     let out = aetia(&[
         "build", "-", "--source", "auditd", "--follow", "-o", "x.aetia",

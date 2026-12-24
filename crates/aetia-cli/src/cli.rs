@@ -230,6 +230,7 @@ pub enum Command {
         /// record ordinals continue across the boundaries. Order matters --
         /// shell globbing sorts `.bin.10` before `.bin.2`, and the wrong
         /// order yields a valid graph whose offsets point at wrong records.
+        /// `-` reads the log from stdin, --source auditd only.
         #[arg(required = true, num_args = 1..)]
         inputs: Vec<PathBuf>,
         /// Where to write the snapshot.
@@ -243,11 +244,16 @@ pub enum Command {
         /// stream order, or an event the graph rejects. Unsupported records and
         /// duplicates are counted, never fatal. Under --limit it judges only
         /// the records read. For --source auditd only the last of those can
-        /// fire: that reader reports no malformed record and cannot truncate
-        /// when read once, so --strict is there as the builder's own safety net against an
-        /// event it rejects. Under --follow the read IS truncated, by the
-        /// operator's own request rather than by damage, and that alone
-        /// does not violate --strict.
+        /// fire: that reader reports no malformed record, and its truncated
+        /// reads are not held against --strict, which is there as the
+        /// builder's own safety net against an event it rejects. A finished
+        /// log read once is truncated only by a --limit that cuts it. Under
+        /// --follow the read IS truncated, by the operator's own request
+        /// rather than by damage, and that alone does not violate --strict. A
+        /// streamed read (`-`) is truncated too when it stops on anything but
+        /// the end of the stream (the --limit, a read error, or more than a
+        /// MiB with no newline), and none of those violates --strict either:
+        /// check the report's `stream:` line.
         #[arg(long)]
         strict: bool,
         /// Read only the first N source records of the whole logical trace

@@ -97,7 +97,10 @@ pub fn build(
                 .to_string(),
         ));
     }
-    let piped = inputs.len() == 1 && inputs[0].as_os_str() == "-";
+    // Anywhere in the list, so `-` beside a file is refused for what it is
+    // rather than opened as a path. auditd with two inputs is refused by
+    // `build_auditd`.
+    let piped = inputs.iter().any(|p| p.as_os_str() == "-");
     if piped && !matches!(kind, SourceKind::Auditd) {
         return Err(CliError::Ingest(
             "reading `-` is only supported for --source auditd: the CADETS and Sysmon readers \
