@@ -283,4 +283,107 @@ mod tests {
         assert_eq!(lines, vec!["a".to_string(), "".to_string()]);
         assert_eq!(records, 2);
     }
+
+    #[test]
+    fn an_invalid_utf8_line_is_counted_and_the_next_line_still_arrives() {
+        let (lines, _, records, invalid) = drain(b"a\n\xff\xfe\nb\n", None);
+        assert_eq!(lines, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(invalid, 1);
+        assert_eq!(records, 3, "the undecodable line is a framed line");
+    }
+
+    #[test]
+    fn several_invalid_lines_are_each_counted_and_a_later_valid_line_arrives() {
+        let (lines, _, records, invalid) = drain(b"\xff\n\xfe\n\xff\xfe\nok\n", None);
+        assert_eq!(lines, vec!["ok".to_string()]);
+        assert_eq!(invalid, 3);
+        assert_eq!(records, 4);
+    }
+
+    /// Pins step 4's ordering -- the one place the two live readers could
+    /// silently come to disagree. `follow.rs` counts a framed undecodable
+    /// line as a record, so it spends limit budget; this must too.
+    #[test]
+    fn an_undecodable_line_spends_limit_budget() {
+        let (lines, end, records, invalid) = drain(b"a\n\xff\nb\n", Some(2));
+        assert_eq!(
+            lines,
+            vec!["a".to_string()],
+            "the second good line is NOT read"
+        );
+        assert_eq!(invalid, 1);
+        assert_eq!(records, 2, "one good line plus one undecodable one");
+        assert_eq!(end, Some(StreamEnd::Limit));
+    }
+
+    #[test]
+    fn an_undecodable_final_unterminated_record_is_counted_and_dropped() {
+        let (lines, end, records, invalid) = drain(b"a\n\xff\xfe", None);
+        assert_eq!(lines, vec!["a".to_string()]);
+        assert_eq!(invalid, 1, "the tail is counted undecodable, not yielded");
+        assert_eq!(records, 2);
+        assert_eq!(end, Some(StreamEnd::Eof));
+    }
+
+    /// §5: the limit fires on the call AFTER the Nth line, because the reader
+    /// cannot know the producer was about to close without consuming another
+    /// byte. So a stream of exactly N lines read with `--limit N` reports
+    /// `Limit`, not `Eof`, and is therefore truncated.
+    #[test]
+    fn a_limit_equal_to_the_line_count_still_reports_limit_not_eof() {
+        let (lines, end, records, _) = drain(b"a\nb\n", Some(2));
+        assert_eq!(lines, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(records, 2);
+        assert_eq!(
+            end,
+            Some(StreamEnd::Limit),
+            "conservative: finding out otherwise costs a byte we cannot put back"
+        );
+    }
+
+    #[test]
+    fn the_limit_stops_at_exactly_n_records_mid_stream() {
+        let (lines, end, records, _) = drain(b"a\nb\nc\nd\n", Some(2));
+        assert_eq!(lines, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(records, 2);
+        assert_eq!(end, Some(StreamEnd::Limit));
+    }
+
+    /// An I/O error AFTER earlier records were yielded keeps them.
+    #[test]
+    fn an_error_after_earlier_records_keeps_them_and_stops_error() {
+        struct FailsAfterFirstRead {
+            served: bool,
+        }
+        impl Read for FailsAfterFirstRead {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.served {
+                    return Err(std::io::Error::other("stream broke"));
+                }
+                self.served = true;
+                // Clamped to `buf`, not assumed to fit: a `Read` impl that
+                // writes past its buffer is a panic waiting for a smaller
+                // reader, even though `BufReader`'s default 8 KiB fits this.
+                let body: &[u8] = b"a\nb\n";
+                let n = body.len().min(buf.len());
+                buf[..n].copy_from_slice(&body[..n]);
+                Ok(n)
+            }
+        }
+        let mut r = StreamReader::new(
+            std::io::BufReader::new(FailsAfterFirstRead { served: false }),
+            None,
+        );
+        let mut got = Vec::new();
+        while let Some(l) = r.next_line() {
+            got.push(l.to_string());
+        }
+        assert_eq!(
+            got,
+            vec!["a".to_string(), "b".to_string()],
+            "earlier records stand"
+        );
+        assert_eq!(r.end(), Some(StreamEnd::Error));
+        assert_eq!(r.records(), 2);
+    }
 }
