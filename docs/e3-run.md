@@ -115,6 +115,20 @@ returns the verdict [Edge deduplication, measured on the same
 trace](#edge-deduplication-measured-on-the-same-trace) records, unchanged:
 7,296 nodes, 104,110 edges, 1,105 roots, 11 severed, `complete: false`.
 
+**A fourth rebuild, on 2026-12-25, reproduces the graph a fourth time and
+moves only severance.** Built from the same three files at the created-pipe
+fix in 123 s, `read: complete`: the same 503,726 nodes, 1,761,817 edges,
+6,336,441 mapped events, 583,836 `path` conflicts, zero kind collisions and
+5,104,753 duplicate edges — every graph figure unmoved, which is the evidence
+that the change touched attribution and not content. Severed nodes fell from
+36,414 to 23,056 (22,173 inbound, 12,422 outbound) and unattributable drops
+from 61,416 to 56,229. The inbound fall is exactly 11,344, the snapshot's
+whole `Pipe` node count: every pipe in the trace had carried one spurious
+inbound mark from its own creation. The 16,531 `EVENT_CREATE_OBJECT on Pipe`
+events are still counted and still reported unsupported; only their
+attribution is gone. The snapshot is 161,779,824 bytes, 106,880 fewer than
+the 0.4.0 build, being the severance records no longer stored.
+
 **Format 10 could not have moved these figures, which is what makes
 reproducing them a regression check rather than a discovery.** Its additions,
 `NodeKind::UnixSocket` and `EdgeKind::ConnectUnix`, are emitted only by the
@@ -158,14 +172,21 @@ it holds 280,584 edges in a `--no-dedupe` build and 104,110 in the default
 one, which still carries all 280,584 offsets, and the verdict is:
 
 ```
-complete: false   roots: 1105   truncated: 0   severed: 11
+complete: true   roots: 1116   truncated: 0   severed: 0
 ```
 
-`complete: false` is the honest answer, not a failure. All eleven severed
-frontiers carry the same reason, `EVENT_CREATE_OBJECT on Pipe` — the modelling
-gap already described under [Limitations](limitations.md), where the fork edge
-carries the causal link so pipe creation is deliberately not an edge. Nothing
-here is damaged input.
+**That verdict is new, and it is the whole point of the change that produced
+it.** Until 2026-12-25 this query answered `complete: false   roots: 1105
+truncated: 0   severed: 11`, and all eleven severed frontiers carried the same
+reason, `EVENT_CREATE_OBJECT on Pipe`. Creating a pipe is not an edge this
+model can represent, so the drop was correct — but the event loses no
+causality, because the fork edge already carries the link between the
+processes sharing the pipe, and marking its endpoints severed understated an
+answer that was in fact whole. The adapter now counts that drop without
+attributing it, and the eleven frontiers became the eleven additional roots:
+1,105 to 1,116, which is the same eleven nodes restated as "nothing came
+before" rather than "what came before is unknown". Nothing here is damaged
+input, and nothing here is missing.
 
 The 1m37s wall clock for 13.9M records is one observation on one machine, taken
 at `61d1606` with no collapse and before the format gained its per-edge offset
@@ -537,12 +558,16 @@ default has changed since, and no figure has:
 | snapshot | 292,535,536 bytes | 159,871,472 bytes |
 | `duplicate edges` reported | 5,104,753 | 5,104,753 |
 | `why path:/tmp/vUgefal`: nodes / roots / severed / `complete` | 7,296 / 1,105 / 11 / false | 7,296 / 1,105 / 11 / false |
+| ^ as of 2026-12-25, both builds | 7,296 / 1,116 / 0 / true | 7,296 / 1,116 / 0 / true |
 | edges in that closure | 280,584 | 104,110 |
 | source offsets across those edges | 280,584 | 280,584 |
 
-**The answers are identical.** Same node set, same 1,105 roots, same eleven
-severed frontiers with the same `EVENT_CREATE_OBJECT on Pipe` reason, same
-`complete: false`, and the sorted list of all 280,584 source offsets in the
+**The answers are identical.** Same node set, same roots, same severed
+frontiers and the same verdict in both columns — 1,105 roots and eleven
+`EVENT_CREATE_OBJECT on Pipe` frontiers when this table was measured, 1,116
+and none since the created-pipe fix, moving together because deduplication
+and severance are independent. The sorted list of all 280,584 source offsets
+in the
 closure is the same list in both — so the deduplicated answer reaches every
 telemetry record the plain one does, through 104,110 edges instead of 280,584.
 `aetia inspect --verify` reports every section checksum matching on both, and
