@@ -224,13 +224,17 @@ pub enum Command {
     },
     /// Ingest a telemetry file into a snapshot.
     Build {
-        /// The telemetry files, in stream order. Several are read as ONE
-        /// logical trace: one entity index spans them all, so an event in a
-        /// later file resolves an entity defined in an earlier one, and
-        /// record ordinals continue across the boundaries. Order matters --
-        /// shell globbing sorts `.bin.10` before `.bin.2`, and the wrong
+        /// The telemetry files, in stream order. For CADETS several are read
+        /// as ONE logical trace: one entity index spans them all, so an event
+        /// in a later file resolves an entity defined in an earlier one, and
+        /// record ordinals continue across the boundaries. Order matters there
+        /// -- shell globbing sorts `.bin.10` before `.bin.2`, and the wrong
         /// order yields a valid graph whose offsets point at wrong records.
-        /// `-` reads the log from stdin, --source auditd only.
+        /// sysmon reads several files in turn into one graph, where a process
+        /// or file named in two of them is one node, but each offset is the
+        /// record's own EventRecordID and does not say which file it is from.
+        /// auditd takes one log and refuses several. `-` reads the log from
+        /// stdin, --source auditd only.
         #[arg(required = true, num_args = 1..)]
         inputs: Vec<PathBuf>,
         /// Where to write the snapshot.
