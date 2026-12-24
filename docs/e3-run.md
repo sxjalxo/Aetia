@@ -106,7 +106,32 @@ mapped ones. The builder replaced a counter with a 13-bit mask and derives the
 count as `count_ones()`, so reproducing the figure to the unit is the evidence
 that the refactor preserved it. The format 9 build's 503,726 nodes and 1,761,817
 edges likewise match the format 6 snapshot's documented figures exactly, so the
-format change perturbed the graph not at all.
+format change perturbed the graph not at all. **Format 10 reproduces them a
+third time** — rebuilt 2026-12-24 at 0.4.0 in 101 s, `read: complete`, giving
+the same 503,726 nodes, 1,761,817 edges, 6,336,441 mapped events, 583,836
+`path` conflicts, zero kind collisions, 5,104,753 duplicate edges and 36,414
+severed nodes (33,517 inbound, 14,465 outbound). `why path:/tmp/vUgefal`
+returns the verdict [Edge deduplication, measured on the same
+trace](#edge-deduplication-measured-on-the-same-trace) records, unchanged:
+7,296 nodes, 104,110 edges, 1,105 roots, 11 severed, `complete: false`.
+
+**Format 10 could not have moved these figures, which is what makes
+reproducing them a regression check rather than a discovery.** Its additions,
+`NodeKind::UnixSocket` and `EdgeKind::ConnectUnix`, are emitted only by the
+auditd adapter (`crates/aetia-auditd/src/map.rs`); CADETS maps a unix-domain
+socket to `Pipe` deliberately, and says why at
+`crates/aetia-cadets/src/entity.rs:238`. The 195-of-290 `connect` figure that
+justified the new node kind was measured on the auditd capture, not on this
+topic. Expect a bump whose kinds another adapter owns to leave this graph
+alone — and read a figure that *did* move as a defect rather than a
+consequence of the bump.
+
+Only the file grew: **161,886,704 bytes** against format 6's 159,871,472, up
+1.26%, which is the format's own overhead rather than a change in what was
+stored. The rebuild also records `adapter version: 0.4.0`, because the CADETS
+adapter version is `env!("CARGO_PKG_VERSION")` — every workspace version bump
+changes snapshot content by that one string, so a byte-for-byte comparison
+across releases will differ there even when the graph does not.
 
 That run predates the default collapse, so its 6,336,441 edges are the figure
 `--no-dedupe` reproduces today; the next subsection carries both configurations
