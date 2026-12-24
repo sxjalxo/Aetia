@@ -17,7 +17,7 @@ use crate::time::format_rfc3339;
 ///
 /// The per-kind counters travel inside every snapshot and were printed by
 /// nothing, so there was no way to see how many `PipeWrite` edges a build
-/// produced. Zero-count kinds are left out: fourteen zeroes would bury the
+/// produced. Zero-count kinds are left out: a run of zeroes would bury the
 /// numbers that matter.
 fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
     let parts: Vec<String> = counts
@@ -52,44 +52,33 @@ fn kind_breakdown<'a>(counts: impl Iterator<Item = (&'a str, u64)>) -> String {
 /// from the default.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BuildOptions<'a> {
-    /// Abort the build on input that is not clean. What that covers differs
-    /// by adapter: see [`build`].
+    /// Abort the build, writing no snapshot, on input that is not clean. What
+    /// that covers differs by adapter: see `build_cadets`, `build_auditd` and
+    /// `build_sysmon`. Unsupported records and duplicates are never fatal.
     pub strict: bool,
     /// Stop after this many source records. For auditd a source record is a
-    /// log line, and one audit event spans several.
+    /// log line, and one audit event spans several. Refused for Sysmon.
     pub limit: Option<u64>,
     /// A reader schema for the Avro datum stream. CADETS only.
     pub schema: Option<&'a Path>,
-    /// Collapse repeated edges between the same pair of nodes.
+    /// Collapse edges identical in source, destination, kind and timestamp.
     pub dedupe: bool,
-    /// Follow a growing log, stopping after this many milliseconds with no
-    /// new bytes. auditd only.
+    /// Follow a growing log. The value is the idle bound: stop after this many
+    /// milliseconds with no new bytes. `limit`, a rotation, a read error or
+    /// unframed input also stop it. auditd only.
     pub follow: Option<u64>,
 }
 
 /// Ingest telemetry into a snapshot, returning the summary printed.
 ///
-/// A record the adapter cannot use is counted and ingestion continues. With
-/// `strict` some findings abort the build instead, and no snapshot is written:
+/// This refuses what no arm should see (an empty input list, `follow` or `-`
+/// for anything but auditd, and the two together), then hands over to one arm
+/// per adapter. What an arm refuses, what `strict` aborts on there and when
+/// its snapshot is marked a truncated read are documented on the arm, beside
+/// the code that does it: `build_cadets`, `build_auditd` and `build_sysmon`.
 ///
-/// - for every adapter, a malformed record reaching the event stream, or an
-///   event the graph rejects;
-/// - CADETS, from its first pass: a read truncated by a decode error, an
-///   entity kind conflict, a malformed record, or inputs out of order;
-/// - Sysmon: an unreadable record.
-///
-/// Unsupported records and duplicates are never fatal. auditd counts
-/// unparseable lines and damaged groups without yielding a malformed record,
-/// so neither aborts.
-///
-/// Only the CADETS truncation aborts. An auditd read is partial when `--limit`
-/// cuts a file, when it is followed, or when a stream stops before its end;
-/// that snapshot is written under `strict` too, and the summary says it is a
-/// partial read. A lenient CADETS build over a decode error writes it and
-/// prints PARTIAL.
-///
-/// Each adapter's pre-flight and its own counts live in its own arm; only the
-/// tail after the source is open is shared. See `ingest_and_write`.
+/// What the arms share is the tail once the source is open: see
+/// `ingest_and_write` and `ingest`.
 pub fn build(
     inputs: &[PathBuf],
     out: &Path,
@@ -149,11 +138,10 @@ pub fn build(
 /// to hold one adapter's idea of a pre-flight is how a seam becomes a hole.
 // One parameter per fact about the build. `build` above bundles the same
 // pattern into `BuildOptions`, and what separates them is reach: this one is
-// private with three production callers, all in this file, each passing the
-// values through from a `BuildOptions` destructured at the top of the same
-// function, so the names a transposition would swap are in view. `build` is
-// the public entry point the CLI and dozens of tests call, where they were
-// not.
+// private with three production callers, all in this file, each destructuring
+// a `BuildOptions` at the top of the same function, so the names a
+// transposition would swap are in view. `build` is the public entry point the
+// CLI and dozens of tests call, where they were not.
 #[allow(clippy::too_many_arguments)]
 fn ingest_and_write<S: Source>(
     source: &mut S,
@@ -170,14 +158,14 @@ fn ingest_and_write<S: Source>(
     // Records the limit, so a bounded build is never mistaken for a full one.
     // The adapter already stops at N records, so this can never reject an event.
     //
-    // For a followed auditd build the reader's N counts framed LINES and this
-    // backstop counts mapped EVENTS, so it is a backstop only if events never
-    // exceed lines, and today they cannot: `map_group` yields at most one event
-    // per arm except `map_open`, which yields up to two but needs a SYSCALL and
-    // a PATH line, and unparseable lines spend the reader's budget without
-    // yielding any. A rejection here would be dropped (lenient) or fatal
-    // (strict) with no counter and no line in the auditd report, so a new
-    // event-producing arm in `map_group` must keep events <= lines.
+    // For an auditd build, however it is read, the reader's N counts framed
+    // LINES and this backstop counts mapped EVENTS, so it is a backstop only if
+    // events never exceed lines, and today they cannot: `map_group` yields at
+    // most one event per arm except `map_open`, which yields up to two but
+    // needs a SYSCALL and a PATH line, and unparseable lines spend the reader's
+    // budget without yielding any. A rejection here would be dropped (lenient)
+    // or fatal (strict) with no drop counter and no line in the auditd report,
+    // so a new event-producing arm in `map_group` must keep events <= lines.
     if let Some(n) = limit {
         builder = builder.with_limit(n);
     }
@@ -278,7 +266,8 @@ fn render_graph_report(graph: &Graph) -> String {
 /// `  unsupported events: N x reason`, one line per reason, in reason order.
 ///
 /// The reasons are counted verbatim and never parsed, so this prints whatever
-/// the adapter named. Both arms render them identically; the loop lived twice.
+/// the adapter named. Every arm renders them identically, so the loop is here
+/// once.
 fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
     let mut s = String::new();
     for (reason, n) in reasons {
@@ -288,10 +277,9 @@ fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
 }
 
 /// What the ingest lost at ATTRIBUTE level, which no record counter can show.
+/// CADETS only: the counts come from its index pass.
 ///
-/// Printed even when nothing was lost. Every other line here reports a
-/// quantity the reader can see is zero; this one answers a question the report
-/// could not answer at all before, so silence would leave "no line" and "no
+/// Printed even when nothing was lost: silence would leave "no line" and "no
 /// loss" indistinguishable and make a measured zero unquotable.
 fn render_attr_loss(l: &AttrLoss) -> String {
     let mut s = String::new();
@@ -316,10 +304,10 @@ fn render_attr_loss(l: &AttrLoss) -> String {
     s
 }
 
-/// What `--limit` did to a read of a finished log. Nothing for an unbounded
-/// read, nothing for a follow, which reports its own stop as a `FollowEnd`
-/// instead, and nothing for a stream the limit stopped, which its
-/// `StreamEnd` already says.
+/// What `--limit` did to an auditd read: of a finished log, or of a stream it
+/// did not stop. Nothing for an unbounded read, nothing for a follow, which
+/// reports its own stop as a `FollowEnd` instead, and nothing for a stream the
+/// limit stopped, which its `StreamEnd` already says.
 ///
 /// A free function over `AuditdCounts` for the same reason as
 /// `render_follow_end`: both branches stay reachable from a unit test with
@@ -443,9 +431,9 @@ fn render_follow_end(a: &AuditdCounts) -> String {
 /// counters, the timestamp range, and whether the pass was drained.
 ///
 /// A free function taking `AuditdCounts` rather than code inline in
-/// `build_auditd`, because `build_auditd` opens a real file and the two
-/// branches that matter most here cannot be reached that way: an input with no
-/// representable timestamp at all, and a pass that was not drained.
+/// `build_auditd`, so that every branch is reachable with synthetic counts.
+/// One of them cannot be reached through `build_auditd` at all: a pass that
+/// was not drained.
 ///
 /// The range is rendered as RFC 3339, not as the bare `i64`. A bare integer
 /// carries no unit, so an adapter building `Timestamp` on the wrong scale reads
@@ -500,6 +488,30 @@ fn display_name(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
+/// The CADETS arm: index every entity, judge the index, then map the events.
+///
+/// Several inputs are read as one logical trace. `limit` bounds both passes to
+/// the first N source records of the whole trace.
+///
+/// A read that cannot be trusted at all fails the build, strict or not: inputs
+/// of different CDM releases, an unrecognised schema namespace, or a stream
+/// whose first `CDMVersion` contradicts the release it was opened as.
+///
+/// With `strict`, these abort the build and no snapshot is written:
+///
+/// - from the index, before anything is mapped: a truncated read, an entity
+///   whose kind the input contradicts itself about, a malformed record, and
+///   inputs given out of stream order;
+/// - from `ingest`: a malformed record that only the second pass can see, such
+///   as an event with no readable type, and an event the graph rejects.
+///
+/// Unsupported records and duplicates are counted and printed, never fatal:
+/// real traces are full of both.
+///
+/// A truncated read here is a decode error that ended the stream. Lenient, the
+/// snapshot is written, marked truncated, and the summary says PARTIAL. A
+/// `limit` that cuts the input does NOT mark it truncated: the limit is
+/// recorded on its own and the summary says `CUT SHORT BY LIMIT`.
 fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<String, CliError> {
     // Named rather than `..`, so a sixth option forces a decision here
     // instead of being silently ignored. `follow` is already refused for
@@ -514,11 +526,9 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     let mut source = CadetsSource::open_limited(inputs, schema, limit)?;
     let index = source.index_counts();
 
-    // Strict asserts "this input is clean": a truncated read, an entity whose
-    // kind the input contradicts itself about, and malformed records all abort.
-    // Unsupported records and duplicates are counted and printed, never fatal:
-    // real traces are full of both. Under `--limit` this judges only the first
-    // N records, the same prefix both passes read.
+    // Strict asserts "this input is clean". This is the index's half of it;
+    // `ingest` holds the rest. Under `--limit` this judges only the first N
+    // records, the same prefix both passes read.
     if strict {
         let bad = [
             // First: a decode error also counts as malformed, and "truncated"
@@ -629,6 +639,32 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     Ok(s)
 }
 
+/// The auditd arm: one input, read one of three ways. A finished log is read
+/// once, a log still being written is followed (`follow`), or a stream pushed
+/// down a pipe is read from stdin (`-`).
+///
+/// Several inputs and `schema` are refused. `limit` caps framed LINES on all
+/// three, and one audit event spans several. No input manifest is recorded.
+///
+/// There is no pre-flight check here, so `strict` acts only in `ingest`, where
+/// on all three it aborts on an event the graph rejects. None of the readers
+/// yields a malformed record in the one pass made here: an unparseable line is
+/// only counted, and a damaged group is an unsupported record, so neither
+/// aborts. Nor does a truncated read of any of the three.
+///
+/// The snapshot is marked a truncated read, under `strict` as without it:
+///
+/// - a finished log, when `limit` cuts it short;
+/// - a followed log, always, whatever stops the follow;
+/// - a stream, when it stops on anything but its end: the `limit`, a read
+///   error, or more than `MAX_UNFRAMED` bytes with no line terminator. A limit
+///   equal to the stream's line count still counts as the limit stopping it.
+///
+/// The summary says `CUT SHORT BY LIMIT` for a finished log, and gives the stop
+/// reason on a `follow:` or `stream:` line otherwise. It does not say PARTIAL.
+///
+/// A byte that is not UTF-8 fails the read of a finished log, strict or not. A
+/// followed or streamed read rejects only that line, counting it unparseable.
 fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<String, CliError> {
     let BuildOptions {
         strict,
@@ -647,8 +683,8 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     let piped = input.as_os_str() == "-";
     // A schema is a CADETS pre-flight concept this reader cannot honour, so
     // it is refused rather than silently given another meaning. `--limit` is
-    // not one: it means the same thing on both paths here, a cap on framed
-    // LINES, which is what it already meant under `--follow`.
+    // not one: it means the same thing on every path here, a cap on framed
+    // LINES.
     if schema.is_some() {
         return Err(CliError::Ingest(
             "--schema is not supported for --source auditd: a schema describes an Avro datum stream"
@@ -718,6 +754,24 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     Ok(s)
 }
 
+/// The Sysmon arm: `.evtx` files, counted in one pass and mapped in a second.
+///
+/// `schema` and `limit` are refused. A file that is not evtx fails the build,
+/// strict or not.
+///
+/// With `strict`, these abort the build and no snapshot is written:
+///
+/// - from the counting pass, before anything is mapped: an unreadable record
+///   or chunk;
+/// - from `ingest`: a record that was read but cannot be mapped as it stands
+///   (malformed), and an event the graph rejects.
+///
+/// Unsupported event IDs are counted and never fatal. There is no kind-conflict
+/// or input-order check.
+///
+/// Lenient, an unreadable record is counted on the `unreadable` line and again
+/// as `malformed`, and the read goes on. This arm never marks a snapshot a
+/// truncated read, and its summary has no `read:` line.
 fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<String, CliError> {
     // `follow` is already refused for anything but auditd by `build`.
     let BuildOptions {
@@ -787,10 +841,10 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
 /// Drive events into the builder. Returns the unsupported-event reasons,
 /// counted verbatim (never parsed). The source bounds itself under `--limit`.
 ///
-/// Strict aborts on a malformed item and on an event the builder rejects;
-/// the latter cannot come from this adapter today, which is why it is a
-/// separate function: the rejection is the build's own safety net and is
-/// pinned directly below.
+/// An unsupported record is counted, strict or not. Any other error counts as
+/// malformed, and strict aborts on it and on an event the builder rejects.
+/// This is a separate function so that the rejection, the build's own safety
+/// net, can be pinned directly below.
 fn ingest(
     events: impl Iterator<Item = Result<Event, SourceError>>,
     builder: &mut GraphBuilder,
@@ -871,16 +925,14 @@ mod tests {
     }
 
     /// A source that yields one malformed record, so `ingest`'s own strict
-    /// abort is reachable from a test.
+    /// abort is reached with no adapter in front of it.
     ///
-    /// Neither real adapter can reach it from this CLI. CADETS aborts in its
-    /// pre-flight on a malformed record, before `ingest` runs, and `build`
+    /// CADETS and Sysmon each check for damage before `ingest` runs, so only
+    /// what that check cannot see reaches this abort through them. `build`
     /// calls the auditd reader's `events()` once, where its `Err` is
     /// `UnsupportedRecord`, which is never fatal. (A library caller can reach
-    /// the arm through auditd: a second `events()` pass over a followed
-    /// source yields a `SourceError::Io` as the pass's only item.) So the
-    /// generic tail could pass a hardcoded `false` for `strict` and the whole
-    /// suite would still pass.
+    /// the arm through auditd: a second `events()` pass over a followed or
+    /// streamed source yields a `SourceError::Io` as the pass's only item.)
     struct OneMalformed {
         items: Vec<Result<Event, SourceError>>,
     }
@@ -1121,9 +1173,6 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         assert!(r.report().truncated && f.report().truncated, "both partial");
     }
 
-    /// Neither branch of the read-limit line may fire for a follow, which
-    /// reports its stop as a `FollowEnd`. Driven with synthetic counts so
-    /// both renderers stay unit-testable.
     /// A measured zero has to be sayable, not inferred from a missing line.
     #[test]
     fn the_attribute_line_states_a_zero_instead_of_staying_silent() {
@@ -1153,6 +1202,9 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         );
     }
 
+    /// Neither branch of the read-limit line may fire for a follow, which
+    /// reports its stop as a `FollowEnd`. Driven with synthetic counts so
+    /// both renderers stay unit-testable.
     #[test]
     fn the_read_limit_line_is_silent_for_a_follow_and_for_no_limit() {
         let capped = AuditdCounts {
@@ -1212,9 +1264,9 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     }
 
     /// `AuditdCounts` derives no `Default`, so the literal is spelled out. It
-    /// is worth the fifteen lines: `render_auditd_counts` takes the counts
-    /// rather than a path, so these tests reach two branches that an input
-    /// file cannot produce.
+    /// is worth the lines: `render_auditd_counts` takes the counts rather than
+    /// a path, so these tests can reach an undrained pass, which no input file
+    /// produces.
     fn auditd_counts() -> AuditdCounts {
         AuditdCounts {
             lines: 4,
@@ -1411,9 +1463,9 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     }
 
     /// A measurement that could not be taken is reported as absent, never as
-    /// zero. `0 .. 0` would read as the epoch — a measured instant — and this
-    /// is the one branch no fixture reaches: all three auditd traces have
-    /// representable timestamps.
+    /// zero. `0 .. 0` would read as the epoch — a measured instant. Only an
+    /// input with no representable timestamp anywhere reaches this branch, so
+    /// it is driven here with synthetic counts.
     #[test]
     fn an_absent_timestamp_range_is_none_not_zero_to_zero() {
         let s = render_auditd_counts(auditd_counts());

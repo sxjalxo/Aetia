@@ -224,13 +224,17 @@ pub enum Command {
     },
     /// Ingest a telemetry file into a snapshot.
     Build {
-        /// The telemetry files, in stream order. Several are read as ONE
-        /// logical trace: one entity index spans them all, so an event in a
-        /// later file resolves an entity defined in an earlier one, and
-        /// record ordinals continue across the boundaries. Order matters --
-        /// shell globbing sorts `.bin.10` before `.bin.2`, and the wrong
+        /// The telemetry files, in stream order. For CADETS several are read
+        /// as ONE logical trace: one entity index spans them all, so an event
+        /// in a later file resolves an entity defined in an earlier one, and
+        /// record ordinals continue across the boundaries. Order matters there
+        /// -- shell globbing sorts `.bin.10` before `.bin.2`, and the wrong
         /// order yields a valid graph whose offsets point at wrong records.
-        /// `-` reads the log from stdin, --source auditd only.
+        /// sysmon reads several files in turn into one graph, where a process
+        /// or file named in two of them is one node, but each offset is the
+        /// record's own EventRecordID and does not say which file it is from.
+        /// auditd takes one log and refuses several. `-` reads the log from
+        /// stdin, --source auditd only.
         #[arg(required = true, num_args = 1..)]
         inputs: Vec<PathBuf>,
         /// Where to write the snapshot.
@@ -243,7 +247,9 @@ pub enum Command {
         /// entity kind conflict, a malformed record, inputs given out of
         /// stream order, or an event the graph rejects. Unsupported records and
         /// duplicates are counted, never fatal. Under --limit it judges only
-        /// the records read. For --source auditd only the last of those can
+        /// the records read. For --source sysmon only a malformed record (an
+        /// unreadable one included) and a rejected event can fire. For
+        /// --source auditd only the last of those can
         /// fire: that reader reports no malformed record, and its truncated
         /// reads are not held against --strict, which is there as the
         /// builder's own safety net against an event it rejects. A finished
@@ -258,18 +264,20 @@ pub enum Command {
         strict: bool,
         /// Read only the first N source records of the whole logical trace
         /// (malformed ones count; the bound spans all inputs, not each file),
-        /// in both passes, for fast iteration over a large trace. For CADETS
-        /// the entity set is bounded too, so events that reference an entity
-        /// defined later are reported as "never defined". For auditd a source
-        /// record is a log LINE, and one audit event spans several, on both
-        /// the read and the followed path; the group still open where the cap
+        /// for fast iteration over a large trace. For CADETS both passes read
+        /// those N, so the entity set is bounded too and events that reference
+        /// an entity defined later are reported as "never defined"; a cut is
+        /// recorded as a limit and does not mark the snapshot a partial read.
+        /// For auditd a source record is a log LINE, and one audit event spans
+        /// several, however the log is read; the group still open where the cap
         /// lands is accounted for from the lines it got, so an event there can
-        /// be thinner than the log supports. A cap that cuts the input short
-        /// marks the snapshot a partial read; a cap the input never reaches
-        /// does not. A streamed read (`-`) is the exception at the boundary: a
-        /// cap reached exactly as the stream ends still marks it partial,
-        /// because telling that apart from a cut would mean blocking for a
-        /// record that may never come.
+        /// be thinner than the log supports. A cap that cuts an auditd log
+        /// short marks the snapshot a partial read; one the log never reaches
+        /// does not, though a followed log is marked partial either way. A
+        /// streamed read (`-`) is the exception at the boundary: a cap reached
+        /// exactly as the stream ends still marks it partial, because telling
+        /// that apart from a cut would mean blocking for a record that may
+        /// never come. Not supported for --source sysmon.
         #[arg(long)]
         limit: Option<u64>,
         /// Schema for a raw Avro datum stream, applied to every input. Not
