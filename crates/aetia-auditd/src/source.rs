@@ -55,15 +55,14 @@ pub struct AuditdCounts {
     /// pass is internally consistent, so conservation alone cannot reveal
     /// the undercount. This is the field that can.
     ///
-    /// Under a follow the end of the iterator is the stop condition, not
-    /// the end of the input. That the input itself did not end is carried
-    /// by `follow_end` and by the build's `truncated`, never by this
-    /// field.
+    /// Under a follow or a stream the end of the iterator is the stop
+    /// condition, not necessarily the end of the input. Why it stopped is
+    /// carried by `follow_end` or `stream_end`, never by this field.
     pub drained: bool,
     /// Whether a read pass stopped at `--limit` with input still unread,
     /// which is what makes a bounded read partial. False for a limit the
-    /// input never reached, and false for a follow, which reports its own
-    /// stop through `follow_end` instead.
+    /// input never reached, and false for a follow or a stream, which report
+    /// their own stop through `follow_end` or `stream_end` instead.
     pub read_capped: bool,
     /// Why a followed read stopped, or `None` for a read file.
     pub follow_end: Option<FollowEnd>,
@@ -72,7 +71,8 @@ pub struct AuditdCounts {
     /// types and `FollowEnd` has no variant for a clean end. `Some(Eof)` is
     /// the only value that leaves the read complete.
     pub stream_end: Option<StreamEnd>,
-    /// Complete lines the follow reader framed, valid or not.
+    /// Lines the follow or stream reader framed, valid or not. Non-zero does
+    /// not by itself mean a follow.
     pub follow_records: u64,
     /// A partial line still buffered when the stop fired, at most one. In
     /// neither `lines` nor `unparseable_lines`: it is not a line.
@@ -1303,6 +1303,7 @@ type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
         let after_first = s.counts();
         assert!(after_first.drained, "the first pass read to the end");
         assert_eq!(after_first.lines, 1);
+        assert_eq!(after_first.stream_end, Some(StreamEnd::Eof));
 
         let second: Vec<_> = s.events().collect();
 
@@ -1315,10 +1316,25 @@ type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
             after_second.drained,
             "and must not turn a drained pass back into an abandoned one"
         );
+        assert_eq!(
+            after_second.stream_end, after_first.stream_end,
+            "nor change why the real pass stopped"
+        );
         assert_eq!(second.len(), 1, "one error and nothing else");
         assert!(
             matches!(second[0], Err(SourceError::Io(_))),
             "an empty pass would be mistaken for a stream with no records"
         );
+    }
+
+    #[test]
+    fn a_limited_stream_stops_at_the_limit_and_says_so() {
+        let body: Box<dyn std::io::BufRead> = Box::new(std::io::Cursor::new(TRACE));
+        let mut s = AuditdSource::stream(body, Some(3));
+
+        for _ in s.events() {}
+        let c = s.counts();
+        assert_eq!(c.lines, 3, "the limit reached the reader");
+        assert_eq!(c.stream_end, Some(StreamEnd::Limit));
     }
 }
