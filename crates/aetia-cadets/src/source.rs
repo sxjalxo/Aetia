@@ -299,6 +299,40 @@ fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec
     ]
 }
 
+/// The attribution list for an event no edge kind can represent.
+///
+/// `edge_for` declining is not by itself a reason to attribute or to stay
+/// silent: it covers two opposite cases, and only the object's kind tells them
+/// apart.
+///
+/// - **Carried elsewhere.** The event is real, but its causal content is
+///   already in the graph through another edge, so nothing is lost and nothing
+///   is attributed. `EVENT_CREATE_OBJECT` on a `Pipe` is this and is the only
+///   member today: `docs/design.md` declines to model `PipeCreate` precisely
+///   because the fork edge carries the link between processes sharing a pipe.
+/// - **Lost.** The event is a real flow this model cannot hold, so both ends
+///   are marked and the answer stops claiming to be whole. Everything else
+///   `edge_for` declines is this.
+///
+/// Deliberately NOT derived from `edge_for`: both cases have no edge, so a
+/// derivation would silence the second along with the first. See §3.3.
+// Only the tests call this until the drop path is wired to it; the expectation
+// fails the lint once it is, so it cannot outlive its reason.
+#[cfg_attr(not(test), expect(dead_code))]
+fn attribution_for_unrepresentable(
+    event_type: &str,
+    object_kind: NodeKind,
+    subject: EntityId,
+    object: EntityId,
+) -> Vec<Attribution> {
+    match (event_type, object_kind) {
+        // The fork edge already carries the link between processes sharing a
+        // pipe, which is why there is no PipeCreate. Nothing was lost.
+        ("EVENT_CREATE_OBJECT", NodeKind::Pipe) => Vec::new(),
+        _ => attribution_for(event_type, subject, object),
+    }
+}
+
 impl EventIter<'_> {
     /// Why an event could not be mapped, as a tally key. Mirrors the entity-side
     /// taxonomy on `unsupported_reason` in `entity.rs`; together the two cover
@@ -788,5 +822,132 @@ mod tests {
             1,
             "counted once, by pass one, and not again by pass two's read"
         );
+    }
+
+    /// The one pair whose causal content is already in the graph. `PipeCreate`
+    /// does not exist because the fork edge carries the link between processes
+    /// sharing a pipe, so this drop loses nothing and places no severance.
+    #[test]
+    fn a_created_pipe_attributes_nothing() {
+        assert!(attribution_for_unrepresentable(
+            "EVENT_CREATE_OBJECT",
+            NodeKind::Pipe,
+            EntityId(1),
+            EntityId(2),
+        )
+        .is_empty());
+    }
+
+    /// The discriminator is the PAIR, not the type. The same type on a file is a
+    /// real `Create` edge, so if it ever reached this function it would still
+    /// attribute. Pins that the exclusion did not widen to the whole type.
+    #[test]
+    fn the_same_type_on_a_file_still_attributes() {
+        assert_eq!(
+            attribution_for_unrepresentable(
+                "EVENT_CREATE_OBJECT",
+                NodeKind::File,
+                EntityId(1),
+                EntityId(2),
+            )
+            .len(),
+            2
+        );
+    }
+
+    /// The guard against deriving this from `edge_for`. No edge maps
+    /// `("EVENT_SENDTO", Pipe)` either, but that drop DOES lose a real flow, so it
+    /// must still attribute. An implementation that asked `edge_for` whether to
+    /// attribute would return empty here and fail this test. See spec §3.3.
+    #[test]
+    fn a_socket_operation_on_a_pipe_still_attributes() {
+        assert_eq!(
+            attribution_for_unrepresentable(
+                "EVENT_SENDTO",
+                NodeKind::Pipe,
+                EntityId(1),
+                EntityId(2),
+            )
+            .len(),
+            2
+        );
+    }
+
+    /// Bookkeeping stays silent through the new path too: `sides` classifies
+    /// `EVENT_OPEN` as non-influence, and routing through the pair-aware function
+    /// must not start attributing for it.
+    #[test]
+    fn bookkeeping_still_attributes_nothing_through_the_new_path() {
+        for ty in ["EVENT_OPEN", "EVENT_CLOSE", "EVENT_LSEEK"] {
+            assert!(
+                attribution_for_unrepresentable(ty, NodeKind::Pipe, EntityId(1), EntityId(2))
+                    .is_empty(),
+                "{ty}"
+            );
+        }
+    }
+
+    /// The drift guard `design.md` asked for, and the reason this is not a
+    /// hand-maintained table in the sense it warned about.
+    ///
+    /// The assertion is an EQUIVALENCE, not a disjunction: a directional pair
+    /// returns an empty attribution **if and only if** it is the one documented
+    /// exclusion. A weaker "mapped or attributed" form would be vacuous, since
+    /// every directional type attributes by default through the `_` arm, so no
+    /// new pair could ever fail it.
+    ///
+    /// This catches all three ways the classifier can rot: widening (another pair
+    /// goes empty), the `edge_for` derivation of spec §3.3 (many pairs go empty at
+    /// once), and narrowing (the exclusion stops being empty).
+    #[test]
+    fn a_directional_pair_is_empty_exactly_when_it_is_the_documented_exclusion() {
+        const DIRECTIONAL: [&str; 17] = [
+            "EVENT_WRITE",
+            "EVENT_TRUNCATE",
+            "EVENT_SENDTO",
+            "EVENT_SENDMSG",
+            "EVENT_CONNECT",
+            "EVENT_CREATE_OBJECT",
+            "EVENT_UNLINK",
+            "EVENT_FORK",
+            "EVENT_CLONE",
+            "EVENT_READ",
+            "EVENT_RECVFROM",
+            "EVENT_RECVMSG",
+            "EVENT_ACCEPT",
+            "EVENT_EXECUTE",
+            "EVENT_MMAP",
+            "EVENT_LOADLIBRARY",
+            "EVENT_CHANGE_PRINCIPAL",
+        ];
+        const KINDS: [NodeKind; 7] = [
+            NodeKind::Process,
+            NodeKind::File,
+            NodeKind::NetworkEndpoint,
+            NodeKind::Pipe,
+            NodeKind::User,
+            NodeKind::Group,
+            NodeKind::UnixSocket,
+        ];
+        for ty in DIRECTIONAL {
+            assert!(
+                modelled_sides(ty).is_some(),
+                "{ty} is listed here as directional but sides() disagrees: the list \
+                 and sides() have drifted apart"
+            );
+            for kind in KINDS {
+                let empty =
+                    attribution_for_unrepresentable(ty, kind, EntityId(1), EntityId(2)).is_empty();
+                let is_the_exclusion = ty == "EVENT_CREATE_OBJECT" && kind == NodeKind::Pipe;
+                assert_eq!(
+                    empty, is_the_exclusion,
+                    "({ty}, {kind:?}): attributes nothing = {empty}, but the only pair \
+                     that may attribute nothing is (EVENT_CREATE_OBJECT, Pipe). Either \
+                     classify this pair deliberately and update this test with the \
+                     reason, or report it: an unanticipated pair is a finding about \
+                     the model, not a test to adjust."
+                );
+            }
+        }
     }
 }
