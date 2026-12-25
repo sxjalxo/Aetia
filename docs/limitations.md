@@ -493,11 +493,33 @@ Stated here rather than discovered later.
   attributes severance to both ends. This is the accepted cost of mapping the
   socket subtypes to `Pipe` rather than giving each a node kind of its own,
   which would have moved the snapshot format.
-- **`EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` are gaps, and they lose
-  real causality.** They move data between pipes, files and memory. They are
-  counted and named in the drop breakdown, but the adapter does not treat them
-  as modelled flows, so they mark no node severed: an answer can be reported
-  complete with such a transfer missing from it.
+- **`EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` are still gaps, but they
+  no longer make an answer falsely complete.** They move data between pipes,
+  files and memory, and no edge in this model holds that. They used to be
+  counted in the drop breakdown and nowhere else: on a fixture whose process
+  both writes to a named pipe and splices from it, the build reported `severed
+  nodes: 0` and `why pid:100` reported `complete: true`, with the transfer
+  missing from the answer. The same fixture now reports `severed nodes: 2
+  (inbound 2, outbound 2)` and `complete: false`, with the frontier naming
+  `EVENT_SPLICE on Pipe`.
+
+  **The mark carries no direction, and that is deliberate.** CDM names the
+  second descriptor in `predicateObject2`, which this adapter does not read, so
+  which of the two `predicateObject` is -- the source or the sink -- is not
+  something the adapter knows. A direction picked here would put an edge the
+  wrong way round on half the records, and the direction of an edge is what
+  keeps a query from manufacturing a dependency. Both ends are therefore marked
+  `Severed::Both`, which the model already documents as what an adapter reports
+  when it cannot derive the direction. The cost is over-attribution: an answer
+  touching a spliced node reads as less complete than it may really be. That
+  error runs in this project's safe direction, and the previous behaviour ran in
+  the other one.
+
+  **What this is not** is a mapping. No edge is emitted, nothing says what moved
+  or which way, and the three remain in the unsupported breakdown. An analyst
+  learns that a flow was lost at this node and must go to the trace to learn
+  what it was. All three are CDM20-only event types and no E5 trace has been
+  read, so this is measured on a fixture and on no real data.
 - **An event on a refused object reports that the object was never defined.**
   A record the adapter refuses as a gap, such as a netlink `IpcObject` or a
   thread, is not indexed, so an event naming it is counted `whose object was

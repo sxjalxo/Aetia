@@ -4447,8 +4447,12 @@ schema literals inside tests, and a search of every crate for `NAMED_PIPE`
 finds nothing. A new enum symbol on something unmapped is never consulted, and
 a new event type is an ordinary counted gap. That is the cost in code, not in
 what a reader gets: three of the new event types, `EVENT_SPLICE`,
-`EVENT_VMSPLICE` and `EVENT_TEE`, move data, and leaving them unmapped loses it
-(`limitations.md`).
+`EVENT_VMSPLICE` and `EVENT_TEE`, move data, and leaving them unmapped loses it.
+They are unmapped still, but they are no longer silent about it: the adapter
+holds them in `UNDIRECTED_FLOWS` and marks both endpoints severed both ways, so
+an answer touching one stops claiming to be whole. The direction is not guessed,
+because CDM puts the second descriptor in `predicateObject2`, which this adapter
+does not read (`limitations.md`).
 
 #### Reading the drop breakdown
 

@@ -12,6 +12,27 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+`EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` now mark both of their
+endpoints severed. The three move data between descriptors and this model has no
+edge for any of them, so the loss reached the drop breakdown and stopped there.
+Measured on a fixture whose process both writes to a named pipe and splices from
+it: the build reported `severed nodes: 0` and `why pid:100` reported
+`complete: true`, with the transfer missing from the answer. It now reports
+`severed nodes: 2 (inbound 2, outbound 2)` and `complete: false`, the frontier
+naming `EVENT_SPLICE on Pipe`.
+
+The mark carries no direction. CDM names the second descriptor in
+`predicateObject2`, which this adapter does not read, so which side
+`predicateObject` is cannot be known here and is not guessed; both ends are
+marked `Severed::Both`, which the model documents as what an adapter reports
+when it cannot derive a direction. The cost is over-attribution, which can make
+an answer look less complete than it is and never the reverse.
+
+Still not a mapping: no edge is emitted, nothing says what moved or which way,
+and all three remain in the unsupported breakdown. All three are CDM20-only
+event types, so no CDM18-sourced figure moves and no committed snapshot or
+golden file changes. No schema version moved.
+
 A CADETS build report now says why a record was malformed, not only how many
 were. `malformed` carried three causes in one number -- a decode error, a CDM20
 record whose `RecordType` contradicts its own union index, and an envelope that
