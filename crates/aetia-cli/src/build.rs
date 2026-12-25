@@ -621,8 +621,19 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
             (u64::from(index.out_of_order.is_some()), "out_of_order"),
         ];
         if let Some((n, what)) = bad.iter().find(|(n, _)| *n > 0) {
+            // A refusal that only says `malformed = 1` tells the operator the
+            // input is damaged and nothing about how, while the index holds the
+            // reason. Both of these causes populate it.
+            let mut why = String::new();
+            if matches!(*what, "truncated" | "malformed") {
+                let mut rs: Vec<_> = source.index_malformed_reasons().iter().collect();
+                rs.sort();
+                for (reason, k) in rs {
+                    let _ = write!(why, "; {k} x {reason}");
+                }
+            }
             return Err(CliError::Ingest(format!(
-                "strict: {what} = {n} while indexing the input"
+                "strict: {what} = {n} while indexing the input{why}"
             )));
         }
     }
@@ -693,6 +704,15 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     entity_reasons.sort();
     for (name, n) in entity_reasons {
         let _ = writeln!(s, "  unsupported entity records: {n} x {name}");
+    }
+    // `malformed` is three causes in one number -- a decode error, a CDM20
+    // record contradicting its own union index, and an unrecognisable envelope
+    // -- and pass two names each of them while pass one printed none. Silent on
+    // a clean trace, where the map is empty.
+    let mut malformed_reasons: Vec<_> = source.index_malformed_reasons().iter().collect();
+    malformed_reasons.sort();
+    for (reason, n) in malformed_reasons {
+        let _ = writeln!(s, "  malformed records: {n} x {reason}");
     }
     s.push_str(&render_unsupported_reasons(&reasons));
     if let Some(n) = r.limit_applied {

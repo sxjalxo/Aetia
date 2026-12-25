@@ -1127,6 +1127,43 @@ fn cdm20_envelope(index: u32, fields: Vec<(&str, Value)>) -> Value {
     ])
 }
 
+/// A record on union branch `index` whose `RecordType` declares `declared`
+/// instead. `cdm20_envelope` takes both names from one index, so this has to be
+/// written on purpose; nothing in a well-formed fixture produces it.
+fn cdm20_envelope_declaring(index: u32, declared: u32, fields: Vec<(&str, Value)>) -> Value {
+    let Value::Record(mut r) = cdm20_envelope(index, fields) else {
+        unreachable!("cdm20_envelope returns a record");
+    };
+    let symbol = aetia_cadets::RECORD_TYPES_V20[declared as usize];
+    let mut replaced = 0;
+    for (k, v) in r.iter_mut() {
+        if k == "type" {
+            *v = Value::Enum(declared, symbol.to_string());
+            replaced += 1;
+        }
+    }
+    assert_eq!(replaced, 1, "one RecordType to replace");
+    Value::Record(r)
+}
+
+/// A CDM20 trace of two records on branch 9, `NetFlowObject`: one that agrees
+/// with itself, and one whose `RecordType` says `Event` instead. The second is
+/// the contradiction `branch_disagreement` refuses, and neither of its two
+/// names is believed. The first is there so a build over this trace reports a
+/// contradiction beside something it did read, rather than an empty graph.
+pub fn cdm20_contradicting_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    const NETFLOW: u32 = 9;
+    const EVENT: u32 = 12;
+    let records = vec![
+        cdm20_envelope(NETFLOW, vec![("uuid", cdm_uuid(1))]),
+        cdm20_envelope_declaring(NETFLOW, EVENT, vec![("uuid", cdm_uuid(2))]),
+    ];
+    let p = dir.join("cdm20-contradiction.avro");
+    aetia_cadets::write_ocf(&p, &records, &cdm20_union_schema())
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(p)
+}
+
 /// One record on branch index 11, which is `SrcSinkObject` under CDM20 and
 /// `Event` under CDM18. Reading it as the latter is the exact failure the
 /// version gate prevents, so this is the minimal trace that detects it.
