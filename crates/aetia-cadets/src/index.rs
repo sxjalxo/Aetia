@@ -63,6 +63,13 @@ pub struct KindIndex {
     /// `counts.unsupported`, broken down by CDM record type name. Bounded by
     /// the number of distinct type names, not by the number of records.
     unsupported_reasons: HashMap<String, u64>,
+    /// `counts.malformed`, broken down by cause. Three causes reach it and the
+    /// bare total tells them apart from none of each other: a decode error, a
+    /// CDM20 record whose `RecordType` contradicts its own union index, and an
+    /// envelope that resolves to no datum branch. Bounded: a decode error ends
+    /// the read so it contributes one key, and a contradiction's text names a
+    /// record type and a branch index, both from fixed tables.
+    malformed_reasons: HashMap<String, u64>,
     /// Source records read from each input, in the order given. Zero for an
     /// input the read never reached, or reached with nothing left of a limit.
     pub(crate) input_records: Vec<u64>,
@@ -164,24 +171,35 @@ impl KindIndex {
             self.counts.records += 1;
             let (_, value) = match item {
                 Ok(pair) => pair,
-                Err(_) => {
+                Err(e) => {
                     // The stream fuses after an error, so nothing after this
                     // record is read. The partial index is still returned.
                     self.counts.malformed += 1;
                     self.counts.truncated = true;
+                    *self
+                        .malformed_reasons
+                        .entry(format!("a record could not be decoded: {e}"))
+                        .or_default() += 1;
                     break;
                 }
             };
 
             // A CDM20 record that contradicts itself is damage, and neither of
             // its two names is believed. Pass two's error carries the reason.
-            if branch_disagreement(&value, stream.version()).is_some() {
+            if let Some(reason) = branch_disagreement(&value, stream.version()) {
                 self.counts.malformed += 1;
+                *self.malformed_reasons.entry(reason).or_default() += 1;
                 continue;
             }
 
             let Some((name, record)) = variant(&value, stream.version()) else {
                 self.counts.malformed += 1;
+                // The same words pass two uses for this record, so the two
+                // passes name one defect one way.
+                *self
+                    .malformed_reasons
+                    .entry("datum is not a recognisable union branch".to_string())
+                    .or_default() += 1;
                 continue;
             };
 
@@ -256,6 +274,13 @@ impl KindIndex {
     /// for the full list and which are gaps and which are damage.
     pub fn unsupported_reasons(&self) -> &HashMap<String, u64> {
         &self.unsupported_reasons
+    }
+
+    /// Why `counts().malformed` is what it is. Without this the count is three
+    /// causes in one number: pass two returns each as a `SourceError::Malformed`
+    /// carrying its reason, and pass one had nowhere to put it.
+    pub fn malformed_reasons(&self) -> &HashMap<String, u64> {
+        &self.malformed_reasons
     }
 }
 
