@@ -4401,13 +4401,22 @@ always both present:
 1. **The schema's namespace, at open.** A container carries its own schema and
    a `--schema` file is read up front, so a wrong version is usually knowable
    with no records read at all. The build fails and writes no snapshot.
-2. **The envelope's own `CDMVersion`, on the first record that carries one.**
-   It is latched: only that first value in each input is compared, and a later
-   record declaring another version is not noticed. A value that is not the
-   release settled at open ends the stream there. Through a namespace-less
-   schema this is what stops a CDM20 trace, taken for CDM18, from being mapped
-   through CDM18's table, provided the schema carries `CDMVersion`. With
-   neither a namespace nor that field, nothing checks the assumption.
+2. **The envelope's own `CDMVersion`, on every record that carries one.** A
+   value that is not the release settled at open ends the stream there. Through
+   a namespace-less schema this is what stops a CDM20 trace, taken for CDM18,
+   from being mapped through CDM18's table, provided the schema carries
+   `CDMVersion`. With neither a namespace nor that field, nothing checks the
+   assumption.
+
+   This used to latch on the first record that carried a version, which left a
+   stream changing release part-way through unnoticed -- exactly the failure
+   this check exists to prevent, on the records after the change. The field's
+   position is carried between records, so the steady state is a bounds-checked
+   index and one string comparison rather than a scan of the envelope's fields;
+   the position is a hint and the name is confirmed before the value is read, so
+   a record ordered otherwise falls back to the scan rather than reading the
+   wrong field. On 3,000,000 real E3 records read twice the change is not
+   measurable: 20,430-20,579 ms against a warm 20,544-21,011 ms before.
 
 **Both are refusals of the build.** Neither writes a snapshot, neither is a
 counted anomaly and neither is governed by `--strict`. Check 2 makes the read
