@@ -127,15 +127,22 @@ fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, String>
     }
 }
 
-/// The `CDMVersion` an envelope declares, when the record is an envelope that
-/// carries one. A bare datum, or a reduced fixture record, has none.
-fn envelope_version(v: &Value) -> Option<&str> {
+/// The `CDMVersion` an envelope declares and where it sat, when the record is
+/// an envelope that carries one. A bare datum, or a reduced fixture record, has
+/// none.
+///
+/// `hint` is where the field sat last time. It is checked by name and only
+/// used when the name matches, so a record whose fields are ordered otherwise
+/// falls back to the scan and is read correctly.
+fn envelope_version(v: &Value, hint: Option<usize>) -> Option<(&str, usize)> {
     let Value::Record(fields) = v else {
         return None;
     };
-    let (_, value) = fields.iter().find(|(k, _)| k == "CDMVersion")?;
-    match value {
-        Value::String(s) => Some(s.as_str()),
+    let at = hint
+        .filter(|&i| fields.get(i).is_some_and(|(k, _)| k == "CDMVersion"))
+        .or_else(|| fields.iter().position(|(k, _)| k == "CDMVersion"))?;
+    match &fields[at].1 {
+        Value::String(s) => Some((s.as_str(), at)),
         _ => None,
     }
 }
@@ -162,12 +169,21 @@ pub struct RecordStream {
     /// namespace yields V18, which the latch below then confirms or refuses
     /// if a record declares a version.
     version: CdmVersion,
-    /// Whether the envelope's own `CDMVersion` has been read yet. The schema
-    /// is checked at open, but a schema that declares no namespace says
-    /// nothing about its version, so the first record to carry an envelope is
-    /// checked too. Latched, so the comparison happens once per stream rather
-    /// than once per record.
-    version_checked: bool,
+    /// Where `CDMVersion` sat in the last envelope that carried one.
+    ///
+    /// Every record carrying one is compared, not only the first: a stream
+    /// whose later records declare another release was read under a branch
+    /// table those records call the wrong one, and the part already decoded is
+    /// wrong rather than merely short. This used to latch after the first
+    /// comparison, which left exactly that case unnoticed.
+    ///
+    /// The position is a hint, and only a hint: fields come back in schema
+    /// order so the index found once holds for every later record of the same
+    /// schema, but it is confirmed by NAME before the value is read and a scan
+    /// takes over if it ever moves. Position is never the authority here --
+    /// `value::field` documents why -- and without the hint the comparison is
+    /// a scan of the envelope's fields once per record.
+    version_field: Option<usize>,
     /// The input this stream reads, for a void read that must name a file.
     input: String,
     /// Set when this stream is found void. Iteration ends; nothing is yielded.
@@ -248,7 +264,7 @@ impl RecordStream {
             next_ordinal: 0,
             done: false,
             version: declared.unwrap_or(CdmVersion::V18),
-            version_checked: false,
+            version_field: None,
             input: path.display().to_string(),
             void: None,
         })
@@ -305,32 +321,30 @@ impl RecordStream {
         self.next_ordinal += 1;
         Some(match value {
             Ok(v) => {
-                // Only a record that actually carries an envelope settles the
-                // question, so the latch is set when one is found rather than
-                // on the first record: a stream that opens with bare datums
-                // keeps looking.
-                if !self.version_checked {
-                    if let Some(found) = envelope_version(&v) {
-                        self.version_checked = true;
-                        if found != self.version.version_string() {
-                            // A void read, not damage. The branch table is
-                            // release-specific, so every record this stream
-                            // has already decoded was named from a table this
-                            // record says is the wrong one — the part we have
-                            // is wrong, not merely short. Ending iteration
-                            // rather than yielding an error is what keeps
-                            // `SourceError::Void` out of the stream, where a
-                            // consumer could count it as damage and carry on.
-                            self.void = Some(aetia_model::VoidRead {
-                                input: self.input.clone(),
-                                reason: format!(
-                                    "record declares CDMVersion {found:?}, but this stream is {:?}: {VERSION_DISAGREEMENT}",
-                                    self.version.version_string()
-                                ),
-                            });
-                            self.done = true;
-                            return None;
-                        }
+                // Only a record that actually carries an envelope says
+                // anything, so a stream that opens with bare datums keeps
+                // looking, and one that carries them throughout is never
+                // contradicted.
+                if let Some((found, at)) = envelope_version(&v, self.version_field) {
+                    self.version_field = Some(at);
+                    if found != self.version.version_string() {
+                        // A void read, not damage. The branch table is
+                        // release-specific, so every record this stream has
+                        // already decoded was named from a table this record
+                        // says is the wrong one — the part already read is
+                        // wrong, not merely short. Ending iteration rather than
+                        // yielding an error is what keeps `SourceError::Void`
+                        // out of the stream, where a consumer could count it as
+                        // damage and carry on.
+                        self.void = Some(aetia_model::VoidRead {
+                            input: self.input.clone(),
+                            reason: format!(
+                                "record declares CDMVersion {found:?}, but this stream is {:?}: {VERSION_DISAGREEMENT}",
+                                self.version.version_string()
+                            ),
+                        });
+                        self.done = true;
+                        return None;
                     }
                 }
                 Ok((ordinal, v))
@@ -732,6 +746,63 @@ mod tests {
         let msg = s.void().expect("the record disagrees").reason.clone();
         assert!(msg.contains("\"20\""), "names what it found: {msg}");
         assert!(msg.contains("\"18\""), "names what it expected: {msg}");
+    }
+
+    /// The comparison used to latch after the first record that carried a
+    /// version, which left a stream changing release part-way through unnoticed
+    /// -- the records after the change read through a table they say is the
+    /// wrong one, which is the one failure mode this adapter treats as
+    /// unacceptable.
+    #[test]
+    fn a_later_record_declaring_another_release_voids_the_read_too() {
+        let p = tmp("ns18-rec18-then-20.avro");
+        write_ocf(
+            &p,
+            &[envelope("18"), envelope("18"), envelope("20")],
+            &envelope_schema(Some(CDM18_NAMESPACE)),
+        )
+        .expect("write");
+        let mut s = RecordStream::open(&p, None).expect("opens: the schema is fine");
+        let first = s.next();
+        let second = s.next();
+        assert!(
+            matches!(first, Some(Ok(_))) && matches!(second, Some(Ok(_))),
+            "the two agreeing records read: {first:?} {second:?}"
+        );
+        assert!(s.next().is_none(), "the third record voids the read");
+        let msg = s.void().expect("the third record disagrees").reason.clone();
+        assert!(msg.contains("\"20\""), "names what it found: {msg}");
+        assert!(msg.contains("\"18\""), "names what it expected: {msg}");
+    }
+
+    /// The field's position is carried between records so the comparison costs
+    /// an index rather than a scan. It is a hint and never the authority: the
+    /// name is confirmed first, and a hint that is wrong or out of range falls
+    /// back to the scan instead of reading the wrong field or panicking.
+    #[test]
+    fn a_field_position_is_a_hint_and_never_the_authority() {
+        let at_one = Value::Record(vec![
+            ("source".to_string(), Value::String("CADETS".to_string())),
+            ("CDMVersion".to_string(), Value::String("18".to_string())),
+        ]);
+        assert_eq!(envelope_version(&at_one, Some(1)), Some(("18", 1)));
+        assert_eq!(
+            envelope_version(&at_one, Some(0)),
+            Some(("18", 1)),
+            "a hint naming another field is discarded"
+        );
+        assert_eq!(
+            envelope_version(&at_one, Some(9)),
+            Some(("18", 1)),
+            "a hint past the end is discarded, not indexed"
+        );
+        assert_eq!(envelope_version(&at_one, None), Some(("18", 1)));
+        let without = Value::Record(vec![("source".to_string(), Value::Null)]);
+        assert_eq!(
+            envelope_version(&without, Some(0)),
+            None,
+            "a record carrying no version still carries none"
+        );
     }
 
     #[test]
