@@ -585,9 +585,21 @@ Stated here rather than discovered later.
   so is taken for CDM18; the message names both releases and advises supplying
   a schema that declares its namespace. A namespace the adapter does not read,
   or a mix of releases across inputs, also fails the build with its message.
-  What is left unchecked: only the first `CDMVersion` in each input is
-  compared, so a later record declaring another release is not noticed, and a
-  schema that carries no `CDMVersion` is never checked against its records.
+  **Every record carrying a `CDMVersion` is now compared**, not only the first.
+  The comparison used to latch, which left a stream changing release part-way
+  through unnoticed: its later records were read through a branch table those
+  records themselves call the wrong one, which is the one failure mode this
+  adapter treats as unacceptable. The field's position is carried between
+  records so the steady state is an index rather than a scan, and it is a hint
+  only -- the name is confirmed before the value is read, and a hint that is
+  wrong or out of range falls back to the scan. Measured on 3,000,000 real E3
+  records read twice: 20,430-20,579 ms against a warm 20,544-21,011 ms before,
+  so no cost at that scale, with every figure identical.
+
+  What is left unchecked: a schema that carries no `CDMVersion` is never
+  checked against its records, because there is nothing in them to check. With
+  neither a namespace nor that field, the release settled at open stands on
+  nothing.
 - **CDM20 has been read from fixtures only.** No E5 record has been read: the
   real-data gate is pending and has never executed. The CDM20 fixtures generate
   their schema from the adapter's own branch and `RecordType` tables, so they
