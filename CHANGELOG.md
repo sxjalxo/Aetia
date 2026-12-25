@@ -12,6 +12,24 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+A build report now counts the drops that named nothing. `severed nodes: 0` and
+`unattributable drops: 0` read as "nothing was lost", but a drop whose adapter
+reported no attribution cannot move either figure however much the input lost,
+and nothing said how many drops were of that kind. A `drops naming nothing:`
+line does, beside the counts it qualifies. It is a different failure from
+`unattributable drops`, where an attribution WAS given and the graph could not
+place it on a node.
+
+The Sysmon adapter reports no attributions at all, so this is every drop it
+makes -- but it is not a Sysmon-only shortfall: on 20,000 CADETS records 9,423
+of the 9,549 unsupported events named nothing, only 126 carrying an attribution
+against 35 severed nodes.
+
+Build report only. `IngestReport` is persisted, so a field there would move the
+snapshot format and strand every snapshot on disk; the figure is read from the
+builder before the freeze, and `inspect` on an existing snapshot still shows
+the bare severance figures.
+
 A bounded auditd build now says whether the cap cut a group. `--limit` counts
 framed lines, so it can land inside an audit event; the group open there is
 flushed from the lines it got, and an event built from it can be thinner than

@@ -64,6 +64,13 @@ pub struct GraphBuilder {
     /// Attributions whose entity was not a node when the drop arrived. Resolved
     /// at freeze, so marking does not depend on record order.
     deferred: Vec<(Attribution, String)>,
+    /// Drops that arrived naming nothing at all. Deliberately NOT part of
+    /// `IngestReport`: that struct is persisted, and a new field in it moves
+    /// the snapshot format and strands every snapshot on disk. This is read
+    /// from the builder before `freeze`, so it reaches the build report and
+    /// not the snapshot -- `inspect` on an existing file still shows the bare
+    /// severance figures, which `docs/limitations.md` records.
+    drops_without_attribution: u64,
     /// Collapse identical edges at freeze. See `dedupe_edges`.
     pub(crate) dedupe: bool,
 }
@@ -81,6 +88,7 @@ impl GraphBuilder {
             },
             limit: None,
             deferred: Vec::new(),
+            drops_without_attribution: 0,
             dedupe: false,
         }
     }
@@ -156,6 +164,18 @@ impl GraphBuilder {
     /// can arrive later in the file. Such an attribution is deferred and
     /// resolved at freeze, so marking is independent of record order.
     pub fn note_drop(&mut self, touched: &[Attribution], reason: &str) {
+        // A drop that names nothing. Distinct from `unattributable_drops`,
+        // which counts an attribution whose entity never became a node: there
+        // the adapter said what was severed and the graph could not place it,
+        // here the adapter said nothing at all. Both leave the severance
+        // figures unmoved, and only the second is visible in them, so a
+        // snapshot whose every drop is of this kind reports `severed nodes: 0`
+        // as a fact about the ADAPTER and not about what the input lost. The
+        // Sysmon adapter reports no attributions at all, which the `Source`
+        // contract permits, so that is every drop it makes.
+        if touched.is_empty() {
+            self.drops_without_attribution += 1;
+        }
         for a in touched {
             match self.ids.get(&a.entity) {
                 Some(&id) => self.mark(id, a.severed, reason),
@@ -192,6 +212,13 @@ impl GraphBuilder {
 
     pub fn report(&self) -> &IngestReport {
         &self.report
+    }
+
+    /// How many drops named nothing, so the severance figures could not move
+    /// for them however much the input lost. Read before `freeze`: it is not
+    /// persisted, for the reason given on the field.
+    pub fn drops_without_attribution(&self) -> u64 {
+        self.drops_without_attribution
     }
 
     pub fn node_count(&self) -> usize {
@@ -958,5 +985,44 @@ mod tests {
             "a bound the operator asked for is not a decode error"
         );
         assert_eq!(b.report().limit_applied, Some(10));
+    }
+
+    /// A drop that names nothing is counted apart from one whose attribution
+    /// could not be placed. The two are different failures and only the
+    /// second is visible in the severance figures, so a snapshot whose drops
+    /// are all of the first kind reports zero severance whatever was lost.
+    #[test]
+    fn a_drop_that_names_nothing_is_counted_apart_from_one_that_cannot_be_placed() {
+        let mut b = GraphBuilder::new("test", "0");
+        assert_eq!(b.drops_without_attribution(), 0, "nothing dropped yet");
+
+        b.note_drop(&[], "an adapter that says nothing about what it lost");
+        assert_eq!(b.drops_without_attribution(), 1);
+        assert_eq!(
+            b.report().unattributable_drops,
+            0,
+            "no attribution was given, so none failed to be placed"
+        );
+
+        // An attribution naming an entity that never becomes a node is the
+        // other failure: it is deferred, then counted at freeze.
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(99),
+                severed: Severed::Inbound,
+            }],
+            "names an entity no edge ever named",
+        );
+        assert_eq!(
+            b.drops_without_attribution(),
+            1,
+            "this drop named something, so it is not counted here"
+        );
+        let g = b.freeze(Fidelity::unqualified());
+        assert_eq!(
+            g.report().unattributable_drops,
+            1,
+            "and it is counted there instead"
+        );
     }
 }
