@@ -332,9 +332,13 @@ fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec
 /// onto `Pipe`, three of them named, and the node does not carry the subtype —
 /// so on CDM20 this function cannot tell them apart and does not try: the pair
 /// falls through and attributes both ends. That is over-attribution, which errs
-/// in this project's safe direction, and it keeps "never falsely complete" true
-/// on every input rather than only on the inputs that exist today. `map_event`
-/// gives the fuller account.
+/// in this project's safe direction, so this exclusion cannot be the reason an
+/// answer is falsely complete on any input, rather than only on the inputs that
+/// exist today. That is a claim about this exclusion, not about the adapter:
+/// `EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` remain gaps that lose real
+/// causality and mark nothing, so the adapter has no "never falsely complete"
+/// property for this gate to preserve. `docs/limitations.md` records them, and
+/// `map_event` gives the fuller account.
 fn attribution_for_unrepresentable(
     version: CdmVersion,
     event_type: &str,
