@@ -299,6 +299,63 @@ fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec
     ]
 }
 
+/// The attribution list for an event no edge kind can represent.
+///
+/// `edge_for` declining is not by itself a reason to attribute or to stay
+/// silent: it covers two opposite cases, and only the object's kind tells them
+/// apart.
+///
+/// - **Carried elsewhere.** The event is real, but its causal content is
+///   already in the graph through another edge, so nothing is lost and nothing
+///   is attributed. `EVENT_CREATE_OBJECT` on a `Pipe` read from CDM18 is this
+///   and is the only member today: `docs/design.md` declines to model
+///   `PipeCreate` precisely because the fork edge carries the link between
+///   processes sharing a pipe.
+/// - **Lost.** The event is a real flow this model cannot hold, so both ends
+///   are marked and the answer stops claiming to be whole. Every other
+///   *influence* event `edge_for` declines is this.
+///
+/// A third case needs no arm here: a non-influence event such as `EVENT_OPEN`,
+/// `EVENT_CLOSE` or `EVENT_LSEEK` is also declined by `edge_for`, and
+/// `attribution_for` already returns empty for it because `sides` classifies it
+/// as bookkeeping. So an empty return does NOT imply the pair is the documented
+/// exclusion — it means either that or a non-influence type.
+///
+/// Deliberately NOT derived from `edge_for`: both cases have no edge, so a
+/// derivation would silence the second along with the first.
+///
+/// The CDM release is part of the discriminator, and is the only thing in
+/// `map_event` that keys on it. The fork-edge argument accounts for a channel
+/// the processes inherited, never for one they reach by name. CDM18's only
+/// pipe-like object is `UnnamedPipeObject`, which is not reachable by name, so
+/// there the exclusion is sound. CDM20's `IpcObject` maps six subtypes
+/// onto `Pipe`, three of them named, and the node does not carry the subtype —
+/// so on CDM20 this function cannot tell them apart and does not try: the pair
+/// falls through and attributes both ends. That is over-attribution, which errs
+/// in this project's safe direction, so this exclusion cannot be the reason an
+/// answer is falsely complete on any input, rather than only on the inputs that
+/// exist today. That is a claim about this exclusion, not about the adapter:
+/// `EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` remain gaps that lose real
+/// causality and mark nothing, so the adapter has no "never falsely complete"
+/// property for this gate to preserve. `docs/limitations.md` records them, and
+/// `map_event` gives the fuller account.
+fn attribution_for_unrepresentable(
+    version: CdmVersion,
+    event_type: &str,
+    object_kind: NodeKind,
+    subject: EntityId,
+    object: EntityId,
+) -> Vec<Attribution> {
+    match (version, event_type, object_kind) {
+        // The fork edge already carries the link between processes sharing a
+        // pipe, which is why there is no PipeCreate. Nothing was lost. Gated on
+        // CDM18 because that release has no object a process reaches by name
+        // that lands on `Pipe`.
+        (CdmVersion::V18, "EVENT_CREATE_OBJECT", NodeKind::Pipe) => Vec::new(),
+        _ => attribution_for(event_type, subject, object),
+    }
+}
+
 impl EventIter<'_> {
     /// Why an event could not be mapped, as a tally key. Mirrors the entity-side
     /// taxonomy on `unsupported_reason` in `entity.rs`; together the two cover
@@ -334,25 +391,32 @@ impl EventIter<'_> {
     /// represent — an `EVENT_WRITE` onto a `Process`, say — DOES attribute
     /// both ends: that drop lost a real edge.
     ///
-    /// KNOWN LIMITATION, parked deliberately. The discriminator is the event
-    /// TYPE, not the (type, object kind) combination, so one gap still marks
-    /// its endpoints: `EVENT_CREATE_OBJECT` on a `Pipe`, which loses nothing by
-    /// this model's own argument — the fork edge already carries the link
-    /// between processes sharing a pipe — but whose type is directional because
-    /// the same type maps to `Create` on a `File`. Three reasons it is left
-    /// alone rather than narrowed:
-    /// - The blast radius is small and the frontier-only rule absorbs most of
-    ///   it. A process that created a pipe almost always has outbound edges,
-    ///   and a pipe with a real `PipeWrite` has an inbound one, so neither is
-    ///   usually a terminal — unlike `EVENT_OPEN`, which touches nearly every
-    ///   entity on a real trace.
-    /// - Narrowing it means a hand-maintained table of excluded combinations.
-    ///   This project has been bitten three times by exactly that drift (the
-    ///   design's direction table against its executable test, `EXPECTED`
-    ///   against `edge_for`, `sides` against `edge_for`), and trading a small
-    ///   over-attribution for a new drift surface is the wrong trade today.
-    /// - The error is in the safe direction: it can only make an answer look
-    ///   less complete than it is, never more.
+    /// On that unrepresentable path the discriminator is the (release, type,
+    /// object kind) combination, not the type alone. Exactly one combination
+    /// attributes nothing: `EVENT_CREATE_OBJECT` on a `Pipe` read from CDM18,
+    /// because the fork edge already carries the link between the processes
+    /// sharing the pipe. It was once left attributed on the ground that
+    /// over-attribution errs in the safe direction. That no longer protects
+    /// this combination, so the premise is load-bearing: if a created pipe does
+    /// lose causality, answers now look complete when they are not. See
+    /// `attribution_for_unrepresentable`. The damaged-timestamp site below
+    /// never sees this pair: `edge_for` declines it first and returns, so a
+    /// created pipe with `ts <= 0` takes the gated path like any other.
+    ///
+    /// `Pipe` is also what the CDM20 `IpcObject` pipe and socket subtypes map
+    /// to, and the subtype is not carried on the node, so nothing downstream
+    /// can tell a created named channel from a created inherited one. The fork
+    /// edge accounts only for a channel the processes inherited: an unnamed
+    /// pipe, a socket pair, arguably an unnamed socket. It does not account for
+    /// one they reach by name: `IPC_OBJECT_PIPE_NAMED`,
+    /// `IPC_OBJECT_SOCKET_PATHNAME` or `IPC_OBJECT_SOCKET_ABSTRACT`, which
+    /// processes with no fork relationship can open. Excluding those would run
+    /// in the unsafe direction — an answer reported complete with the
+    /// creation's causality missing — which is why the exclusion fires on CDM18
+    /// only. CDM18 cannot present the case at all: its pipe object is
+    /// `UnnamedPipeObject`, which is not reachable by name, so there the
+    /// creator can only be a process that shares the pipe by inheritance or by
+    /// receiving its descriptor over a channel whose own events attribute.
     fn map_event(
         &self,
         ordinal: u64,
@@ -409,8 +473,18 @@ impl EventIter<'_> {
             unsupported(format!("{ty} whose object was never defined"), attributed())
         })?;
 
-        let kind = edge_for(ty, object.kind)
-            .ok_or_else(|| unsupported(format!("{ty} on {:?}", object.kind), attributed()))?;
+        let kind = edge_for(ty, object.kind).ok_or_else(|| {
+            unsupported(
+                format!("{ty} on {:?}", object.kind),
+                attribution_for_unrepresentable(
+                    self.version,
+                    ty,
+                    object.kind,
+                    subject_id,
+                    object_id,
+                ),
+            )
+        })?;
 
         let ts = Timestamp(
             field(record, "timestampNanos")
@@ -701,8 +775,8 @@ mod tests {
     /// An event type this adapter does not model as influence attributes
     /// NOTHING. Its drop is still counted and reported; it just lost no causal
     /// edge, so there is no severance to place. `sides` returning `(Both, Both)`
-    /// is the discriminator, and the drift test in `events.rs` guarantees it
-    /// means "unmapped by `edge_for`".
+    /// is what identifies such a type, and the drift test in `events.rs`
+    /// guarantees it means "unmapped by `edge_for`".
     #[test]
     fn a_drop_of_an_unmodelled_event_type_attributes_nothing() {
         for ty in ["EVENT_OPEN", "EVENT_CLOSE", "EVENT_LSEEK", "EVENT_OTHER"] {
@@ -714,9 +788,11 @@ mod tests {
         }
     }
 
-    /// A modelled flow still attributes both ends, whatever the drop's reason:
-    /// `EVENT_WRITE` is influence even where `edge_for` has no edge for the
-    /// object kind it landed on, and that drop did lose an edge.
+    /// A modelled flow attributes both ends unless its causal content is carried
+    /// by another edge: `EVENT_WRITE` is influence even where `edge_for` has no
+    /// edge for the object kind it landed on, and that drop did lose an edge. The
+    /// only carried case is `EVENT_CREATE_OBJECT` on a `Pipe`; see
+    /// `attribution_for_unrepresentable`.
     #[test]
     fn a_modelled_event_type_keeps_its_directional_attribution() {
         assert_eq!(
@@ -788,5 +864,216 @@ mod tests {
             1,
             "counted once, by pass one, and not again by pass two's read"
         );
+    }
+
+    /// The one combination whose causal content is already in the graph.
+    /// `PipeCreate` does not exist because the fork edge carries the link
+    /// between processes sharing a pipe, so this drop loses nothing and places
+    /// no severance.
+    #[test]
+    fn a_created_pipe_attributes_nothing_on_cdm18() {
+        assert!(attribution_for_unrepresentable(
+            CdmVersion::V18,
+            "EVENT_CREATE_OBJECT",
+            NodeKind::Pipe,
+            EntityId(1),
+            EntityId(2),
+        )
+        .is_empty());
+    }
+
+    /// The release is part of the discriminator. On CDM20 the same pair can be
+    /// a named channel — `IPC_OBJECT_PIPE_NAMED`, `IPC_OBJECT_SOCKET_PATHNAME`
+    /// or `IPC_OBJECT_SOCKET_ABSTRACT` — which unrelated processes reach by
+    /// name, so the fork-edge argument does not hold and the exclusion must not
+    /// fire. The subtype is not on the node, so there is nothing finer to key
+    /// on; attributing both ends over-attributes for the three inherited
+    /// subtypes, which errs in the safe direction.
+    #[test]
+    fn a_created_pipe_still_attributes_on_cdm20() {
+        assert_eq!(
+            attribution_for_unrepresentable(
+                CdmVersion::V20,
+                "EVENT_CREATE_OBJECT",
+                NodeKind::Pipe,
+                EntityId(1),
+                EntityId(2),
+            )
+            .len(),
+            2
+        );
+    }
+
+    /// The discriminator is the PAIR, not the type. The same type on a file is a
+    /// real `Create` edge, so if it ever reached this function it would still
+    /// attribute. Pins that the exclusion did not widen to the whole type.
+    #[test]
+    fn the_same_type_on_a_file_still_attributes() {
+        assert_eq!(
+            attribution_for_unrepresentable(
+                CdmVersion::V18,
+                "EVENT_CREATE_OBJECT",
+                NodeKind::File,
+                EntityId(1),
+                EntityId(2),
+            )
+            .len(),
+            2
+        );
+    }
+
+    /// The guard against deriving this from `edge_for`. No edge maps
+    /// `("EVENT_SENDTO", Pipe)` either, but that drop DOES lose a real flow, so it
+    /// must still attribute. An implementation that asked `edge_for` whether to
+    /// attribute would return empty here and fail this test.
+    #[test]
+    fn a_socket_operation_on_a_pipe_still_attributes() {
+        assert_eq!(
+            attribution_for_unrepresentable(
+                CdmVersion::V18,
+                "EVENT_SENDTO",
+                NodeKind::Pipe,
+                EntityId(1),
+                EntityId(2),
+            )
+            .len(),
+            2
+        );
+    }
+
+    /// Bookkeeping stays silent through the new path too: `sides` classifies
+    /// `EVENT_OPEN` as non-influence, and routing through the pair-aware function
+    /// must not start attributing for it.
+    #[test]
+    fn bookkeeping_still_attributes_nothing_through_the_new_path() {
+        for version in [CdmVersion::V18, CdmVersion::V20] {
+            for ty in ["EVENT_OPEN", "EVENT_CLOSE", "EVENT_LSEEK"] {
+                assert!(
+                    attribution_for_unrepresentable(
+                        version,
+                        ty,
+                        NodeKind::Pipe,
+                        EntityId(1),
+                        EntityId(2)
+                    )
+                    .is_empty(),
+                    "{version:?} {ty}"
+                );
+            }
+        }
+    }
+
+    /// The guard against the drift `design.md` warned about, and the reason this
+    /// is not a hand-maintained table in the sense it warned about.
+    ///
+    /// The assertion is an EQUIVALENCE, not a disjunction: a directional pair
+    /// returns an empty attribution **if and only if** it is the one documented
+    /// exclusion, on the one release that excludes it. A weaker "mapped or
+    /// attributed" form would be vacuous, since every directional type
+    /// attributes by default through the `_` arm, so no new pair could ever
+    /// fail it.
+    ///
+    /// Both releases are walked and the expectation differs between them, which
+    /// is what holds the version gate: on CDM18 `(EVENT_CREATE_OBJECT, Pipe)` is
+    /// empty and nothing else is, and on CDM20 nothing is, because there a
+    /// `Pipe` may be an `IpcObject` subtype unrelated processes reach by name. A
+    /// version axis that passed identically under both would not be testing the
+    /// gate at all.
+    ///
+    /// This catches all four ways the classifier can rot: widening (another pair
+    /// goes empty), an `edge_for` derivation (many pairs go empty at once),
+    /// narrowing (the exclusion stops being empty), and losing the gate (CDM20
+    /// starts excluding too).
+    ///
+    /// The lists it walks are held to the adapter's own. A type mapped in
+    /// `EXPECTED` but missing from `DIRECTIONAL` fails here by name. What forces
+    /// a new `NodeKind` variant to be dealt with is the exhaustive `match`
+    /// below, which stops compiling until that match is revisited; `KINDS` is a
+    /// second list and has to be extended by hand in the same place, which is
+    /// why the two sit together. One gap remains: a type added to `sides` alone,
+    /// with no `edge_for` arm and so no `EXPECTED` row, is not noticed, because
+    /// match arms cannot be enumerated. That gap is parked rather than closed,
+    /// and the fact that settles it is the direction of its error — such a type
+    /// falls through the `_` arm to `attribution_for` and so OVER-attributes,
+    /// which can make an answer look less complete than it is but can never
+    /// produce a falsely complete one.
+    #[test]
+    fn a_directional_pair_is_empty_exactly_when_it_is_the_documented_exclusion() {
+        const DIRECTIONAL: [&str; 17] = [
+            "EVENT_WRITE",
+            "EVENT_TRUNCATE",
+            "EVENT_SENDTO",
+            "EVENT_SENDMSG",
+            "EVENT_CONNECT",
+            "EVENT_CREATE_OBJECT",
+            "EVENT_UNLINK",
+            "EVENT_FORK",
+            "EVENT_CLONE",
+            "EVENT_READ",
+            "EVENT_RECVFROM",
+            "EVENT_RECVMSG",
+            "EVENT_ACCEPT",
+            "EVENT_EXECUTE",
+            "EVENT_MMAP",
+            "EVENT_LOADLIBRARY",
+            "EVENT_CHANGE_PRINCIPAL",
+        ];
+        // No wildcard arm: a new variant stops compiling here. Add it to this
+        // match and to `KINDS` together.
+        let _listed_below = |kind: NodeKind| match kind {
+            NodeKind::Process
+            | NodeKind::File
+            | NodeKind::NetworkEndpoint
+            | NodeKind::Pipe
+            | NodeKind::User
+            | NodeKind::Group
+            | NodeKind::UnixSocket => (),
+        };
+        const KINDS: [NodeKind; 7] = [
+            NodeKind::Process,
+            NodeKind::File,
+            NodeKind::NetworkEndpoint,
+            NodeKind::Pipe,
+            NodeKind::User,
+            NodeKind::Group,
+            NodeKind::UnixSocket,
+        ];
+        for &(ty, _, _) in crate::events::tests::EXPECTED {
+            assert!(
+                DIRECTIONAL.contains(&ty),
+                "{ty} is mapped by edge_for but missing from DIRECTIONAL"
+            );
+        }
+        for ty in DIRECTIONAL {
+            assert!(
+                modelled_sides(ty).is_some(),
+                "{ty} is listed here as directional but sides() disagrees: the list \
+                 and sides() have drifted apart"
+            );
+            for version in [CdmVersion::V18, CdmVersion::V20] {
+                for kind in KINDS {
+                    let empty = attribution_for_unrepresentable(
+                        version,
+                        ty,
+                        kind,
+                        EntityId(1),
+                        EntityId(2),
+                    )
+                    .is_empty();
+                    let is_the_exclusion = version == CdmVersion::V18
+                        && ty == "EVENT_CREATE_OBJECT"
+                        && kind == NodeKind::Pipe;
+                    assert_eq!(
+                        empty, is_the_exclusion,
+                        "({version:?}, {ty}, {kind:?}): attributes nothing = {empty}, but \
+                         the only combination that may attribute nothing is (V18, \
+                         EVENT_CREATE_OBJECT, Pipe). Either classify this one \
+                         deliberately and update this test with the reason, or report \
+                         it: an unanticipated pair is a finding about the model, not a \
+                         test to adjust."
+                    );
+                }
+            }
+        }
     }
 }

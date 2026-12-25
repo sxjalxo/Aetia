@@ -142,8 +142,19 @@ Stated here rather than discovered later.
   correction of an oversight.
 - **Pipe creation is not an edge.** `PipeWrite` and `PipeRead` are modelled;
   `EVENT_CREATE_OBJECT` on a pipe is an accounted gap, because the fork edge
-  already carries the causal link. It over-attributes severance in one narrow
-  case, documented in §6.
+  already carries the causal link. On CDM18 the drop is counted and attributes
+  no severance, so it never makes an answer incomplete. CDM18, which the
+  DARPA E3 trace
+  uses, has only `UnnamedPipeObject`, which is not reachable by name. The
+  exclusion still rests on the fork-edge argument: if a created pipe does lose
+  causality, answers look complete when they are not (§6).
+- **On CDM20, creating a pipe or socket still marks both ends severed.** CDM20
+  socket and pipe subtypes of `IpcObject` are `Pipe` nodes, and the node does
+  not say which. `IPC_OBJECT_SOCKET_PATHNAME`, `IPC_OBJECT_SOCKET_ABSTRACT` and
+  `IPC_OBJECT_PIPE_NAMED` are reached by name by unrelated processes, so the
+  adapter does not try to separate them from inherited channels. It
+  over-attributes instead: an answer about an inherited channel can read
+  `complete: false` although nothing was lost.
 - **Severance marking is best-effort in one respect.** It no longer depends on
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.

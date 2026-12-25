@@ -10,6 +10,27 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+**A created pipe no longer marks its endpoints severed** (CADETS, CDM18). The
+model has no edge for `EVENT_CREATE_OBJECT` on a `Pipe`, and for a pipe nothing
+is lost with it: the fork edge already links the processes sharing it. The event
+is still counted and named in the drop breakdown. On a CDM18 trace that contains
+created pipes, `severed nodes` can be lower, and a query that reported
+`complete: false` may now report `complete: true`, which also changes what
+`--fail-on-truncated` exits with. The cost is that if a created pipe does lose
+causality, the answer now looks complete when it is not.
+
+CDM20 input is unchanged: creating an `IpcObject` pipe or socket still marks
+both ends. Those are all `Pipe` nodes, and a pathname or abstract socket, or a
+named pipe, is reached by name by processes with no fork relationship. The
+adapter cannot tell those from an inherited channel, so it over-attributes,
+which errs in the safe direction.
+
+No schema version moved and the snapshot format is unchanged, so existing
+snapshots still open. Severance is written at build time, so they keep their old
+marks until rebuilt from their inputs.
+
 ## 0.4.0 — 2026-12-24
 
 Three things a consumer must act on. **The snapshot format moved 9 to 10** for

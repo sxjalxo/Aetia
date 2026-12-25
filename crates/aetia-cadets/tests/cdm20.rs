@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use aetia_cadets::{variant, write_ocf, CadetsSource, CdmVersion, RecordStream};
 use aetia_fixtures::{self as fixtures, cdm_uuid};
-use aetia_model::{EdgeKind, EntityId, NodeKind, Source, SourceError};
+use aetia_model::{Attribution, EdgeKind, EntityId, NodeKind, Severed, Source, SourceError};
 use apache_avro::types::Value;
 
 fn tmpdir(name: &str) -> std::path::PathBuf {
@@ -218,6 +218,75 @@ fn a_cdm20_read_produces_no_unix_socket_node() {
         }
     }
     assert_eq!(seen, 12, "premise: every event was looked at");
+}
+
+/// The version gate on the exclusion, end to end and on a real sixteen-branch
+/// union. A created pipe loses no causality *when the processes sharing it can
+/// only have inherited it*, which is what the fork edge carries. On CDM20 a
+/// `Pipe` node may be any of six `IpcObject` subtypes, and three of them —
+/// `IPC_OBJECT_PIPE_NAMED` here — are reached by name by processes with no fork
+/// relationship, so that argument does not hold and the node does not carry the
+/// subtype to tell them apart. The drop is still counted under the same reason,
+/// and both ends are marked: over-attribution, this project's safe direction.
+///
+/// Its CDM18 twin is `a_dropped_pipe_creation_is_counted_but_severs_neither_end`
+/// in `tests/source.rs`, which builds `UnnamedPipeObject` and asserts the
+/// opposite. The two must disagree, or the gate is not there.
+#[test]
+fn a_created_named_pipe_on_cdm20_severs_both_ends() {
+    let dir = tmpdir("cdm20-pipe-create");
+    let base = fixtures::cdm20_ipc_trace(&dir).expect("fixture");
+    let mut records: Vec<Value> = RecordStream::open(&base, None)
+        .expect("opens")
+        .map(|r| r.expect("decodes").1)
+        .collect();
+    let mut created = records.pop().expect("the event is last");
+
+    // Premise: uuid 1 really is the named pipe, read off the fixture rather
+    // than assumed.
+    let (named, subtype) = PIPE_MAPPED[0];
+    assert_eq!(subtype, "IPC_OBJECT_PIPE_NAMED");
+    let first = &mut records[usize::from(named) - 1];
+    assert_eq!(*datum_field(first, "uuid"), cdm_uuid(named));
+    assert_eq!(
+        *datum_field(first, "type"),
+        Value::String(subtype.to_string())
+    );
+
+    *datum_field(&mut created, "type") = Value::String("EVENT_CREATE_OBJECT".to_string());
+    *datum_field(&mut created, "predicateObject") = cdm_uuid(named);
+    records.push(created);
+
+    let p = dir.join("cdm20-pipe-create.avro");
+    write_ocf(&p, &records, &fixtures::cdm20_union_schema()).expect("write");
+
+    let mut src = CadetsSource::open(std::slice::from_ref(&p), None).expect("opens");
+    let got: Vec<(String, Vec<Attribution>)> = src
+        .events()
+        .map(|item| match item {
+            Err(SourceError::UnsupportedRecord { kind, touched }) => (kind, touched),
+            other => panic!("the creation must drop, not map: {other:?}"),
+        })
+        .collect();
+
+    assert_eq!(
+        got,
+        vec![(
+            "EVENT_CREATE_OBJECT on Pipe".to_string(),
+            vec![
+                Attribution {
+                    entity: EntityId(10),
+                    severed: Severed::Outbound,
+                },
+                Attribution {
+                    entity: EntityId(u128::from(named)),
+                    severed: Severed::Inbound,
+                },
+            ]
+        )],
+        "a created named channel is not covered by the fork edge, so neither \
+         end may be left unmarked"
+    );
 }
 
 #[test]

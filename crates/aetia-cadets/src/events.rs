@@ -46,7 +46,7 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use aetia_model::{EdgeKind, NodeKind};
 
@@ -142,7 +142,7 @@ mod tests {
     ///
     /// A new arm in `edge_for` requires a new row here. Rust cannot enumerate
     /// match arms, so nothing else will catch the omission.
-    const EXPECTED: &[(&str, NodeKind, EdgeKind)] = &[
+    pub(crate) const EXPECTED: &[(&str, NodeKind, EdgeKind)] = &[
         ("EVENT_EXECUTE", NodeKind::File, EdgeKind::Exec),
         ("EVENT_MMAP", NodeKind::File, EdgeKind::Mmap),
         ("EVENT_LOADLIBRARY", NodeKind::File, EdgeKind::Mmap),
