@@ -78,7 +78,7 @@ pub fn run_closure_query(
     // concatenated are not an XML document, so fragments accumulate and are
     // wrapped once.
     let mut graphml_graphs = Vec::new();
-    let mut graphml_replaced = 0u64;
+    let mut graphml_replaced = crate::render::graphml::Replaced::default();
 
     for target in targets {
         let when = match at {
@@ -134,7 +134,7 @@ pub fn run_closure_query(
         rendered = wrap_json_results(&g, json_results);
     }
     if format == Format::Graphml {
-        rendered = wrap_graphml_graphs(graphml_graphs, graphml_replaced);
+        rendered = wrap_graphml_graphs(graphml_graphs, graphml_replaced.total());
     }
 
     let code = if !complete && fail_on_truncated {

@@ -17,7 +17,7 @@ use crate::time::format_rfc3339;
 /// This document's own version. Independent of the snapshot format and of the
 /// query, inspect, bench, eval and label-file versions, and moved only for a
 /// reason specific to this document.
-pub const EXPORT_SCHEMA_VERSION: u32 = 1;
+pub const EXPORT_SCHEMA_VERSION: u32 = 2;
 
 /// `(key id suffix, attr.name, attr.type)`, declared in this order. GraphML
 /// requires every `<key>` before the first `<graph>`, and every key id to be
@@ -73,6 +73,9 @@ const NODE_KEYS: &[(&str, &str, &str)] = &[
     ("severed_direction", "severed_direction", "string"),
     // Path documents only: emitted on every node there, and nowhere else.
     ("on_route", "on_route", "boolean"),
+    // Emitted only on an element whose own data was altered, so its
+    // absence is the usual case and means nothing here was changed.
+    ("unrepresentable_keys", "unrepresentable_keys", "string"),
 ];
 
 const EDGE_KEYS: &[(&str, &str, &str)] = &[
@@ -80,6 +83,13 @@ const EDGE_KEYS: &[(&str, &str, &str)] = &[
     ("ts", "ts", "string"),
     ("source_offsets", "source_offsets", "string"),
     ("source_offset_count", "source_offset_count", "long"),
+    // Emitted only on an element whose own data was altered, so its
+    // absence is the usual case and means nothing here was changed.
+    (
+        "edge_unrepresentable_keys",
+        "unrepresentable_keys",
+        "string",
+    ),
 ];
 
 const DESC: &str = "An Aetia query answer. The edge set is the traversal tree plus every \
@@ -90,25 +100,83 @@ d_entity is the identity that survives one. A `path` answer holds the route's ho
 in order, the edges between them, and any node the search found severed. \
 d_unrepresentable_chars counts characters \
 replaced with U+FFFD across this whole document because XML 1.0 cannot hold them; \
-it counts replacements performed, so the same character in two graphs counts twice.";
+it counts replacements performed, so the same character in two graphs counts twice. \
+A node or edge whose own data was altered carries d_unrepresentable_keys, naming \
+those attributes; an element without it was not altered. Scanning for U+FFFD cannot \
+find an alteration, because U+FFFD is legal XML and a value may have carried one \
+already. The characters themselves are not recoverable from this document.";
 
 /// Left in every graph by `graphml_subgraph` and replaced by the wrapper,
 /// which alone knows the document's final count. No telemetry value can
 /// contain it: `xml_escape` has already turned every `<` into `&lt;`.
 const UNREPRESENTABLE_PLACEHOLDER: &str = "<!--unrepresentable_chars-->\n";
 
-/// `<data key="d_NAME">VALUE</data>`, escaped, counting anything replaced.
-fn datum(out: &mut String, indent: &str, key: &str, value: &str, replaced: &mut u64) {
-    out.push_str(&format!(
-        "{indent}<data key=\"d_{key}\">{}</data>\n",
-        xml_escape(value, replaced)
-    ));
+/// What `xml_escape` altered: the document-wide total, and the attribute names
+/// altered within the element being written.
+///
+/// The total answers "how many", which the document has always carried. `here`
+/// is what makes an alteration locatable: a reader cannot find one by scanning
+/// for U+FFFD, because U+FFFD is legal XML and a value may have held one
+/// already, so a substituted character and an original one are the same bytes.
+/// Each element clears `here` as it opens and emits the names as it closes, so
+/// a name is attributed to the element whose data carried it and to no other.
+#[derive(Default)]
+pub struct Replaced {
+    /// Replacements performed across the whole document. One character in two
+    /// graphs counts twice, because it was performed twice.
+    total: u64,
+    /// Attribute names altered within the element currently being written.
+    here: std::collections::BTreeSet<String>,
+}
+
+impl Replaced {
+    /// The document-wide count, for `wrap_graphml_graphs`.
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+}
+
+/// `<data key="d_NAME">VALUE</data>`, escaped, counting anything replaced and
+/// recording this key as altered when it was.
+fn datum(out: &mut String, indent: &str, key: &str, value: &str, replaced: &mut Replaced) {
+    let before = replaced.total;
+    let escaped = xml_escape(value, &mut replaced.total);
+    if replaced.total != before {
+        replaced.here.insert(key.to_string());
+    }
+    out.push_str(&format!("{indent}<data key=\"d_{key}\">{escaped}</data>\n"));
+}
+
+/// Emit `d_unrepresentable_keys` for the element being closed, if its data was
+/// altered, and clear the record for the next one.
+///
+/// Written directly rather than through `datum`: the value is this renderer's
+/// own key names, never telemetry, so it needs no escaping and must not count
+/// itself as a replacement.
+/// `key` is the declared id, which differs between the two scopes because a
+/// GraphML id must be unique across the document even where `attr.name` is
+/// shared — the same reason `edge_kind` carries the name `kind`.
+fn close_unrepresentable(out: &mut String, indent: &str, key: &str, replaced: &mut Replaced) {
+    if !replaced.here.is_empty() {
+        let names: Vec<&str> = replaced.here.iter().map(String::as_str).collect();
+        out.push_str(&format!(
+            "{indent}<data key=\"d_{key}\">{}</data>\n",
+            names.join(" ")
+        ));
+        replaced.here.clear();
+    }
 }
 
 /// An absent Option emits NOTHING. Absent and empty are different facts: an
 /// empty cmdline is a process started with an empty command line, and no
 /// cmdline is a process whose command line the telemetry never carried.
-fn opt_datum(out: &mut String, indent: &str, key: &str, value: Option<&str>, replaced: &mut u64) {
+fn opt_datum(
+    out: &mut String,
+    indent: &str,
+    key: &str,
+    value: Option<&str>,
+    replaced: &mut Replaced,
+) {
     if let Some(v) = value {
         datum(out, indent, key, v, replaced);
     }
@@ -149,7 +217,7 @@ struct Roles {
 
 /// The graph-level data, in a fixed order, ending in the placeholder. Absent
 /// facts emit nothing.
-fn graph_open(g: &Graph, index: usize, h: &Head, replaced: &mut u64) -> String {
+fn graph_open(g: &Graph, index: usize, h: &Head, replaced: &mut Replaced) -> String {
     let r = g.report();
     let c = g.counts();
     let mut out = format!("  <graph id=\"g{index}\" edgedefault=\"directed\">\n");
@@ -255,10 +323,11 @@ fn node_element(
     index: usize,
     id: NodeId,
     roles: Roles,
-    replaced: &mut u64,
+    replaced: &mut Replaced,
 ) {
     let ind = "      ";
     let n = g.node(id);
+    replaced.here.clear();
     out.push_str(&format!("    <node id=\"g{index}_n{}\">\n", id.0));
     datum(out, ind, "kind", n.kind().name(), replaced);
     datum(
@@ -333,13 +402,15 @@ fn node_element(
     if let Some(on) = roles.on_route {
         datum(out, ind, "on_route", flag(on), replaced);
     }
+    close_unrepresentable(out, ind, "unrepresentable_keys", replaced);
     out.push_str("    </node>\n");
 }
 
 /// One `<edge>` element, one per stored edge: no display collapse.
-fn edge_element(out: &mut String, g: &Graph, index: usize, id: EdgeId, replaced: &mut u64) {
+fn edge_element(out: &mut String, g: &Graph, index: usize, id: EdgeId, replaced: &mut Replaced) {
     let ind = "      ";
     let e = g.edge(id);
+    replaced.here.clear();
     out.push_str(&format!(
         "    <edge id=\"g{index}_e{}\" source=\"g{index}_n{}\" target=\"g{index}_n{}\">\n",
         id.0,
@@ -360,6 +431,7 @@ fn edge_element(out: &mut String, g: &Graph, index: usize, id: EdgeId, replaced:
         &offs.len().to_string(),
         replaced,
     );
+    close_unrepresentable(out, ind, "edge_unrepresentable_keys", replaced);
     out.push_str("    </edge>\n");
 }
 
@@ -373,7 +445,7 @@ pub fn graphml_subgraph(
     kind: QueryKind,
     selector: &str,
     index: usize,
-    replaced: &mut u64,
+    replaced: &mut Replaced,
 ) -> String {
     let head = Head {
         kind: kind.name(),
@@ -424,7 +496,7 @@ pub fn graphml_path(
     q: &PathQuery,
     a: &PathAnswer,
     index: usize,
-    replaced: &mut u64,
+    replaced: &mut Replaced,
 ) -> String {
     let route = a.route.as_ref();
     let target = route.and_then(|p| p.nodes.last().copied());
@@ -459,9 +531,9 @@ pub fn graphml_path(
 
 /// One `path` answer as one document.
 pub fn render_graphml_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
-    let mut replaced = 0;
+    let mut replaced = Replaced::default();
     let graph = graphml_path(g, q, a, 0, &mut replaced);
-    wrap_graphml_graphs(vec![graph], replaced)
+    wrap_graphml_graphs(vec![graph], replaced.total())
 }
 
 /// The prologue, `<desc>`, every key declaration, the graphs, and the closing
@@ -506,9 +578,9 @@ pub fn render_graphml_subgraph(
     kind: QueryKind,
     selector: &str,
 ) -> String {
-    let mut replaced = 0;
+    let mut replaced = Replaced::default();
     let graph = graphml_subgraph(g, sg, kind, selector, 0, &mut replaced);
-    wrap_graphml_graphs(vec![graph], replaced)
+    wrap_graphml_graphs(vec![graph], replaced.total())
 }
 
 /// Escape the five XML entities and replace characters XML 1.0 cannot hold.
@@ -705,7 +777,7 @@ mod tests {
         let target = g.nodes_by_path("/tmp/vUgefal")[0];
         let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
         let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "/tmp/vUgefal");
-        assert!(out.contains(r#"<data key="d_export_schema_version">1</data>"#));
+        assert!(out.contains(r#"<data key="d_export_schema_version">2</data>"#));
         // The snapshot's own version is reported, and is a different number.
         assert!(out.contains(&format!(
             r#"<data key="d_snapshot_format_version">{}</data>"#,
@@ -757,12 +829,12 @@ mod tests {
             b.freeze(Fidelity::unqualified())
         };
         let (g1, g2) = (two(1), two(2));
-        let mut replaced = 0;
+        let mut replaced = Replaced::default();
         let mut frags = Vec::new();
         for (i, g) in [&g1, &g2].into_iter().enumerate() {
             let t = aetia_model::NodeId(1);
             let sg = why(g, t, g.node(t).last_ts(), Budgets::unlimited());
-            let before = replaced;
+            let before = replaced.total();
             frags.push(graphml_subgraph(
                 g,
                 &sg,
@@ -772,12 +844,12 @@ mod tests {
                 &mut replaced,
             ));
             assert_eq!(
-                replaced - before,
+                replaced.total() - before,
                 (i + 1) as u64,
                 "fragment {i}'s own count"
             );
         }
-        let out = wrap_graphml_graphs(frags, replaced);
+        let out = wrap_graphml_graphs(frags, replaced.total());
         // One per graph, each carrying the document-wide total (1 + 2).
         assert_eq!(out.matches(r#"key="d_unrepresentable_chars""#).count(), 2);
         assert_eq!(
@@ -786,6 +858,53 @@ mod tests {
             2
         );
         assert!(!out.contains(UNREPRESENTABLE_PLACEHOLDER));
+    }
+
+    /// The count says how many characters were replaced; it never said which
+    /// attribute or which element. A reader cannot recover that by scanning
+    /// the document either: U+FFFD is legal XML and passes through untouched,
+    /// so a substituted character and one the value already held are the same
+    /// bytes. Measured against the renderer as it stood, the document for this
+    /// fixture carried `<data key="d_unrepresentable_chars">1</data>` and
+    /// `<data key="d_path">/tmp/a\u{fffd}b</data>`, and nothing that said the
+    /// path was the altered value.
+    #[test]
+    fn an_altered_element_names_the_attributes_that_were_altered() {
+        let g = graph_with_a_control_character_in_a_path();
+        let target = g.nodes_by_path("/tmp/a\u{1}b")[0];
+        let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
+        let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "x");
+
+        // The document-wide count is unchanged: this adds a location, it does
+        // not re-count.
+        assert!(out.contains(r#"<data key="d_unrepresentable_chars">1</data>"#));
+
+        // The altered node names the attribute that was altered.
+        let altered = node_element_text(&out, target);
+        assert!(
+            altered.contains(r#"<data key="d_unrepresentable_keys">path</data>"#),
+            "the altered node must name `path`: {altered}"
+        );
+
+        // Every other element was untouched, so none carries the key: absence
+        // is the statement that nothing here was changed.
+        // One datum in the whole document: the declaration is written as
+        // `<key id="d_..."`, so this pattern counts data elements only.
+        assert_eq!(
+            out.matches(r#"<data key="d_unrepresentable_keys">"#)
+                .count(),
+            1,
+            "exactly one element was altered, so exactly one says so"
+        );
+        // The key is declared for both scopes, each under its own id.
+        assert!(out.contains(r#"<key id="d_unrepresentable_keys" for="node""#));
+        assert!(out.contains(r#"<key id="d_edge_unrepresentable_keys" for="edge""#));
+        for other in sg.nodes.iter().filter(|n| **n != target) {
+            assert!(
+                !node_element_text(&out, *other).contains("d_unrepresentable_keys"),
+                "an untouched node must carry no alteration record"
+            );
+        }
     }
 
     #[test]
@@ -866,10 +985,10 @@ mod tests {
         let g = aetia_fixtures::wget_drop();
         let target = g.nodes_by_path("/tmp/vUgefal")[0];
         let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
-        let mut replaced = 0;
+        let mut replaced = Replaced::default();
         let a = graphml_subgraph(&g, &sg, QueryKind::Why, "a", 0, &mut replaced);
         let b = graphml_subgraph(&g, &sg, QueryKind::Why, "b", 1, &mut replaced);
-        let out = wrap_graphml_graphs(vec![a, b], replaced);
+        let out = wrap_graphml_graphs(vec![a, b], replaced.total());
         assert_eq!(out.matches("<graphml").count(), 1, "one document, not two");
         assert!(out.contains(r#"<graph id="g0""#));
         assert!(out.contains(r#"<graph id="g1""#));
