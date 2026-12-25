@@ -4217,13 +4217,19 @@ breakdowns under it, and every
 The reason lines say what the unsupported counts are made of; see "Known
 limits" for which are expected.
 
-`--strict` fails the build, and writes no snapshot, on exactly six
+`--strict` fails the build, and writes no snapshot, on exactly seven
 conditions: a malformed record, a kind conflict, a truncated read, inputs given
-out of order, an event the graph rejects, and a record read under a fallback
-assumption. The last is the only one every adapter shares, because it is
+out of order, an event the graph rejects, a record read under a fallback
+assumption, and several `.evtx` inputs to `--source sysmon`. The assumption is
+the only one every adapter shares, because it is
 checked on the shared `assumed_records` counter rather than in any adapter's
 own arm: auditd reaches it with a `SYSCALL` that has no `arch=`, Sysmon with a
-`SystemTime` standing in for a missing `UtcTime`. It never fails on
+`SystemTime` standing in for a missing `UtcTime`. The last is the only one that
+is a property of the INVOCATION rather than of anything in the input, and the
+only one checked before a byte is read: a Sysmon `source_offset` is the
+record's own `EventRecordID`, which restarts at 1 in every file, so across two
+inputs an offset names no single record. CADETS adds a per-input base and its
+offsets run on, so the condition is Sysmon's alone. It never fails on
 `unsupported` or `duplicates`. Unsupported
 records are ubiquitous in a real CADETS trace, so `--strict` is usable on real
 data.

@@ -760,6 +760,20 @@ Stated here rather than discovered later.
   deduplicated edge's `rec#` (the smallest offset in its list) may name a
   different record than a `--no-dedupe` build names for the same edge. Within
   one file the offsets are the log's own record numbers and resolve exactly.
+  **`--strict` now refuses several `.evtx` inputs** for this reason, before a
+  byte is read, so a build that asserts its input is clean cannot rest on an
+  offset that names no single record. It is the only strict trigger that is a
+  property of the command rather than of the input. A lenient build is
+  unchanged and still useful: the offsets are ambiguous across files, not
+  wrong within one.
+
+  Two fixes were considered and refused. Giving the reader a per-input base,
+  as CADETS has, would make the offsets run on and resolve -- but a Sysmon
+  offset would stop being the `EventRecordID` the log itself shows, which is
+  what makes it checkable against the original. Recording each input's offset
+  range in the manifest would fix it completely and keep that property, at the
+  cost of moving the snapshot format, which strands every snapshot on disk.
+  Refusing the ambiguous case costs neither, and leaves both fixes open.
 - **A GraphML export is built in memory, in one `String`, and the JSON export
   costs far more.** `--format graphml` accumulates the whole document before
   writing it. So does the JSON document, and measurement below shows the two

@@ -255,7 +255,13 @@ pub enum Command {
         /// `fidelity:` line, which is the right default; this refuses them.
         /// It is the one trigger every --source shares. For --source sysmon
         /// only that, a malformed record (an
-        /// unreadable one included) and a rejected event can fire. For
+        /// unreadable one included), a rejected event and GIVING SEVERAL
+        /// .evtx INPUTS can fire. That last is a property of the command
+        /// rather than of the input, and is refused before a byte is read: a
+        /// sysmon source offset is the record's own EventRecordID, which
+        /// restarts at 1 in every file, so across two inputs an offset names
+        /// no single record. Build from one input, or drop --strict to accept
+        /// offsets that resolve only within their own file. For
         /// --source auditd only that and a rejected event can
         /// fire: that reader reports no malformed record, and its truncated
         /// reads are not held against --strict, which is there as the
