@@ -605,6 +605,12 @@ fn a_modelled_flow_on_an_unrepresentable_object_kind_attributes_both_ends() {
 /// A created pipe has no edge, but loses nothing: the fork edge already carries
 /// the link between the processes sharing it. The drop is still reported under
 /// its reason, so it still reaches the unsupported tally, and marks neither end.
+///
+/// These fixtures are CDM18, and that is load-bearing, not incidental: the
+/// exclusion is gated on the release, because CDM18's only pipe-like object is
+/// `UnnamedPipeObject` and so cannot be reached by name. The CDM20 twin,
+/// `a_created_named_pipe_on_cdm20_severs_both_ends` in `tests/cdm20.rs`,
+/// asserts the opposite for the same event type and node kind.
 #[test]
 fn a_dropped_pipe_creation_is_counted_but_severs_neither_end() {
     let (kind, touched) = dropped(
