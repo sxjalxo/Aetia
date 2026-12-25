@@ -241,8 +241,9 @@ outgoing edges. This invariant is tested and non-negotiable.
 Pipe-mediated flow is representable: a process writing to a pipe is a
 `PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
 no `PipeCreate` — pipe creation carries no causal information the fork edge
-does not already supply, so a pipe-create event is an accounted gap and a
-candidate severance rather than an edge.
+does not already supply, so a pipe-create event is an accounted gap rather
+than an edge. On CDM18 it is not a candidate severance either, for the
+reason the CDM18 gate gives below.
 
 The motivating scenario resolves under these rules without special cases:
 `NetworkEndpoint -Recv-> nginx -Spawn-> sh -Spawn-> wget -Write-> /tmp/vUgefal`.
@@ -925,9 +926,6 @@ processes with no fork relationship. The adapter cannot tell a named channel
 from an inherited one there and does not try: on CDM20, creating any of them
 attributes both ends. That over-attributes for the inherited ones, which errs
 in the safe direction.
-
-A CDM18 pipe creation whose timestamp is zero or less is damage, and still
-attributes both ends.
 
 **Known limitation: severance carries no timestamp.** A drop is a property of a
 node, not of a point in time, so a record dropped at `ts 9000` makes
