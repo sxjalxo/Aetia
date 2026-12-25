@@ -581,6 +581,11 @@ impl EventIter<'_> {
             Acct::Exempt("a present non-string path is already counted in pass one, against AttrLoss::event_path"),
             as_str,
         );
+        // `<unknown>` occupies the field a path would, and is the producer
+        // saying there is none. `UNKNOWN_PATH` holds the measurement that
+        // settles it. Filtered after the read, so a present non-string path is
+        // still counted in pass one exactly as before.
+        let path = path.filter(|p| *p != crate::entity::UNKNOWN_PATH);
         if let Some(p) = path {
             let target = if subject_is_src { &mut dst } else { &mut src };
             if target.kind == NodeKind::File && target.attrs.path.is_none() {
