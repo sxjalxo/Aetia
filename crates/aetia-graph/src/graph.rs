@@ -15,7 +15,7 @@ use crate::StringId;
 /// a uid stored here as that value reads back as `None`, indistinguishable
 /// from an attribute the source never gave.
 ///
-/// Both adapters meet it and neither loses anything that matters. auditd
+/// The three adapters meet it and none loses anything that matters. auditd
 /// never stores it: `aetia_auditd::identity::AUID_UNSET` is the same number
 /// and `map_user` returns a gap rather than a node when an `auid` equals it.
 /// CADETS parses `Principal.userId` without a guard, so the value does reach
@@ -23,7 +23,9 @@ use crate::StringId;
 /// reading, since the number means "unset" wherever it appears. What is NOT
 /// defensible is a source that uses it as a genuine uid: that attribute
 /// would be dropped here with no counter, which `docs/limitations.md` records
-/// alongside the other uncounted attribute losses.
+/// alongside the other uncounted attribute losses. Sysmon never reaches this
+/// column at all: it carries a principal as the `User` string Sysmon writes
+/// (`CORP\alice`), stored in `username`, and sets no numeric `uid` anywhere.
 ///
 /// Any new adapter reading uids has to make the same decision, which is why
 /// this is written at the sentinel rather than only at the adapters.

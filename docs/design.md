@@ -129,11 +129,12 @@ reads no adapter, because its inputs are a finished snapshot and a label file.
 
 ### Enforced boundaries
 
-1. **Every adapter depends on `aetia-model` only.** Neither `aetia-cadets` nor
-   `aetia-auditd` can name `Graph`, `GraphBuilder`, or any query type. A
+1. **Every adapter depends on `aetia-model` only.** None of `aetia-cadets`,
+   `aetia-auditd` and `aetia-sysmon` can name `Graph`, `GraphBuilder`, or any
+   query type — none of them declares `aetia-graph` as a dependency at all. A
    source-specific concept therefore cannot reach the graph layer: it is a
    compile error, not a review habit. This is the boundary a second adapter was
-   written to test; §12 is the result.
+   written to test; §12 is the result, and the third adapter met it unchanged.
 2. **`aetia-query` uses `aetia-graph`'s public API only.** If a query needs an
    internal CSR array, a meaningful accessor must be added to `Graph`. This
    check continuously validates the "stable query API" claim.
@@ -177,11 +178,15 @@ No graph library, no database, no async runtime.
 - `Timestamp(i64)` — nanoseconds since the Unix epoch. Monotonicity of the
   input is not assumed; ordering is established during `freeze()`.
 
-  Both adapters honour that unit, but a source's own resolution may be coarser
-  than the unit it is stored in. auditd record headers carry three fractional
+  All three adapters honour that unit, but a source's own resolution may be
+  coarser than the unit it is stored in, and they do not agree on it. CADETS
+  carries nanoseconds natively. auditd record headers carry three fractional
   digits, so an auditd timestamp is **milliseconds stored as nanoseconds** —
-  exact to the millisecond and no finer. A reader comparing graphs built by the
-  two adapters needs that, and it is why Appendix C scales a millisecond
+  exact to the millisecond and no finer. Sysmon is fixed at neither: its parser
+  accepts nought to nine fractional digits and scales whatever it is given, so
+  the resolution is whatever the record carried and is not a property of the
+  adapter. A reader comparing graphs built by different adapters needs that,
+  and it is why Appendix C scales a millisecond
   remainder by 1,000,000 rather than parsing a nanosecond field. Nanoseconds
   also overflow `i64` in the year **2262**, where milliseconds did not; the
   arithmetic is checked, so a header past that bound is reported as damage
@@ -3303,15 +3308,22 @@ guarantee is not "edges are filtered by the query's observation time". It is tha
 `Timestamp(i64::MAX)` does not make the first test fail and cannot: the `Write`
 edge at t=200 caps the process's bound at 200, so the read at t=300 stays
 excluded whatever bound the query began with. The control differs only because it
-starts *at* the process, where the bound really is unconstrained. Both adapters'
-tests have this shape, so both were always sound — but a reader told only
+starts *at* the process, where the bound really is unconstrained. The CADETS and
+auditd tests have this shape, so both were always sound — but a reader told only
 "filtered by observation time" would predict a failure that does not exist.
 
-Two details make the test non-circular, and a third adapter's version needs both.
+**Sysmon has no version of this test.** The guarantee is proven twice, against
+two structurally different adapters, and the third has landed without a third
+proof. Nothing suggests it is unsound there — the walk is the query's, not the
+adapter's — but the argument below is about independent confirmation, and two
+confirmations is what there are.
+
+Two details make the test non-circular, and any further adapter's version needs
+both.
 The process node is found by `nodes_by_pid`, asserted to match exactly one node,
 rather than by following the `Read` or `Exec` edge: finding the traversal target
 *through* an edge could mask the edge defect the test exists to detect. And the
-two adapters find their nodes by different means, which is itself evidence that
+two find their nodes by different means, which is itself evidence that
 the tests are independent — the CDM fixtures use constant `EntityId`s and look
 nodes up by id, while the auditd adapter synthesises ids by hashing and must look
 them up by path.
@@ -5244,7 +5256,8 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    minimum and maximum.
 10. **Timestamps are exact to the millisecond and no finer**, and the representable
     range ends in the year 2262. Both are stated in §4, where a reader comparing
-    the two adapters' graphs will look.
+    one adapter's graphs with another's will look. The millisecond bound is
+    auditd's own, not the model's: §4 says what each adapter carries.
 11. **`--schema` is refused, not ignored.** `--limit` bounds framed lines,
     whether the log is read once, followed or streamed. Stated in §7.
 
