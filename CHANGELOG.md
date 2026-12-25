@@ -12,6 +12,24 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+A bounded auditd build now says whether the cap cut a group. `--limit` counts
+framed lines, so it can land inside an audit event; the group open there is
+flushed from the lines it got, and an event built from it can be thinner than
+the log supports — counted `damaged` beside everything the log really did
+truncate. The `CUT SHORT BY LIMIT` line now distinguishes a cap inside a group
+from one on a boundary, so that count is comparable with an unbounded run's to
+within the single group a cap can cut. On the clean fixture `--limit 3` reports
+`damaged: 1` and `--limit 4` reports `damaged: 0` over the same three groups.
+
+It is decided from the input at open, by comparing the serial at the cap with
+the serial after it; a read file is resident, so the comparison is exact and no
+line past the cap enters the graph. The obvious proxy — whether a group was
+still open at the stop — cannot serve: the grouper closes a group only when a
+different serial arrives, so the last group of a bounded read is always still
+open whether or not it was cut. A followed or streamed read reports neither
+case, because looking past the cap would mean blocking for a line that may
+never arrive.
+
 `--strict` now refuses a `--source sysmon` build given several `.evtx`
 inputs. A Sysmon `source_offset` is the record's own `EventRecordID`, which
 restarts at 1 in every file, so across two inputs an offset names no single

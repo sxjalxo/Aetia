@@ -3218,7 +3218,11 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   cap that cuts the input marks the snapshot a partial read while one the input
   never reaches does not. What it does NOT do is round the cap to a group
   boundary: the group open where the cap lands is flushed from the lines it
-  got, which `limitations.md` records.
+  got, which `limitations.md` records. The report says which case it is — a cap
+  inside a group or one on a boundary — decided at open by comparing the serial
+  at the cap with the serial after it, so a bounded run's `damaged` count is
+  comparable with an unbounded one's. A stream cannot answer that without
+  blocking for a line that may never arrive, and reports neither case.
 - ~~Sysmon/EVTX, gated on the no-new-dependency decision.~~ **Resolved:** the
   Sysmon adapter shipped (Appendix D). The gate was resolved by applying the
   rule §3 already held, not by waiving it: a binary structured format gets a
