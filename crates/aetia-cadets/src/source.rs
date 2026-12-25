@@ -267,6 +267,30 @@ pub(crate) fn sides(event_type: &str) -> (Severed, Severed) {
     }
 }
 
+/// Event types this adapter models as a real flow and gives NO direction.
+///
+/// `splice`, `vmsplice` and `tee` move data between two descriptors. CDM names
+/// the second one in `predicateObject2`, which this adapter does not read, so
+/// which of the two `predicateObject` is -- the source or the sink -- is not
+/// something the adapter knows. A direction picked here would put an edge the
+/// wrong way round on half the records, and the direction of an edge is what
+/// keeps a query from manufacturing a dependency.
+///
+/// So the flow is acknowledged without one: both endpoints are marked severed
+/// BOTH ways. That over-attributes, which can make an answer look less complete
+/// than it is and can never make one falsely complete. The alternative, which
+/// this replaced, was to attribute nothing and let an answer claim to be whole
+/// with a data transfer missing from it.
+///
+/// This cannot be said through `sides`, whose `(Both, Both)` is the sentinel
+/// for "not a modelled flow", so `modelled_sides` answers it before consulting
+/// `sides`. Keeping them out of `sides` also keeps
+/// `sides_agrees_with_edge_for_on_every_mapped_event_type` true: `sides` covers
+/// exactly the mapped types, and none of these three is mapped.
+///
+/// All three are CDM20-only event types, so no CDM18-sourced figure moves.
+pub(crate) const UNDIRECTED_FLOWS: [&str; 3] = ["EVENT_SPLICE", "EVENT_VMSPLICE", "EVENT_TEE"];
+
 /// `sides`, or `None` when this adapter does not model the event type as
 /// influence at all.
 ///
@@ -279,7 +303,15 @@ pub(crate) fn sides(event_type: &str) -> (Severed, Severed) {
 /// anyway would mark both endpoints severed on both sides, and on a real trace
 /// those events touch nearly every process and file: every terminal would
 /// become a severed frontier and `complete` would be false everywhere.
+///
+/// A flow whose direction the adapter cannot know is still a flow, and
+/// `UNDIRECTED_FLOWS` holds the three. They are answered before `sides`,
+/// because the value they need there is the one `sides` reserves for the
+/// opposite meaning.
 fn modelled_sides(event_type: &str) -> Option<(Severed, Severed)> {
+    if UNDIRECTED_FLOWS.contains(&event_type) {
+        return Some((Severed::Both, Severed::Both));
+    }
     match sides(event_type) {
         (Severed::Both, Severed::Both) => None,
         directional => Some(directional),
@@ -339,11 +371,12 @@ fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec
 /// falls through and attributes both ends. That is over-attribution, which errs
 /// in this project's safe direction, so this exclusion cannot be the reason an
 /// answer is falsely complete on any input, rather than only on the inputs that
-/// exist today. That is a claim about this exclusion, not about the adapter:
-/// `EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` remain gaps that lose real
-/// causality and mark nothing, so the adapter has no "never falsely complete"
-/// property for this gate to preserve. `docs/limitations.md` records them, and
-/// `map_event` gives the fuller account.
+/// exist today. `EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` once undercut
+/// that as a claim about the adapter, since they lose real causality and marked
+/// nothing; they are now `UNDIRECTED_FLOWS` and mark both ends both ways, so
+/// this exclusion is again the only combination in the adapter that may
+/// attribute nothing. `docs/limitations.md` records what the three still do not
+/// carry, and `map_event` gives the fuller account.
 fn attribution_for_unrepresentable(
     version: CdmVersion,
     event_type: &str,
@@ -389,7 +422,8 @@ impl EventIter<'_> {
     ///
     /// Every drop is counted and reported, but severance is ATTRIBUTED only
     /// for event types this adapter models as influence — the types `edge_for`
-    /// maps, which are exactly the types `sides` gives a direction. A
+    /// maps, which are exactly the types `sides` gives a direction, plus the
+    /// `UNDIRECTED_FLOWS` it models as a flow and cannot give one to. A
     /// bookkeeping drop (`EVENT_OPEN`, `EVENT_CLOSE`, `EVENT_LSEEK`) lost no
     /// causal edge, so it appears in the drop breakdown and marks no node, at
     /// every site above. A modelled flow whose object kind this model cannot
@@ -1017,6 +1051,67 @@ mod tests {
     /// falls through the `_` arm to `attribution_for` and so OVER-attributes,
     /// which can make an answer look less complete than it is but can never
     /// produce a falsely complete one.
+    /// A flow with no direction is still a flow. `Severed::Both` is what the
+    /// model already documents as "what an adapter reports when it cannot
+    /// derive the direction", and these three are the adapter's only users of
+    /// it. The one thing they must never do is attribute nothing: that is what
+    /// let an answer read as whole with a data transfer missing from it.
+    #[test]
+    fn an_undirected_flow_marks_both_ends_both_ways_for_every_release_and_kind() {
+        const KINDS: [NodeKind; 7] = [
+            NodeKind::Process,
+            NodeKind::File,
+            NodeKind::NetworkEndpoint,
+            NodeKind::Pipe,
+            NodeKind::User,
+            NodeKind::Group,
+            NodeKind::UnixSocket,
+        ];
+        for ty in UNDIRECTED_FLOWS {
+            assert_eq!(
+                sides(ty),
+                (Severed::Both, Severed::Both),
+                "{ty} must stay out of `sides`, which covers the mapped types alone"
+            );
+            assert!(
+                !crate::events::tests::EXPECTED
+                    .iter()
+                    .any(|&(t, _, _)| t == ty),
+                "{ty} has an edge now, so it is no longer an undirected flow: \
+                 give it a direction in `sides` and take it off this list"
+            );
+            assert_eq!(
+                modelled_sides(ty),
+                Some((Severed::Both, Severed::Both)),
+                "{ty} is a flow and must be modelled as one"
+            );
+            for version in [CdmVersion::V18, CdmVersion::V20] {
+                for kind in KINDS {
+                    assert_eq!(
+                        attribution_for_unrepresentable(
+                            version,
+                            ty,
+                            kind,
+                            EntityId(1),
+                            EntityId(2)
+                        ),
+                        vec![
+                            Attribution {
+                                entity: EntityId(1),
+                                severed: Severed::Both,
+                            },
+                            Attribution {
+                                entity: EntityId(2),
+                                severed: Severed::Both,
+                            },
+                        ],
+                        "({version:?}, {ty}, {kind:?})"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_directional_pair_is_empty_exactly_when_it_is_the_documented_exclusion() {
         const DIRECTIONAL: [&str; 17] = [

@@ -1127,6 +1127,59 @@ fn cdm20_envelope(index: u32, fields: Vec<(&str, Value)>) -> Value {
     ])
 }
 
+/// A CDM20 trace whose process both writes to a named pipe and splices from
+/// it. The write is a modelled flow and gives both entities a node; the splice
+/// is a flow this model has no edge for, so what it does to those nodes is the
+/// whole question. `EVENT_SPLICE` is CDM20-only, which is why there is no
+/// CDM18 counterpart to this fixture.
+pub fn cdm20_splice_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    const SUBJECT: u32 = 4;
+    const IPC_OBJECT: u32 = 6;
+    const EVENT: u32 = 12;
+    let text = |s: &str| Value::String(s.to_string());
+    let records = vec![
+        cdm20_envelope(
+            SUBJECT,
+            vec![
+                ("uuid", cdm_uuid(1)),
+                ("type", text("SUBJECT_PROCESS")),
+                ("cid", Value::Long(100)),
+            ],
+        ),
+        cdm20_envelope(
+            IPC_OBJECT,
+            vec![
+                ("uuid", cdm_uuid(2)),
+                ("type", text("IPC_OBJECT_PIPE_NAMED")),
+            ],
+        ),
+        cdm20_envelope(
+            EVENT,
+            vec![
+                ("uuid", cdm_uuid(3)),
+                ("type", text("EVENT_WRITE")),
+                ("subject", cdm_uuid(1)),
+                ("predicateObject", cdm_uuid(2)),
+                ("timestampNanos", Value::Long(1_000)),
+            ],
+        ),
+        cdm20_envelope(
+            EVENT,
+            vec![
+                ("uuid", cdm_uuid(4)),
+                ("type", text("EVENT_SPLICE")),
+                ("subject", cdm_uuid(1)),
+                ("predicateObject", cdm_uuid(2)),
+                ("timestampNanos", Value::Long(2_000)),
+            ],
+        ),
+    ];
+    let p = dir.join("cdm20-splice.avro");
+    aetia_cadets::write_ocf(&p, &records, &cdm20_union_schema())
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(p)
+}
+
 /// A record on union branch `index` whose `RecordType` declares `declared`
 /// instead. `cdm20_envelope` takes both names from one index, so this has to be
 /// written on purpose; nothing in a well-formed fixture produces it.
