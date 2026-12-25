@@ -905,10 +905,18 @@ Stated here rather than discovered later.
   consumer that needs the exact bytes cannot get them from this document: **the
   JSON document can hold them and the GraphML one cannot.** Refusing the export
   and dropping the attribute were both rejected (`design.md` section 13.5).
-  Separately, the test-only gate that parses the committed documents does not
-  check that a datum's text matches its key's declared `attr.type`, and would
-  mis-scope its endpoint check on a `<graph>` nested inside a `<node>`, which
-  GraphML permits and this renderer never emits.
+  Separately, the test-only gate that parses the committed documents now checks
+  two things it used to pass over: a datum's text against the `attr.type` its
+  key declares, and each graph's edge endpoints against that graph's own nodes
+  rather than against one shared set that a `<graph>` nested inside a `<node>`
+  emptied. Both gaps were measured against the parser as it stood: a `long` key
+  holding `x` was accepted, a dangling endpoint in a graph holding a nested one
+  was accepted, and where the endpoint check did run across a nesting it named a
+  legitimate node as the defect. What the gate still does not check is the
+  declarations themselves. It reads the document against what the document
+  declares, so a key declared `string` where the model holds a number would
+  pass, and the width rule of `design.md` 13.4.3 remains a property of the
+  renderer that the golden files pin rather than one the gate verifies.
 - **A GraphML edge set is not the induced subgraph.** The edges are the
   traversal tree plus every time-valid edge the walk crossed between two included
   nodes. An edge between two included nodes that the walk never crossed is
