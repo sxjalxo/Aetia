@@ -111,23 +111,9 @@ third time** — rebuilt 2026-12-24 at 0.4.0 in 101 s, `read: complete`, giving
 the same 503,726 nodes, 1,761,817 edges, 6,336,441 mapped events, 583,836
 `path` conflicts, zero kind collisions, 5,104,753 duplicate edges and 36,414
 severed nodes (33,517 inbound, 14,465 outbound). `why path:/tmp/vUgefal`
-returns the verdict [Edge deduplication, measured on the same
+on that build returned the verdict [Edge deduplication, measured on the same
 trace](#edge-deduplication-measured-on-the-same-trace) records, unchanged:
 7,296 nodes, 104,110 edges, 1,105 roots, 11 severed, `complete: false`.
-
-**A fourth rebuild, on 2026-12-25, reproduces the graph a fourth time and
-moves only severance.** Built from the same three files at the created-pipe
-fix in 123 s, `read: complete`: the same 503,726 nodes, 1,761,817 edges,
-6,336,441 mapped events, 583,836 `path` conflicts, zero kind collisions and
-5,104,753 duplicate edges — every graph figure unmoved, which is the evidence
-that the change touched attribution and not content. Severed nodes fell from
-36,414 to 23,056 (22,173 inbound, 12,422 outbound) and unattributable drops
-from 61,416 to 56,229. The inbound fall is exactly 11,344, the snapshot's
-whole `Pipe` node count: every pipe in the trace had carried one spurious
-inbound mark from its own creation. The 16,531 `EVENT_CREATE_OBJECT on Pipe`
-events are still counted and still reported unsupported; only their
-attribution is gone. The snapshot is 161,779,824 bytes, 106,880 fewer than
-the 0.4.0 build, being the severance records no longer stored.
 
 **Format 10 could not have moved these figures, which is what makes
 reproducing them a regression check rather than a discovery.** Its additions,
@@ -151,6 +137,20 @@ That run predates the default collapse, so its 6,336,441 edges are the figure
 `--no-dedupe` reproduces today; the next subsection carries both configurations
 against the same three inputs. The record, drop and severance counts above are
 the same either way, because every one of them is counted before any collapse.
+
+**A fourth rebuild, on 2026-12-25, reproduces the graph a fourth time and
+moves only severance.** Built from the same three files at the created-pipe
+fix in 123 s, `read: complete`: the same 503,726 nodes, 1,761,817 edges,
+6,336,441 mapped events, 583,836 `path` conflicts, zero kind collisions and
+5,104,753 duplicate edges — every graph figure unmoved, which is the evidence
+that the change touched attribution and not content. Severed nodes fell from
+36,414 to 23,056 (22,173 inbound, 12,422 outbound) and unattributable drops
+from 61,416 to 56,229. The inbound fall is exactly 11,344, the snapshot's
+whole `Pipe` node count: every pipe in the trace had carried one spurious
+inbound mark from its own creation. The 16,531 `EVENT_CREATE_OBJECT on Pipe`
+events are still counted and still reported unsupported; only their
+attribution is gone. The snapshot is 161,779,824 bytes, 106,880 fewer than
+the 0.4.0 build, being the severance records no longer stored.
 
 Every one of the 6.58M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
@@ -186,7 +186,9 @@ answer that was in fact whole. The adapter now counts that drop without
 attributing it, and the eleven frontiers became the eleven additional roots:
 1,105 to 1,116, which is the same eleven nodes restated as "nothing came
 before" rather than "what came before is unknown". Nothing here is damaged
-input, and nothing here is missing.
+input, and nothing here is missing. That last claim rests on the fork-edge
+premise: if a created pipe does lose causality, this answer only looks complete
+([Limitations](limitations.md), "Pipe creation is not an edge").
 
 The 1m37s wall clock for 13.9M records is one observation on one machine, taken
 at `61d1606` with no collapse and before the format gained its per-edge offset
@@ -549,8 +551,9 @@ same order — `ta1-cadets-e3-official.bin` (5,000,000 records),
 `ta1-cadets-e3-official.bin.1` (5,000,000) and `ta1-cadets-e3-official.bin.2`
 (3,911,713), 13,911,713 records in all — and `aetia why path:/tmp/vUgefal` was
 then run against each. That commit predates the default, so the columns name
-the two configurations rather than the two command lines; only which one is
-default has changed since, and no figure has:
+the two configurations rather than the two command lines. Which one is default
+has changed since, and that flip moved no figure. The created-pipe fix later
+moved roots, severed and `complete`, which the dated row records:
 
 | | plain (`--no-dedupe`) | deduplicated (default) |
 |---|---|---|
@@ -558,23 +561,23 @@ default has changed since, and no figure has:
 | snapshot | 292,535,536 bytes | 159,871,472 bytes |
 | `duplicate edges` reported | 5,104,753 | 5,104,753 |
 | `why path:/tmp/vUgefal`: nodes / roots / severed / `complete` | 7,296 / 1,105 / 11 / false | 7,296 / 1,105 / 11 / false |
-| ^ as of 2026-12-25, both builds | 7,296 / 1,116 / 0 / true | 7,296 / 1,116 / 0 / true |
+| ^ as of 2026-12-25 | 7,296 / 1,116 / 0 / true (inferred, not measured) | 7,296 / 1,116 / 0 / true |
 | edges in that closure | 280,584 | 104,110 |
 | source offsets across those edges | 280,584 | 280,584 |
 
 **The answers are identical.** Same node set, same roots, same severed
-frontiers and the same verdict in both columns — 1,105 roots and eleven
-`EVENT_CREATE_OBJECT on Pipe` frontiers when this table was measured, 1,116
-and none since the created-pipe fix, moving together because deduplication
-and severance are independent. The sorted list of all 280,584 source offsets
-in the
-closure is the same list in both — so the deduplicated answer reaches every
-telemetry record the plain one does, through 104,110 edges instead of 280,584.
-`aetia inspect --verify` reports every section checksum matching on both, and
-`inspect` names which build it is reading. The `duplicate edges` figure is the
-honest baseline any reduction must beat, so it is counted before the collapse
-and is deliberately unmoved by it — which is what lets that baseline survive a
-collapsing default.
+frontiers and the same verdict in both columns when this table was measured:
+1,105 roots and eleven `EVENT_CREATE_OBJECT on Pipe` frontiers. Since the
+created-pipe fix the deduplicated build reports 1,116 roots and none. Only that
+build was rebuilt at the fix. The plain column's dated figures are inferred from
+it, because severance is counted before any collapse. The sorted list of all
+280,584 source offsets in the closure is the same list in both — so the
+deduplicated answer reaches every telemetry record the plain one does, through
+104,110 edges instead of 280,584. `aetia inspect --verify` reports every section
+checksum matching on both, and `inspect` names which build it is reading. The
+`duplicate edges` figure is the honest baseline any reduction must beat, so it
+is counted before the collapse and is deliberately unmoved by it — which is what
+lets that baseline survive a collapsing default.
 
 Deduplication removes 72.2% of the edges and 45.4% of the snapshot. Both
 numbers are from a single build of each form on one machine; sizes are
