@@ -28,12 +28,13 @@ development, so there are no backports to older tags.
 
 ## What counts as a vulnerability here
 
-Aetia parses telemetry that it has no reason to trust. A CDM Avro container or
-a Linux audit log can come from a compromised host, which means the input is
-attacker-controlled by assumption. So the following are in scope:
+Aetia parses telemetry that it has no reason to trust. A CDM Avro container, a
+Linux audit log or a Windows Sysmon `.evtx` file can come from a compromised
+host, which means the input is attacker-controlled by assumption. So the
+following are in scope:
 
 - A panic, hang, unbounded allocation or out-of-bounds access reachable from a
-  malformed or hostile input file, in either adapter.
+  malformed or hostile input file, in any of the three adapters.
 - The same reachable from a crafted `.aetia` snapshot. Section checksums catch
   accidental corruption; they are not an authentication boundary, and the
   snapshot is read through a memory map, so a deliberately malformed one is
