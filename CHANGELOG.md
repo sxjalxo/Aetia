@@ -12,6 +12,20 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+The test-only gate that parses every committed GraphML document now checks a
+datum's text against the `attr.type` its key declares, and resolves each graph's
+edge endpoints against that graph's own nodes. Both gaps were measured against
+the parser as it stood, not argued from reading it: a `long` key holding `x` was
+accepted; a graph with a dangling edge endpoint was accepted outright when it
+held a `<graph>` nested inside a `<node>`, because the nested graph emptied the
+one shared node and edge set and took the enclosing graph's pending edges with
+it; and where the endpoint check did run across such a nesting, it named a
+legitimate node as the defect instead of the dangling one.
+
+No document and no renderer changed, and no schema version moved. The ten
+existing golden files are untouched, which is what shows the committed output
+already satisfied the stricter gate.
+
 A build report now counts the drops that named nothing. `severed nodes: 0` and
 `unattributable drops: 0` read as "nothing was lost", but a drop whose adapter
 reported no attribution cannot move either figure however much the input lost,

@@ -158,9 +158,61 @@ fn why_recreated_path_json() {
 struct Parsed {
     /// Key id -> the element it is declared `for`.
     keys: std::collections::BTreeMap<String, String>,
+    /// Key id -> the `attr.type` it declares, for the keys that declare one.
+    /// GraphML makes the attribute optional, and a key without it promises
+    /// nothing about the data under it.
+    types: std::collections::BTreeMap<String, String>,
     /// Every `<data key=...>` seen, with the element enclosing it.
     data: Vec<(String, String)>,
     graphs: usize,
+}
+
+/// One `<graph>` still open: its own node ids, and its own edges' endpoints.
+/// GraphML permits a `<graph>` nested inside a `<node>`, so more than one can
+/// be open at once and each resolves its edges against its own nodes. One
+/// shared set would be emptied by the nested graph and take the enclosing
+/// graph's pending edges with it, skipping that graph's endpoint check
+/// altogether.
+#[derive(Default)]
+struct Frame {
+    nodes: std::collections::BTreeSet<String>,
+    edges: Vec<(String, String)>,
+}
+
+/// The six types GraphML permits a `<key>` to declare.
+const ATTR_TYPES: [&str; 6] = ["boolean", "int", "long", "float", "double", "string"];
+
+/// Checks one datum's text against its key's declared `attr.type`. A declared
+/// type is a promise to every consumer that reads the document typed, and a
+/// golden file holding the same wrong text matches forever, so the promise is
+/// checked rather than taken. A key declaring no type promises nothing and is
+/// not checked.
+fn check_datum(
+    types: &std::collections::BTreeMap<String, String>,
+    key: &str,
+    text: &str,
+) -> Result<(), String> {
+    let Some(ty) = types.get(key) else {
+        return Ok(());
+    };
+    // GraphML's `int` is 32-bit and its `long` 64-bit, so the narrower one is
+    // checked against the narrower range: a value needing 64 bits under an
+    // `int` key is a defect that a `long` check waves through.
+    let ok = match ty.as_str() {
+        "boolean" => matches!(text, "true" | "false" | "0" | "1"),
+        "int" => text.parse::<i32>().is_ok(),
+        "long" => text.parse::<i64>().is_ok(),
+        "float" => text.parse::<f32>().is_ok(),
+        "double" => text.parse::<f64>().is_ok(),
+        _ => true,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "data key {key} holds {text:?}, which does not match attr.type {ty:?}"
+        ))
+    }
 }
 
 /// A malformed document that matches a malformed golden file passes forever,
@@ -168,7 +220,9 @@ struct Parsed {
 /// also checks what a well-formed document can still get wrong: one
 /// `<graphml>` root, every `<key>` before the first `<graph>`, unique key ids,
 /// unique node and edge ids, every datum's key declared for the element that
-/// encloses it, and every edge endpoint resolving to a node of its own graph.
+/// encloses it, every datum's text matching the `attr.type` its key declares,
+/// and every edge endpoint resolving to a node of the graph that holds the
+/// edge rather than of any graph nested inside it.
 fn parse_graphml(xml: &str) -> Result<Parsed, String> {
     use quick_xml::events::{BytesStart, Event};
     use quick_xml::reader::Reader;
@@ -182,6 +236,7 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
 
     let mut p = Parsed {
         keys: Default::default(),
+        types: Default::default(),
         data: Vec::new(),
         graphs: 0,
     };
@@ -189,16 +244,17 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
     let mut roots = 0;
     let mut seen_graph = false;
     let mut ids: BTreeSet<String> = BTreeSet::new();
-    // The current graph's node ids and its edges' (source, target).
-    let mut nodes: BTreeSet<String> = BTreeSet::new();
-    let mut edges: Vec<(String, String)> = Vec::new();
+    // One frame per `<graph>` still open, innermost last.
+    let mut frames: Vec<Frame> = Vec::new();
+    // The `<data>` still open, as (key id, the text read so far).
+    let mut datum: Option<(String, String)> = None;
 
     // Handles one opening tag, whether or not it is self-closing.
     let mut open = |e: &BytesStart,
                     stack: &[String],
                     p: &mut Parsed,
-                    nodes: &mut BTreeSet<String>,
-                    edges: &mut Vec<(String, String)>|
+                    frames: &mut Vec<Frame>,
+                    datum: &mut Option<(String, String)>|
      -> Result<String, String> {
         let name = e.name().as_ref().to_owned();
         // A malformed or duplicated attribute is not well-formed XML, so an
@@ -228,24 +284,32 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
                 if p.keys.insert(id.clone(), scope).is_some() {
                     return Err(format!("key id {id} declared twice"));
                 }
+                if let Some(ty) = attr("attr.type") {
+                    if !ATTR_TYPES.contains(&ty.as_str()) {
+                        return Err(format!("key {id} declares an unknown attr.type {ty:?}"));
+                    }
+                    p.types.insert(id, ty);
+                }
             }
             "graph" => {
                 seen_graph = true;
                 p.graphs += 1;
-                nodes.clear();
-                edges.clear();
+                frames.push(Frame::default());
             }
             "node" | "edge" => {
                 let id = attr("id").ok_or_else(|| format!("{name} without id"))?;
                 if !ids.insert(id.clone()) {
                     return Err(format!("duplicate id {id}"));
                 }
+                let frame = frames
+                    .last_mut()
+                    .ok_or_else(|| format!("<{name}> outside any <graph>"))?;
                 if name == "node" {
-                    nodes.insert(id);
+                    frame.nodes.insert(id);
                 } else {
                     let s = attr("source").ok_or("edge without source")?;
                     let t = attr("target").ok_or("edge without target")?;
-                    edges.push((s, t));
+                    frame.edges.push((s, t));
                 }
             }
             "data" => {
@@ -260,7 +324,8 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
                         "key {key} is declared for {scope} but used inside <{parent}>"
                     ));
                 }
-                p.data.push((key, parent));
+                p.data.push((key.clone(), parent));
+                *datum = Some((key, String::new()));
             }
             _ => {}
         }
@@ -277,22 +342,45 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
         match ev {
             Event::Eof => break,
             Event::Start(e) => {
-                let name = open(&e, &stack, &mut p, &mut nodes, &mut edges)?;
+                let name = open(&e, &stack, &mut p, &mut frames, &mut datum)?;
                 stack.push(name);
             }
             Event::Empty(e) => {
-                let name = open(&e, &stack, &mut p, &mut nodes, &mut edges)?;
+                let name = open(&e, &stack, &mut p, &mut frames, &mut datum)?;
                 if name == "graph" {
-                    // An empty graph has no edges to resolve.
-                    edges.clear();
+                    // A self-closing graph holds no nodes and no edges.
+                    frames.pop();
+                }
+                if let Some((key, text)) = datum.take() {
+                    // `<data key="k"/>` carries the empty string, which is a
+                    // value for a `string` key and not one for any other.
+                    check_datum(&p.types, &key, &text)?;
                 }
             }
-            Event::End(_) => {
-                let closed = stack.pop();
-                if closed.as_deref() == Some("graph") {
-                    for (s, t) in &edges {
+            Event::Text(e) => {
+                if let Some((_, text)) = datum.as_mut() {
+                    let raw = e.into_inner();
+                    let unescaped = quick_xml::escape::unescape(&raw)
+                        .map_err(|err| format!("bad text in <data>: {err}"))?;
+                    text.push_str(&unescaped);
+                }
+            }
+            Event::CData(e) => {
+                if let Some((_, text)) = datum.as_mut() {
+                    text.push_str(&e.into_inner());
+                }
+            }
+            Event::End(_) => match stack.pop().as_deref() {
+                Some("data") => {
+                    if let Some((key, text)) = datum.take() {
+                        check_datum(&p.types, &key, &text)?;
+                    }
+                }
+                Some("graph") => {
+                    let frame = frames.pop().ok_or("</graph> with no graph open")?;
+                    for (s, t) in &frame.edges {
                         for end in [s, t] {
-                            if !nodes.contains(end) {
+                            if !frame.nodes.contains(end) {
                                 return Err(format!(
                                     "edge endpoint {end} is not a node of its graph"
                                 ));
@@ -300,7 +388,8 @@ fn parse_graphml(xml: &str) -> Result<Parsed, String> {
                         }
                     }
                 }
-            }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -332,8 +421,15 @@ fn the_harness_rejects_what_it_should() {
     // the right reason: the error has to name the defect, not merely exist.
     let ok = "<graphml><key id=\"d_a\" for=\"node\"/><graph id=\"g0\" edgedefault=\"directed\"><node id=\"n0\"><data key=\"d_a\">x</data></node><node id=\"n1\"/><edge id=\"e0\" source=\"n0\" target=\"n1\"/></graph></graphml>";
     assert_well_formed(ok);
+    // GraphML permits a <graph> inside a <node>. The gate scopes its endpoint
+    // check per graph; it does not forbid the nesting, so a consistent nested
+    // document is accepted and both graphs are counted.
+    let nested = "<graphml><key id=\"d_n\" for=\"node\" attr.name=\"n\" attr.type=\"long\"/><graph id=\"g0\"><node id=\"n0\"><data key=\"d_n\">7</data><graph id=\"g1\"><node id=\"n1\"/><node id=\"n2\"/><edge id=\"e1\" source=\"n1\" target=\"n2\"/></graph></node><node id=\"n3\"/><edge id=\"e0\" source=\"n0\" target=\"n3\"/></graph></graphml>";
+    assert_eq!(assert_well_formed(nested).graphs, 2);
     let k = "<key id=\"d_a\" for=\"node\"/>";
-    let broken: [(String, &str); 13] = [
+    // A key that declares a type, which every key the renderer emits does.
+    let kt = "<key id=\"d_n\" for=\"node\" attr.name=\"n\" attr.type=\"long\"/>";
+    let broken: [(String, &str); 20] = [
         ("<graphml><graph></graphml></graph>".into(), "not well-formed"),
         ("<graphml><graph>".into(), "unclosed elements"),
         // a comment containing `--`, which only check_comments catches
@@ -378,6 +474,45 @@ fn the_harness_rejects_what_it_should() {
         (
             format!("<graphml>{k}<graph><node id=\"n0\"/><node id=\"n0\"/></graph></graphml>"),
             "duplicate id n0",
+        ),
+        // A type GraphML does not define is a defect in the declaration itself,
+        // caught before any datum is read against it.
+        (
+            "<graphml><key id=\"d_n\" for=\"node\" attr.type=\"longg\"/></graphml>".into(),
+            "unknown attr.type",
+        ),
+        // A declared type is a promise about the text under it. A golden file
+        // holding the same wrong text would match forever, so each of these is
+        // caught by the parser and not by comparison.
+        (
+            format!("<graphml>{kt}<graph><node id=\"n0\"><data key=\"d_n\">x</data></node></graph></graphml>"),
+            "does not match attr.type \"long\"",
+        ),
+        (
+            format!("<graphml>{kt}<graph><node id=\"n0\"><data key=\"d_n\"/></node></graph></graphml>"),
+            "holds \"\"",
+        ),
+        (
+            "<graphml><key id=\"d_b\" for=\"node\" attr.type=\"boolean\"/><graph><node id=\"n0\"><data key=\"d_b\">maybe</data></node></graph></graphml>".into(),
+            "does not match attr.type \"boolean\"",
+        ),
+        // `int` is 32-bit in GraphML and `long` is 64-bit, so a value needing
+        // 64 bits under an `int` key is caught rather than parsed as a long.
+        (
+            "<graphml><key id=\"d_i\" for=\"node\" attr.type=\"int\"/><graph><node id=\"n0\"><data key=\"d_i\">2147483648</data></node></graph></graphml>".into(),
+            "does not match attr.type \"int\"",
+        ),
+        // A <graph> nested inside a <node> must not take the enclosing graph's
+        // pending edges with it: here the dangling endpoint is declared before
+        // the nested graph opens, and the enclosing graph's check still runs.
+        (
+            format!("<graphml>{k}<graph id=\"g0\"><node id=\"n0\"/><edge id=\"e0\" source=\"n0\" target=\"n9\"/><node id=\"n1\"><graph id=\"g1\"><node id=\"g1_n0\"/></graph></node></graph></graphml>"),
+            "endpoint n9",
+        ),
+        // Nor may a nested graph's node satisfy an edge of the graph around it.
+        (
+            format!("<graphml>{k}<graph id=\"g0\"><node id=\"n0\"/><node id=\"n1\"><graph id=\"g1\"><node id=\"n9\"/></graph></node><edge id=\"e0\" source=\"n0\" target=\"n9\"/></graph></graphml>"),
+            "endpoint n9",
         ),
     ];
     for (doc, want) in &broken {
