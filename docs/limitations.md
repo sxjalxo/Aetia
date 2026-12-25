@@ -536,10 +536,24 @@ Stated here rather than discovered later.
   yet. Anyone who reads one should check this count first: a nonzero "never
   defined" on a trace that also refused entity records is the signal that this
   conflation has started to matter.
-- **A CDM20 record whose `RecordType` contradicts its union index is counted,
-  and the reason is never printed.** It is damage, and the read goes on past
-  it. The CADETS build prints `malformed` as a bare count, so the reason, which
-  names both, reaches a library caller and not the command line.
+- **A CDM20 record whose `RecordType` contradicts its union index is damage,
+  and the reason now reaches the command line.** The read goes on past it.
+  `malformed` carried three causes in one number -- a decode error, this
+  contradiction, and an envelope resolving to no datum branch -- and pass one
+  printed none of them while pass two returned each as a
+  `SourceError::Malformed` carrying its reason. The build report now breaks the
+  count out by cause beneath the pass-one line, and a strict refusal carries the
+  same text instead of `strict: malformed = 1 while indexing the input`. Both
+  wordings were measured before and after on a two-record fixture.
+
+  **What it still does not say is which record.** The breakdown is per cause,
+  not per record: a trace with two contradictions of the same shape reports
+  `2 x` one reason and no ordinals. Pass two's `SourceError::Malformed` carries
+  the record's ordinal and a library caller sees it, but pass one's counters are
+  not per record and giving them an ordinal list is the unbounded-growth class
+  this document warns about elsewhere. The reason map is bounded instead: a
+  decode error ends the read so it contributes one key, and a contradiction's
+  text names a record type and a branch index, both from fixed tables.
 - **A CDM version disagreement fails the build, but only the first declaration
   is compared.** An input whose first declared `CDMVersion` is not the release
   settled at open makes the read void: no snapshot is written and the exit code
