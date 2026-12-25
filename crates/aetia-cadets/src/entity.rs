@@ -181,6 +181,26 @@ impl AttrLoss {
 /// were -1, none exceeded 65535, and the single unusable `userId` was "-1".
 /// Counting those would have published 9,740 lost attributes for a trace that
 /// lost none.
+/// The CADETS producer's "this object has no path", written in the field a
+/// path would occupy.
+///
+/// It is not a path, and storing it made it one. Measured on the committed E3
+/// snapshot: `why "path:<unknown>"` resolves to **21,355 File nodes**, so a
+/// selector that should name one file named 21,355 unrelated ones, and the
+/// attribute appeared in answers as though the trace had said it. Over the
+/// first 3,000,000 E3 records, 52,460 events carry it and 42,996 of those
+/// reached a `File` node and became its path.
+///
+/// Treated as absence, on the same ground as `is_negative_sentinel`: absent is
+/// not a lost value, so nothing is counted for it.
+///
+/// **The cost, stated.** Angle brackets are legal in a FreeBSD path, so a file
+/// genuinely named `<unknown>` is read as unnamed. That trade is deliberate:
+/// one hypothetical file against 21,355 measured false matches. The comparison
+/// is exact -- no trimming, no case folding -- so nothing else is swept up
+/// with it.
+pub(crate) const UNKNOWN_PATH: &str = "<unknown>";
+
 fn is_negative_sentinel(v: &Value) -> bool {
     if let Some(n) = as_i32(v) {
         return n < 0;

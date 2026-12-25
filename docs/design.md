@@ -4543,6 +4543,15 @@ damage, and `--strict` rejects them.
   `FileObject` carries no path field. A file touched by no path-carrying event
   stays unnamed. The path is attached to a `File` only, so a `Pipe` never has
   one.
+- `<unknown>` in that field is the CADETS producer saying the object has no
+  path, and is read as absence rather than stored. It used to be stored: on the
+  committed E3 snapshot `path:<unknown>` resolved to 21,355 File nodes, so a
+  selector that should name one file named 21,355 unrelated ones. The reading
+  is the one `is_negative_sentinel` already applies to `-1` for ports and
+  `userId` -- absent is not a lost value, so nothing is counted for it. The
+  cost is that a file genuinely named `<unknown>` reads as unnamed; angle
+  brackets are legal in a FreeBSD path, so that case is possible and is traded
+  against 21,355 measured false matches.
 
 #### How a CDM20 `IpcObject` maps
 

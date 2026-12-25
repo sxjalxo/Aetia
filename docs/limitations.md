@@ -475,11 +475,43 @@ Stated here rather than discovered later.
 - **A CDM20 unix socket renders as `Pipe`, and its subtype survives nowhere.**
   Pathname, abstract, paired and unnamed sockets are stored exactly as pipes
   are, so nothing in a snapshot or an answer says which a `Pipe` was.
-- **An IPC object never receives a path, in either release.** CDM's
-  `UnnamedPipeObject` and `IpcObject` records carry none, and the adapter
-  attaches an event's `predicateObjectPath` to a `File` only, so the node is
-  identified by its uuid alone, including for a socket whose event names a
-  path.
+- **An IPC object never receives a path, in either release -- and on E3 there
+  is no path for it to receive.** CDM's `UnnamedPipeObject` and `IpcObject`
+  records carry none, and the adapter attaches an event's
+  `predicateObjectPath` to a `File` only, so the node is identified by its uuid
+  alone.
+
+  The clause this entry used to carry -- that a socket whose event names a path
+  loses it -- was never measured, and measuring it found the opposite. Over the
+  first 3,000,000 E3 records, **every** path discarded on a non-`File` target
+  was the string `<unknown>`: 9,464 of them, and not one real path. The entry
+  described a loss that does not occur on this trace while missing the one that
+  did.
+
+  **What did occur: the sentinel was stored as a path.** `<unknown>` is the
+  CADETS producer writing "this object has no path" into the field a path would
+  occupy, and the adapter attached it to `File` nodes like any other string --
+  42,996 times in that slice. On the committed E3 snapshot
+  `why "path:<unknown>"` resolved to **21,355 File nodes**: a selector that
+  should name one file named 21,355 unrelated ones, and every answer over them
+  carried an attribute the trace never asserted. It is now read as absence, on
+  the same ground `is_negative_sentinel` reads `-1`: absent is not a lost value
+  and nothing is counted for it. Measured on that slice, `path:<unknown>` went
+  from 3,797 matches to none, with nodes, edges, node kinds and severance
+  identical and `path:/var/log/messages` still resolving to the same single
+  node.
+
+  **The original clause survives for CDM20 and is still unmeasured.** CDM20's
+  named socket subtypes -- `IPC_OBJECT_SOCKET_PATHNAME`,
+  `IPC_OBJECT_PIPE_NAMED`, `IPC_OBJECT_SOCKET_ABSTRACT` -- are objects an event
+  could name a real path for, and that path would still be discarded. No E5
+  trace has been read, so whether it happens cannot be known, and the adapter
+  was not given behaviour for a case no trace has shown.
+
+  **The cost of the reading, stated.** Angle brackets are legal in a FreeBSD
+  path, so a file genuinely named `<unknown>` is read as unnamed. The
+  comparison is exact -- no trimming, no case folding -- so one hypothetical
+  file is traded against 21,355 measured false matches.
 - **CDM can hold the unnamed sockets auditd refuses.** auditd derives a
   socket's identity from its name, so it refuses one with no name rather than
   merge them all. CDM assigns every object its own `uuid`, so
