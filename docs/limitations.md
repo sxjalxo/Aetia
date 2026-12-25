@@ -800,10 +800,31 @@ Stated here rather than discovered later.
   has not been rebuilt at format 9, so its cause is unresolved; rebuilding it at
   format 9 and reading the named attribute would settle it. A later rise should
   be investigated, not dismissed, and that is now cheap.
-- **Sysmon severance figures are always zero.** The adapter reports no
-  attributions (the `Source` contract permits this), so `severed nodes` and
-  `unattributable drops` read 0 on every Sysmon snapshot and are not evidence
-  that no edge was lost. In the one real run 37 of 50 records were unsupported.
+- **Sysmon severance figures are always zero, and the build report now says
+  so.** The adapter reports no attributions (the `Source` contract permits
+  this), so `severed nodes` and `unattributable drops` read 0 on every Sysmon
+  snapshot and are not evidence that no edge was lost. In the one real run 37
+  of 50 records were unsupported.
+
+  A `drops naming nothing:` line now counts the drops that arrived with no
+  attribution at all, so a zero above it cannot be read as "nothing was lost".
+  It is a different failure from `unattributable drops`, which counts an
+  attribution the graph could not place on a node: there the adapter said what
+  was severed, here it said nothing, and only the first can ever move the
+  severance figures.
+
+  **This is not a Sysmon-only shortfall.** On 20,000 CADETS records, 9,423 of
+  the 9,549 unsupported events named nothing -- only 126 carried an
+  attribution, against 35 severed nodes. So the severance figures on any
+  snapshot describe a small part of what was dropped, and the new line is what
+  says how small. Sysmon is the extreme of a general case, not a special one.
+
+  What is NOT fixed: the count reaches the build report only. `IngestReport`
+  is persisted, so a field there would move the snapshot format and strand
+  every snapshot on disk, which is not worth a counter; the figure is read from
+  the builder before the freeze instead. `inspect` on an existing snapshot
+  therefore still shows the bare severance figures with nothing to qualify
+  them, and only a rebuild shows the line.
 - **A Sysmon `source_offset` is a per-file `EventRecordID`, and the input
   manifest cannot resolve it.** The manifest walks inputs subtracting each one's
   record count, which assumes ordinals that run on across files; `EventRecordID`
