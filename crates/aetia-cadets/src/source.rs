@@ -327,8 +327,8 @@ fn attribution_for(event_type: &str, subject: EntityId, object: EntityId) -> Vec
 /// The CDM release is part of the discriminator, and is the only thing in
 /// `map_event` that keys on it. The fork-edge argument accounts for a channel
 /// the processes inherited, never for one they reach by name. CDM18's only
-/// pipe-like object is `UnnamedPipeObject`, so on CDM18 every `Pipe` is the
-/// former and the exclusion is sound. CDM20's `IpcObject` maps six subtypes
+/// pipe-like object is `UnnamedPipeObject`, which is not reachable by name, so
+/// there the exclusion is sound. CDM20's `IpcObject` maps six subtypes
 /// onto `Pipe`, three of them named, and the node does not carry the subtype —
 /// so on CDM20 this function cannot tell them apart and does not try: the pair
 /// falls through and attributes both ends. That is over-attribution, which errs

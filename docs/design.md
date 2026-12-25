@@ -557,7 +557,8 @@ because sections are laid out at `next_multiple_of(64)` and the 280- and
 configurations, not the two command lines: `55ed477` predates the default, where
 the left column was a bare `aetia build` and the right one needed `--dedupe`.
 Today the right column is the bare command and the left one needs
-`--no-dedupe`. Only which is default changed; no figure did.
+`--no-dedupe`. That change of default moved no figure. The created-pipe fix
+(§6) later moved roots and severed frontiers, which the dated row records.
 
 | | plain (`--no-dedupe`) | deduplicated (default) |
 |---|---|---|
@@ -565,6 +566,7 @@ Today the right column is the bare command and the left one needs
 | snapshot size (format 6) | 292,535,536 bytes | 159,871,472 bytes |
 | `duplicate_edges` | 5,104,753 | 5,104,753 |
 | `why path:/tmp/vUgefal`: nodes / roots / severed frontiers | 7,296 / 1,105 / 11 | 7,296 / 1,105 / 11 |
+| ^ as of 2026-12-25 | 7,296 / 1,116 / 0 (inferred, not measured) | 7,296 / 1,116 / 0 |
 | `why path:/tmp/vUgefal`: edges in the closure | 280,584 | 104,110 |
 | `why path:/tmp/vUgefal`: offsets across those edges | 280,584 | 280,584 |
 
@@ -579,7 +581,7 @@ for the offset start index. The nodes, roots, severed frontiers and the edge
 multiset by `(src, dst, kind, ts)` of the two `why` answers are identical, and
 so is the sorted list of every `source_offset`; the closure is 280,584 records
 reached through 104,110 edges instead of 280,584. `duplicate_edges` is the same
-5,104,753 in both, the baseline surviving as stated above. Both answers are
+5,104,753 in both, the baseline surviving as stated above. Both answers were
 `complete: false` for the eleven severed frontiers §10 describes, which was a
 property of the adapter as it then stood and not of the collapse.
 
@@ -866,17 +868,17 @@ in the answer would make every answer incomplete and the flag worthless.
 `severed_at` is computed whether or not the query labels roots: `ancestors` and
 `descendants` do not classify, but their `complete` must be honest too.
 
-**One gap class attributes nothing, pipe creation. It was parked, and no longer
-is.** Severance is attributed only for event types the adapter models as
-influence, so a dropped bookkeeping event marks nothing. When the type is
+**One gap class attributes nothing, pipe creation on CDM18. It was parked, and
+no longer is.** Severance is attributed only for event types the adapter models
+as influence, so a dropped bookkeeping event marks nothing. When the type is
 directional but the model has no edge for the object it names, the CADETS
-adapter discriminates on the (type, object kind) combination. Exactly one pair
-attributes nothing: `EVENT_CREATE_OBJECT` on a `Pipe`. The drop is still counted
-and named in the breakdown, but it loses nothing by this design's own argument:
-the fork edge already carries the link between the processes sharing the pipe,
-which is why there is no `PipeCreate`. The type alone cannot say so, because the
-same type maps to `Create` on a `File`. Every other such pair still attributes
-both ends.
+adapter discriminates on the (CDM release, type, object kind) combination.
+Exactly one combination attributes nothing: `EVENT_CREATE_OBJECT` on a `Pipe`
+read from CDM18. The drop is still counted and named in the breakdown, but it
+loses nothing by this design's own argument: the fork edge already carries the
+link between the processes sharing the pipe, which is why there is no
+`PipeCreate`. The type alone cannot say so, because the same type maps to
+`Create` on a `File`. Every other such combination still attributes both ends.
 
 This pair was once left attributed, for three reasons. Each is answered here
 rather than dropped.
@@ -895,32 +897,37 @@ combinations"*, a kind of drift this project had been bitten by three times
 `EXPECTED` table against `edge_for`, and `sides` against `edge_for`). The
 exclusion is one explicit pair, in `attribution_for_unrepresentable`, and
 `a_directional_pair_is_empty_exactly_when_it_is_the_documented_exclusion` holds
-it to an equivalence: a directional pair attributes nothing if and only if it is
-that pair, and a failure names the pair that drifted. The test checks that every
-type in `EXPECTED` is among the ones it walks, and an exhaustive `match` makes a
-new `NodeKind` a compile error until the test is revisited. One gap remains: a
-directional type added to `sides` alone, with no `edge_for` arm, is not noticed.
-The exclusion is deliberately not derived from `edge_for`, which also declines
-pairs that lost a real flow, such as a socket send against a `Pipe`.
+it to an equivalence on both releases: a directional pair attributes nothing if
+and only if it is that pair read from CDM18, and a failure names what drifted.
+The test checks that every type in `EXPECTED` is among the ones it walks, and
+an exhaustive `match` makes a new `NodeKind` a compile error until that match
+is revisited. One gap remains: a directional type added to `sides` alone, with
+no `edge_for` arm, is not noticed. Such a type would over-attribute, so the gap
+can never produce a falsely complete answer. The exclusion is deliberately not
+derived from `edge_for`, which also declines pairs that lost a real flow, such
+as a socket send against a `Pipe`.
 
 *"The error is in the safe direction: it can only make an answer look less
 complete than it is, never more."* This was the strongest of the three, and the
-change gives it up for this pair. The premise above is now load-bearing: if a
-created pipe does lose causality, answers now look complete when they are not.
+change gives it up for this pair on CDM18. The premise above is now
+load-bearing: if a created pipe does lose causality, answers now look complete
+when they are not.
 
-**For some CDM20 objects it does not hold.** `Pipe` is also what the CDM20
-`IpcObject` socket and pipe subtypes map to (Appendix A), and the node does not
-carry the subtype, so creating any of them attributes nothing. A socket pair,
-and arguably an unnamed socket, is created and inherited much as a pipe is, and
-the fork-edge argument covers it. It does not cover
-`IPC_OBJECT_SOCKET_PATHNAME` or `IPC_OBJECT_SOCKET_ABSTRACT`, which processes
-with no fork relationship reach by name, nor `IPC_OBJECT_PIPE_NAMED`, which
-they reach by path. For those objects the error runs in the unsafe direction:
-an answer can be reported complete with that creation's causality missing. Their
-send and receive events on a socket still attribute. CDM18, which the DARPA E3
-trace uses, has `UnnamedPipeObject` and no `IpcObject`, so every
-`EVENT_CREATE_OBJECT on Pipe` there is a genuine pipe. No CDM20 input has been
-read outside fixtures.
+**The exclusion stops at CDM18, because the argument does.** The fork edge
+accounts for a channel the processes inherited, not for one they reach by name.
+CDM18, which the DARPA E3 trace uses, has one pipe-like object,
+`UnnamedPipeObject`, which is not reachable by name. CDM20 replaces it with
+`IpcObject`, whose pipe and socket subtypes all map to `Pipe` (Appendix A), and
+the node does not carry the subtype. A socket pair, and arguably an unnamed
+socket, is inherited much as a pipe is, but `IPC_OBJECT_SOCKET_PATHNAME`,
+`IPC_OBJECT_SOCKET_ABSTRACT` and `IPC_OBJECT_PIPE_NAMED` are reached by name by
+processes with no fork relationship. The adapter cannot tell a named channel
+from an inherited one there and does not try: on CDM20, creating any of them
+attributes both ends. That over-attributes for the inherited ones, which errs
+in the safe direction.
+
+A CDM18 pipe creation whose timestamp is zero or less is damage, and still
+attributes both ends.
 
 **Known limitation: severance carries no timestamp.** A drop is a property of a
 node, not of a point in time, so a record dropped at `ts 9000` makes
@@ -2445,12 +2452,13 @@ is a documented manual gate**, like §10's, and it has now been run once.
 §10's ingest half used, and the choice is settled by evidence rather than by
 preference.** Every figure `aetia eval` reports is build-independent:
 `result_size` is the length of a closure over a set of **nodes**, and recall
-resolves labels to nodes, while the collapse removes only **edges**. §5 measures
-precisely that, on this dataset and on this very path — `why path:/tmp/vUgefal`
-returned the same 7,296 nodes, 1,105 roots and 11 severed frontiers in either
-build. So §10's `--no-dedupe` instruction governs the ingest half's **edge**
-counts and does not govern this half; the deduplicated build is additionally
-what a user gets by default, and 160 MB rather than 292 MB.
+resolves labels to nodes, while the collapse removes only **edges**. §5
+measures precisely that, on this dataset and on this very path — `why
+path:/tmp/vUgefal` returned, as measured then, the same 7,296 nodes, 1,105
+roots and 11 severed frontiers in either build. So §10's `--no-dedupe`
+instruction governs the ingest half's **edge** counts and does not govern this
+half; the deduplicated build is additionally what a user gets by default, and
+160 MB rather than 292 MB.
 
 ### The label file
 
@@ -3031,11 +3039,11 @@ published in `docs/e3-run.md`, which is where §5 of Appendix A requires them,
 against that commit and naming every input, and summarised in `README.md`. In
 summary: 13,911,713 records, 503,726 nodes, 6,336,441 edges, zero malformed
 records on either pass, zero kind conflicts, and a complete read, so `--strict`
-would have passed. Appendix A §4's
-motivating query returned `complete: false` with eleven severed frontiers, all
-carrying the same reason — `EVENT_CREATE_OBJECT on Pipe`, a modelling gap that
-attributed severance then and no longer does (§6) — and no damaged input anywhere
-in the answer.
+would have passed. Appendix A §4's motivating query returned `complete: false`
+with eleven severed frontiers, all carrying the same reason —
+`EVENT_CREATE_OBJECT on Pipe`, a modelling gap that attributed severance then
+and, on CDM18, no longer does (§6) — and no damaged input anywhere in the
+answer.
 
 **The fourth checklist item, ground-truth evaluation, has now been executed.**
 It ran on 2026-12-05 against a binary from commit `0bba8b7`, the three Avro
@@ -4455,12 +4463,13 @@ Event-side reasons (`unsupported events`):
 and so can turn an answer's terminal into a `[severed frontier]` — only for
 event types this adapter models as influence. A dropped bookkeeping event
 (`EVENT_OPEN`, `EVENT_CLOSE`, `EVENT_LSEEK`) lost no causal edge, so it appears
-in the breakdown above and marks nothing. Pipe creation is the same: the fork
-edge already carries the link. A drop that does attribute is one that lost a
-real edge, which includes a modelled flow whose object kind this model has no
-edge for. Without that restriction, events that touch nearly every process and
-file on a real trace would make nearly every terminal a severed frontier and
-`complete: false` the answer to every query.
+in the breakdown above and marks nothing. Pipe creation on CDM18 is the same:
+the fork edge already carries the link. On CDM20 it attributes both ends,
+because a `Pipe` there may be a channel reached by name (§6). A drop that does
+attribute is one that lost a real edge, which includes a modelled flow whose
+object kind this model has no edge for. Without that restriction, events that
+touch nearly every process and file on a real trace would make nearly every
+terminal a severed frontier and `complete: false` the answer to every query.
 
 Separately from the breakdown, the `malformed` and `kind conflicts` counts are
 damage, and `--strict` rejects them.
