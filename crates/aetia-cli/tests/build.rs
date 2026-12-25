@@ -179,6 +179,14 @@ const CADETS_SUMMARY_TAIL: &str = concat!(
     "each direction)\n",
     "unattributable drops: 0 (attributions naming an entity no mapped edge ever named, so ",
     "the severance could not be placed on a node)\n",
+    // One of this trace's two unsupported events named nothing, so the zero
+    // two lines up speaks for the other drops and not for that one.
+    "drops naming nothing: 1 (of the 0 dropped and 1 unsupported above, not of the line ",
+    "before this one). The adapter reported no attribution for these, so the severance ",
+    "figures describe the remaining drops only and cannot speak for these however much the ",
+    "input lost. Where every drop is of this kind the severance figures are a fact about ",
+    "the adapter and not about the input. Distinct from `unattributable drops`, where an ",
+    "attribution WAS given and could not be placed.\n",
     "note: `pass one` and `events seen` are two passes over the same input, not independent ",
     "totals: a record whose envelope is damaged is counted malformed by both, so one damaged ",
     "record can appear as `malformed: 1` on each line. `events seen` counts CDM `Event` ",
@@ -247,6 +255,14 @@ const CADETS_DEFAULT_SUMMARY_TAIL: &str = concat!(
     "each direction)\n",
     "unattributable drops: 0 (attributions naming an entity no mapped edge ever named, so ",
     "the severance could not be placed on a node)\n",
+    // One of this trace's two unsupported events named nothing, so the zero
+    // two lines up speaks for the other drops and not for that one.
+    "drops naming nothing: 1 (of the 0 dropped and 1 unsupported above, not of the line ",
+    "before this one). The adapter reported no attribution for these, so the severance ",
+    "figures describe the remaining drops only and cannot speak for these however much the ",
+    "input lost. Where every drop is of this kind the severance figures are a fact about ",
+    "the adapter and not about the input. Distinct from `unattributable drops`, where an ",
+    "attribution WAS given and could not be placed.\n",
     "EDGES DEDUPLICATED: edges identical in src, dst, kind and ts were collapsed into one ",
     "keeping every source offset, so `duplicate edges` above was counted before the collapse ",
     "and may exceed the edge count. No record was discarded.\n",

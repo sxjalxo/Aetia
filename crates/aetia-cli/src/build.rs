@@ -153,7 +153,7 @@ fn ingest_and_write<S: Source>(
     post_truncated: impl Fn(&S) -> bool,
     dedupe: bool,
     inputs: Vec<InputRecord>,
-) -> Result<(Graph, BTreeMap<String, u64>), CliError> {
+) -> Result<Ingested, CliError> {
     let mut builder = GraphBuilder::new(source.name(), adapter_version);
     // Records the limit, so a bounded build is never mistaken for a full one.
     // The adapter already stops at N records, so this can never reject an event.
@@ -210,9 +210,27 @@ fn ingest_and_write<S: Source>(
             fidelity.assumed_records
         )));
     }
+    // Read BEFORE the freeze, which consumes the builder. Not persisted:
+    // see the field in `aetia-graph`.
+    let drops_without_attribution = builder.drops_without_attribution();
     let graph = builder.freeze(fidelity);
     graph.write_snapshot(out)?;
-    Ok((graph, reasons))
+    Ok(Ingested {
+        graph,
+        reasons,
+        drops_without_attribution,
+    })
+}
+
+/// What one ingest produced. A struct rather than a tuple because the third
+/// member is a bare count whose meaning no position conveys.
+#[derive(Debug)]
+struct Ingested {
+    graph: Graph,
+    reasons: BTreeMap<String, u64>,
+    /// Drops that named nothing, so the severance figures could not move for
+    /// them. Build report only.
+    drops_without_attribution: u64,
 }
 
 /// `wrote`, node and edge totals, and the two kind breakdowns.
@@ -241,7 +259,7 @@ fn render_head(out: &Path, graph: &Graph) -> String {
 }
 
 /// The builder's own report: events seen, conflicts, severance, drops.
-fn render_graph_report(graph: &Graph) -> String {
+fn render_graph_report(graph: &Graph, drops_without_attribution: u64) -> String {
     let r = graph.report();
     let mut s = format!(
         "events seen: {}   mapped: {}   dropped: {}   malformed: {}   unsupported: {}\n\
@@ -263,6 +281,26 @@ fn render_graph_report(graph: &Graph) -> String {
         r.severed_outbound,
         r.unattributable_drops,
     );
+    // Without this, a zero on the two lines above reads as "nothing was lost".
+    // It can instead mean the adapter never said what a drop severed: the
+    // `Source` contract permits an attribution-free drop, and the Sysmon
+    // adapter takes that option for every drop it makes, so every Sysmon
+    // snapshot reports `severed nodes: 0` whatever the input lost. Printed
+    // only when it happened, and silent at zero, where the severance figures
+    // mean what they appear to mean and a denial would be noise.
+    if drops_without_attribution > 0 {
+        let _ = writeln!(
+            s,
+            "drops naming nothing: {drops_without_attribution} (of the {} dropped and {} \
+             unsupported above, not of the line before this one). The adapter reported no \
+             attribution for these, so the severance figures describe the remaining drops \
+             only and cannot speak for these however much the input lost. Where every drop is \
+             of this kind the severance figures are a fact about the adapter and not about \
+             the input. Distinct from `unattributable drops`, where an attribution WAS given \
+             and could not be placed.",
+            r.events_dropped, r.events_unsupported
+        );
+    }
     // Only when it happened, following `limit:` rather than `read:`. It is now
     // the default rather than something the operator asked for, so the line
     // carries more weight than it did as a flag's echo: it is where a reader
@@ -600,7 +638,11 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         })
         .collect();
 
-    let (graph, reasons) = ingest_and_write(
+    let Ingested {
+        graph,
+        reasons,
+        drops_without_attribution,
+    } = ingest_and_write(
         &mut source,
         out,
         CADETS_VERSION,
@@ -626,7 +668,7 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         index.kind_conflicts,
     );
     s.push_str(&render_attr_loss(&index.attrs_lost));
-    s.push_str(&render_graph_report(&graph));
+    s.push_str(&render_graph_report(&graph, drops_without_attribution));
     if let Some((a, b)) = index.out_of_order {
         let _ = writeln!(
             s,
@@ -757,7 +799,11 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     // configured read rather than a consumed one, which is exactly the
     // question. A stream's stop is the late predicate's job instead.
     let cut_short = source.counts().read_capped;
-    let (graph, reasons) = ingest_and_write(
+    let Ingested {
+        graph,
+        reasons,
+        drops_without_attribution,
+    } = ingest_and_write(
         &mut source,
         out,
         AUDITD_VERSION,
@@ -788,7 +834,7 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     s.push_str(&render_read_limit(&a, limit));
     s.push_str(&render_follow_end(&a));
     s.push_str(&render_stream_end(&a));
-    s.push_str(&render_graph_report(&graph));
+    s.push_str(&render_graph_report(&graph, drops_without_attribution));
     s.push_str(
         "note: `events unsupported` counts gaps and damaged groups together, because the model \
          has one unsupported-record variant. A gap lost no causal edge; damage did. The split \
@@ -879,7 +925,11 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
             records: c.records,
         })
         .collect();
-    let (graph, reasons) = ingest_and_write(
+    let Ingested {
+        graph,
+        reasons,
+        drops_without_attribution,
+    } = ingest_and_write(
         &mut source,
         out,
         SYSMON_VERSION,
@@ -898,7 +948,7 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         counts.iter().map(|c| c.records).sum::<u64>(),
         unreadable,
     );
-    s.push_str(&render_graph_report(&graph));
+    s.push_str(&render_graph_report(&graph, drops_without_attribution));
     s.push_str(&render_unsupported_reasons(&reasons));
     Ok(s)
 }
@@ -1312,7 +1362,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         );
 
         let out = d.join("lenient.aetia");
-        let (graph, _) = ingest_and_write(
+        let Ingested { graph, .. } = ingest_and_write(
             &mut one_malformed(),
             &out,
             "t-0",
@@ -1382,7 +1432,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         );
 
         let out = d.join("lenient.aetia");
-        let (graph, _) = ingest_and_write(
+        let Ingested { graph, .. } = ingest_and_write(
             &mut OneAssumed,
             &out,
             "t-0",
