@@ -245,11 +245,18 @@ pub enum Command {
         source: SourceKind,
         /// Fail unless the input is clean: aborts on a truncated read, an
         /// entity kind conflict, a malformed record, inputs given out of
-        /// stream order, or an event the graph rejects. Unsupported records and
+        /// stream order, an event the graph rejects, or a record read under a
+        /// fallback assumption. Unsupported records and
         /// duplicates are counted, never fatal. Under --limit it judges only
-        /// the records read. For --source sysmon only a malformed record (an
+        /// the records read. An assumption is a value the adapter GUESSED
+        /// where one it read should be -- a SYSCALL with no arch= read against
+        /// the x86_64 table, or a Sysmon record whose SystemTime stood in for a
+        /// missing UtcTime. A lenient build counts them and says so on the
+        /// `fidelity:` line, which is the right default; this refuses them.
+        /// It is the one trigger every --source shares. For --source sysmon
+        /// only that, a malformed record (an
         /// unreadable one included) and a rejected event can fire. For
-        /// --source auditd only the last of those can
+        /// --source auditd only that and a rejected event can
         /// fire: that reader reports no malformed record, and its truncated
         /// reads are not held against --strict, which is there as the
         /// builder's own safety net against an event it rejects. A finished
