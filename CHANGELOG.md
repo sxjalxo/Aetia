@@ -12,6 +12,28 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+A GraphML export replaces every character XML 1.0 cannot hold with U+FFFD and
+counts the replacements. The count said how many and never where, and a reader
+could not recover that from the document: U+FFFD is itself legal XML and passes
+through unchanged, so a substituted character and one the value already carried
+are the same bytes.
+
+A node or edge whose own data was altered now carries `unrepresentable_keys`,
+naming those attribute keys, sorted; an element without it was not altered. The
+datum is bounded by the keys the scope declares rather than by the graph’s size,
+and the document-wide `unrepresentable_chars` is unchanged — this adds a
+location, it does not re-count.
+
+Measured on the renderer as it stood, a node whose path held a `0x01` produced
+`<data key="d_unrepresentable_chars">1</data>` beside
+`<data key="d_path">/tmp/a\u{fffd}b</data>`, with nothing saying the path was
+the altered value.
+
+`export_schema_version` moves 1 to 2, and the three GraphML golden documents
+move with it. None of the other six versioned documents moved. What remains
+irrecoverable is the characters themselves, which is inherent: XML 1.0 cannot
+hold them, which is why they were replaced.
+
 A CADETS `predicateObjectPath` of `<unknown>` is the producer saying the object
 has no path. It was stored as one. On the committed E3 snapshot
 `why "path:<unknown>"` resolved to **21,355 File nodes**, so a selector that

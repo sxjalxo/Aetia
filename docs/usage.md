@@ -150,7 +150,9 @@ Unlike `--format dot`, which is a picture, this is an interface with a version
 of its own (`export_schema_version`), typed keys and byte-stable output. It
 carries every node attribute, the role of each node (target, root, truncated
 frontier, severed frontier), one `<edge>` per stored edge with its
-`source_offsets`, and the answer's `complete` flag and truncation reason. Two
+`source_offsets`, and the answer's `complete` flag and truncation reason. A node
+or edge whose own data XML 1.0 could not hold carries `unrepresentable_keys`,
+naming the attributes that were altered. Two
 things to know before drawing it: the edge set is the traversal tree plus the
 edges it crossed, **not** the induced subgraph on the nodes, and a character XML
 cannot hold is replaced and counted in `d_unrepresentable_chars`. Node ids are
