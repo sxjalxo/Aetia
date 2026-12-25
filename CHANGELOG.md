@@ -12,6 +12,24 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+A CADETS build report now says why a record was malformed, not only how many
+were. `malformed` carried three causes in one number -- a decode error, a CDM20
+record whose `RecordType` contradicts its own union index, and an envelope that
+resolves to no datum branch -- and pass one printed none of them, while pass two
+had returned each as a `SourceError::Malformed` carrying its reason all along.
+The count is broken out by cause beneath the pass-one line, and a strict refusal
+carries the same text rather than `strict: malformed = 1 while indexing the
+input`.
+
+Measured on a two-record CDM20 fixture: the refusal went from `strict:
+malformed = 1 while indexing the input` to that line plus `1 x RecordType
+"RECORD_EVENT" contradicts union index 9, which is "NetFlowObject"`.
+
+The breakdown is per cause and not per record, so two contradictions of one
+shape report `2 x` a single reason and no ordinals. Per-record ordinals would be
+a structure that grows with the input; the reason map is bounded by fixed
+tables. No schema version moved, and the line is absent from a clean trace.
+
 The test-only gate that parses every committed GraphML document now checks a
 datum's text against the `attr.type` its key declares, and resolves each graph's
 edge endpoints against that graph's own nodes. Both gaps were measured against

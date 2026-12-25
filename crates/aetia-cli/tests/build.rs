@@ -1741,3 +1741,71 @@ fn a_dropped_attribute_reaches_the_snapshot_and_both_inspect_outputs() {
     assert_eq!(json["fidelity"]["assumed_records"], 0);
     assert_eq!(json["fidelity"]["weakly_keyed_entities"], 0);
 }
+
+/// `malformed` is three causes in one number: a decode error, a CDM20 record
+/// whose `RecordType` contradicts its own union index, and an envelope that
+/// resolves to no datum branch. Pass two returns each as a
+/// `SourceError::Malformed` carrying its reason; pass one counted them and
+/// printed none, so a report said a record was damaged and never how. Two of
+/// the three are pinned here, by cause and by wording.
+#[test]
+fn a_malformed_record_is_named_by_its_cause_and_not_merely_counted() {
+    // Cause one: a CDM20 record contradicting its own union index. Neither of
+    // its two names is believed, so the reason has to carry both.
+    const WHY: &str =
+        "RecordType \"RECORD_EVENT\" contradicts union index 9, which is \"NetFlowObject\"";
+    let d = fresh("malformed_reasons");
+    let input = aetia_fixtures::cdm20_contradicting_trace(&d).expect("fixture");
+    let out = d.join("contradiction.aetia");
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Cadets,
+        BuildOptions::default(),
+    )
+    .expect("a lenient build reads past a contradiction");
+    assert_eq!(
+        line(&summary, PASS_ONE),
+        "pass one: records: 2   entities: 1   unsupported: 0   malformed: 1   \
+         duplicates: 0   kind conflicts: 0"
+    );
+    assert_eq!(
+        line(&summary, "  malformed records:"),
+        format!("  malformed records: 1 x {WHY}")
+    );
+
+    // The refusal carries it too. `strict: malformed = 1 while indexing the
+    // input` told an operator the trace was damaged and nothing about how,
+    // while the index held the reason all along.
+    let err = build(
+        std::slice::from_ref(&input),
+        &d.join("strict.aetia"),
+        SourceKind::Cadets,
+        BuildOptions {
+            strict: true,
+            ..Default::default()
+        },
+    )
+    .expect_err("strict refuses damage");
+    assert!(err.to_string().contains(WHY), "{err}");
+
+    // Cause two: a decode error, the one that also ends the read. Its reason is
+    // distinct from the contradiction's, which is why the count was worth
+    // breaking out at all.
+    let (raw, schema_path) = truncated_trace("malformed_reasons_decode");
+    let cut = build(
+        std::slice::from_ref(&raw),
+        &raw.with_file_name("o.aetia"),
+        SourceKind::Cadets,
+        BuildOptions {
+            schema: Some(&schema_path),
+            ..Default::default()
+        },
+    )
+    .expect("a lenient build salvages what it read");
+    assert!(
+        line(&cut, "  malformed records:")
+            .starts_with("  malformed records: 1 x a record could not be decoded"),
+        "a decode error must name itself as one:\n{cut}"
+    );
+}

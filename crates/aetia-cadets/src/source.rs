@@ -66,6 +66,11 @@ impl CadetsSource {
     pub fn index_unsupported_reasons(&self) -> &std::collections::HashMap<String, u64> {
         self.index.unsupported_reasons()
     }
+
+    /// Why pass one's `malformed` count is what it is, by cause.
+    pub fn index_malformed_reasons(&self) -> &std::collections::HashMap<String, u64> {
+        self.index.malformed_reasons()
+    }
 }
 
 impl Source for CadetsSource {
@@ -640,6 +645,21 @@ mod tests {
         assert_eq!(counts.entities, 1, "index 9 is a NetFlowObject");
         assert_eq!(counts.unsupported, 0);
         assert_eq!(counts.malformed, 1, "the contradiction is damage");
+        // The count alone cannot tell this cause from a decode error or an
+        // unrecognisable envelope, and pass two names all three.
+        assert_eq!(
+            source.index_malformed_reasons().values().sum::<u64>(),
+            1,
+            "pass one must say why, not only how many"
+        );
+        assert!(
+            source
+                .index_malformed_reasons()
+                .keys()
+                .any(|r| r.contains("contradicts union index 9")),
+            "got {:?}",
+            source.index_malformed_reasons()
+        );
 
         let items: Vec<_> = source.events().collect();
         assert_eq!(items.len(), 2, "got {items:?}");
