@@ -13,3 +13,5 @@ aetia-graph = { workspace = true }
 [dev-dependencies]
 aetia-fixtures = { workspace = true }
 aetia-auditd = { workspace = true }
+aetia-sysmon = { workspace = true }
+serde_json = { workspace = true }

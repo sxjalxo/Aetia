@@ -3308,25 +3308,33 @@ guarantee is not "edges are filtered by the query's observation time". It is tha
 `Timestamp(i64::MAX)` does not make the first test fail and cannot: the `Write`
 edge at t=200 caps the process's bound at 200, so the read at t=300 stays
 excluded whatever bound the query began with. The control differs only because it
-starts *at* the process, where the bound really is unconstrained. The CADETS and
-auditd tests have this shape, so both were always sound — but a reader told only
-"filtered by observation time" would predict a failure that does not exist.
+starts *at* the process, where the bound really is unconstrained. All three
+adapters' tests have this shape, so all three were always sound — but a reader
+told only "filtered by observation time" would predict a failure that does not
+exist.
 
-**Sysmon has no version of this test.** The guarantee is proven twice, against
-two structurally different adapters, and the third has landed without a third
-proof. Nothing suggests it is unsound there — the walk is the query's, not the
-adapter's — but the argument below is about independent confirmation, and two
-confirmations is what there are.
+Sysmon's version is `sysmon_false_dependency.rs`, and the shape had to change
+to get there. That adapter maps event ids 1, 3 and 11 only, so it has no file
+read to place after the write. It has `Accept`, which runs endpoint → process,
+and that is the same structure: an edge INTO the writing process, arriving
+after the write, whose source must not become an ancestor of what was written.
+Translating the property was the point — a third adapter testable only by
+reproducing another's event list would be no independent evidence. It drives
+`map_record` over records built in the test rather than a `.evtx` file, since
+the `evtx` crate reads rather than writes; nothing between a record and an edge
+is skipped, and the container parser cannot affect a property about edges and
+timestamps.
 
 Two details make the test non-circular, and any further adapter's version needs
-both.
-The process node is found by `nodes_by_pid`, asserted to match exactly one node,
-rather than by following the `Read` or `Exec` edge: finding the traversal target
-*through* an edge could mask the edge defect the test exists to detect. And the
-two find their nodes by different means, which is itself evidence that
-the tests are independent — the CDM fixtures use constant `EntityId`s and look
-nodes up by id, while the auditd adapter synthesises ids by hashing and must look
-them up by path.
+both. The process node is found by `nodes_by_pid`, asserted to match exactly
+one node, rather than by following any edge of its own graph: finding the
+traversal target *through* an edge could mask the edge defect the test exists
+to detect. And the three find their nodes by different means, which is itself
+evidence that the tests are independent — the CDM fixtures use constant
+`EntityId`s and look nodes up by id, the auditd adapter synthesises ids by
+hashing and must look them up by path, and the Sysmon endpoint has neither a
+path nor a stable id, so it is found by scanning for its node kind. Three
+adapters, three lookups, and no shared helper a single defect could fool.
 
 ### 12.1 `Source` was CADETS-shaped, and a second adapter is what proved it
 
