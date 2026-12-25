@@ -4197,10 +4197,14 @@ breakdowns under it, and every
 The reason lines say what the unsupported counts are made of; see "Known
 limits" for which are expected.
 
-`--strict` fails the build, and writes no snapshot, on exactly five
+`--strict` fails the build, and writes no snapshot, on exactly six
 conditions: a malformed record, a kind conflict, a truncated read, inputs given
-out of order, and an event the graph rejects. It never fails on `unsupported`
-or `duplicates`. Unsupported
+out of order, an event the graph rejects, and a record read under a fallback
+assumption. The last is the only one every adapter shares, because it is
+checked on the shared `assumed_records` counter rather than in any adapter's
+own arm: auditd reaches it with a `SYSCALL` that has no `arch=`, Sysmon with a
+`SystemTime` standing in for a missing `UtcTime`. It never fails on
+`unsupported` or `duplicates`. Unsupported
 records are ubiquitous in a real CADETS trace, so `--strict` is usable on real
 data.
 

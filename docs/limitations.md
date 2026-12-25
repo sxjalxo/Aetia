@@ -380,11 +380,28 @@ Stated here rather than discovered later.
   because auditd always writes `arch=` and refusing the absent case would
   reject older or incomplete logs this adapter has read correctly until now.
   The cost is that a log stripped of its `arch=` fields — by a lossy
-  pipeline, a hand-written fixture, or a converter — is mapped as x86_64
-  with no warning, and on a non-x86_64 host those edges would be wrong in the
-  way the guard exists to prevent. Nothing in a snapshot records which
-  assumption was made. Requiring the field was rejected for this change
-  alone, not on principle.
+  pipeline, a hand-written fixture, or a converter — is mapped as x86_64,
+  and on a non-x86_64 host those edges would be wrong in the way the guard
+  exists to prevent.
+
+  It is not silent, and an earlier version of this entry was wrong to say so.
+  The assumption is counted where it is APPLIED, carried in `assumed_records`,
+  persisted in the snapshot — format 7 was bumped for these three counters —
+  and read back by `inspect` on the `fidelity:` line and in its JSON. What a
+  snapshot does not say is WHICH assumption was made: the counter is shared,
+  and Sysmon reaches it by another road (a `SystemTime` standing in for a
+  missing `UtcTime`). With two sources feeding one counter, a non-zero value
+  says a value was guessed, not which one.
+
+  Requiring the field in every build is still refused, and for the original
+  reason: it would reject older or incomplete logs this adapter has read
+  correctly until now. `--strict` is where it IS refused. That flag asserts
+  the input is clean, and a guessed value is not a read one, so a build that
+  needed the assumption aborts there — before the snapshot is written, so no
+  file is left behind to be mistaken for a clean read. The check sits on the
+  shared counter rather than in the auditd arm, so it covers Sysmon's road to
+  the same counter and any later one. Neither assumption fires on the real
+  corpora measured here: E3 and the Sysmon corpus both report zero.
 
 - **A group-identity change is represented, and the mapping has never run on
   real telemetry.** `setgid`, `setregid` and `setresgid` map to a
@@ -605,8 +622,11 @@ Stated here rather than discovered later.
   nine attributes its audit reaches -- `cid`, `startTimestampNanos`, a port, a
   `userId`, `cmdLine`, `localAddress`, `remoteAddress`, `username` and an
   event's `predicateObjectPath` -- and not every value discarded),
-  `assumed_records` (records read under an explicit fallback assumption; for
-  auditd, a `SYSCALL` with no `arch=`, read as x86_64) and
+  `assumed_records` (records read under an explicit fallback assumption: for
+  auditd a `SYSCALL` with no `arch=`, read as x86_64; for Sysmon a
+  `SystemTime` standing in for a missing `UtcTime`. Two sources, one counter,
+  so it says a value was guessed and not which. `--strict` refuses a build
+  that needed either) and
   `weakly_keyed_entities` (distinct entities whose identity used a weaker key
   than the source offered). Those are values, records and entities. One weakly
   keyed entity is not better or worse than a thousand dropped attributes, and

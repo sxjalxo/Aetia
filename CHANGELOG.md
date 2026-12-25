@@ -23,6 +23,18 @@ consumed and re-reads them before trusting any later read. This costs one
 positional read per read and needs no file identity, so unlike the
 rename-then-create check it works on Windows too.
 
+`--strict` now refuses a build that needed a fallback assumption. An
+assumption is a value an adapter GUESSED where one it read should be: auditd
+reads a `SYSCALL` with no `arch=` against the x86_64 table, and Sysmon lets a
+`SystemTime` stand in for a missing `UtcTime`. Both were already counted in
+`assumed_records` and shown on `inspect`'s `fidelity:` line, which stays the
+lenient default; what changes is that `--strict`, which asserts the input is
+clean, no longer accepts one. The check is on the shared counter rather than
+in either adapter's arm, so it covers both and any later one, and it runs
+before the snapshot is written, so a refused build leaves no file behind.
+Neither assumption fires on the E3 or Sysmon corpora, which report zero.
+No schema version moves.
+
 **A created pipe no longer marks its endpoints severed** (CADETS, CDM18). The
 model has no edge for `EVENT_CREATE_OBJECT` on a `Pipe`, and for a pipe nothing
 is lost with it: the fork edge already links the processes sharing it. The event
