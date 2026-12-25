@@ -1871,3 +1871,91 @@ fn a_splice_marks_both_ends_so_an_answer_stops_claiming_to_be_whole() {
         "a spliced-away transfer must not read as a whole answer:\n{text}"
     );
 }
+
+/// `<unknown>` is what the CADETS producer writes where an object has no path.
+/// It was stored as one, so on the committed E3 snapshot `path:<unknown>`
+/// resolved to 21,355 File nodes: a selector that should name one file named
+/// 21,355 unrelated ones. Over the first 3,000,000 E3 records, 52,460 events
+/// carry it and 42,996 of those reached a File node and became its path.
+///
+/// Measured on that slice before and after: `path:<unknown>` went from 3,797
+/// matches to none, with nodes, edges, node kinds and severance identical and
+/// `path:/var/log/messages` still resolving to the same single node.
+#[test]
+fn the_producers_no_path_sentinel_does_not_become_a_path() {
+    let d = fresh("unknown_path");
+    let records = vec![
+        datum(
+            "Subject",
+            vec![
+                ("uuid", uuid(1)),
+                ("type", Value::String("SUBJECT_PROCESS".into())),
+                ("cid", Value::Long(7)),
+            ],
+        ),
+        datum("FileObject", vec![("uuid", uuid(2))]),
+        datum("FileObject", vec![("uuid", uuid(3))]),
+        // A real path, which must still attach.
+        datum(
+            "Event",
+            vec![
+                ("uuid", uuid(10)),
+                ("type", Value::String("EVENT_WRITE".into())),
+                ("subject", uuid(1)),
+                ("predicateObject", uuid(2)),
+                ("predicateObjectPath", Value::String("/tmp/real".into())),
+                ("timestampNanos", Value::Long(1000)),
+            ],
+        ),
+        // The sentinel, which must not.
+        datum(
+            "Event",
+            vec![
+                ("uuid", uuid(11)),
+                ("type", Value::String("EVENT_WRITE".into())),
+                ("subject", uuid(1)),
+                ("predicateObject", uuid(3)),
+                ("predicateObjectPath", Value::String("<unknown>".into())),
+                ("timestampNanos", Value::Long(2000)),
+            ],
+        ),
+    ];
+    let input = d.join("in.bin");
+    aetia_cadets::write_ocf(&input, &records, &schema()).expect("write");
+    let out = d.join("o.aetia");
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Cadets,
+        BuildOptions::default(),
+    )
+    .expect("build");
+    // Both files are nodes either way: a node comes from its edge, not from
+    // its path. Only the attribute differs.
+    assert_eq!(line(&summary, "nodes:"), "nodes: 3   edges: 2");
+    // Absence is not a lost value, so nothing is counted for the sentinel --
+    // the same reading `is_negative_sentinel` already applies to -1 and "-1".
+    assert_eq!(
+        line(&summary, "attributes:"),
+        "attributes: every present value was usable (0 dropped)"
+    );
+
+    let resolves = |sel: &str| {
+        let q = aetia().arg("why").arg(&out).arg(sel).output().expect("run");
+        (
+            q.status.code(),
+            String::from_utf8_lossy(&q.stdout).to_string(),
+            String::from_utf8_lossy(&q.stderr).to_string(),
+        )
+    };
+    let (code, text, _) = resolves("path:/tmp/real");
+    assert_eq!(code, Some(0), "a real path still names its file: {text}");
+    assert!(text.contains("1 match"), "{text}");
+    let (code, _, err) = resolves("path:<unknown>");
+    assert_eq!(
+        code,
+        Some(2),
+        "the sentinel must name nothing, not every pathless file"
+    );
+    assert!(err.contains("no entity matches"), "{err}");
+}

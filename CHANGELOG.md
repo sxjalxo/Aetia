@@ -12,6 +12,32 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+A CADETS `predicateObjectPath` of `<unknown>` is the producer saying the object
+has no path. It was stored as one. On the committed E3 snapshot
+`why "path:<unknown>"` resolved to **21,355 File nodes**, so a selector that
+should name one file named 21,355 unrelated ones, and every answer over them
+carried an attribute the trace never asserted. It is now read as absence, on the
+same ground `is_negative_sentinel` reads `-1` for ports and `userId`: absent is
+not a lost value, so nothing is counted for it.
+
+Measured on the first 3,000,000 E3 records: 52,460 events carry the sentinel and
+42,996 of those reached a File node and became its path. Before and after,
+`path:<unknown>` went from 3,797 matches to none, with nodes, edges, node kinds
+and severance identical and `path:/var/log/messages` still resolving to the same
+single node.
+
+The same measurement corrected a limitation that had never been measured. It
+said a socket whose event names a path loses it; over those 3,000,000 records
+every path discarded on a non-`File` target was the sentinel -- 9,464 of them,
+not one real path. The clause survives only for CDM20's named socket subtypes,
+where no E5 trace has been read, and the adapter was given no behaviour for a
+case no trace has shown.
+
+The cost, stated: angle brackets are legal in a FreeBSD path, so a file
+genuinely named `<unknown>` reads as unnamed. The comparison is exact, so one
+hypothetical file is traded against 21,355 measured false matches. Snapshots
+built before this keep the attribute; no schema version moved.
+
 Every CADETS record carrying a `CDMVersion` is now compared against the release
 the stream was opened as, not only the first one. The comparison latched, so a
 stream that changed release part-way through was not noticed and its later
