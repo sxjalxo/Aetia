@@ -484,8 +484,8 @@ Stated here rather than discovered later.
   socket's identity from its name, so it refuses one with no name rather than
   merge them all. CDM assigns every object its own `uuid`, so
   `IPC_OBJECT_SOCKET_PAIR` and `IPC_OBJECT_SOCKET_UNNAMED` objects are kept as
-  distinct nodes. The difference between the two adapters follows from where
-  identity comes from.
+  distinct nodes. The difference between these two follows from where identity
+  comes from; Sysmon has no part in it, since it maps no unix sockets.
 - **Socket operations on a CDM20 IPC object are gaps.** `EVENT_SENDTO`,
   `EVENT_RECVFROM`, `EVENT_SENDMSG`, `EVENT_RECVMSG`, `EVENT_CONNECT` and
   `EVENT_ACCEPT` have no legal edge against a `Pipe`, whose only edges are

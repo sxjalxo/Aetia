@@ -129,11 +129,12 @@ reads no adapter, because its inputs are a finished snapshot and a label file.
 
 ### Enforced boundaries
 
-1. **Every adapter depends on `aetia-model` only.** Neither `aetia-cadets` nor
-   `aetia-auditd` can name `Graph`, `GraphBuilder`, or any query type. A
+1. **Every adapter depends on `aetia-model` only.** None of `aetia-cadets`,
+   `aetia-auditd` and `aetia-sysmon` can name `Graph`, `GraphBuilder`, or any
+   query type — none of them declares `aetia-graph` as a dependency at all. A
    source-specific concept therefore cannot reach the graph layer: it is a
    compile error, not a review habit. This is the boundary a second adapter was
-   written to test; §12 is the result.
+   written to test; §12 is the result, and the third adapter met it unchanged.
 2. **`aetia-query` uses `aetia-graph`'s public API only.** If a query needs an
    internal CSR array, a meaningful accessor must be added to `Graph`. This
    check continuously validates the "stable query API" claim.
@@ -177,11 +178,15 @@ No graph library, no database, no async runtime.
 - `Timestamp(i64)` — nanoseconds since the Unix epoch. Monotonicity of the
   input is not assumed; ordering is established during `freeze()`.
 
-  Both adapters honour that unit, but a source's own resolution may be coarser
-  than the unit it is stored in. auditd record headers carry three fractional
+  All three adapters honour that unit, but a source's own resolution may be
+  coarser than the unit it is stored in, and they do not agree on it. CADETS
+  carries nanoseconds natively. auditd record headers carry three fractional
   digits, so an auditd timestamp is **milliseconds stored as nanoseconds** —
-  exact to the millisecond and no finer. A reader comparing graphs built by the
-  two adapters needs that, and it is why Appendix C scales a millisecond
+  exact to the millisecond and no finer. Sysmon is fixed at neither: its parser
+  accepts nought to nine fractional digits and scales whatever it is given, so
+  the resolution is whatever the record carried and is not a property of the
+  adapter. A reader comparing graphs built by different adapters needs that,
+  and it is why Appendix C scales a millisecond
   remainder by 1,000,000 rather than parsing a nanosecond field. Nanoseconds
   also overflow `i64` in the year **2262**, where milliseconds did not; the
   arithmetic is checked, so a header past that bound is reported as damage
@@ -3303,18 +3308,33 @@ guarantee is not "edges are filtered by the query's observation time". It is tha
 `Timestamp(i64::MAX)` does not make the first test fail and cannot: the `Write`
 edge at t=200 caps the process's bound at 200, so the read at t=300 stays
 excluded whatever bound the query began with. The control differs only because it
-starts *at* the process, where the bound really is unconstrained. Both adapters'
-tests have this shape, so both were always sound — but a reader told only
-"filtered by observation time" would predict a failure that does not exist.
+starts *at* the process, where the bound really is unconstrained. All three
+adapters' tests have this shape, so all three were always sound — but a reader
+told only "filtered by observation time" would predict a failure that does not
+exist.
 
-Two details make the test non-circular, and a third adapter's version needs both.
-The process node is found by `nodes_by_pid`, asserted to match exactly one node,
-rather than by following the `Read` or `Exec` edge: finding the traversal target
-*through* an edge could mask the edge defect the test exists to detect. And the
-two adapters find their nodes by different means, which is itself evidence that
-the tests are independent — the CDM fixtures use constant `EntityId`s and look
-nodes up by id, while the auditd adapter synthesises ids by hashing and must look
-them up by path.
+Sysmon's version is `sysmon_false_dependency.rs`, and the shape had to change
+to get there. That adapter maps event ids 1, 3 and 11 only, so it has no file
+read to place after the write. It has `Accept`, which runs endpoint → process,
+and that is the same structure: an edge INTO the writing process, arriving
+after the write, whose source must not become an ancestor of what was written.
+Translating the property was the point — a third adapter testable only by
+reproducing another's event list would be no independent evidence. It drives
+`map_record` over records built in the test rather than a `.evtx` file, since
+the `evtx` crate reads rather than writes; nothing between a record and an edge
+is skipped, and the container parser cannot affect a property about edges and
+timestamps.
+
+Two details make the test non-circular, and any further adapter's version needs
+both. The process node is found by `nodes_by_pid`, asserted to match exactly
+one node, rather than by following any edge of its own graph: finding the
+traversal target *through* an edge could mask the edge defect the test exists
+to detect. And the three find their nodes by different means, which is itself
+evidence that the tests are independent — the CDM fixtures use constant
+`EntityId`s and look nodes up by id, the auditd adapter synthesises ids by
+hashing and must look them up by path, and the Sysmon endpoint has neither a
+path nor a stable id, so it is found by scanning for its node kind. Three
+adapters, three lookups, and no shared helper a single defect could fool.
 
 ### 12.1 `Source` was CADETS-shaped, and a second adapter is what proved it
 
@@ -5244,7 +5264,8 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    minimum and maximum.
 10. **Timestamps are exact to the millisecond and no finer**, and the representable
     range ends in the year 2262. Both are stated in §4, where a reader comparing
-    the two adapters' graphs will look.
+    one adapter's graphs with another's will look. The millisecond bound is
+    auditd's own, not the model's: §4 says what each adapter carries.
 11. **`--schema` is refused, not ignored.** `--limit` bounds framed lines,
     whether the log is read once, followed or streamed. Stated in §7.
 
