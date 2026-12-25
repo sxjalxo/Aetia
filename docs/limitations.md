@@ -504,6 +504,38 @@ Stated here rather than discovered later.
   never defined`, or `whose subject was never defined`, which the taxonomy
   otherwise calls damage. The entity lines of the build summary show what was
   refused; they do not say which events named it.
+
+  **On E3 it never fires**, and [the E3 run](e3-run.md) already records the
+  zero -- there as evidence that reading the three inputs as one trace worked,
+  since parts 2 and 3 built separately would be full of these drops. Read
+  against the refusal counts it also bounds THIS entry, which is the reading
+  the two documents never put together. A rebuild at the current format
+  confirms both halves: 13,911,713 records, 33,063 entity records refused
+  (33,062 `SrcSinkObject` and one `Host`), and 6,579,155 unsupported events
+  across 35 distinct reasons that sum to exactly that total, so the reason map
+  accounts for every one. Not one is a "never defined" -- each is an edge the
+  model refuses (`EVENT_CLOSE on File`, 1,972,582) or a record with no
+  predicate object (`EVENT_FCNTL`, 1,456,899). Entity records were refused and
+  no event reported an undefined reference, so no mapped event in E3 named a
+  refused entity: the types refused there are not the types its events name.
+
+  The mechanism is real, and the fixtures exercise it -- `aetia-fixtures`
+  builds a trace whose `EVENT_WRITE` names an undefined subject. What the
+  measurement settles is its frequency on real data, which is zero, and
+  therefore what a fix would be worth. Separating the two cases exactly means
+  remembering the ID of every refused record, since the index counts refusals
+  by reason and keeps no IDs: an event asking for an unknown ID cannot tell a
+  refusal from a reference to a record that was never in the trace. That is a
+  per-entity structure, in the class this document already warns about above,
+  bought to disambiguate no observed events. It has not been built for that
+  reason, and this paragraph is the reason rather than an oversight.
+
+  It would fire where a refused type IS one the events reference -- the
+  `IpcObject` and thread cases named above, which belong to CDM20. No E5 trace
+  has been read (see the CDM20 entry above), so that case cannot be measured
+  yet. Anyone who reads one should check this count first: a nonzero "never
+  defined" on a trace that also refused entity records is the signal that this
+  conflation has started to matter.
 - **A CDM20 record whose `RecordType` contradicts its union index is counted,
   and the reason is never printed.** It is damage, and the read goes on past
   it. The CADETS build prints `malformed` as a bare count, so the reason, which
