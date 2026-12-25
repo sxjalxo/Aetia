@@ -12,6 +12,17 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+A followed auditd log that is truncated and regrown past the reader's offset
+inside one poll now stops the follow as `rotation`, instead of resuming in the
+middle of a record. Previously those bytes were appended to whatever partial
+line was buffered and the join was yielded as an ordinary line: a record that
+was never written, usually counted unparseable but not always. Neither
+existing check could see it, because the file is tall again and an in-place
+truncation keeps the inode, so the reader now keeps the last 64 bytes it
+consumed and re-reads them before trusting any later read. This costs one
+positional read per read and needs no file identity, so unlike the
+rename-then-create check it works on Windows too.
+
 **A created pipe no longer marks its endpoints severed** (CADETS, CDM18). The
 model has no edge for `EVENT_CREATE_OBJECT` on a `Pipe`, and for a pipe nothing
 is lost with it: the fork edge already links the processes sharing it. The event

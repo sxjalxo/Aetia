@@ -333,33 +333,42 @@ Stated here rather than discovered later.
     Windows is not a deployment. Where no identity is reported the check is
     disabled rather than failed, and the read ends as `idle` as before.
   - *Truncate, then regrow past the old offset within one poll* (100 ms) is
-    not detected and is worse, because it is not merely unnoticed. The handle's
-    position now points into the middle of different content, so the next read
-    returns bytes from mid-record. They are appended to any partial line
-    already buffered and the splice is yielded as an ordinary line. The length
-    check never fires, because the file is no longer short. The spliced line
-    is almost certainly counted unparseable, since the parser requires a
-    `type=` and an `msg=audit(...)` header, but almost certainly is not
-    never. No stop reason or count reveals that this happened.
+    detected, by a check on content rather than on metadata. The reader keeps
+    the last 64 bytes it consumed and re-reads them at their own offset before
+    it trusts the bytes of any later read. A file emptied and refilled under
+    the handle no longer holds them, so the read is refused and the follow
+    stops as `rotation`.
 
-  The third case is not fixed, and cannot be by polling. An earlier version
-  of this document said it needed per-platform file identity; that was wrong,
-  and worth stating plainly because it sent an issue down the wrong path.
-  Truncating a file does not change its identity -- `copytruncate` and
-  `open(O_TRUNC)` both work in place, leaving `dev` and `ino` untouched -- so
-  the check added for the case above is invariant across precisely the event
-  this one is. Nor does any other metadata field reveal it: the length went
-  up rather than down, and both mtime and ctime advance on ordinary writes.
-  Between two observations the file was emptied and refilled, and neither
-  observation can show it. Checking more often does not help, because the
-  whole truncate-and-regrow can land inside one sleep. `tail -F` has the same
-  hole. Closing it needs event-based watching, `inotify` or `fanotify`, which
-  is Linux-only and contradicts the deliberate absence of an async runtime
-  here. A metadata check on non-zero reads was also considered and rejected:
-  placed correctly, it collides with the invariant that anything buffered at
-  a read-path stop contains no newline, since bytes from the new file can
-  carry one, and breaking that invariant is what produced a miscounted
-  partial line during development.
+    The check had to be on content, and the reasoning that says so is worth
+    keeping because two earlier readings of this case were wrong. It is not a
+    polling problem: checking more often does not help, since the whole
+    truncate-and-regrow can land inside one sleep, and `tail -F` has the same
+    hole. Nor is it an identity problem, which an earlier version of this
+    document claimed and which sent an issue down the wrong path: truncating a
+    file does not change its identity, because `copytruncate` and
+    `open(O_TRUNC)` both work in place and leave `dev` and `ino` untouched.
+    No metadata field reveals it either -- the length went up rather than
+    down, and both mtime and ctime advance on ordinary writes. Between two
+    observations the file was emptied and refilled, and no observation OF THE
+    FILE'S METADATA can show it. What can show it is the content the reader
+    already consumed, which the refill necessarily replaced.
+
+    Where the check is placed is load-bearing. A metadata check on non-zero
+    reads was considered and rejected during an earlier pass, because placed
+    after the new bytes are buffered it collides with the invariant that
+    anything held at a read-path stop contains no newline: bytes from the new
+    file can carry one, and breaking that invariant miscounted a partial line
+    during development. The content check runs BEFORE the read's bytes are
+    appended, so the buffer still holds only the old unterminated line and the
+    invariant survives. A test pins it.
+
+    Two bounds. A refill whose first 64 bytes at that offset are identical to
+    what was consumed is not detected, which is sound: nothing is spliced if
+    nothing changed. And unlike the identity check above, this one needs no
+    file identity, so it works on Windows -- it closes there the only one of
+    these three cases that was ever likely to matter, though following an
+    auditd log live on Windows is still not a deployment.
+
 - **A SYSCALL record with no `arch=` is assumed to be x86_64, and that is an
   assumption rather than a reading.** The adapter's syscall numbers are
   x86_64's, so a record naming any other architecture is refused outright:
