@@ -474,6 +474,19 @@ fn render_auditd_counts(a: AuditdCounts) -> String {
         "path-only files: {}   pid generations: {}",
         a.weakly_keyed_entities, a.pid_generations
     );
+    // Sizes of the two structures that grow for the life of the read and are
+    // never pruned. A file read bounds them by its own length; a follow or a
+    // stream does not, so these are what an operator watches. `reopened
+    // serials` above counts events and tracks neither: a log where no serial
+    // returns reports zero reopens while the closed set keeps growing. The
+    // set holds DISTINCT serials displaced by a later group, so it trails the
+    // group count by the one group the end of input closes, and a repeated
+    // serial adds nothing -- it is a memory figure, not a second group count.
+    let _ = writeln!(
+        s,
+        "retained: closed serials: {}   drop reasons: {}",
+        a.closed_serials, a.drop_reasons
+    );
     match (a.first_ts, a.last_ts) {
         (Some(first), Some(last)) => {
             let _ = writeln!(
@@ -1364,6 +1377,10 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             gap_groups: 1,
             unsupported_groups: 0,
             reopened_serials: 0,
+            // Two groups closed, and the gap group contributed the one
+            // reason, so the retained line has something to show.
+            closed_serials: 2,
+            drop_reasons: 1,
             assumed_records: 0,
             weakly_keyed_entities: 0,
             pid_generations: 0,
@@ -1553,6 +1570,19 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     /// zero. `0 .. 0` would read as the epoch — a measured instant. Only an
     /// input with no representable timestamp anywhere reaches this branch, so
     /// it is driven here with synthetic counts.
+    /// The sizes of the two structures a follow or a stream can grow
+    /// without end reach the report. Pinned as a line rather than as two
+    /// numbers because the whole value of this is an operator SEEING it
+    /// while a read is running.
+    #[test]
+    fn the_retained_sizes_are_reported() {
+        let s = render_auditd_counts(auditd_counts());
+        assert!(
+            s.contains("retained: closed serials: 2   drop reasons: 1\n"),
+            "{s}"
+        );
+    }
+
     #[test]
     fn an_absent_timestamp_range_is_none_not_zero_to_zero() {
         let s = render_auditd_counts(auditd_counts());

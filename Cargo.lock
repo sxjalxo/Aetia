@@ -122,6 +122,8 @@ dependencies = [
  "aetia-fixtures",
  "aetia-graph",
  "aetia-model",
+ "aetia-sysmon",
+ "serde_json",
 ]
 
 [[package]]
