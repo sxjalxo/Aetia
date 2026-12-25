@@ -3997,8 +3997,9 @@ a normal build, which is the argument that distinguishes it from `evtx`. The
 parser has every check enabled and, beyond well-formedness, asserts what a
 well-formed document can still get wrong: one `<graphml>` root, every `<key>`
 before the first `<graph>`, unique key ids, unique node and edge ids, every
-`<data>` key declared and declared `for` the element that encloses it, and every
-edge endpoint resolving to a node **of its own graph**. A test drives the gate
+`<data>` key declared and declared `for` the element that encloses it, every
+datum's text matching the `attr.type` its key declares, and every edge endpoint
+resolving to a node **of the graph that holds the edge**. A test drives the gate
 against deliberately bad documents to show it rejects them and says why.
 
 Golden files in `crates/aetia-cli/tests/golden/` pin a `why` on a
@@ -4008,19 +4009,30 @@ existing output moved. Further tests pin byte-stability across two runs, a negat
 as a valid document, one `<graphml>` root for a multi-match selector, and the
 replacement count across graphs at the dispatch site.
 
-**Two limits of the gate, stated here and not left implied:**
+**Two limits the gate used to carry, and the one that remains.**
 
-1. It does **not** check that a datum's text matches its key's declared
-   `attr.type`. A `boolean` key holding `maybe` would pass. What holds the types
-   is the renderer, not the gate: a number is formatted from a number and a flag
-   from `flag(bool)`, and each integer key is declared `int` or `long` by the
-   width rule of 13.4.3 against the Rust type under it. Nothing verifies that
-   rule mechanically; the goldens pin the declarations, and a test would have to
-   be written to check a value against its declared width.
-2. A `<graph>` nested inside a `<node>`, which GraphML permits but this renderer
-   never emits, would **mis-scope the endpoint check**, which tracks one current
-   graph. The gate is a check on this renderer's output, not a conformance
-   validator for arbitrary GraphML.
+A datum's text is now checked against the `attr.type` its key declares.
+`boolean` accepts `true`, `false`, `0` and `1` and nothing else, `int` must fit
+32 bits and `long` 64 so the width rule of 13.4.3 is enforced at the narrow end,
+and a key declaring a type GraphML does not define is rejected on the
+declaration. A key that declares no type promises nothing and is not checked.
+
+Endpoint resolution keeps one frame per open `<graph>`, so a `<graph>` nested
+inside a `<node>` — which GraphML permits and this renderer never emits —
+resolves its own edges and never stands in for the graph around it. The old
+single current graph was worse than imprecise: a nested graph emptied the one
+node and edge set, which took the enclosing graph's pending edges with it, so a
+document with a dangling endpoint was **accepted**; and where the check did run
+across a nesting it named a legitimate node as the defect. Both were measured
+against the parser as it stood rather than argued from reading it.
+
+**What remains:** the gate reads the document against the document's own
+declarations, never the declarations against the model behind them. A `pid`
+declared `string`, or a `long` key whose Rust type is `u32`, would both pass, so
+the choice of declared type is still held by the renderer and pinned by the
+golden files. It is a check on this renderer's output and not a conformance
+validator for arbitrary GraphML: `<default>`, `<port>`, `<hyperedge>` and
+`edgedefault` go unexamined, and `attr.name` is not required.
 
 ### 13.9 What this does not do
 
