@@ -748,19 +748,56 @@ Stated here rather than discovered later.
   deduplicated edge's `rec#` (the smallest offset in its list) may name a
   different record than a `--no-dedupe` build names for the same edge. Within
   one file the offsets are the log's own record numbers and resolve exactly.
-- **A GraphML export is built in memory, in one `String`.** `--format graphml`
-  accumulates the whole document before writing it, as the JSON document does.
+- **A GraphML export is built in memory, in one `String`, and the JSON export
+  costs far more.** `--format graphml` accumulates the whole document before
+  writing it. So does the JSON document, and measurement below shows the two
+  are not comparable in what that costs.
   The measured size of the problem is the `why path:/tmp/vUgefal` closure on the
   E3 trace: **7,296 nodes**, and **280,584 edges** against a `--no-dedupe` build
   (104,110 in a default one), per [the E3 run](e3-run.md). Every edge is its own
   `<edge>` element, since the export applies no display collapse. §3.1's
   evaluated result of 7,301 nodes is, by `design.md` §10's cross-check between
   two separately executed runs and not a measurement of its composition, that
-  closure plus the five nodes its forward anchor adds. **What was not
-  measured:** the export has not been run against the E3 snapshot, so
-  there is no byte size or peak-memory figure for it; 280,584 is a count of edges and nothing more. There is no streaming
-  writer because nothing has needed one, and writing one now would be the only
-  part of the export with no measurement behind it.
+  closure plus the five nodes its forward anchor adds.
+
+  **It has now been run, and the concern was aimed at the wrong format.** On
+  one machine, release build, against the format-10 E3 snapshot, with the peak
+  taken as the process's peak working set:
+
+  | build | format | document | wall | peak |
+  | --- | --- | --- | --- | --- |
+  | default | graphml | 34,432,916 B (32.8 MiB) | 0.28 s | 158.5 MiB |
+  | default | json | 31,886,174 B (30.4 MiB) | 1.01 s | 523.9 MiB |
+  | default | text | 16,791,405 B (16.0 MiB) | 0.19 s | 70.3 MiB |
+  | `--no-dedupe` | graphml | 82,490,568 B (78.7 MiB) | 0.59 s | 366.7 MiB |
+  | `--no-dedupe` | json | 69,183,312 B (66.0 MiB) | 2.41 s | 1,206.9 MiB |
+
+  Both closures reproduce the counts above exactly -- 7,296 nodes with 104,110
+  edges deduped and 280,584 without -- which is what says the figures describe
+  the answer this entry is about.
+
+  This entry used to put the two exports side by side as though accumulating
+  a document cost them the same. It does not. **JSON peaks at 3.3 times
+  GraphML for a document 7% smaller**, and takes four times as long; the
+  ratio held at 3.30 and 3.29 across the two builds and was stable to 0.1 MiB
+  over three repeats. The mechanism is visible in the renderers: `graphml.rs`
+  pushes text straight into one `String`, while `json.rs` builds a
+  `serde_json::Value` for every node and every edge -- 111,406 maps for the
+  deduped answer -- and serialises the tree only afterwards, so the `Value`
+  tree and the rendered text are both resident at the peak.
+
+  So **a 66 MiB JSON answer costs 1.2 GiB of resident memory**, and if a
+  streaming writer is ever warranted it is the JSON path that needs it first.
+  There is still no streaming writer anywhere, and nothing here says one is
+  needed: a query answer this size is already an unusual ask, and the figures
+  are from one machine and one closure. What has changed is that the decision
+  now has numbers under it rather than none.
+
+  One caveat on the peak: the snapshot is read through a memory map, so the
+  process's working set includes mapped snapshot pages as well as the
+  document. GraphML's 158.5 MiB sits just under the 161 MB snapshot for that
+  reason. The ~365 MiB by which JSON exceeds it is allocation, and that
+  difference is the figure to read, not either peak on its own.
 - **A GraphML export can alter a value, and says so only in a count.** XML 1.0
   forbids the C0 control characters other than tab, newline and carriage return,
   and U+FFFE and U+FFFF, and no escaping makes them legal. Each is replaced with
