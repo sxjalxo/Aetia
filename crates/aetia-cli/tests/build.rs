@@ -1809,3 +1809,65 @@ fn a_malformed_record_is_named_by_its_cause_and_not_merely_counted() {
         "a decode error must name itself as one:\n{cut}"
     );
 }
+
+/// `EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` move data between two
+/// descriptors and this model has no edge for any of them. They used to
+/// attribute nothing, so the loss reached the drop breakdown and stopped there:
+/// on this fixture the build reported `severed nodes: 0` and `why pid:100`
+/// reported `complete: true`, with a transfer between the process and the pipe
+/// missing from the answer.
+///
+/// The direction is unknowable here -- CDM puts the second descriptor in
+/// `predicateObject2`, which this adapter does not read -- so both ends are
+/// marked both ways. Over-attribution can only make an answer look less
+/// complete than it is.
+#[test]
+fn a_splice_marks_both_ends_so_an_answer_stops_claiming_to_be_whole() {
+    let d = fresh("splice");
+    let input = aetia_fixtures::cdm20_splice_trace(&d).expect("fixture");
+    let out = d.join("splice.aetia");
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Cadets,
+        BuildOptions::default(),
+    )
+    .expect("build");
+    // The write is the modelled flow that gives both entities a node. Without
+    // it the splice would have nowhere to put a mark, and this would be
+    // testing `unattributable drops` instead.
+    assert_eq!(line(&summary, "nodes:"), "nodes: 2   edges: 1");
+    assert_eq!(
+        line(&summary, "  unsupported events:"),
+        "  unsupported events: 1 x EVENT_SPLICE on Pipe"
+    );
+    assert_eq!(
+        line(&summary, "severed nodes:"),
+        "severed nodes: 2 (inbound 2, outbound 2; a node both ways is counted \
+         once here and in each direction)"
+    );
+    // The drop names an attribution now, so the counter for drops that name
+    // nothing stays silent.
+    assert!(
+        !summary.contains("drops naming nothing"),
+        "a splice names both of its ends:\n{summary}"
+    );
+
+    // What the marks are for. This is the assertion the limitation was about:
+    // the answer no longer claims to be whole.
+    let q = aetia()
+        .arg("why")
+        .arg(&out)
+        .arg("pid:100")
+        .output()
+        .expect("run");
+    let text = String::from_utf8_lossy(&q.stdout);
+    assert!(
+        text.contains("severance: EVENT_SPLICE on Pipe"),
+        "the frontier must say what cut it:\n{text}"
+    );
+    assert!(
+        text.contains("complete: false"),
+        "a spliced-away transfer must not read as a whole answer:\n{text}"
+    );
+}
