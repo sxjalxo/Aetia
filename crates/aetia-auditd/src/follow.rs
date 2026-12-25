@@ -56,6 +56,36 @@ fn id_at_path(p: &Path) -> std::io::Result<Option<FileId>> {
     Ok(id_from(&f.metadata()?))
 }
 
+/// How many consumed bytes to keep as a witness of the content under the
+/// handle. A truncation that regrows past our offset inside one poll is
+/// invisible to both other checks — the file is tall again, so nothing looks
+/// short, and `copytruncate` keeps the inode — but it cannot hide from the
+/// bytes themselves. 64 is far below any real record, so the compare is
+/// against content, not against a boundary.
+const ANCHOR: usize = 64;
+
+/// Read at an absolute offset without disturbing the sequential position.
+#[cfg(unix)]
+fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    f.read_at(buf, off)
+}
+
+/// Windows has no `read_at`: `seek_read` moves the file pointer, so the
+/// caller's position is saved and restored around it. Unlike the identity
+/// check above, this one works here, so the anchor closes on Windows a gap
+/// that `id_from` has to concede.
+#[cfg(not(unix))]
+fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
+    use std::io::{Seek, SeekFrom};
+    use std::os::windows::fs::FileExt;
+    let mut f = f;
+    let here = (&mut f).stream_position()?;
+    let got = f.seek_read(buf, off);
+    (&mut f).seek(SeekFrom::Start(here))?;
+    got
+}
+
 /// Whether a probe of the path says the handle we hold is no longer the
 /// log. Split out as a pure function so the decision is covered on every
 /// platform, including those where `id_from` reports nothing and the
@@ -80,6 +110,10 @@ fn path_says_rotated(open: FileId, probe: &std::io::Result<Option<FileId>>) -> b
 pub enum FollowEnd {
     Limit,
     Idle,
+    /// The file under the handle is no longer the one being followed:
+    /// shrunk, renamed away, or emptied and refilled. The last is found by
+    /// content, not by metadata, because a refill past our offset leaves
+    /// length and identity both unchanged.
     Rotation,
     Error,
     /// More than `MAX_UNFRAMED` bytes held with no line terminator. The
@@ -122,6 +156,10 @@ pub struct FollowReader {
     /// Bytes read so far. Compared against the file's length to notice a
     /// truncation under the open handle.
     offset: u64,
+    /// The last `ANCHOR` bytes consumed, re-checked against the file before
+    /// any later read is trusted. Empty until the first byte arrives, when
+    /// there is nothing yet to splice onto.
+    anchor: Vec<u8>,
     /// Bytes read but not yet terminated by a newline.
     partial: Vec<u8>,
     /// How much of `partial` has already been searched for a newline.
@@ -157,6 +195,7 @@ impl FollowReader {
             path: path.to_path_buf(),
             id,
             offset: 0,
+            anchor: Vec::new(),
             partial: Vec::new(),
             scanned: 0,
             line: String::new(),
@@ -188,6 +227,33 @@ impl FollowReader {
     /// Latch the reason and account for anything still buffered.
     /// Idempotent: the first reason wins, so a later call cannot relabel
     /// the stop.
+    /// Whether the bytes already consumed are still what the file holds at
+    /// that position. This is the only check that can see an in-place
+    /// truncation: length cannot, because the file regrew, and identity
+    /// cannot, because the inode never changed.
+    ///
+    /// `Err(())` means the probe itself could not run, which decides nothing.
+    fn anchor_holds(&self) -> Result<bool, ()> {
+        if self.anchor.is_empty() {
+            return Ok(true);
+        }
+        let Some(at) = self.offset.checked_sub(self.anchor.len() as u64) else {
+            return Ok(true);
+        };
+        let mut buf = vec![0u8; self.anchor.len()];
+        let mut got = 0;
+        while got < buf.len() {
+            match read_at(&self.file, &mut buf[got..], at + got as u64) {
+                // Short of what we already consumed: the content is gone.
+                Ok(0) => return Ok(false),
+                Ok(n) => got += n,
+                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(()),
+            }
+        }
+        Ok(buf == self.anchor)
+    }
+
     fn stop(&mut self, why: FollowEnd) {
         if self.end.is_some() {
             return;
@@ -311,9 +377,35 @@ impl FollowReader {
                     std::thread::sleep(POLL.min(self.bounds.idle - waited));
                 }
                 Ok(n) => {
+                    // Before these bytes are trusted, confirm the content we
+                    // already consumed is still there. A file truncated and
+                    // regrown past our offset hands back a read from the
+                    // middle of a different record, and appending it to a
+                    // partial line would yield a record that was never
+                    // written. Losing input is a drop this adapter counts;
+                    // inventing input is not something a later reader could
+                    // ever detect.
+                    match self.anchor_holds() {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.stop(FollowEnd::Rotation);
+                            return None;
+                        }
+                        // A probe that could not run decides nothing, exactly
+                        // as a failed identity probe decides nothing.
+                        Err(()) => {}
+                    }
                     self.offset += n as u64;
                     self.last_byte = Instant::now();
                     self.partial.extend_from_slice(&buf[..n]);
+                    let keep = n.min(ANCHOR);
+                    if keep == ANCHOR {
+                        self.anchor.clear();
+                    } else if self.anchor.len() + keep > ANCHOR {
+                        let drop = self.anchor.len() + keep - ANCHOR;
+                        self.anchor.drain(..drop);
+                    }
+                    self.anchor.extend_from_slice(&buf[n - keep..n]);
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => {
@@ -547,6 +639,77 @@ mod tests {
             .truncate(true)
             .open(&p)
             .expect("truncate");
+        assert_eq!(r.next_line(), None);
+        assert_eq!(r.end(), Some(FollowEnd::Rotation));
+    }
+
+    /// Truncate, then regrow past the old offset before the next read.
+    /// Neither existing check can see this: the file is tall again, so the
+    /// length check passes, and `copytruncate` keeps the inode, so the
+    /// identity check passes too. Without an anchor the handle resumes mid
+    /// record and splices bytes of a new record onto a partial line of an
+    /// old one, yielding the join as an ordinary line — fabricated input,
+    /// which is worse than input lost.
+    #[test]
+    fn a_truncate_and_regrow_within_one_poll_is_a_rotation_not_a_spliced_line() {
+        let p = fresh("regrow.log", b"a\nPARTIAL");
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(r.next_line(), Some("a"));
+        // Longer than the reader's offset, so nothing ever looks short.
+        std::fs::write(&p, b"type=NEW msg=audit(9.9:9): name=\"/replaced\"\n").expect("regrow");
+        assert_eq!(
+            r.next_line(),
+            None,
+            "no line may be built from content the handle did not read in order"
+        );
+        assert_eq!(r.end(), Some(FollowEnd::Rotation));
+        // The invariant this design had to respect: whatever is buffered at a
+        // read-path stop carries no newline. The check runs BEFORE the new
+        // bytes are appended, so only the old partial is held. A check placed
+        // after them could buffer a newline and miscount the partial line,
+        // which is why `limitations.md` had rejected the metadata variant.
+        // Exactly one partial line is held, and it is the OLD one: the
+        // check ran before the new bytes could add a newline to it.
+        assert_eq!(r.partial_at_stop(), 1);
+    }
+
+    /// The anchor must not cost a legitimate follow. Ordinary appends leave
+    /// consumed bytes untouched, so many reads in a row have to pass the
+    /// check — a false rotation here would stop a healthy log, which is a
+    /// worse failure in practice than the splice this guards against.
+    #[test]
+    fn repeated_appends_past_the_anchor_are_never_a_rotation() {
+        let p = fresh("appends.log", b"first\n");
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(r.next_line(), Some("first"));
+        // Each append is longer than ANCHOR, so the witness is fully
+        // replaced every round rather than merely shifted.
+        let mut want = vec!["first".to_string()];
+        for i in 0..5 {
+            let line = format!("{}{}\n", "x".repeat(ANCHOR + 7), i);
+            append(&p, line.as_bytes());
+            want.push(line.trim_end().to_string());
+        }
+        let mut got = vec!["first".to_string()];
+        got.extend(drain(&mut r));
+        assert_eq!(got, want, "every appended line arrives");
+        assert_eq!(
+            r.end(),
+            Some(FollowEnd::Idle),
+            "a growing log ends as idle, never as rotation"
+        );
+    }
+
+    /// Regrown to exactly the old length, so even a length check taken at the
+    /// right moment would see nothing. Only the content differs.
+    #[test]
+    fn a_regrow_to_the_same_length_with_different_content_is_a_rotation() {
+        let p = fresh("samelen.log", b"aaaa\nbbbb\n");
+        let mut r = FollowReader::open(&p, bounds(None)).expect("open");
+        assert_eq!(r.next_line(), Some("aaaa"));
+        assert_eq!(r.next_line(), Some("bbbb"));
+        std::fs::write(&p, b"cccc\ndddd\n").expect("regrow");
+        append(&p, b"eeee\n");
         assert_eq!(r.next_line(), None);
         assert_eq!(r.end(), Some(FollowEnd::Rotation));
     }
