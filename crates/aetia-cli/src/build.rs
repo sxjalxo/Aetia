@@ -340,13 +340,27 @@ fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
         return s;
     }
     if a.read_capped {
+        // Whether a group was actually cut is now known, so it is stated
+        // rather than assumed: the cap can land on a group boundary, and this
+        // line used to describe a cut group either way. Which it is decides
+        // whether the `damaged` tally on the groups line can be compared with
+        // an unbounded run's, so it is the difference an operator acts on.
+        let cut = if a.capped_mid_group {
+            "The cap landed INSIDE a group. That group was accounted for from the lines it got, \
+             so an event there can be thinner than the log supports: a SYSCALL whose PATH line \
+             fell past the cap maps without the name it would have had, and is counted `damaged` \
+             with everything the log really did truncate. At most one group is open at a time, so \
+             exactly one group is affected and the `damaged` count is comparable with an \
+             unbounded run's to within that one."
+        } else {
+            "The cap landed on a group boundary, so no group was cut and every group counted here \
+             got all the lines the log gave it. The `damaged` count is comparable with an \
+             unbounded run's for the lines that were read."
+        };
         let _ = writeln!(
             s,
             "CUT SHORT BY LIMIT: stopped after {n} lines; counts describe the bounded run, not \
-             the whole log. The group still open at the cut was accounted for from the lines it \
-             got, so an event there can be thinner than the log supports: a SYSCALL whose PATH \
-             line fell past the cap maps without the name it would have had. The snapshot is a \
-             partial read."
+             the whole log. {cut} The snapshot is a partial read."
         );
     } else {
         // Said rather than left silent: an operator who passed --limit and
@@ -1409,6 +1423,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             last_ts: None,
             drained: true,
             read_capped: false,
+            capped_mid_group: false,
             follow_end: None,
             stream_end: None,
             follow_records: 0,
