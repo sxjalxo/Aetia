@@ -584,8 +584,27 @@ Stated here rather than discovered later.
   an event built from it can be thinner than the log supports: a SYSCALL whose
   PATH line fell past the cap maps without the name it would have had. Such a
   group does reach a counter — an `openat` with no PATH line is counted
-  `damaged` on the build's `groups:` line — but no counter says the cap is why,
-  so a bounded run's damage count cannot be compared with an unbounded one's.
+  `damaged` on the build's `groups:` line — and **the report now says whether
+  the cap is why**. The `CUT SHORT BY LIMIT` line distinguishes a cap that
+  landed inside a group from one that fell on a boundary, so a bounded run's
+  damage count is comparable with an unbounded one's to within the single
+  group a cap can cut.
+
+  It is decided from the INPUT, at open, beside the flag that decides whether
+  the cap cuts at all: the line at the cap and the line after it either share a
+  serial or they do not. A read file is resident, so that comparison is exact
+  and costs nothing, and no line past the cap enters the graph. What cannot
+  serve is the obvious proxy, "a group was still open when the read stopped":
+  the grouper closes a group only when a different serial arrives, so the last
+  group of a bounded read is ALWAYS still open, cut or not. On the clean
+  fixture `--limit 3` cuts group 3 and reports `damaged: 1`; `--limit 4`
+  reaches the same three groups with `damaged: 0`. One line apart, and the
+  open-group proxy would have called both a cut.
+
+  A followed or streamed read reports false here and keeps the gap. A stream
+  cannot look past its own cap without blocking for a line that may never
+  arrive — the same reason the cap is not rounded up to a group boundary — and
+  a followed log has no fixed end to look past.
   Rounding the cap up to the next group boundary was rejected: it would make
   `--limit N` read more than N lines, which is not what the flag means anywhere
   else. What marks the difference instead is the snapshot's truncated flag, set

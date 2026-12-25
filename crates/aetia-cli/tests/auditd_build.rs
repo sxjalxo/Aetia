@@ -579,3 +579,73 @@ fn a_read_build_cut_short_by_the_limit_still_reports_partial() {
     let g = aetia_graph::Graph::open(&out).expect("open");
     assert!(g.report().truncated, "the pre-pass flag still fires");
 }
+
+/// A cap that lands inside a group inflates the `damaged` count, and the
+/// report now says which case it is.
+///
+/// The clean trace's third group is a `SYSCALL` at line 3 with its `PATH` at
+/// line 4, so `--limit 3` cuts it and `--limit 4` does not. One line apart,
+/// the damage appears and disappears -- which is exactly the comparison the
+/// flag exists to make possible, and why "a group was open at the stop" could
+/// not serve: the last group of a bounded read is ALWAYS still open, cut or
+/// not, because the grouper closes a group only when a different serial
+/// arrives.
+#[test]
+fn the_report_says_whether_the_cap_cut_a_group_or_fell_on_a_boundary() {
+    let d = dir("cap_group_boundary");
+    let input = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+
+    let cut = build(
+        std::slice::from_ref(&input),
+        &d.join("cut.aetia"),
+        SourceKind::Auditd,
+        BuildOptions {
+            limit: Some(3),
+            ..BuildOptions::default()
+        },
+    )
+    .expect("a bounded build still succeeds");
+    assert!(
+        cut.contains("The cap landed INSIDE a group."),
+        "a cap cutting group 3 must say so:\n{cut}"
+    );
+    assert_eq!(
+        line(&cut, "groups:"),
+        "groups: 3   mapped: 2   gaps: 0   damaged: 1   reopened serials: 0",
+        "the cut group is counted damaged"
+    );
+
+    let boundary = build(
+        std::slice::from_ref(&input),
+        &d.join("boundary.aetia"),
+        SourceKind::Auditd,
+        BuildOptions {
+            limit: Some(4),
+            ..BuildOptions::default()
+        },
+    )
+    .expect("a bounded build still succeeds");
+    assert!(
+        boundary.contains("The cap landed on a group boundary,"),
+        "one more line and nothing is cut:\n{boundary}"
+    );
+    assert_eq!(
+        line(&boundary, "groups:"),
+        "groups: 3   mapped: 3   gaps: 0   damaged: 0   reopened serials: 0",
+        "the same three groups, now none damaged"
+    );
+
+    // The damage at limit 3 was the cap's doing and nothing else: read whole,
+    // this trace damages no group at all.
+    let whole = build(
+        std::slice::from_ref(&input),
+        &d.join("whole.aetia"),
+        SourceKind::Auditd,
+        BuildOptions::default(),
+    )
+    .expect("the unbounded build succeeds");
+    assert_eq!(
+        line(&whole, "groups:"),
+        "groups: 7   mapped: 7   gaps: 0   damaged: 0   reopened serials: 0",
+    );
+}
