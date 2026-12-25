@@ -399,11 +399,9 @@ impl EventIter<'_> {
     /// over-attribution errs in the safe direction. That no longer protects
     /// this combination, so the premise is load-bearing: if a created pipe does
     /// lose causality, answers now look complete when they are not. See
-    /// `attribution_for_unrepresentable`. Only the `{ty} on {Kind}` site is
-    /// gated; the damaged-timestamp site below can see the object kind too, so
-    /// an `EVENT_CREATE_OBJECT` on a `Pipe` with `ts <= 0` still attributes
-    /// both ends, deliberately — damaged input earns no benefit of the doubt,
-    /// and that path errs in the safe direction.
+    /// `attribution_for_unrepresentable`. The damaged-timestamp site below
+    /// never sees this pair: `edge_for` declines it first and returns, so a
+    /// created pipe with `ts <= 0` takes the gated path like any other.
     ///
     /// `Pipe` is also what the CDM20 `IpcObject` pipe and socket subtypes map
     /// to, and the subtype is not carried on the node, so nothing downstream

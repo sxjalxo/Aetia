@@ -143,8 +143,8 @@ Stated here rather than discovered later.
 - **Pipe creation is not an edge.** `PipeWrite` and `PipeRead` are modelled;
   `EVENT_CREATE_OBJECT` on a pipe is an accounted gap, because the fork edge
   already carries the causal link. On CDM18 the drop is counted and attributes
-  no severance, so it never makes an answer incomplete; only a record with a
-  damaged timestamp still marks both ends. CDM18, which the DARPA E3 trace
+  no severance, so it never makes an answer incomplete. CDM18, which the
+  DARPA E3 trace
   uses, has only `UnnamedPipeObject`, which is not reachable by name. The
   exclusion still rests on the fork-edge argument: if a created pipe does lose
   causality, answers look complete when they are not (§6).
