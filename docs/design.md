@@ -3662,12 +3662,19 @@ every `(from, to)` pair, as the other formats do.
 
 ### 13.3 Versioning, and the seventh document
 
-The document carries `export_schema_version`, currently **1**, in every
+The document carries `export_schema_version`, currently **2**, in every
 `<graph>`. It is independent of the other six versions, which takes the project
 from six independently versioned documents to **seven**: the snapshot format
-(9), and the query (4), inspect (6), bench (3), eval (3) and label-file (2)
+(10), and the query (4), inspect (6), bench (3), eval (3) and label-file (2)
 documents, and this one. Adding it moved none of the other six, and the golden
 files for the text, JSON and DOT renderers did not change.
+
+**What moved it to 2.** The `unrepresentable_keys` key of 13.5, declared for
+both `node` and `edge`. A reader of version 1 meets two keys it does not know
+and a datum it will not find, which is what a version is for. The three GraphML
+golden documents moved with it, by those two declarations, the version number
+and the `<desc>`; the text, JSON and DOT goldens did not move, because none of
+the other six documents did.
 
 **The alternative, refused:** declaring the query document's version and moving
 with it. A GraphML reader would then face a version bump for a change to a JSON
@@ -3772,6 +3779,15 @@ Notes on the table:
   leaves a placeholder and the wrapper fills all of them with the one total. A
   consumer reading one `<graph>` as one answer therefore gets the count from
   that graph alone.
+- **`unrepresentable_keys` is written by the element it describes**, not by
+  the wrapper, and only when that element’s own data was altered: a node or edge
+  without it was not altered. It names the attribute keys, space-separated and
+  sorted, so the datum is bounded by the number of keys the scope declares
+  rather than by the graph’s size. The names are this renderer’s own, never
+  telemetry, so they are written unescaped and are not themselves counted. A
+  GraphML id must be unique across a document even where `attr.name` is shared,
+  so the edge scope declares it as `d_edge_unrepresentable_keys` with the name
+  `unrepresentable_keys`, as `edge_kind` already carries the name `kind`.
 - **Integer widths.** GraphML's `int` is 32-bit signed and `long` is 64-bit. A
   key whose value comes from a `u64`, a `usize` or a `u32` that can exceed
   `i32::MAX` is `long`; a key bounded well inside 32 bits is `int`. So
@@ -3783,7 +3799,7 @@ Notes on the table:
 One key per attribute `NodeView` exposes, declared in this order: `kind`,
 `entity`, `first_ts`, `last_ts`, `pid`, `ppid`, `uid`, `gid`, `local_port`,
 `remote_port`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
-`remote_addr`; then the role keys of 13.4.5. Types: `kind`, `entity`, `first_ts`,
+`remote_addr`; then the role keys of 13.4.5, then `unrepresentable_keys`. Types: `kind`, `entity`, `first_ts`,
 `last_ts`, `path`, `cmdline`, `exe_path`, `username`, `local_addr` and
 `remote_addr` are `string`; `pid`, `ppid`, `uid` and `gid` are `long`, because a
 `u32` id above `i32::MAX` is storable and real (only `u32::MAX` is the absent
@@ -3861,7 +3877,9 @@ these facts.
 #### 13.4.6 Edge data, and no display collapse
 
 Edge keys: `edge_kind` (`attr.name="kind"`), `ts` (RFC 3339), `source_offsets`
-(space-separated decimals) and `source_offset_count` (long).
+(space-separated decimals), `source_offset_count` (long) and
+`edge_unrepresentable_keys` (`attr.name="unrepresentable_keys"`, emitted only
+when this edge’s own data was altered).
 
 Offsets are emitted in the order `source_offsets()` returns them, which is the
 order the snapshot stores; the renderer sorts nothing. A test pins that every
@@ -3951,9 +3969,28 @@ every graph (13.4.3). U+FFFD itself is legal XML and passes through
 unchanged, uncounted, as does every scalar from U+10000 up. A consumer that
 needs the exact bytes has the JSON document, which can hold them.
 
+**The count alone did not say where.** A reader could not recover that from the
+document either: because U+FFFD passes through unchanged, a substituted
+character and one the value already carried are the same bytes, so scanning for
+it finds candidates and proves nothing. Measured on the renderer as it stood,
+the document for a node whose path held a `0x01` carried
+`<data key="d_unrepresentable_chars">1</data>` and
+`<data key="d_path">/tmp/a\u{fffd}b</data>`, and nothing saying the path was
+the value that had been altered.
+
+So the altered element now names what was altered: `unrepresentable_keys`, on
+the node or edge whose own data the replacement happened in, listing the
+attribute keys (13.4.3). The document-wide count is unchanged and still means
+replacements performed — this adds a location, it does not re-count. What a
+consumer still cannot get from this document is the original characters, which
+is inherent: XML 1.0 cannot hold them, which is why they were replaced.
+
 `unrepresentable_chars` is `0` in the three golden documents, which pin it, so
 the figure is stated rather than inferred from a missing key — the
-same reasoning as `attributes: every present value was usable (0 dropped)`.
+same reasoning as `attributes: every present value was usable (0 dropped)`. No
+element in them carries `unrepresentable_keys`, which is the consistent
+statement: the key is emitted only by an element that was altered, and in those
+three documents none was.
 
 ### 13.6 Escaping
 
@@ -4409,7 +4446,7 @@ always both present:
    assumption.
 
    This used to latch on the first record that carried a version, which left a
-   stream changing release part-way through unnoticed -- exactly the failure
+   stream changing release part-way through unnoticed — exactly the failure
    this check exists to prevent, on the records after the change. The field's
    position is carried between records, so the steady state is a bounds-checked
    index and one string comparison rather than a scan of the envelope's fields;
@@ -4548,7 +4585,7 @@ damage, and `--strict` rejects them.
   committed E3 snapshot `path:<unknown>` resolved to 21,355 File nodes, so a
   selector that should name one file named 21,355 unrelated ones. The reading
   is the one `is_negative_sentinel` already applies to `-1` for ports and
-  `userId` -- absent is not a lost value, so nothing is counted for it. The
+  `userId` — absent is not a lost value, so nothing is counted for it. The
   cost is that a file genuinely named `<unknown>` reads as unnamed; angle
   brackets are legal in a FreeBSD path, so that case is possible and is traded
   against 21,355 measured false matches.

@@ -976,15 +976,34 @@ Stated here rather than discovered later.
   document. GraphML's 158.5 MiB sits just under the 161 MB snapshot for that
   reason. The ~365 MiB by which JSON exceeds it is allocation, and that
   difference is the figure to read, not either peak on its own.
-- **A GraphML export can alter a value, and says so only in a count.** XML 1.0
-  forbids the C0 control characters other than tab, newline and carriage return,
-  and U+FFFE and U+FFFF, and no escaping makes them legal. Each is replaced with
-  U+FFFD and counted in the graph-level `d_unrepresentable_chars`. The count is
-  of **replacements performed**, so one character appearing in two graphs counts
-  twice, and it says how many were changed and not which values or where. A
-  consumer that needs the exact bytes cannot get them from this document: **the
-  JSON document can hold them and the GraphML one cannot.** Refusing the export
-  and dropping the attribute were both rejected (`design.md` section 13.5).
+- **A GraphML export can alter a value. It now says which, and no longer only
+  how many.** XML 1.0 forbids the C0 control characters other than tab, newline
+  and carriage return, and U+FFFE and U+FFFF, and no escaping makes them legal.
+  Each is replaced with U+FFFD and counted in the graph-level
+  `d_unrepresentable_chars`. The count is of **replacements performed**, so one
+  character appearing in two graphs counts twice.
+
+  **What the count could not say was where.** Nor could a reader work it out
+  from the document: U+FFFD is itself legal XML and passes through unchanged, so
+  a substituted character and one the value already carried are the same bytes,
+  and scanning for it finds candidates rather than answers. Measured on the
+  renderer as it stood, the document for a node whose path held a `0x01` carried
+  `<data key="d_unrepresentable_chars">1</data>` beside
+  `<data key="d_path">/tmp/a\u{fffd}b</data>`, and nothing saying the path was
+  the altered value.
+
+  A node or edge whose own data was altered now carries `unrepresentable_keys`,
+  naming those attribute keys; an element without it was not altered. The datum
+  is bounded by the keys the scope declares, not by the graph’s size, and the
+  document-wide count is unchanged — this adds a location, it does not
+  re-count. It moved `export_schema_version` from 1 to 2.
+
+  **What remains irrecoverable is the characters themselves**, which is
+  inherent: XML 1.0 cannot hold them, which is why they were replaced. A
+  consumer that needs the exact bytes still cannot get them from this document:
+  **the JSON document can hold them and the GraphML one cannot.** Refusing the
+  export and dropping the attribute were both rejected (`design.md` section
+  13.5).
   Separately, the test-only gate that parses the committed documents now checks
   two things it used to pass over: a datum's text against the `attr.type` its
   key declares, and each graph's edge endpoints against that graph's own nodes
