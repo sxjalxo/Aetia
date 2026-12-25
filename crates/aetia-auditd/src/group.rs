@@ -48,9 +48,10 @@ pub struct Grouper {
     // reopened count inexact, and that count is what makes the cost of
     // closing groups early visible. The accuracy was chosen over the bound.
     // A follow makes that ceiling reachable in a way a file read never did,
-    // since a followed log can run indefinitely. The set's size is not
-    // reported anywhere: `reopened serials` in the build report is a
-    // different count and does not track it.
+    // since a followed log can run indefinitely. The size IS reported --
+    // the build report's `retained:` line -- because reporting it costs
+    // none of the accuracy a bound would. `reopened serials` is a different
+    // count and does not track it, in either direction.
     closed: HashSet<u64>,
     unparseable: u64,
     reopened: u64,
@@ -117,6 +118,23 @@ impl Grouper {
     pub fn reopened_groups(&self) -> u64 {
         self.reopened
     }
+
+    /// How many serials the closed set holds: DISTINCT serials displaced by
+    /// a later group. The group the end of input closes never reaches the
+    /// set, so this trails the group count by one on any input that ends with
+    /// a group open, and a serial seen twice adds nothing. It measures the
+    /// set, not the groups, which is the point: the set is what occupies
+    /// memory, and it grows for the life of the read and is never pruned.
+    ///
+    /// `reopened_groups` does NOT track it: that counts reopen events, so a
+    /// log where no serial ever returns reports zero reopens while this set
+    /// holds an entry for every group it closed. Reporting the size does not
+    /// bound it -- bounding would make the reopened count inexact, which is
+    /// the trade the field above records -- but it does let an operator
+    /// following a log indefinitely see the growth instead of inferring it.
+    pub fn closed_serials(&self) -> u64 {
+        self.closed.len() as u64
+    }
 }
 
 #[cfg(test)]
@@ -135,6 +153,47 @@ mod tests {
             out.push(grp);
         }
         (out, g)
+    }
+
+    /// The number the report prints is the SET's size, and the point of
+    /// printing it is that no existing count tracks it. Three serials, each
+    /// seen once, so nothing ever reopens: `reopened_groups` stays 0 while
+    /// the set grows. An operator watching only the reopen count would read
+    /// zero and conclude nothing was accumulating.
+    #[test]
+    fn the_closed_set_grows_where_the_reopened_count_stays_flat() {
+        let (groups, g) = feed(&[
+            "type=SYSCALL msg=audit(1.0:1): syscall=59 pid=5",
+            "type=SYSCALL msg=audit(2.0:2): syscall=59 pid=6",
+            "type=SYSCALL msg=audit(3.0:3): syscall=59 pid=7",
+        ]);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(g.reopened_groups(), 0, "no serial ever returned");
+        // Two, not three: the group the end of input closes is taken by
+        // `finish` and never displaced, so it never enters the set.
+        assert_eq!(g.closed_serials(), 2);
+    }
+
+    /// A set, not a counter, and the two numbers move independently in BOTH
+    /// directions. Two serials interleaving reopen each other repeatedly, so
+    /// here the reopen count EXCEEDS the set size, where the test above has
+    /// it stuck at zero while the set grows. Neither is a proxy for the
+    /// other, which is why the size had to be reported in its own right.
+    #[test]
+    fn interleaved_serials_reopen_repeatedly_while_the_set_stays_at_two() {
+        let (groups, g) = feed(&[
+            "type=SYSCALL msg=audit(1.0:1): syscall=59 pid=5",
+            "type=SYSCALL msg=audit(2.0:2): syscall=59 pid=6",
+            "type=SYSCALL msg=audit(3.0:1): syscall=59 pid=7",
+            "type=SYSCALL msg=audit(4.0:2): syscall=59 pid=8",
+            "type=SYSCALL msg=audit(5.0:1): syscall=59 pid=9",
+        ]);
+        // Each line's serial differs from the one before, so each closes the
+        // group before it: five groups from two serials.
+        assert_eq!(groups.len(), 5);
+        assert_eq!(g.reopened_groups(), 3, "1, then 2, then 1 again");
+        // Still two entries: the set holds serials, not closures.
+        assert_eq!(g.closed_serials(), 2);
     }
 
     /// The measured capture's dominant shape: 26,585 of 31,893 groups were

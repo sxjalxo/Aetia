@@ -12,6 +12,17 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+An auditd build report now prints `retained: closed serials: N   drop
+reasons: M`, the sizes of the two structures that grow for the life of a read
+and are never pruned. A file read bounds them by its own length; `--follow`
+and a streamed read do not, so these are what an operator watches. Neither is
+bounded, and bounding the closed set would make `reopened serials` inexact,
+which is the trade that count exists to make visible. `reopened serials` was
+never a proxy for the size: a log whose serials never repeat reports zero
+reopens while the set grows with every group, and interleaved serials report
+more reopens than the set has entries. No behaviour and no schema version
+changes; one line is added to the report.
+
 A followed auditd log that is truncated and regrown past the reader's offset
 inside one poll now stops the follow as `rotation`, instead of resuming in the
 middle of a record. Previously those bytes were appended to whatever partial

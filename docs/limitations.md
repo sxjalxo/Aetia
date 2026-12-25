@@ -609,13 +609,25 @@ Stated here rather than discovered later.
   has issued for the count to mean distinct entities rather than fallback uses.
   All three were accepted because a file read keeps the whole input resident
   anyway. A follow or a stream can run indefinitely, since nothing in the input
-  bounds it, so the ceiling is now reachable. The growth is not observable from
-  the build report: it prints `reopened serials`, which counts reopen events,
-  one per time a serial returns after its group closed (a serial split into N
-  fragments gives N-1). That is a different measurement and not a proxy for the
-  size of the set, so a log with no reopen events can still hold an enormous
-  one. Bounding the set would make the reopened count inexact, which is why it
-  was not bounded.
+  bounds it, so the ceiling is now reachable.
+
+  **The growth is now observable, and bounding it is still refused.** The
+  build report prints `retained: closed serials: N   drop reasons: M`, the
+  sizes of two of the three, beside the `path-only files` line that was
+  already the size of the third. Reporting a size costs nothing a bound would
+  cost: bounding the closed set would make `reopened serials` inexact, and
+  that count is what makes the price of closing groups early visible, so the
+  accuracy is still chosen over the bound. What changes is that an operator
+  following a log need no longer infer the growth.
+
+  `reopened serials` was never a proxy for it and the two move independently
+  in both directions. It counts reopen EVENTS, one per time a serial returns
+  after its group closed, so a log whose serials never repeat reports zero
+  reopens while the set grows with every group; two serials interleaving
+  report a reopen per alternation while the set stays at two. Both directions
+  are pinned by tests in `group.rs`. The set holds DISTINCT serials displaced
+  by a later group, so it also trails the group count by the one group the end
+  of input closes -- it measures memory, not groups.
 - **The three fidelity counters are three facts in three units, and are never
   summed.** A snapshot records `values_dropped` (source attribute values the
   adapter read, could not convert, and discarded, per value: for CADETS the
