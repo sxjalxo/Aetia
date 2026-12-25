@@ -152,6 +152,36 @@ events are still counted and still reported unsupported; only their
 attribution is gone. The snapshot is 161,779,824 bytes, 106,880 fewer than
 the 0.4.0 build, being the severance records no longer stored.
 
+**A fifth rebuild, on 2026-12-25, moves one figure and only one.** Built from
+the same three files at the `<unknown>` fix in 111 s -- measured while other
+work ran on the machine, so comparable to the 101 s and 123 s above only as
+evidence of no regression -- `read: complete`: the same 503,726 nodes,
+1,761,817 edges, zero kind collisions, 5,104,753 duplicate edges and the
+fourth rebuild's 23,056 severed nodes (22,173 inbound, 12,422 outbound).
+**Attribute conflicts fell from 583,836 to 578,831**, down 5,005.
+
+The fall is the whole of what the sentinel had been causing. `<unknown>` is the
+CADETS producer writing "this object has no path" into the field a path would
+occupy, and it had been stored as a path like any other string; on the
+pre-change snapshot `why "path:<unknown>"` resolved to **21,355 File nodes**,
+and on this one it resolves to none. Each of those 21,355 carried an attribute
+the trace never asserted, and 5,005 assertions against them disagreed with a
+path already held -- which is what the conflict counter had been counting. How
+many distinct nodes those 5,005 came from is not measured and is not inferred
+here: `attr_conflicts` counts assertions, not nodes, and §5 records that its
+sample cannot give the spread. The 578,831 that remain are disagreements
+between real paths -- the absolute-against-relative mechanism §5 samples at
+node 103 -- because the sentinel is no longer among the values that can
+disagree.
+
+The snapshot is 161,609,072 bytes, 170,752 fewer than the fourth rebuild's
+161,779,824, being the sentinel strings no longer stored. `why
+path:/tmp/vUgefal` returns 7,296 nodes, 104,110 edges, 1,116 roots, 0 severed
+and `complete: true` -- identical on the pre-change snapshot, queried to
+confirm it. That verdict's difference from the 1,105 roots, 11 severed and
+`complete: false` recorded above predates this change and belongs to the
+created-pipe fix.
+
 Every one of the 6.58M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
 1.27M, `EVENT_OPEN` 1.23M and so on. **No `whose subject was never defined` or
