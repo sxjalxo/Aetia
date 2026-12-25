@@ -74,6 +74,30 @@ pub struct AuditdCounts {
     /// input never reached, and false for a follow or a stream, which report
     /// their own stop through `follow_end` or `stream_end` instead.
     pub read_capped: bool,
+    /// Whether that cap CUTS a group: the line at the cap and the line
+    /// after it share a serial, so lines of the same audit event fell on both
+    /// sides. Decided at open, beside `read_capped` and for the same reason,
+    /// and exact: a read file is resident, so the line after the cap is right
+    /// there to compare. Nothing is read past the cap into the graph.
+    ///
+    /// It is NOT "a group was open at the stop". The grouper closes a group
+    /// only when a different serial arrives, so the last group of a bounded
+    /// read is always still open whether or not the cap cut it -- which is
+    /// why the open group cannot answer this and the input has to.
+    ///
+    /// A cut group is accounted for from the lines it got, so an event there
+    /// can be thinner than the log supports -- a `SYSCALL` whose `PATH` line
+    /// fell past the cap maps without the name it would have had, and lands on
+    /// the `damaged` tally with everything the log really did truncate. At
+    /// most one group is cut, so a bounded run's `damaged` count is comparable
+    /// with an unbounded one's to within that single group.
+    ///
+    /// False where either line carries no parseable serial, since then there
+    /// is no serial to compare and no claim to make. False for a cap the input
+    /// never reached, and for a follow or a stream: a stream cannot answer
+    /// this without blocking for a line that may never arrive, which is the
+    /// same reason `--limit` does not round up to a group boundary.
+    pub capped_mid_group: bool,
     /// Why a followed read stopped, or `None` for a read file.
     pub follow_end: Option<FollowEnd>,
     /// Why a stream read stopped, or `None` for a non-stream input. A
@@ -149,6 +173,10 @@ pub struct AuditdSource {
     /// BEFORE the pass runs and a flag only the stop could set would
     /// arrive after the freeze.
     read_capped: bool,
+    /// Whether that cap cuts a group: the line at the cap and the one after
+    /// it share a serial. Settled at open for the same reason as the flag
+    /// above, and from the same resident text.
+    capped_mid_group: bool,
     /// Passes begun. A followed file or a stream cannot be re-read, so the
     /// second pass reports an error instead of silently accounting for
     /// nothing.
@@ -192,10 +220,26 @@ impl AuditdSource {
         // the stop cannot answer in time: whether the cap CUT the read, or
         // the input simply ended on it. Only the first is a partial read.
         let read_capped = limit.is_some_and(|n| text.lines().count() as u64 > n);
+        // Exact, and free: the text is resident and the count above already
+        // walked it. Only a cap the input actually reaches can cut anything.
+        let capped_mid_group = read_capped
+            && limit.is_some_and(|n| {
+                if n == 0 {
+                    return false;
+                }
+                let mut it = text.lines().skip(n as usize - 1);
+                let at_cap = it.next().and_then(crate::parse::parse_line);
+                let past_cap = it.next().and_then(crate::parse::parse_line);
+                match (at_cap, past_cap) {
+                    (Some(a), Some(b)) => a.serial == b.serial,
+                    _ => false,
+                }
+            });
         Ok(Self {
             input: Input::Memory(text),
             limit,
             read_capped,
+            capped_mid_group,
             passes: 0,
             state: State::default(),
         })
@@ -212,6 +256,10 @@ impl AuditdSource {
             // reports its own stop as a `FollowEnd`.
             limit: None,
             read_capped: false,
+            // A stream cannot look past its own cap without blocking for a
+            // line that may never arrive, and a followed log has no fixed
+            // end to look past. Both report their stop in their own enum.
+            capped_mid_group: false,
             passes: 0,
             state: State::default(),
         })
@@ -231,6 +279,10 @@ impl AuditdSource {
             // as a `StreamEnd`, exactly as the follow reader does.
             limit: None,
             read_capped: false,
+            // A stream cannot look past its own cap without blocking for a
+            // line that may never arrive, and a followed log has no fixed
+            // end to look past. Both report their stop in their own enum.
+            capped_mid_group: false,
             passes: 0,
             state: State::default(),
         }
@@ -281,6 +333,7 @@ impl AuditdSource {
             last_ts: s.last_ts,
             drained: s.drained,
             read_capped: self.read_capped,
+            capped_mid_group: self.capped_mid_group,
             follow_end: end,
             stream_end,
             follow_records: records,
