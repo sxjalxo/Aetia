@@ -189,11 +189,28 @@ fn ingest_and_write<S: Source>(
         builder.mark_truncated();
     }
 
-    let graph = builder.freeze(
-        source
-            .fidelity()
-            .map_err(|e| CliError::Ingest(e.to_string()))?,
-    );
+    let fidelity = source
+        .fidelity()
+        .map_err(|e| CliError::Ingest(e.to_string()))?;
+    // Strict asserts "this input is clean", and a record read under a
+    // fallback assumption is not: a value the adapter GUESSED stands where
+    // one it read should be. auditd reads a `SYSCALL` with no `arch=` against
+    // the x86_64 table; Sysmon lets `SystemTime` stand in for a missing
+    // `UtcTime`. Both are counted and visible in a lenient build, which is
+    // the right default, but an input that needed either is not one strict
+    // should accept.
+    //
+    // Checked here, on the shared counter, rather than in each adapter's own
+    // arm: the three arms have drifted apart before, and a new assumption
+    // anywhere is caught here by construction. Checked before the write, so a
+    // refused build leaves no snapshot behind to be mistaken for a clean one.
+    if strict && fidelity.assumed_records > 0 {
+        return Err(CliError::Ingest(format!(
+            "strict: assumed_records = {} while reading the input",
+            fidelity.assumed_records
+        )));
+    }
+    let graph = builder.freeze(fidelity);
     graph.write_snapshot(out)?;
     Ok((graph, reasons))
 }
@@ -1260,6 +1277,76 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         )
         .expect("lenient counts it and continues");
         assert_eq!(graph.report().events_malformed, 1);
+        assert!(out.exists());
+    }
+
+    /// A source that reads cleanly but reports one record interpreted under a
+    /// fallback assumption. The counter is shared by the adapters, so one
+    /// source stands for both ways of reaching it: auditd reading a `SYSCALL`
+    /// with no `arch=` against the x86_64 table, and Sysmon letting
+    /// `SystemTime` stand in for a missing `UtcTime`.
+    struct OneAssumed;
+
+    impl Source for OneAssumed {
+        type Events<'a>
+            = std::iter::Empty<Result<Event, SourceError>>
+        where
+            Self: 'a;
+
+        fn name(&self) -> &'static str {
+            "one-assumed"
+        }
+
+        fn events(&mut self) -> Self::Events<'_> {
+            std::iter::empty()
+        }
+
+        fn fidelity(&self) -> Result<Fidelity, FidelityError> {
+            Fidelity::checked_from(0u64, 1u64, 0u64)
+        }
+    }
+
+    /// Strict asserts the input is clean, and a guessed value is not a read
+    /// one. The lenient half matters as much: the assumption must still be
+    /// counted and the snapshot still written, because being visible in an
+    /// ordinary build is what makes refusing it in strict the whole story.
+    #[test]
+    fn strict_aborts_on_an_assumed_record_and_lenient_records_it() {
+        let d = tmp("strict_assumed");
+
+        let out = d.join("strict.aetia");
+        let err = ingest_and_write(
+            &mut OneAssumed,
+            &out,
+            "t-0",
+            true,
+            None,
+            false,
+            |_| false,
+            false,
+            Vec::new(),
+        )
+        .expect_err("strict must refuse a record read under an assumption");
+        assert!(err.to_string().contains("assumed_records = 1"), "{err}");
+        assert!(
+            !out.exists(),
+            "and the check runs before the write, so no snapshot is left behind"
+        );
+
+        let out = d.join("lenient.aetia");
+        let (graph, _) = ingest_and_write(
+            &mut OneAssumed,
+            &out,
+            "t-0",
+            false,
+            None,
+            false,
+            |_| false,
+            false,
+            Vec::new(),
+        )
+        .expect("lenient keeps the assumption and continues");
+        assert_eq!(graph.report().assumed_records, 1);
         assert!(out.exists());
     }
 
