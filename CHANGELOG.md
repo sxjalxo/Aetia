@@ -12,6 +12,23 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+Every CADETS record carrying a `CDMVersion` is now compared against the release
+the stream was opened as, not only the first one. The comparison latched, so a
+stream that changed release part-way through was not noticed and its later
+records were mapped through a branch table those records call the wrong one --
+the one failure mode this adapter treats as unacceptable, and the reason a
+disagreement voids the read rather than counting as damage.
+
+The field's position is carried between records, so the steady state is a
+bounds-checked index and one string comparison instead of a scan of the
+envelope's fields. The position is a hint and never the authority: the name is
+confirmed before the value is read, and a hint that is wrong or past the end
+falls back to the scan.
+
+Measured on 3,000,000 real E3 records read twice -- 6,000,000 comparisons --
+against a warm baseline: 20,430-20,579 ms after, 20,544-21,011 ms before, with
+nodes, edges, entities and severance all identical. No cost at that scale.
+
 `EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` now mark both of their
 endpoints severed. The three move data between descriptors and this model has no
 edge for any of them, so the loss reached the drop breakdown and stopped there.
