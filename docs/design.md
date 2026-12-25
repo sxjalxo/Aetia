@@ -5245,10 +5245,14 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    bounding the serial set would make `reopened serials` inexact. Under
    `--follow` or over a stream the input is not resident and the premise lapses
    for the serial set: either can run indefinitely, so that ceiling is
-   reachable, and the growth is not observable from the build report. It prints
-   `reopened serials`, a different measurement that is no proxy for the size of
-   the set. The reason map stays unbounded in cardinality; `map.rs` bounds the
-   values interpolated into a reason.
+   reachable. The report's `retained:` line prints the size of the serial set
+   and of the reason map, so the growth is visible while the read runs;
+   neither is bounded, since bounding the set is the trade above. `reopened
+   serials` is a different measurement and no proxy for the size, in either
+   direction: serials that never repeat give zero reopens while the set grows,
+   and interleaved serials give more reopens than the set has entries. The
+   reason map stays unbounded in cardinality; `map.rs` bounds the values
+   interpolated into a reason.
 7. **`AuditdCounts` describes however much of the iterator was consumed**, with
    `drained` saying whether that was all of it. A partially consumed pass is
    internally consistent — `mapped + gaps + damaged == groups` still holds — so
