@@ -56,7 +56,10 @@ Out of scope:
 
 Not decided either way: `aetia build --source auditd --follow` keeps a set of
 closed serials that grows with every distinct serial, so a log carrying enough
-of them can exhaust memory. The unframed-buffer bound now caps the related
+of them can exhaust memory. The set is unbounded by choice and still is; what
+the build report now prints is its size, on the `retained:` line, so the
+growth is visible while a read is running rather than only inferable after
+it. The unframed-buffer bound now caps the related
 no-newline case, but it bounds memory rather than time: a slow writer emitting
 unterminated bytes can hold a follow open for a long while before the bound
 fires. `docs/limitations.md` describes both. They are neither excluded above

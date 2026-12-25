@@ -85,6 +85,10 @@ const AUDITD_SUMMARY_TAIL: &str = concat!(
     "auditd: lines: 12   unparseable: 0   grouped: 12\n",
     "groups: 7   mapped: 7   gaps: 0   damaged: 0   reopened serials: 0\n",
     "path-only files: 0   pid generations: 0\n",
+    // Seven groups, six displaced by a later one and the seventh closed by
+    // the end of input, so the set holds six. No reason map entries: this
+    // trace maps every group.
+    "retained: closed serials: 6   drop reasons: 0\n",
     "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:46.000000000Z ",
     "(file order, not min and max; a reversed range means rotated files were concatenated ",
     "newest-first)\n",
@@ -131,6 +135,10 @@ const AUDITD_DEFAULT_SUMMARY_TAIL: &str = concat!(
     "auditd: lines: 12   unparseable: 0   grouped: 12\n",
     "groups: 7   mapped: 7   gaps: 0   damaged: 0   reopened serials: 0\n",
     "path-only files: 0   pid generations: 0\n",
+    // Seven groups, six displaced by a later one and the seventh closed by
+    // the end of input, so the set holds six. No reason map entries: this
+    // trace maps every group.
+    "retained: closed serials: 6   drop reasons: 0\n",
     "timestamp range: 1970-01-01T00:01:40.000000000Z .. 1970-01-01T00:01:46.000000000Z ",
     "(file order, not min and max; a reversed range means rotated files were concatenated ",
     "newest-first)\n",

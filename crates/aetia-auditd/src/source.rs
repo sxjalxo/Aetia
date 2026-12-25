@@ -30,6 +30,14 @@ pub struct AuditdCounts {
     pub gap_groups: u64,
     pub unsupported_groups: u64,
     pub reopened_serials: u64,
+    /// Serials held by the grouper's closed set, and distinct drop reasons
+    /// held by the reason map. Both grow for the life of the read and
+    /// neither is pruned, so under `--follow` or a stream -- which nothing
+    /// in the input bounds -- they are the two structures that can grow
+    /// without end. Sizes, not events: `reopened_serials` above counts
+    /// reopen events and tracks neither.
+    pub closed_serials: u64,
+    pub drop_reasons: u64,
     /// Records read under an explicit fallback assumption -- here, a `SYSCALL`
     /// record with no `arch=`, read as x86_64. Not a bound: `--limit` never
     /// moves this.
@@ -264,6 +272,8 @@ impl AuditdSource {
             gap_groups: s.gaps,
             unsupported_groups: s.unsupported,
             reopened_serials: s.grouper.reopened_groups(),
+            closed_serials: s.grouper.closed_serials(),
+            drop_reasons: s.reasons.len() as u64,
             weakly_keyed_entities: s.ids.weakly_keyed_entities(),
             assumed_records: s.ids.assumed_records(),
             pid_generations: s.ids.pid_generations(),
