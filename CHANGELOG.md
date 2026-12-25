@@ -12,6 +12,18 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+`--strict` now refuses a `--source sysmon` build given several `.evtx`
+inputs. A Sysmon `source_offset` is the record's own `EventRecordID`, which
+restarts at 1 in every file, so across two inputs an offset names no single
+record and nothing in the snapshot says which file it came from. Strict
+asserts the input is clean, and an offset that resolves to nothing cannot
+support the one claim an offset exists to make. Refused before the read, so a
+refused build costs nothing and writes no snapshot. A lenient build is
+unchanged: the offsets are exact within each file, which is where most reading
+happens. This is the seventh strict condition and the only one that is a
+property of the command rather than of the input. CADETS is unaffected -- its
+reader adds a per-input base, so its offsets run on across files.
+
 An auditd build report now prints `retained: closed serials: N   drop
 reasons: M`, the sizes of the two structures that grow for the life of a read
 and are never pruned. A file read bounds them by its own length; `--follow`

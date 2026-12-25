@@ -826,6 +826,27 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
             "--limit is not supported for --source sysmon yet".to_string(),
         ));
     }
+    // A Sysmon `source_offset` is the record's own `EventRecordID`, which
+    // restarts at 1 in every `.evtx`. Across two inputs the offsets collide,
+    // and nothing in the snapshot says which file a given one came from: the
+    // manifest records each input's record COUNT, and subtracting those walks
+    // only ordinals that run on across files, which these do not. CADETS
+    // offsets do run on -- its reader adds a per-input base -- so this is
+    // Sysmon's alone.
+    //
+    // Strict asserts "this input is clean", and an offset that names no
+    // single record cannot support the one claim an offset exists to make.
+    // Refused before the read, so a refused build costs nothing and leaves no
+    // snapshot behind. A lenient build is unaffected and still correct within
+    // each file, which is why this is a strict trigger and not an error.
+    if strict && inputs.len() > 1 {
+        return Err(CliError::Ingest(format!(
+            "strict: {} inputs, and a sysmon source offset is a per-file EventRecordID that \
+             restarts at 1 in each one, so an offset names no single record. Build from one \
+             input, or drop --strict to accept offsets that resolve only within their own file",
+            inputs.len()
+        )));
+    }
     let mut source = SysmonSource::new(inputs).map_err(|e| CliError::Ingest(e.to_string()))?;
     let counts = source.input_counts().to_vec();
     let unreadable: u64 = counts.iter().map(|c| c.unreadable).sum();
@@ -1762,6 +1783,63 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         .expect_err("--limit is not implemented for sysmon");
         assert!(err.to_string().contains("--limit"), "{err}");
         assert!(!d.join("out.aetia").exists());
+    }
+
+    /// Two inputs make every Sysmon offset ambiguous, because EventRecordID
+    /// restarts at 1 in each file. Strict refuses that; lenient still builds,
+    /// since within one file the offsets are exact and useful. One input is
+    /// never refused, however strict -- the ambiguity needs a second file.
+    #[test]
+    fn strict_refuses_several_sysmon_inputs_because_their_offsets_collide() {
+        let d = tmp("sysmon_multi");
+        let a = d.join("a.evtx");
+        let b = d.join("b.evtx");
+        aetia_sysmon::write_empty_evtx(&a).expect("fixture");
+        aetia_sysmon::write_empty_evtx(&b).expect("fixture");
+
+        let out = d.join("strict.aetia");
+        let err = build(
+            &[a.clone(), b.clone()],
+            &out,
+            SourceKind::Sysmon,
+            BuildOptions {
+                strict: true,
+                ..BuildOptions::default()
+            },
+        )
+        .expect_err("strict must refuse offsets that name no single record");
+        let msg = err.to_string();
+        assert!(msg.contains("strict: 2 inputs"), "{msg}");
+        assert!(msg.contains("EventRecordID"), "{msg}");
+        // Refused before the read, so nothing is left to mistake for a clean
+        // build.
+        assert!(!out.exists(), "a refused build must write no snapshot");
+
+        // The same two inputs build lenient: the offsets are ambiguous, not
+        // wrong, and the limitation documents them.
+        let lenient = d.join("lenient.aetia");
+        build(
+            &[a.clone(), b],
+            &lenient,
+            SourceKind::Sysmon,
+            BuildOptions::default(),
+        )
+        .expect("lenient must still build from several inputs");
+        assert!(lenient.exists());
+
+        // One input is unambiguous, so strict has nothing to refuse.
+        let single = d.join("single.aetia");
+        build(
+            &[a],
+            &single,
+            SourceKind::Sysmon,
+            BuildOptions {
+                strict: true,
+                ..BuildOptions::default()
+            },
+        )
+        .expect("one input is never ambiguous");
+        assert!(single.exists());
     }
 
     #[test]
