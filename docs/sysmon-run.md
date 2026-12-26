@@ -40,9 +40,10 @@ The build was made at `80e1ccf`.
     inputs: 1 -> rundll32_cmd_schtask.evtx (50 records)
 
 Both blocks above are the output of the format 8 build this run was made with. A
-format 9 build reports `format version: 9` and appends named counts to the
-attribute-conflicts line; this run has not been re-measured at format 9, so what
-that group would contain here is not known.
+later build reports its own `format version:` and appends named counts to the
+attribute-conflicts line; this run has not been re-measured since, so what that
+group would contain here is not known. The format was 9 when this paragraph was
+written and is 10 now, which is why it no longer names one.
 
 How the figures reconcile. `events seen` counts events, not records: one Sysmon
 process-create record yields three (Spawn, Exec, RunsAs). The 50 records are
@@ -95,8 +96,10 @@ attribute merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the
 conflicting attribute need not be `exe_path`. That is a candidate consistent with
 the figures, not a finding. `inspect` can now name the attribute that conflicted
 and show the discarded value, but this run was built at format 8, before it
-could, and has not been rebuilt at format 9, so the cause is unresolved.
-Rebuilding it at format 9 and reading the named attribute would settle it. A
+could, and has not been rebuilt since, so the cause is unresolved. Rebuilding
+it at the current format and reading the named attribute would settle it —
+the third place this advice is written, after `design.md` and
+`limitations.md`, and all three had gone stale on the same number. A
 later rise in conflicts should be investigated and not dismissed, and the
 investigation is now cheap.
 

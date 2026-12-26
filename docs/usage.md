@@ -277,8 +277,8 @@ what it has always printed (`attribute conflicts: 0   kind collisions: 0 ...`),
 so a parser of the quiet case did not move. A populated build is different: the
 line gains a trailing parenthesis group, so a parser that matches
 `attribute conflicts: <integer>` through to end-of-line **will break** on it.
-That is the one compatibility break in this change. The snapshot format is now 9
-and `inspect --json` `schema_version` is 7; a format 8 snapshot is refused
+That is the one compatibility break in this change. The snapshot format is now
+10 and `inspect --json` `schema_version` is 7; a format 9 snapshot is refused
 rather than misread, and must be rebuilt.
 
 ## The crates

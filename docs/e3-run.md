@@ -13,16 +13,31 @@ scenarios** evaluated, **7 of 7** in §3.1 over 7,301 nodes, three
 `NOT EVALUATED`, exit 1. See [Using it](usage.md) for what that figure means
 and [Limitations](limitations.md) for what bounds it.
 
-> **No openable E3 snapshot exists at format 10.** The `UnixSocket` node kind
-> moved the snapshot format 9 to 10, and `read.rs` refuses on an exact version
-> mismatch, so `e3-v9.aetia` is stranded exactly as every snapshot before it
-> was. **The rebuild has not been run.** Every figure in this document was
-> taken at format 6 or 7 and none of them is invalidated — the graph payload
-> has survived each previous format change bit-for-bit — but nothing here can
-> be *re-verified* until a format 10 rebuild exists, and a reader should not
-> assume the snapshot on disk opens. The CADETS adapter emits no unix sockets,
-> so the rebuild is expected to move node and edge counts not at all; that is
-> an expectation, and this note is here because it has not been checked.
+> **The format 10 rebuild has been run, and both halves re-verify.** The
+> `UnixSocket` node kind moved the snapshot format 9 to 10, and `read.rs`
+> refuses on an exact version mismatch, so `e3-v9.aetia` is stranded exactly
+> as every snapshot before it was. What stood here said no openable format 10
+> snapshot existed, that the rebuild had not been run, and that nothing in
+> this document could be *re-verified* until one did. Four exist and open
+> (`e3-v10`, `e3-v10-pipefix`, `e3-v10-gated` and `e3-v10-pathfix`, the last
+> being the current one at `fnv1a64:b64925183f769203`).
+>
+> **The check that note was waiting for has been made.** It expected the
+> CADETS adapter's lack of unix sockets to move no count, and said so as an
+> expectation because nobody had looked. At format 10 the trace reports
+> **503,726 nodes and 1,761,817 edges** with `read: complete` and 5,104,753
+> duplicate edges — every one identical to the format 6 figures this document
+> carries throughout. The expectation is now a measurement.
+>
+> **The evaluation half reproduces on a format 10 snapshot too**, exit 0:
+> **1 of 4 scenarios**, **7 of 7** in §3.1 over **7,301 nodes**, the same
+> anchor `f77e454dca076b5d87ca9efdcd6ba3ed` under the same two bounds, 3.8,
+> 3.13 and 3.14 `NOT COVERED`, 0 false presences, 0 malformed selectors.
+>
+> One published figure moved across these rebuilds, and the format is not why:
+> attribute conflicts fell 583,836 to 578,831 when the producer's `<unknown>`
+> sentinel stopped being read as a path. The fifth-rebuild paragraph below
+> records that change and bounds it.
 
 **A re-run today reports the same figure and exits 0.** Since that run, a
 scenario can declare itself outside a dataset's coverage with its evidence

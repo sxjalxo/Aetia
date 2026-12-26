@@ -784,14 +784,18 @@ Stated here rather than discovered later.
   0, and zero uses is zero entities, so every published figure stays as
   measured and was not re-measured. The printed label `path-only files:` is
   unchanged.
-- **The format moved 7 to 8, and every snapshot built before it stays
-  unreadable.** The check is a strict `!=` with no migration path. The 6 to 7
-  change left an entry here saying so rather than a stale one, and this replaces
-  it for the same reason. `Data/tc-e3-work/e3-v7.aetia` has now joined
-  `e3-v6.aetia` and `e3-plain.aetia` (stranded at format 5 since before either)
-  as a file the current binary refuses; the E3 build is not kept at format 8 on
-  disk, and the figures in [the E3 run](e3-run.md) stand as measured against the
-  snapshots they were taken on. `bench-work/bench.aetia` needs no deliberate
+- **The format moved 9 to 10, and every snapshot built before it stays
+  unreadable.** The check is a strict `!=` with no migration path. Each change
+  replaces this entry rather than leaving a stale one, which is the convention
+  the 6 to 7 change set — and which then failed twice: this entry still named
+  7 to 8 while the format was 10, so a reader was told the wrong snapshots were
+  stranded. `Data/tc-e3-work/e3-v9.aetia` has now joined `e3-v7.aetia`,
+  `e3-v6.aetia` and `e3-plain.aetia` (stranded at format 5 since before any of
+  them) as a file the current binary refuses. Unlike at 7 to 8, the E3 build
+  **is** kept at the current format on disk: four format 10 snapshots open,
+  and [the E3 run](e3-run.md) re-verifies both halves against one of them.
+  Earlier figures there stand as measured against the snapshots they were
+  taken on. `bench-work/bench.aetia` needs no deliberate
   rebuild, because it is scratch that any `aetia bench` run over its work
   directory overwrites (`bench_cmd.rs`). Rebuilding from the source log, rather
   than migrating, remains what this project does when a snapshot is next needed.
@@ -877,8 +881,10 @@ Stated here rather than discovered later.
   and `start_ts` too, so the conflicting attribute need not be `exe_path`. That
   is a candidate and not a finding. The report and `inspect` can now name the
   attribute and show the discarded value, but this run was built at format 8 and
-  has not been rebuilt at format 9, so its cause is unresolved; rebuilding it at
-  format 9 and reading the named attribute would settle it. A later rise should
+  has not been rebuilt since, so its cause is unresolved; rebuilding it at the
+  current format and reading the named attribute would settle it. Naming a
+  number here is what went stale twice before — the format was 9 when this
+  sentence was written and is 10 now, and neither rebuild happened. A later rise should
   be investigated, not dismissed, and that is now cheap.
 - **Sysmon severance figures are always zero, and the build report now says
   so.** The adapter reports no attributions (the `Source` contract permits
