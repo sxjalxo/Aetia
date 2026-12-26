@@ -3662,19 +3662,21 @@ every `(from, to)` pair, as the other formats do.
 
 ### 13.3 Versioning, and the seventh document
 
-The document carries `export_schema_version`, currently **2**, in every
+The document carries `export_schema_version`, currently **3**, in every
 `<graph>`. It is independent of the other six versions, which takes the project
 from six independently versioned documents to **seven**: the snapshot format
 (10), and the query (4), inspect (6), bench (3), eval (3) and label-file (2)
 documents, and this one. Adding it moved none of the other six, and the golden
 files for the text, JSON and DOT renderers did not change.
 
-**What moved it to 2.** The `unrepresentable_keys` key of 13.5, declared for
-both `node` and `edge`. A reader of version 1 meets two keys it does not know
-and a datum it will not find, which is what a version is for. The three GraphML
-golden documents moved with it, by those two declarations, the version number
-and the `<desc>`; the text, JSON and DOT goldens did not move, because none of
-the other six documents did.
+**What moved it to 2, and then to 3.** The `unrepresentable_keys` key of 13.5,
+declared first for `node` and `edge`, then for `graph` as well once the graph’s
+own data proved able to carry an alteration that no element owned. A reader of
+an earlier version meets keys it does not know and a datum it will not find,
+which is what a version is for. The three GraphML golden documents moved with
+each bump, by the declarations, the version number and the `<desc>`; the text,
+JSON and DOT goldens moved with neither, because none of the other six
+documents did.
 
 **The alternative, refused:** declaring the query document's version and moving
 with it. A GraphML reader would then face a version bump for a change to a JSON
@@ -3780,14 +3782,17 @@ Notes on the table:
   consumer reading one `<graph>` as one answer therefore gets the count from
   that graph alone.
 - **`unrepresentable_keys` is written by the element it describes**, not by
-  the wrapper, and only when that element’s own data was altered: a node or edge
-  without it was not altered. It names the attribute keys, space-separated and
+  the wrapper, and only when that element’s own data was altered: an element
+  without it was not altered. It carries `key=count` pairs, space-separated and
   sorted, so the datum is bounded by the number of keys the scope declares
-  rather than by the graph’s size. The names are this renderer’s own, never
-  telemetry, so they are written unescaped and are not themselves counted. A
-  GraphML id must be unique across a document even where `attr.name` is shared,
-  so the edge scope declares it as `d_edge_unrepresentable_keys` with the name
-  `unrepresentable_keys`, as `edge_kind` already carries the name `kind`.
+  rather than by the graph’s size. The key names are this renderer’s own, never
+  telemetry, so they are written unescaped and are not themselves counted.
+  **All three scopes declare it**, because the graph carries data of its own and
+  `selector` is text the operator typed. A GraphML id must be unique across a
+  document even where `attr.name` is shared, so the three ids are
+  `d_graph_unrepresentable_keys`, `d_unrepresentable_keys` and
+  `d_edge_unrepresentable_keys`, all with the name `unrepresentable_keys`, as
+  `edge_kind` already carries the name `kind`.
 - **Integer widths.** GraphML's `int` is 32-bit signed and `long` is 64-bit. A
   key whose value comes from a `u64`, a `usize` or a `u32` that can exceed
   `i32::MAX` is `long`; a key bounded well inside 32 bits is `int`. So
@@ -3799,7 +3804,8 @@ Notes on the table:
 One key per attribute `NodeView` exposes, declared in this order: `kind`,
 `entity`, `first_ts`, `last_ts`, `pid`, `ppid`, `uid`, `gid`, `local_port`,
 `remote_port`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
-`remote_addr`; then the role keys of 13.4.5, then `unrepresentable_keys`. Types: `kind`, `entity`, `first_ts`,
+`remote_addr`; then the role keys of 13.4.5, then `unrepresentable_keys`
+(`d_unrepresentable_keys`). Types: `kind`, `entity`, `first_ts`,
 `last_ts`, `path`, `cmdline`, `exe_path`, `username`, `local_addr` and
 `remote_addr` are `string`; `pid`, `ppid`, `uid` and `gid` are `long`, because a
 `u32` id above `i32::MAX` is storable and real (only `u32::MAX` is the absent
@@ -3878,8 +3884,8 @@ these facts.
 
 Edge keys: `edge_kind` (`attr.name="kind"`), `ts` (RFC 3339), `source_offsets`
 (space-separated decimals), `source_offset_count` (long) and
-`edge_unrepresentable_keys` (`attr.name="unrepresentable_keys"`, emitted only
-when this edge’s own data was altered).
+`edge_unrepresentable_keys` (`attr.name="unrepresentable_keys"`, `key=count`
+pairs, emitted only when this edge’s own data was altered).
 
 Offsets are emitted in the order `source_offsets()` returns them, which is the
 order the snapshot stores; the renderer sorts nothing. A test pins that every
@@ -3979,18 +3985,32 @@ the document for a node whose path held a `0x01` carried
 the value that had been altered.
 
 So the altered element now names what was altered: `unrepresentable_keys`, on
-the node or edge whose own data the replacement happened in, listing the
-attribute keys (13.4.3). The document-wide count is unchanged and still means
-replacements performed — this adds a location, it does not re-count. What a
-consumer still cannot get from this document is the original characters, which
-is inherent: XML 1.0 cannot hold them, which is why they were replaced.
+the graph, node or edge whose own data the replacement happened in, as
+`key=count` pairs (13.4.3). The document-wide count is unchanged and still means
+replacements performed — this adds a location, it does not re-count.
+
+**The counts reconcile, and that identity is what makes them trustworthy.**
+Every replacement happens inside exactly one element’s datum, so summing the
+per-element counts over a whole document gives `unrepresentable_chars` exactly.
+A test asserts it, and asserting it is what found the graph scope missing: with
+the records on nodes and edges alone, a `why` whose selector and whose node path
+each held a `0x01` published `<data key="d_unrepresentable_chars">2</data>`
+with one node naming `path` and nothing naming the other. The records accounted
+for 1 of 2 — a document that counted a replacement no element owned. The
+reachable case is not contrived: `selector` is the operator’s own text, and
+querying a file whose name holds a control character is the case this section
+exists for.
+
+What a consumer still cannot get from this document is the original characters,
+which is inherent: XML 1.0 cannot hold them, which is why they were replaced.
 
 `unrepresentable_chars` is `0` in the three golden documents, which pin it, so
 the figure is stated rather than inferred from a missing key — the
 same reasoning as `attributes: every present value was usable (0 dropped)`. No
 element in them carries `unrepresentable_keys`, which is the consistent
 statement: the key is emitted only by an element that was altered, and in those
-three documents none was.
+three documents none was. Their sum is therefore 0, which reconciles against
+the stated 0.
 
 ### 13.6 Escaping
 

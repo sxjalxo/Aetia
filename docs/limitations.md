@@ -992,11 +992,22 @@ Stated here rather than discovered later.
   `<data key="d_path">/tmp/a\u{fffd}b</data>`, and nothing saying the path was
   the altered value.
 
-  A node or edge whose own data was altered now carries `unrepresentable_keys`,
-  naming those attribute keys; an element without it was not altered. The datum
-  is bounded by the keys the scope declares, not by the graph’s size, and the
-  document-wide count is unchanged — this adds a location, it does not
-  re-count. It moved `export_schema_version` from 1 to 2.
+  A graph, node or edge whose own data was altered now carries
+  `unrepresentable_keys`, as `key=count` pairs; an element without it was not
+  altered. The datum is bounded by the keys the scope declares, not by the
+  graph’s size, and the document-wide count is unchanged — this adds a
+  location, it does not re-count. It moved `export_schema_version` from 1 to 3,
+  in two steps.
+
+  **The counts reconcile, and asserting that found a gap.** Every replacement
+  happens inside exactly one element, so the per-element counts sum over a
+  document to `unrepresentable_chars`. With the records on nodes and edges only,
+  a `why` whose selector and whose node path each held a `0x01` published
+  `<data key="d_unrepresentable_chars">2</data>` with one node naming `path`
+  and nothing naming the other: 1 of 2 accounted for, a document counting a
+  replacement no element owned. `selector` is the operator’s own text, and
+  querying a file whose name holds a control character is the case this applies
+  to, so the graph scope declares the key too.
 
   **What remains irrecoverable is the characters themselves**, which is
   inherent: XML 1.0 cannot hold them, which is why they were replaced. A
