@@ -65,6 +65,25 @@ fn severance_and_unattributable_drops_are_visible_in_a_snapshot() {
     assert_eq!(v["severance"]["inbound"], 1);
     assert_eq!(v["severance"]["outbound"], 0);
     assert_eq!(v["report"]["unattributable_drops"], 0);
+    // Null, not 0: how many drops named nothing is read before the freeze and
+    // is not persisted, so no snapshot can answer it. A reader of the three
+    // figures above must not take them for what the input lost.
+    assert!(v["severance"]["drops_naming_nothing"].is_null(), "{json}");
+}
+
+/// The two figures and the sentence that says what they cover, in that order,
+/// through the command rather than through the renderer.
+#[test]
+fn the_severance_figures_carry_their_scope_in_the_text_output() {
+    let out = inspect(&snapshot("severed-frontier"), false, InspectFormat::Text).unwrap();
+    let at_drops = out
+        .find("unattributable drops:")
+        .expect("the unattributable line");
+    let at_note = out
+        .find("count only drops that named what was severed")
+        .expect("the qualification");
+    assert!(at_note > at_drops, "the note follows both figures: {out}");
+    assert!(out.contains("not stored in a snapshot"), "{out}");
 }
 
 #[test]
@@ -74,7 +93,7 @@ fn json_output_is_stable_and_parses() {
     assert_eq!(a, b, "machine output must be byte-stable across runs");
 
     let v: serde_json::Value = serde_json::from_str(&a).unwrap();
-    assert_eq!(v["schema_version"], 6);
+    assert_eq!(v["schema_version"], 7);
     assert_eq!(v["graph"]["node_count"], 5);
     assert_eq!(v["graph"]["edge_count"], 4);
     assert_eq!(v["report"]["source_name"], "fixture");
@@ -122,7 +141,7 @@ fn a_complete_snapshot_says_so_in_json() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();
     let v: serde_json::Value = serde_json::from_str(&out).expect("json");
     assert_eq!(v["read"]["truncated"], serde_json::json!(false));
-    assert_eq!(v["schema_version"], serde_json::json!(6));
+    assert_eq!(v["schema_version"], serde_json::json!(7));
 }
 
 /// A deduplicated snapshot and its plain twin, written once per process for

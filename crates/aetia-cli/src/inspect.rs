@@ -58,6 +58,7 @@ fn text(g: &Graph, verified: bool) -> String {
         "unattributable drops: {}\n",
         r.unattributable_drops
     ));
+    out.push_str(severance_note());
     if let Some(limit) = r.limit_applied {
         out.push_str(&format!("limit applied: {limit} source records\n"));
     }
@@ -165,6 +166,27 @@ fn json(g: &Graph) -> String {
 /// Three units, three nouns, one line, and never a total: values, records
 /// and entities are not addable, and a reader given one number will read
 /// it as a score.
+/// What the two severance figures above it do and do not cover.
+///
+/// They count only the drops that arrived with an attribution. How many
+/// arrived with none is read from the builder before the freeze and is NOT
+/// persisted, so this command cannot give it at any value, zero included.
+///
+/// Said rather than left out, for the reason the fidelity line is printed at
+/// three zeros: a reader who takes `severed nodes` for what the input lost
+/// reads the adapter’s reticence as the input’s completeness. On real data the
+/// gap is wide — over 20,000 CADETS records, 9,423 of 9,549 unsupported events
+/// named nothing, so 35 severed nodes spoke for 126 drops. A build report
+/// states the number; a snapshot cannot.
+///
+/// A free function, as `fidelity_line` and `conflict_line` are, so a test
+/// reaches the wording without building a `Graph`.
+fn severance_note() -> &'static str {
+    "  the two figures above count only drops that named what was severed. How many \
+named nothing is not stored in a snapshot, so a build report is the only place it is \
+said, and neither figure above is evidence of how much the input lost.\n"
+}
+
 fn fidelity_line(r: &IngestReport) -> String {
     if (r.values_dropped, r.assumed_records, r.weakly_keyed_entities) == (0, 0, 0) {
         // "this build declared", not "the adapter established": this line is
@@ -194,7 +216,7 @@ fn fidelity_line(r: &IngestReport) -> String {
 
 fn json_value(c: Counts, r: &IngestReport) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": 6,
+        "schema_version": 7,
         "graph": {
             "format_version": FORMAT_VERSION,
             "node_count": c.nodes,
@@ -238,6 +260,14 @@ fn json_value(c: Counts, r: &IngestReport) -> serde_json::Value {
             "nodes": r.severed_nodes,
             "inbound": r.severed_inbound,
             "outbound": r.severed_outbound,
+            // Always null, and present so a consumer cannot read the three
+            // figures above as a measure of what the input lost. The count of
+            // drops that named nothing is read before the freeze and is not
+            // persisted, so a snapshot cannot give it; null states "not
+            // stored", which is a different fact from 0 and the one that is
+            // true of every snapshot. A build report is where the number is
+            // said.
+            "drops_naming_nothing": serde_json::Value::Null,
         },
         "read": {
             "truncated": r.truncated,
@@ -271,6 +301,43 @@ mod tests {
         json_value(Counts { nodes: 0, edges: 0 }, r)
     }
 
+    /// `severed nodes` and `unattributable drops` count only the drops that
+    /// named what was severed. The count of drops that named nothing is read
+    /// from the builder before the freeze and is not persisted, so `inspect`
+    /// cannot give it at any value, 0 included.
+    ///
+    /// Measured on 20,000 real CADETS records: the build reported 35 severed
+    /// nodes, 54 unattributable drops and `drops naming nothing: 9423` of
+    /// 9,549 unsupported events, so the severance figures spoke for 126 drops.
+    /// `inspect` on that same snapshot printed the 35 and the 54 with nothing
+    /// to qualify them, which is a reader taking the adapter’s reticence for
+    /// the input’s completeness. It now says what it cannot say instead.
+    #[test]
+    fn inspect_says_the_severance_figures_cannot_measure_what_was_lost() {
+        let note = severance_note();
+        assert!(
+            note.contains("count only drops that named what was severed"),
+            "{note}"
+        );
+        assert!(
+            note.contains("not stored in a snapshot"),
+            "it says the number is absent rather than zero: {note}"
+        );
+        // Not a hedge about the figures being wrong: they are right about what
+        // they count, and the note says what that is.
+        assert!(
+            note.contains("neither figure above is evidence of how much the input lost"),
+            "{note}"
+        );
+
+        // Null, never 0: a snapshot does not hold the number, and 0 would be a
+        // measurement it never made.
+        let v = render_json(&report_with(0, 0, 0));
+        assert!(v["severance"]["drops_naming_nothing"].is_null(), "{v:#?}");
+        // The three figures it qualifies are still stated positively.
+        assert_eq!(v["severance"]["nodes"], 0);
+    }
+
     /// Printed even when every counter is zero, like the build report's
     /// attribute line: silence would leave "nothing was qualified" and "nobody
     /// asked" indistinguishable, and the measured zero is the useful answer.
@@ -299,9 +366,9 @@ mod tests {
     }
 
     #[test]
-    fn the_json_carries_the_three_counters_and_schema_six() {
+    fn the_json_carries_the_three_counters_and_its_schema_version() {
         let v = render_json(&report_with(7, 3, 1));
-        assert_eq!(v["schema_version"], 6);
+        assert_eq!(v["schema_version"], 7);
         assert_eq!(v["fidelity"]["values_dropped"], 7);
         assert_eq!(v["fidelity"]["assumed_records"], 3);
         assert_eq!(v["fidelity"]["weakly_keyed_entities"], 1);
@@ -423,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn the_inspect_document_is_schema_six_and_keeps_attr_conflicts() {
+    fn the_inspect_document_states_its_version_and_keeps_attr_conflicts() {
         let r = IngestReport {
             attr_conflicts: 2,
             conflicts_by_attr: counts_of(&[(AttrField::ExePath, 1), (AttrField::Path, 1)]),
@@ -435,7 +502,7 @@ mod tests {
             ..IngestReport::default()
         };
         let v = render_json(&r);
-        assert_eq!(v["schema_version"], 6);
+        assert_eq!(v["schema_version"], 7);
         assert_eq!(
             v["report"]["attr_conflicts"], 2,
             "the published figure is unchanged"
