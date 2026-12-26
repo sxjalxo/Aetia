@@ -799,23 +799,49 @@ Stated here rather than discovered later.
   rebuild, because it is scratch that any `aetia bench` run over its work
   directory overwrites (`bench_cmd.rs`). Rebuilding from the source log, rather
   than migrating, remains what this project does when a snapshot is next needed.
-- **A `Group` node's gid is absent from the query JSON.** `aetia why`,
-  `descendants` and `impact` with `--format json` render a `Group` node with
-  every typed attribute null, because `node_json` (`render/json.rs`) has no
-  `gid` key. The text and dot renderers both show it, as `Group 1000`, so the
-  same query reads differently by format, and `Group` is the only node kind
-  whose sole attribute has no JSON key. This is deliberate and deferred, not an
-  oversight: adding the key changes the shape of the query document, which moves
-  its `schema_version` (4), and the change that introduced the node kind had to
-  leave every schema version where it was. The key is therefore added by the
-  next change that moves that version anyway, and until then a consumer of the
-  JSON that needs the gid reads it from the text output.
+- **A `Group` node's gid is in the query JSON now, and the wait worked as
+  stated.** `node_json` (`render/json.rs`) had no `gid` key, so `aetia why`,
+  `descendants` and `impact` with `--format json` rendered a `Group` node with
+  every typed attribute null while the text and dot renderers showed it as
+  `Group 1000`: the same query read differently by format, and `Group` was the
+  only node kind whose sole attribute had no JSON key.
 
-  **The GraphML export does not wait.** `--format graphml` emits `d_gid`, because
-  its document is at version 1 and has no version to move, so a `Group` node is
-  complete there. The consequence is an asymmetry between the two
-  machine-readable outputs: a consumer comparing the query JSON with the GraphML
-  document for one answer finds a key in the second that the first lacks.
+  The entry that stood here said the key would be "added by the next change that
+  moves that version anyway", and that is what happened — the severance bound
+  below moved the query document 4 to 5, and the key went in beside it, so the
+  version moved once for two changes. gid 0 renders as `0` and an absent gid as
+  `null`: 0 is root’s group and a real value, the distinction the text renderer
+  spells out as `(unknown)`. No fixture carries a `Group` node, so every golden
+  renders `"gid": null` whatever the code does; the test that proves it builds
+  its own graph.
+
+  **The asymmetry this created is gone.** `--format graphml` emitted `d_gid`
+  from the start, because its document had no version to move at the time, so a
+  consumer comparing the query JSON with the GraphML document for one answer
+  found a key in the second that the first lacked. Both now carry it.
+- **A query answer’s severed list covers only the drops that named something,
+  and the answer now says so.** A severance mark exists where a drop named the
+  entity it severed; a drop that named nothing marks no node. So
+  `severed_at: []` with `result.complete: true` was a reader’s only evidence,
+  and on 20,000 real CADETS records — where the build reported `drops naming
+  nothing: 9423` of 9,549 unsupported events — `aetia path` printed
+  `complete: true   no expanded node had outbound edges dropped at ingest, so
+  this absence is proven`. The premise was true and the conclusion was unearned:
+  the premise is satisfied partly by the adapter’s silence.
+
+  The complete arm now carries `a drop that named nothing marks no node and is
+  not counted here`, and the query JSON carries
+  `provenance.drops_naming_nothing: null`, which says "not stored" where a 0
+  would claim a measurement no snapshot made. The incomplete arms are
+  deliberately untouched: a claim of proof can be overstated, a claim of doubt
+  cannot.
+
+  **What is NOT fixed:** the renderer cannot make the claim conditional on the
+  count, because the count is read before the freeze and is not persisted (the
+  entry on the inspect document weighs that against a format bump). The claim is
+  scoped for every answer rather than qualified for the answers that need it, so
+  a build whose every drop named something reads the same bound as one whose
+  drops named nothing.
 - **`EdgeKind::Delete` is never emitted by the Sysmon adapter, and that is a
   scope reduction.** Sysmon events 23 and 26 (file delete) were cut from the
   branch. Their field names are unconfirmed: the only source was a community fork

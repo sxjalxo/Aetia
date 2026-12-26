@@ -12,6 +12,32 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+`aetia path` claimed more than it could show. On a complete answer it printed
+`complete: true   no expanded node had outbound edges dropped at ingest, so this
+absence is proven`, and the premise was true while the conclusion was unearned: a
+severance mark exists only where a drop **named** the entity it severed, so a
+drop that named nothing marks no node and satisfies the premise by the adapter’s
+silence.
+
+Measured on 20,000 real CADETS records, where the build reported `drops naming
+nothing: 9423` of 9,549 unsupported events and the line above still read
+"proven". The complete arm now ends `; a drop that named nothing marks no node
+and is not counted here`, as its own clause because the consequence differs by
+query ("this absence is proven", "no shorter route is hidden") and no appended
+phrase parses after both. The incomplete arms are untouched: a claim of proof can
+be overstated, a claim of doubt cannot. Text, dot and GraphML share the sentence,
+so all three moved together.
+
+The query JSON gained `provenance.drops_naming_nothing`, always `null`, which
+says "not stored" where a 0 would claim a measurement no snapshot made — the same
+key the inspect document carries.
+
+**A `Group` node’s `gid` is in the query JSON**, which `limitations.md` had
+deferred to "the next change that moves that version anyway". This is that
+change, so the query `schema_version` moves 4 to 5 once for both. gid 0 renders
+as `0` and an absent gid as `null`, since 0 is root’s group and a real value. No
+fixture carries a `Group` node, so the test that proves it builds its own graph.
+
 `docs/e3-run.md` carried a standing block saying **"No openable E3 snapshot
 exists at format 10"**, that the rebuild had not been run, and that nothing in
 the document could be re-verified until it was. Four format 10 E3 snapshots are

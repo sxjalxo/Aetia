@@ -133,8 +133,24 @@ pub fn collapse(g: &Graph, edges: &[EdgeId]) -> Vec<CollapsedEdge> {
 /// reach the reconstruction arm, whose consequence is neither.
 pub(crate) fn completeness_statement(a: &PathAnswer, proven: &str, unproven: &str) -> String {
     if a.complete {
+        // The trailing clause is the bound, and it is not a hedge. It stands
+        // as its own clause rather than qualifying `proven`, because the
+        // consequence differs by query ("this absence is proven", "no shorter
+        // route is hidden") and no appended phrase parses after both. A severance mark exists only where a drop named the
+        // entity it severed; a drop that named nothing marks no node, so the
+        // premise above is satisfied in part by the adapter's silence and not
+        // only by the input's completeness. Measured on 20,000 CADETS records,
+        // where the build reported `drops naming nothing: 9423` of 9,549
+        // unsupported events and this line still read "this absence is
+        // proven". The count is not stored in a snapshot, so no renderer can
+        // make the claim conditional on it; the claim is scoped instead.
+        //
+        // The doc above records that an earlier shape printed nothing here and
+        // left a reader to infer "no warning, therefore proven". Stating an
+        // unscoped proof is the same inference with the renderer's name on it.
         return format!(
-            "complete: true   no expanded node had outbound edges dropped at ingest, so {proven}"
+            "complete: true   no expanded node had outbound edges dropped at ingest, so {proven}; \
+a drop that named nothing marks no node and is not counted here"
         );
     }
     if a.severed_at.is_empty() {
@@ -200,11 +216,15 @@ mod tests {
 
     /// Completeness is stated on BOTH outcomes, and the count phrase is the
     /// one piece of grammar in it.
+    ///
+    /// The proven arm carries its bound and the unproven arms do not: a claim
+    /// of proof can be overstated and a claim of doubt cannot.
     #[test]
     fn completeness_is_stated_either_way_with_the_count_in_agreement() {
         assert_eq!(
             completeness_statement(&answer(true, Vec::new()), "it is proven", "it is not"),
-            "complete: true   no expanded node had outbound edges dropped at ingest, so it is proven"
+            "complete: true   no expanded node had outbound edges dropped at ingest, so it is \
+             proven; a drop that named nothing marks no node and is not counted here"
         );
         assert_eq!(
             completeness_statement(&answer(false, vec![NodeId(0)]), "p", "u"),

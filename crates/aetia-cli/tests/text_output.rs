@@ -735,7 +735,7 @@ fn the_whole_complete_negative_is_pinned_byte_for_byte() {
         lines(&[
             "no path from path:/etc/shadow to path:/tmp/vUgefal at or after 1970-01-01T00:00:00.000000000Z",
             "from: 1 match   to: 1 match",
-            "complete: true   no expanded node had outbound edges dropped at ingest, so this absence is proven",
+            "complete: true   no expanded node had outbound edges dropped at ingest, so this absence is proven; a drop that named nothing marks no node and is not counted here",
         ]),
         "a proven absence says so, and never by saying nothing"
     );
@@ -784,7 +784,7 @@ fn the_whole_complete_route_is_pinned_byte_for_byte() {
             "path   hops: 3   from 1970-01-01T00:00:00.000002000Z to 1970-01-01T00:00:00.000004000Z",
             "after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match",
             "resolved: node#1 -> node#4",
-            "complete: true   no expanded node had outbound edges dropped at ingest, so no shorter route is hidden",
+            "complete: true   no expanded node had outbound edges dropped at ingest, so no shorter route is hidden; a drop that named nothing marks no node and is not counted here",
             "",
             "Process 4721 nginx: worker process",
             "+- Spawn  00:00:00.000  rec#18419006",
