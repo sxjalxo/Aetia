@@ -1058,6 +1058,16 @@ the closure renderer's footer prints `complete: {bool}` either way.
   the cause and the consequence, worded for existence on a negative ("so this
   absence is proven" / "unproven") and for minimality on a route ("so no shorter
   route is hidden" / "so a shorter route may exist that this graph cannot show").
+  **The complete arm carries a bound and the incomplete arms do not**: a severance
+  mark exists only where a drop named the entity it severed, so a drop that named
+  nothing marks no node and the premise is satisfied partly by the adapter’s
+  silence. The statement says so (`a drop that named nothing marks no node and is
+  not counted here`) as its own clause, because the consequence differs by query
+  and no appended phrase parses after both. Measured on 20,000 CADETS records,
+  where the build reported `drops naming nothing: 9423` of 9,549 unsupported
+  events and this line still read "so this absence is proven" unqualified. A
+  claim of proof can be overstated; a claim of doubt cannot, which is why the
+  unproven arms are left alone.
   An incomplete answer follows it with one `severed:` line per node, using the
   same node label and drop reason the closure renderer uses, each node's reason
   read from that node. The line is never broken mid-sentence: a renderer that
@@ -1469,6 +1479,7 @@ which is how they are shown here:
   "identity": "node ids are local to this document and renumber on every build; ...",
   "provenance": {
     "deduped": false,
+    "drops_naming_nothing": null,
     "inputs": [ { "name": "...", "records": 0 } ],
     "limit_applied": null,
     "read": { "truncated": false }
@@ -1486,7 +1497,7 @@ which is how they are shown here:
       "severed": []
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }
 ```
 
@@ -1597,9 +1608,11 @@ adapter’s reticence as the input’s completeness, and on real data the gap is
 wide: over 20,000 CADETS records, 9,423 of 9,549 unsupported events named
 nothing, so 35 severed nodes spoke for 126 drops. The
 other JSON documents version independently: the query document above, now at
-`schema_version` 4 (2 when it gained its own `provenance` block, 3 when
+`schema_version` 5 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
-list of every record behind the edge, 4 when `provenance` gained `deduped`),
+list of every record behind the edge, 4 when `provenance` gained `deduped`, 5
+when `provenance` gained `drops_naming_nothing` and `nodes[]` gained `gid` —
+two changes that each move this version, taken together so it moves once),
 `aetia bench --out`, now at **3** (2 → 3 when the benchmark could measure
 telemetry already on disk), and `aetia eval --out`, now at **3** (1 → 2
 when a scenario gained the two coverage statuses and the aggregate the two

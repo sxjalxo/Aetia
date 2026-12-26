@@ -39,7 +39,7 @@ fn why_json(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Valu
 #[test]
 fn json_carries_its_own_schema_version_and_the_query_that_produced_it() {
     let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 4);
+    assert_eq!(v["schema_version"], 5);
     assert_eq!(v["query"]["kind"], "why");
     assert_eq!(v["query"]["selector"], "/tmp/vUgefal");
     assert!(v["query"]["at"].is_string());
@@ -201,7 +201,7 @@ fn path_doc(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Val
 #[test]
 fn path_json_reports_hops_and_both_endpoints() {
     let v = path_json("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(v["schema_version"], 4);
+    assert_eq!(v["schema_version"], 5);
     assert_eq!(v["query"]["kind"], "path");
     assert_eq!(v["result"]["hops"], 3);
     assert_eq!(v["nodes"].as_array().unwrap().len(), 4);
@@ -210,7 +210,7 @@ fn path_json_reports_hops_and_both_endpoints() {
 #[test]
 fn an_ambiguous_selector_yields_one_document_with_one_result_per_match() {
     let v = why_doc("recreated-path", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 4);
+    assert_eq!(v["schema_version"], 5);
     assert_eq!(v["results"].as_array().unwrap().len(), 2);
 }
 
@@ -249,7 +249,7 @@ fn dot_labels_an_incomplete_result_at_graph_level() {
 #[test]
 fn path_json_is_one_results_array_like_every_other_query() {
     let doc = path_doc("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(doc["schema_version"], 4);
+    assert_eq!(doc["schema_version"], 5);
     let results = doc["results"].as_array().expect("a results array");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["query"]["kind"], "path");
@@ -271,7 +271,7 @@ fn a_route_that_does_not_exist_is_still_a_json_document() {
     )
     .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&out).expect("valid json");
-    assert_eq!(doc["schema_version"], 4);
+    assert_eq!(doc["schema_version"], 5);
     assert_eq!(
         doc["results"].as_array().unwrap().len(),
         1,
@@ -426,7 +426,7 @@ fn the_whole_complete_negative_dot_is_pinned_byte_for_byte() {
             "digraph aetia {",
             "  rankdir=LR;",
             "  node [shape=box];",
-            "  label=\"no path from path:/etc/shadow to path:/tmp/vUgefal at or after 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: true   no expanded node had outbound edges dropped at ingest, so this absence is proven\";",
+            "  label=\"no path from path:/etc/shadow to path:/tmp/vUgefal at or after 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: true   no expanded node had outbound edges dropped at ingest, so this absence is proven; a drop that named nothing marks no node and is not counted here\";",
             "  labelloc=t;",
             "}",
         ]),
@@ -478,7 +478,7 @@ fn the_whole_complete_route_dot_is_pinned_byte_for_byte() {
             "digraph aetia {",
             "  rankdir=LR;",
             "  node [shape=box];",
-            "  label=\"path   after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: true   no expanded node had outbound edges dropped at ingest, so no shorter route is hidden\";",
+            "  label=\"path   after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: true   no expanded node had outbound edges dropped at ingest, so no shorter route is hidden; a drop that named nothing marks no node and is not counted here\";",
             "  labelloc=t;",
             "  n1 [label=\"Process 4721 nginx: worker process\"];",
             "  n2 [label=\"Process 4988 /bin/sh -c wget http://81.49.200.166/vUgefal\"];",
@@ -510,13 +510,14 @@ fn a_path_negative_emits_one_result_element_carrying_completeness() {
     assert_eq!(
         doc,
         serde_json::json!({
-            "schema_version": 4,
+            "schema_version": 5,
             "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
             "provenance": {
                 "read": { "truncated": false },
                 "limit_applied": null,
                 "deduped": false,
                 "inputs": [],
+                "drops_naming_nothing": null,
             },
             "results": [{
                 "query": {
@@ -958,7 +959,7 @@ fn a_snapshot_with_no_manifest_still_states_its_provenance() {
 #[test]
 fn an_edge_lists_every_record_behind_it() {
     let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 4);
+    assert_eq!(v["schema_version"], 5);
 
     let edges = v["edges"].as_array().expect("edges");
     assert!(!edges.is_empty());
@@ -1469,4 +1470,85 @@ fn the_specimen_documents_name_the_current_snapshot_format() {
             aetia_graph::FORMAT_VERSION
         );
     }
+}
+
+/// `Group`'s gid reaches the query document, and gid 0 is a value.
+///
+/// The text and dot renderers showed a `Group` node's gid from the day the
+/// node kind shipped; this document did not, so the same query read
+/// differently by format and `Group` was the one node kind whose sole
+/// attribute had no JSON key. Closing it moves this document's version, which
+/// is why it waited for a change that moves it anyway.
+///
+/// Built here rather than taken from the shared fixtures, for the reason
+/// `dedupe_equivalence.rs` builds its own: no fixture carries a `Group` node,
+/// and every golden therefore renders `"gid": null` whatever the code does.
+/// The three cases mirror the text renderer's own test, so a gid reads the
+/// same whichever format printed it.
+///
+/// gid 0 against null is the assertion that matters. 0 is root's group and a
+/// real value, so a renderer that folded absence and zero together would lose
+/// the distinction the text renderer spells out as `(unknown)`.
+#[test]
+fn a_group_nodes_gid_reaches_the_query_document_and_zero_is_not_absence() {
+    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeKind, Timestamp};
+
+    let mut b = aetia_graph::GraphBuilder::new("test", "0.1.0");
+    let mut g1000 = EntityRef::new(EntityId(1), NodeKind::Group);
+    g1000.attrs.gid = Some(1000);
+    let mut g0 = EntityRef::new(EntityId(2), NodeKind::Group);
+    g0.attrs.gid = Some(0);
+    let gnone = EntityRef::new(EntityId(3), NodeKind::Group);
+    let mut p = EntityRef::new(EntityId(4), NodeKind::Process);
+    p.attrs.pid = Some(7);
+    for (i, g) in [g1000, g0, gnone].into_iter().enumerate() {
+        b.push(Event {
+            ts: Timestamp(1 + i as i64),
+            kind: EdgeKind::RunsAsGroup,
+            src: g,
+            dst: p.clone(),
+            source_offset: i as u64,
+        });
+    }
+    let dir = std::env::temp_dir().join(format!("aetia-gid-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("gid.aetia");
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("snapshot");
+
+    let (out, _) = run_closure_query(
+        &path,
+        QueryKind::Why,
+        "pid:7",
+        None,
+        None,
+        no_budgets(),
+        Format::Json,
+        false,
+        false,
+    )
+    .expect("query");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json");
+
+    let gids: Vec<&serde_json::Value> = v["results"][0]["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter(|n| n["kind"] == "Group")
+        .map(|n| &n["gid"])
+        .collect();
+    assert_eq!(gids.len(), 3, "three groups in the closure: {out}");
+
+    let present: Vec<u64> = gids.iter().filter_map(|g| g.as_u64()).collect();
+    assert!(present.contains(&1000), "gid 1000 is rendered: {out}");
+    assert!(
+        present.contains(&0),
+        "gid 0 is rendered as 0, never folded into absence: {out}"
+    );
+    assert_eq!(
+        gids.iter().filter(|g| g.is_null()).count(),
+        1,
+        "the group with no gid renders null, and only that one: {out}"
+    );
 }

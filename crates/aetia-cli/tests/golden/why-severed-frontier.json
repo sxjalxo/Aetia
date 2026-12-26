@@ -2,6 +2,7 @@
   "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
   "provenance": {
     "deduped": false,
+    "drops_naming_nothing": null,
     "inputs": [],
     "limit_applied": null,
     "read": {
@@ -44,6 +45,7 @@
           "entity": "0000000000000000000000000000000e",
           "exe_path": null,
           "first_ts": "1970-01-01T00:00:00.000002000Z",
+          "gid": null,
           "id": 0,
           "kind": "Pipe",
           "last_ts": "1970-01-01T00:00:00.000002000Z",
@@ -62,6 +64,7 @@
           "entity": "00000000000000000000000000000004",
           "exe_path": "/usr/bin/payload-writer",
           "first_ts": "1970-01-01T00:00:00.000002000Z",
+          "gid": null,
           "id": 1,
           "kind": "Process",
           "last_ts": "1970-01-01T00:00:00.000003000Z",
@@ -80,6 +83,7 @@
           "entity": "00000000000000000000000000000005",
           "exe_path": null,
           "first_ts": "1970-01-01T00:00:00.000003000Z",
+          "gid": null,
           "id": 2,
           "kind": "File",
           "last_ts": "1970-01-01T00:00:00.000003000Z",
@@ -119,5 +123,5 @@
       "truncated_at": []
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

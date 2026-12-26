@@ -51,6 +51,11 @@ fn node_json(g: &Graph, id: aetia_model::NodeId) -> serde_json::Value {
         "ppid": n.ppid(),
         "uid": n.uid(),
         "path": n.path(),
+        // `Group`'s only attribute, and the one typed attribute the text and
+        // dot renderers showed while this document did not: the same query
+        // read differently by format. Added with the severance bound below,
+        // because both move this document's version and it moves once.
+        "gid": n.gid(),
         "cmdline": n.cmdline(),
         "exe_path": n.exe_path(),
         "username": n.username(),
@@ -148,7 +153,7 @@ pub fn subgraph_json(
 pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 4,
+        "schema_version": 5,
         "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
         "provenance": {
             "read": { "truncated": r.truncated },
@@ -158,6 +163,15 @@ pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
             // this document may stand for several records, and
             // `edges[].source_offsets` is the only other sign of it.
             "deduped": r.deduped,
+            // Always null, and present for the reason the inspect document
+            // carries the same key: a reader of `severed_at: []` and
+            // `result.complete` must not take them for a measure of what the
+            // input lost. A severance mark exists only where a drop named the
+            // entity it severed, and how many drops named nothing is read
+            // before the freeze and is not persisted, so no snapshot can
+            // answer it. `null` says "not stored", which is a different fact
+            // from 0. A build report is where the number is said.
+            "drops_naming_nothing": serde_json::Value::Null,
             // Empty when the snapshot recorded no manifest, which is a
             // different statement from the key being absent: one says nothing
             // was recorded, the other says nothing about anything.

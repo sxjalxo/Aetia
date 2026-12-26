@@ -228,6 +228,13 @@ stopped the walk, or a `[severed frontier]` where records the adapter could not
 use would have continued it. `complete: false` means this answer stops somewhere
 it should not — never merely that the input had drops.
 
+A `[severed frontier]` appears only where a drop **named** the entity it
+severed. A drop that named nothing marks no node, so `complete: true` and an
+empty severed list are not a measure of what the input lost, and the statement
+line says so. How many drops named nothing is not stored in a snapshot; a build
+report is the only place it is said, and `provenance.drops_naming_nothing` in
+the JSON is `null` to state that rather than imply a zero.
+
 For real data, `design.md` Appendix A is the runbook for DARPA TC E3 and
 Appendix C is the same for a Linux audit log you capture yourself. Appendix D
 documents the Sysmon adapter, and [the Sysmon run](sysmon-run.md) is its one real
