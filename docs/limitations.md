@@ -899,12 +899,25 @@ Stated here rather than discovered later.
   snapshot describe a small part of what was dropped, and the new line is what
   says how small. Sysmon is the extreme of a general case, not a special one.
 
-  What is NOT fixed: the count reaches the build report only. `IngestReport`
-  is persisted, so a field there would move the snapshot format and strand
-  every snapshot on disk, which is not worth a counter; the figure is read from
-  the builder before the freeze instead. `inspect` on an existing snapshot
-  therefore still shows the bare severance figures with nothing to qualify
-  them, and only a rebuild shows the line.
+  The count still reaches the build report only, and that part is a decision
+  rather than a gap: `IngestReport` is persisted, so a field there would move
+  the snapshot format and strand every snapshot on disk, which is not worth a
+  counter. The figure is read from the builder before the freeze instead, and
+  only a rebuild gives the number.
+
+  **`inspect` no longer shows the figures bare.** It used to print `severed
+  nodes` and `unattributable drops` with nothing to qualify them, which let a
+  reader take the adapter’s reticence for the input’s completeness. Measured on
+  20,000 real CADETS records, the build reported 35 severed nodes, 54
+  unattributable drops and `drops naming nothing: 9423` of 9,549 unsupported
+  events — so the severance figures spoke for 126 drops — while `inspect` on
+  that same snapshot printed only the 35 and the 54. It now states under them
+  that they count drops which named what was severed, that how many named
+  nothing is not stored in a snapshot, and that neither figure is evidence of
+  how much the input lost. The JSON carries
+  `severance.drops_naming_nothing: null`, which says "not stored" where a 0
+  would claim a measurement no snapshot made; `schema_version` moved 6 to 7.
+  **What a snapshot cannot say, it now says it cannot say.**
 - **A Sysmon `source_offset` is a per-file `EventRecordID`, and the input
   manifest cannot resolve it.** The manifest walks inputs subtracting each one's
   record count, which assumes ordinals that run on across files; `EventRecordID`

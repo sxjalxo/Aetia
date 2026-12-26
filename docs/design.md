@@ -1540,7 +1540,7 @@ The count is not pluralised, so a one-record input reads `(1 records)`. A
 snapshot with no manifest, which an auditd build is, prints no `inputs:` line.
 
 `inspect --format json` is a **separate document with its own
-`schema_version`**, currently **6**. It is six top-level groups beside that
+`schema_version`**, currently **7**. It is six top-level groups beside that
 version — `fidelity`, `graph`, `inputs`, `read`, `report` and `severance`. Keys are emitted
 in sorted order, which is how they are shown here:
 
@@ -1561,8 +1561,9 @@ in sorted order, which is how they are shown here:
                  "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
                  "limit_applied": null, "source_name": "",
                  "unattributable_drops": 0 },
-  "schema_version": 6,
-  "severance": { "inbound": 0, "nodes": 0, "outbound": 0 }
+  "schema_version": 7,
+  "severance": { "drops_naming_nothing": null, "inbound": 0, "nodes": 0,
+                 "outbound": 0 }
 }
 ```
 
@@ -1581,7 +1582,20 @@ from 3 to 4 when `report` gained `deduped`, and from 4 to 5 when `fidelity`
 was added, carrying the three counters of what the build qualified,
 and from 5 to 6 when `report` gained `attr_conflicts_by_field` and
 `attr_conflict_samples`, which say which attributes disagreed and show where,
-since this object is a documented contract and each was a new key. The
+since this object is a documented contract and each was a new key, and from 6
+to 7 when `severance` gained `drops_naming_nothing`.
+
+**`severance.drops_naming_nothing` is always `null`, and that is the point.**
+The three figures beside it count only the drops that named what was severed.
+How many named nothing is read from the builder before the freeze and is not
+persisted (the entry in `limitations.md` weighs that against a format bump), so
+no snapshot can answer it and this command will not invent a 0. `null` states
+"not stored", which is a different fact from zero and the one true of every
+snapshot; the text output says the same in a sentence under the two figures. A
+consumer that reads `nodes` as a measure of what the input lost is reading the
+adapter’s reticence as the input’s completeness, and on real data the gap is
+wide: over 20,000 CADETS records, 9,423 of 9,549 unsupported events named
+nothing, so 35 severed nodes spoke for 126 drops. The
 other JSON documents version independently: the query document above, now at
 `schema_version` 4 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
@@ -3665,7 +3679,7 @@ every `(from, to)` pair, as the other formats do.
 The document carries `export_schema_version`, currently **3**, in every
 `<graph>`. It is independent of the other six versions, which takes the project
 from six independently versioned documents to **seven**: the snapshot format
-(10), and the query (4), inspect (6), bench (3), eval (3) and label-file (2)
+(10), and the query (4), inspect (7), bench (3), eval (3) and label-file (2)
 documents, and this one. Adding it moved none of the other six, and the golden
 files for the text, JSON and DOT renderers did not change.
 
