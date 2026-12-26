@@ -1476,7 +1476,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 9, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 10, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1548,7 +1548,7 @@ in sorted order, which is how they are shown here:
 {
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
-  "graph":     { "edge_count": 0, "format_version": 9, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 10, "node_count": 0 },
   "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
   "report":    { "adapter_version": "",
@@ -5627,9 +5627,10 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the conflicting
    attribute need not be `exe_path`. That is a candidate and not a finding:
    `inspect` can now name the attribute and show the discarded value, but this
-   run was built at format 8 and has not been rebuilt at format 9, so the cause
-   is unresolved. Rebuilding it at format 9 and reading the named attribute would
-   settle it. A later rise should be investigated, not dismissed, and that is
+   run was built at format 8 and has not been rebuilt since, so the cause
+   is unresolved. Rebuilding it at the current format and reading the named
+   attribute would settle it — stated without a number, because naming one
+   is what let this sentence and its twin in `limitations.md` both go stale. A later rise should be investigated, not dismissed, and that is
    now cheap.
 6. **The reader has thin test coverage.** `write_empty_evtx` and
    `write_damaged_evtx` are its only exercise, because no `.evtx` may be

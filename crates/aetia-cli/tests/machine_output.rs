@@ -1425,3 +1425,48 @@ fn graphml_and_json_agree_when_one_edge_carries_several_offsets() {
     );
     assert_offsets_agree(json, &run(Format::Graphml), "a collapsed edge's offsets");
 }
+
+/// `docs/design.md` prints a specimen of each JSON document this crate writes,
+/// and both specimens carry `"format_version"`. Every other value in them is a
+/// placeholder a reader cannot mistake for a fact (`0`, `""`, `"..."`); the
+/// version is the one field that reads as current state, so a stale number
+/// there tells a reader their snapshot is a version it is not.
+///
+/// Both specimens said 9 while `FORMAT_VERSION` was 10. They had been stale
+/// since the format moved, with nothing to catch it: six further doc sites
+/// named a superseded format at the same time, three format changes apart.
+///
+/// Keyed on the JSON field rather than on the prose around it, so rewording
+/// the sections cannot break this and a version bump cannot slip past it.
+#[test]
+fn the_specimen_documents_name_the_current_snapshot_format() {
+    let doc = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/design.md")
+            .canonicalize()
+            .expect("docs/design.md"),
+    )
+    .expect("read docs/design.md");
+
+    let want = format!("\"format_version\": {}", aetia_graph::FORMAT_VERSION);
+    let found: Vec<&str> = doc
+        .match_indices("\"format_version\":")
+        .map(|(i, _)| {
+            let rest = &doc[i..];
+            &rest[..rest.find(',').unwrap_or(rest.len()).min(32)]
+        })
+        .collect();
+
+    assert!(
+        !found.is_empty(),
+        "the specimens lost their format_version field; this test guards nothing now"
+    );
+    for site in &found {
+        assert!(
+            site.starts_with(&want),
+            "docs/design.md specimen says `{site}`, but FORMAT_VERSION is {}. \
+             Update the specimen documents in §13 when the format moves.",
+            aetia_graph::FORMAT_VERSION
+        );
+    }
+}

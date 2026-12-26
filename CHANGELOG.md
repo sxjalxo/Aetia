@@ -12,6 +12,32 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+`docs/e3-run.md` carried a standing block saying **"No openable E3 snapshot
+exists at format 10"**, that the rebuild had not been run, and that nothing in
+the document could be re-verified until it was. Four format 10 E3 snapshots are
+on disk and open, three of them built days before that note was read.
+
+The rebuild has been run and both halves now re-verify at format 10. Ingest
+reports 503,726 nodes and 1,761,817 edges with `read: complete` and 5,104,753
+duplicate edges — identical to the format 6 figures the document carries
+throughout, which discharges the expectation the note said had never been
+checked. Evaluation reports 1 of 4 scenarios, 7 of 7 in §3.1 over 7,301 nodes,
+the same anchor under the same two bounds, 0 false presences, exit 0.
+
+Seven further doc sites named a superseded snapshot format as current state,
+across three format changes: the `limitations.md` entry that by its own stated
+convention replaces itself on each change still said "the format moved 7 to 8";
+`usage.md` said the format "is now 9" and that a format 8 snapshot is refused;
+two specimen JSON documents in `design.md` showed `"format_version": 9`; and the
+advice to rebuild a Sysmon run "at format 9" stood in `design.md`,
+`limitations.md` and `sysmon-run.md` alike. All are corrected, and the advice no
+longer names a number.
+
+A test now asserts that every `"format_version"` in the `design.md` specimens
+equals `FORMAT_VERSION`. It is keyed on the JSON field, not the prose, so
+rewording cannot break it and a format bump cannot slip past it. No code that
+ships changed.
+
 `aetia inspect` printed `severed nodes` and `unattributable drops` with nothing
 to qualify them. Both count only the drops that named what was severed; how many
 named nothing is read from the builder before the freeze and is not persisted, so
