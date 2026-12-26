@@ -634,3 +634,150 @@ fn the_other_formats_did_not_move() {
         check(&format!("why-wget-drop.{name}"), out);
     }
 }
+
+/// A node attribute declared one type in GraphML and held as another by the
+/// model, caught by rendering one answer both ways.
+///
+/// `check_datum` already reads each datum against the `attr.type` its key
+/// declares, which is internal consistency: a key declaring `string` where the
+/// model holds a number satisfies it, because every number is also a string.
+/// `limitations.md` recorded that gap -- "what the gate still does not check is
+/// the declarations themselves" -- and it could not be closed while `gid` was
+/// declared in GraphML and absent from the JSON, because the cross-check would
+/// have tripped on a key with nothing to compare. The query document gained
+/// `gid` at `schema_version` 5, so the two documents now carry the same typed
+/// attributes and each can witness the other.
+///
+/// Measured before it was written: the declarations and the JSON agree today
+/// for every shared field, on the committed fixtures and on a real E3 answer.
+/// This is a regression guard, not a repair.
+///
+/// The graph is built here with EVERY typed attribute populated, because the
+/// committed fixtures leave six of them null in every document -- `gid`,
+/// `local_addr`, `local_port`, `ppid`, `uid` and `username` -- and a null
+/// witnesses no type. The test asserts that each one was witnessed, so a
+/// fixture that stopped populating a field would fail here rather than quietly
+/// reduce what is checked.
+#[test]
+fn every_graphml_node_declaration_agrees_with_the_model() {
+    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeKind, Timestamp};
+
+    let mut src = EntityRef::new(EntityId(1), NodeKind::Process);
+    src.attrs.pid = Some(4321);
+    src.attrs.ppid = Some(1);
+    src.attrs.uid = Some(1000);
+    src.attrs.gid = Some(1000);
+    src.attrs.cmdline = Some("/bin/sh -c id".to_string());
+    src.attrs.exe_path = Some("/bin/sh".to_string());
+    src.attrs.username = Some("operator".to_string());
+    src.attrs.path = Some("/proc/4321".to_string());
+    src.attrs.local_addr = Some("10.0.0.1".to_string());
+    src.attrs.local_port = Some(1025);
+    src.attrs.remote_addr = Some("10.0.0.2".to_string());
+    src.attrs.remote_port = Some(443);
+
+    let mut b = aetia_graph::GraphBuilder::new("test", "0.1.0");
+    b.push(Event {
+        ts: Timestamp(1),
+        kind: EdgeKind::Write,
+        src: src.clone(),
+        dst: {
+            let mut d = EntityRef::new(EntityId(2), NodeKind::File);
+            d.attrs.path = Some("/tmp/out".to_string());
+            d
+        },
+        source_offset: 1,
+    });
+    let dir = std::env::temp_dir().join(format!("aetia-decl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("decl.aetia");
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("snapshot");
+
+    let render = |format| {
+        let (out, _) = run_closure_query(
+            &path,
+            QueryKind::Why,
+            "path:/tmp/out",
+            None,
+            None,
+            BudgetArgs {
+                max_nodes: None,
+                max_edges: None,
+                max_depth: None,
+            },
+            format,
+            false,
+            false,
+        )
+        .expect("query");
+        out
+    };
+
+    let parsed = assert_well_formed(&render(Format::Graphml));
+    let doc: serde_json::Value = serde_json::from_str(&render(Format::Json)).expect("json");
+
+    // Key id -> declared type, for the keys declared on nodes, with the `d_`
+    // the renderer prefixes every id with stripped off: what is left is the
+    // `attr.name`, which is the name the JSON document uses. A key whose
+    // stripped id names no JSON field is skipped below rather than guessed at,
+    // which is how the node-only labels (`is_root`, `on_route`) stay out.
+    let declared: Vec<(String, String)> = parsed
+        .keys
+        .iter()
+        .filter(|(_, for_)| *for_ == "node")
+        .filter_map(|(id, _)| {
+            let name = id.strip_prefix("d_")?.to_string();
+            parsed.types.get(id).map(|t| (name, t.clone()))
+        })
+        .collect();
+    assert!(!declared.is_empty(), "no node keys declared a type");
+
+    let mut witnessed: Vec<&str> = Vec::new();
+    for node in doc["results"][0]["nodes"].as_array().expect("nodes") {
+        let obj = node.as_object().expect("node object");
+        for (id, ty) in &declared {
+            let Some(v) = obj.get(id.as_str()) else {
+                continue;
+            };
+            if v.is_null() {
+                continue;
+            }
+            let agrees = match ty.as_str() {
+                "boolean" => v.is_boolean(),
+                "int" | "long" => v.is_number(),
+                "float" | "double" => v.is_number(),
+                "string" => v.is_string(),
+                _ => true,
+            };
+            assert!(
+                agrees,
+                "GraphML declares {id} as {ty}, the model holds {v}: one of the two is wrong"
+            );
+            witnessed.push(id.as_str());
+        }
+    }
+
+    // Every typed attribute both documents carry must have been witnessed with
+    // a real value, or this test is checking less than it appears to.
+    for want in [
+        "pid",
+        "ppid",
+        "uid",
+        "gid",
+        "cmdline",
+        "exe_path",
+        "username",
+        "path",
+        "local_addr",
+        "local_port",
+        "remote_addr",
+        "remote_port",
+    ] {
+        assert!(
+            witnessed.contains(&want),
+            "{want} was never witnessed with a non-null value; witnessed: {witnessed:?}"
+        );
+    }
+}
