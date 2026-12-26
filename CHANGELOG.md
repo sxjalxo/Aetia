@@ -12,6 +12,22 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+The GraphML `unrepresentable_keys` record now carries `key=count` pairs rather
+than bare names, and the **graph** scope declares it too. Every replacement
+happens inside exactly one element, so the per-element counts sum over a
+document to `unrepresentable_chars` — an identity a test now asserts.
+
+Asserting it found a gap. With the records on nodes and edges alone, a `why`
+whose selector and whose node path each held a `0x01` published
+`<data key="d_unrepresentable_chars">2</data>` with one node naming `path` and
+nothing naming the other: 1 of 2 accounted for, a document counting a
+replacement no element owned. `selector` is the operator’s own text, so the case
+is reached by querying a file whose name holds a control character — the case
+the replacement exists for.
+
+`export_schema_version` moves 2 to 3 and the three GraphML golden documents move
+with it. None of the other six versioned documents moved.
+
 A GraphML export replaces every character XML 1.0 cannot hold with U+FFFD and
 counts the replacements. The count said how many and never where, and a reader
 could not recover that from the document: U+FFFD is itself legal XML and passes
