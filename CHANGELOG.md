@@ -12,6 +12,24 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+`aetia inspect` printed `severed nodes` and `unattributable drops` with nothing
+to qualify them. Both count only the drops that named what was severed; how many
+named nothing is read from the builder before the freeze and is not persisted, so
+no snapshot can answer it.
+
+Measured on 20,000 real CADETS records: the build reported 35 severed nodes, 54
+unattributable drops and `drops naming nothing: 9423` of 9,549 unsupported
+events — the severance figures spoke for 126 drops — while `inspect` on that
+same snapshot printed only the 35 and the 54. A reader took the adapter’s
+reticence for the input’s completeness.
+
+`inspect` now states under the two figures what they cover, and the JSON carries
+`severance.drops_naming_nothing: null`, which says "not stored" where a 0 would
+claim a measurement no snapshot made. The inspect `schema_version` moves 6 to 7.
+The counter is still not persisted: a field in `IngestReport` would move the
+snapshot format and strand every snapshot on disk, which that entry already
+weighed and refused.
+
 The GraphML `unrepresentable_keys` record now carries `key=count` pairs rather
 than bare names, and the **graph** scope declares it too. Every replacement
 happens inside exactly one element, so the per-element counts sum over a
