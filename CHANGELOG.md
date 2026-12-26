@@ -12,6 +12,28 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+The test-only gate that parses the committed GraphML documents now checks the
+key declarations against the model, not only the data against the declarations.
+It read each document against what that document declared, so a key declaring
+`string` where the model holds a number passed, every number being also a
+string. The check needed both machine-readable documents to carry the same typed
+attributes, which they did not while `gid` was declared in GraphML and absent
+from the JSON; that closed at query `schema_version` 5, so one answer is now
+rendered both ways and every shared field compared.
+
+The graph is built in the test rather than taken from a fixture, because the
+committed fixtures leave `gid`, `local_addr`, `local_port`, `ppid`, `uid` and
+`username` null in every document and a null witnesses no type. The test asserts
+each typed attribute was witnessed with a real value, so it cannot quietly check
+less than it claims. Measured first: the declarations and the model agree today,
+on the fixtures and on a real E3 answer — a regression guard, not a repair.
+Declaring `gid` a `string` fails it.
+
+Still a renderer property the goldens pin rather than something the gate
+verifies: the width rule, that a `u32` attribute takes `long` and not `int`. No
+fixture carries a value above 2^31-1, which is the only value that would
+distinguish them.
+
 `aetia path` claimed more than it could show. On a complete answer it printed
 `complete: true   no expanded node had outbound edges dropped at ingest, so this
 absence is proven`, and the premise was true while the conclusion was unearned: a

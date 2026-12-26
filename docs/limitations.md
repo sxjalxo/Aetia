@@ -1067,11 +1067,29 @@ Stated here rather than discovered later.
   emptied. Both gaps were measured against the parser as it stood: a `long` key
   holding `x` was accepted, a dangling endpoint in a graph holding a nested one
   was accepted, and where the endpoint check did run across a nesting it named a
-  legitimate node as the defect. What the gate still does not check is the
-  declarations themselves. It reads the document against what the document
-  declares, so a key declared `string` where the model holds a number would
-  pass, and the width rule of `design.md` 13.4.3 remains a property of the
-  renderer that the golden files pin rather than one the gate verifies.
+  legitimate node as the defect.
+
+  **The declarations themselves are checked now.** The gate read each document
+  against what that document declared, so a key declaring `string` where the
+  model holds a number passed — every number is also a string. Closing it needed
+  the two machine-readable documents to carry the same typed attributes, which
+  they did not while `gid` was declared in GraphML and absent from the JSON; the
+  query document gained `gid` at `schema_version` 5, so each can now witness the
+  other. One answer is rendered both ways and every shared field compared, with
+  the graph built in the test rather than taken from a fixture, because the
+  committed fixtures leave six typed attributes null in every document —
+  `gid`, `local_addr`, `local_port`, `ppid`, `uid` and `username` — and a null
+  witnesses no type. The test asserts each one was witnessed, so it cannot
+  quietly check less than it claims. Measured first: the declarations and the
+  model agree today, on the fixtures and on a real E3 answer, so this is a
+  regression guard and not a repair. Declaring `gid` a `string` fails it with
+  `GraphML declares gid as string, the model holds 1000`.
+
+  **What is NOT covered:** the width rule of `design.md` 13.4.3 — that GraphML’s
+  `int` is 32-bit and its `long` 64-bit, so a `u32` takes `long` — is still a
+  property of the renderer that the golden files pin. A `u32` attribute declared
+  `int` holds every value a test fixture is likely to carry, so the cross-check
+  passes it; only a value above 2^31-1 would expose it, and no fixture has one.
 - **A GraphML edge set is not the induced subgraph.** The edges are the
   traversal tree plus every time-valid edge the walk crossed between two included
   nodes. An edge between two included nodes that the walk never crossed is
