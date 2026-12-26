@@ -842,6 +842,36 @@ Stated here rather than discovered later.
   scoped for every answer rather than qualified for the answers that need it, so
   a build whose every drop named something reads the same bound as one whose
   drops named nothing.
+- **An `inspect` document now says whether its checksums were checked, and a
+  query answer still cannot.** `--verify` checksums every section and the plain
+  form is O(1) by design, which is `design.md` 13’s specification and not a
+  defect. The defect was that the output did not say which of the two a reader
+  was holding: `--verify` added one text line, so its ABSENCE was the only
+  signal, and the JSON document had no key at all — `--format json` and
+  `--verify --format json` were byte-identical.
+
+  Measured on a 267,824-byte CADETS snapshot with one byte flipped at a time:
+  **40 of 41 single-byte flips were read with exit 0**, and one of them changed
+  a reported fact — `node 103` became `node 152` in the attribute-conflict
+  sample — with nothing in the output to say the snapshot had not been
+  checked. The same 41 all fail under `--verify`, and the one that did not
+  (offset 0) fails either way. So the reader is sound and the document was not.
+
+  Both documents now state it either way. The JSON gained `verified`, which
+  moved `inspect`’s `schema_version` 7 to 8; `false` means nothing was checked,
+  never that a check failed, because a failed check exits non-zero and prints no
+  document.
+
+  **What is NOT fixed: a query answer.** `--verify` exists only on `inspect`.
+  `why`, `descendants`, `impact` and `path` never check a checksum and have no
+  flag that would make them, so a query against that same corrupt snapshot
+  answers normally and neither the text nor the JSON nor the GraphML document
+  says so. Giving them the flag is a larger decision than this entry settles: it
+  would put an O(sections) read in front of every query, and the completeness
+  statement those documents already carry is about the ingest, not about whether
+  the bytes on disk still say what they said. Until then, an operator who needs
+  the guarantee runs `inspect --verify` on the snapshot first; nothing in a
+  query answer records that they did.
 - **`EdgeKind::Delete` is never emitted by the Sysmon adapter, and that is a
   scope reduction.** Sysmon events 23 and 26 (file delete) were cut from the
   branch. Their field names are unconfirmed: the only source was a community fork

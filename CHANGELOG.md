@@ -12,6 +12,26 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+`inspect` did not say whether it had checked anything. `--verify` checksums
+every section and the plain form is O(1) by design; what the output did not say
+is which of the two produced it. The flag added one text line, so its absence
+was the only signal, and the JSON document had no key at all — `--format json`
+and `--verify --format json` were byte-identical, leaving a machine consumer
+unable to tell a checked read from an unchecked one in either direction.
+
+Measured on a 267,824-byte CADETS snapshot: 40 of 41 single-byte flips were read
+with exit 0, and one changed a reported fact (`node 103` became `node 152` in
+the attribute-conflict sample) with nothing saying the snapshot was unchecked.
+All 41 fail under `--verify`. The reader is sound; the document was not.
+
+Both documents now state it either way. The JSON gained `verified`, moving
+`inspect`’s `schema_version` 7 to 8. `false` means nothing was checked, never
+that a check failed: a failed check exits non-zero and prints no document.
+
+Not covered, and recorded in `limitations.md`: `--verify` exists only on
+`inspect`, so a query answer against a corrupt snapshot still answers normally
+and says nothing.
+
 The test-only gate that parses the committed GraphML documents now checks the
 key declarations against the model, not only the data against the declarations.
 It read each document against what that document declared, so a key declaring

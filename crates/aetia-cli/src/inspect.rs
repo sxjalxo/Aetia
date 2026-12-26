@@ -12,7 +12,7 @@ pub fn inspect(path: &Path, verify: bool, format: InspectFormat) -> Result<Strin
         g.verify_all()?;
     }
     Ok(match format {
-        InspectFormat::Json => json(&g),
+        InspectFormat::Json => json(&g, verify),
         InspectFormat::Text => text(&g, verify),
     })
 }
@@ -88,9 +88,18 @@ fn text(g: &Graph, verified: bool) -> String {
             ));
         }
     }
-    if verified {
-        out.push_str("verified: every section checksum matches\n");
-    }
+    // Stated either way. Printing this line only under `--verify` made its
+    // ABSENCE the signal, and an absent line is not a statement: a reader who
+    // does not know the flag exists reads unverified output as sound. Measured
+    // on a 267,824-byte snapshot with one byte flipped: 40 of 41 single-byte
+    // flips were read with exit 0, and one of them changed a reported fact
+    // (`node 103` became `node 152` in the attribute-conflict sample) with
+    // nothing in the output to say the snapshot had not been checked.
+    out.push_str(if verified {
+        "verified: every section checksum matches\n"
+    } else {
+        "verified: no (section checksums were NOT checked; pass --verify to check them)\n"
+    });
     out
 }
 
@@ -158,8 +167,8 @@ pub(crate) fn elision_notes(
         .collect()
 }
 
-fn json(g: &Graph) -> String {
-    let v = json_value(g.counts(), g.report());
+fn json(g: &Graph, verified: bool) -> String {
+    let v = json_value(g.counts(), g.report(), verified);
     format!("{}\n", aetia_json::to_string_pretty_sorted(&v))
 }
 
@@ -214,9 +223,18 @@ fn fidelity_line(r: &IngestReport) -> String {
     }
 }
 
-fn json_value(c: Counts, r: &IngestReport) -> serde_json::Value {
+fn json_value(c: Counts, r: &IngestReport, verified: bool) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": 7,
+        "schema_version": 8,
+        // Whether `--verify` checked every section checksum on THIS read. The
+        // document carried no such key, so `--format json` and
+        // `--verify --format json` were byte-identical and a machine consumer
+        // could not tell a checked read from an unchecked one in either
+        // direction -- worse than the text output, which at least said so when
+        // the flag was on. It is a property of the read, not of the snapshot:
+        // a false here means nothing was checked, never that a check failed,
+        // because a failed check exits non-zero and prints no document.
+        "verified": verified,
         "graph": {
             "format_version": FORMAT_VERSION,
             "node_count": c.nodes,
@@ -298,7 +316,7 @@ mod tests {
     }
 
     fn render_json(r: &IngestReport) -> serde_json::Value {
-        json_value(Counts { nodes: 0, edges: 0 }, r)
+        json_value(Counts { nodes: 0, edges: 0 }, r, false)
     }
 
     /// `severed nodes` and `unattributable drops` count only the drops that
@@ -368,7 +386,7 @@ mod tests {
     #[test]
     fn the_json_carries_the_three_counters_and_its_schema_version() {
         let v = render_json(&report_with(7, 3, 1));
-        assert_eq!(v["schema_version"], 7);
+        assert_eq!(v["schema_version"], 8);
         assert_eq!(v["fidelity"]["values_dropped"], 7);
         assert_eq!(v["fidelity"]["assumed_records"], 3);
         assert_eq!(v["fidelity"]["weakly_keyed_entities"], 1);
@@ -502,7 +520,7 @@ mod tests {
             ..IngestReport::default()
         };
         let v = render_json(&r);
-        assert_eq!(v["schema_version"], 7);
+        assert_eq!(v["schema_version"], 8);
         assert_eq!(
             v["report"]["attr_conflicts"], 2,
             "the published figure is unchanged"

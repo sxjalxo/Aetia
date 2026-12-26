@@ -1551,8 +1551,9 @@ The count is not pluralised, so a one-record input reads `(1 records)`. A
 snapshot with no manifest, which an auditd build is, prints no `inputs:` line.
 
 `inspect --format json` is a **separate document with its own
-`schema_version`**, currently **7**. It is six top-level groups beside that
-version — `fidelity`, `graph`, `inputs`, `read`, `report` and `severance`. Keys are emitted
+`schema_version`**, currently **8**. It is six top-level groups beside that
+version — `fidelity`, `graph`, `inputs`, `read`, `report` and `severance` — plus
+`verified`, a bare boolean. Keys are emitted
 in sorted order, which is how they are shown here:
 
 ```json
@@ -1572,11 +1573,24 @@ in sorted order, which is how they are shown here:
                  "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
                  "limit_applied": null, "source_name": "",
                  "unattributable_drops": 0 },
-  "schema_version": 7,
+  "schema_version": 8,
   "severance": { "drops_naming_nothing": null, "inbound": 0, "nodes": 0,
-                 "outbound": 0 }
+                 "outbound": 0 },
+  "verified": false
 }
 ```
+
+**`verified` is a property of the read, not of the snapshot.** It says whether
+`--verify` checked every section checksum on this invocation. `false` means
+nothing was checked — never that a check failed, because a failed check exits
+non-zero and prints no document at all. Before it existed, `--format json` and
+`--verify --format json` rendered byte-identical documents, so a machine
+consumer could not tell a checked read from an unchecked one in either
+direction; the text output at least said so when the flag was on, though only by
+the presence of a line, which made its absence the signal. Both now state it
+either way, for the reason 13.4 gives about `complete`: an absent warning is not
+a statement, and a reader who does not know a flag exists reads silence as
+assurance.
 
 `read` is a group of its own rather than a `truncated` key inside `report`,
 because `truncated` already means a **budget cap** in the query document above.

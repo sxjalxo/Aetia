@@ -93,7 +93,7 @@ fn json_output_is_stable_and_parses() {
     assert_eq!(a, b, "machine output must be byte-stable across runs");
 
     let v: serde_json::Value = serde_json::from_str(&a).unwrap();
-    assert_eq!(v["schema_version"], 7);
+    assert_eq!(v["schema_version"], 8);
     assert_eq!(v["graph"]["node_count"], 5);
     assert_eq!(v["graph"]["edge_count"], 4);
     assert_eq!(v["report"]["source_name"], "fixture");
@@ -141,7 +141,7 @@ fn a_complete_snapshot_says_so_in_json() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();
     let v: serde_json::Value = serde_json::from_str(&out).expect("json");
     assert_eq!(v["read"]["truncated"], serde_json::json!(false));
-    assert_eq!(v["schema_version"], serde_json::json!(7));
+    assert_eq!(v["schema_version"], serde_json::json!(8));
 }
 
 /// A deduplicated snapshot and its plain twin, written once per process for
@@ -226,5 +226,98 @@ fn the_checksum_line_keeps_the_last_word_under_verify() {
             .unwrap()
             .starts_with("verified:"),
         "{out}"
+    );
+}
+
+/// Both documents state whether the section checksums were checked, and the
+/// two modes no longer render the same bytes.
+///
+/// `--verify` added one text line and the JSON document had no key for it at
+/// all, so `--format json` and `--verify --format json` were byte-identical:
+/// a machine consumer could not tell a checked read from an unchecked one in
+/// either direction. In the text the line's ABSENCE was the only signal, and
+/// an absent line is not a statement.
+///
+/// What makes this worth saying: an unchecked read of a corrupt snapshot
+/// succeeds. Measured on a 267,824-byte snapshot, 40 of 41 single-byte flips
+/// were read with exit 0, and one changed a reported fact -- a node id in the
+/// attribute-conflict sample -- with nothing in the output to say so. The same
+/// 41 all fail under `--verify`.
+#[test]
+fn both_documents_say_whether_the_checksums_were_checked() {
+    let unchecked = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
+    let checked = inspect(&snapshot("wget-drop"), true, InspectFormat::Text).unwrap();
+    assert!(
+        unchecked.contains("verified: no (section checksums were NOT checked"),
+        "an unverified read must say so rather than stay silent: {unchecked}"
+    );
+    assert!(
+        unchecked.contains("--verify"),
+        "the line must name the flag that would check them: {unchecked}"
+    );
+    assert!(
+        checked.contains("verified: every section checksum matches"),
+        "{checked}"
+    );
+
+    let uj = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();
+    let cj = inspect(&snapshot("wget-drop"), true, InspectFormat::Json).unwrap();
+    assert_ne!(
+        uj, cj,
+        "the two modes rendered identical JSON, so the document says nothing about its own warrant"
+    );
+    let uv: serde_json::Value = serde_json::from_str(&uj).unwrap();
+    let cv: serde_json::Value = serde_json::from_str(&cj).unwrap();
+    assert_eq!(uv["verified"], serde_json::Value::Bool(false));
+    assert_eq!(cv["verified"], serde_json::Value::Bool(true));
+    // A false means nothing was checked, never that a check failed: a failed
+    // check exits non-zero and prints no document at all.
+    assert_eq!(uv["schema_version"], 8);
+    assert_eq!(cv["schema_version"], 8);
+}
+
+/// An unchecked read of a corrupt snapshot succeeds, which is why the line
+/// above has to be printed either way.
+///
+/// This is not a defect in the reader: `design.md` specifies the plain form
+/// as O(1) and `--verify` as the thorough one, and the thorough one catches
+/// every flip tried. The defect was that the output did not say which of the
+/// two a reader was holding.
+///
+/// The byte is chosen by search rather than hardcoded, because a fixture's
+/// layout is not a stable address: the test asserts that such a byte exists
+/// near the end of the file, which is the claim, instead of pinning one
+/// offset that a format change would silently move into a header.
+#[test]
+fn a_corrupt_snapshot_reads_clean_without_verify_and_fails_with_it() {
+    let sound = std::fs::read(snapshot("wget-drop")).expect("read fixture");
+    let dir = std::env::temp_dir().join(format!("aetia-corrupt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("corrupt.aetia");
+
+    let mut found = None;
+    for back in 1..=64usize {
+        if back >= sound.len() {
+            break;
+        }
+        let off = sound.len() - back;
+        let mut bytes = sound.clone();
+        bytes[off] ^= 0xFF;
+        std::fs::write(&path, &bytes).expect("write");
+        let checked = inspect(&path, true, InspectFormat::Text);
+        if let (Ok(out), Err(_)) = (inspect(&path, false, InspectFormat::Text), checked) {
+            found = Some((off, out));
+            break;
+        }
+    }
+
+    let (off, out) = found.expect(
+        "no byte near the end of the snapshot was read clean without --verify \
+         and refused with it; if the reader now checksums on every open, this \
+         test and the `verified:` line it justifies should be revisited",
+    );
+    assert!(
+        out.contains("verified: no (section checksums were NOT checked"),
+        "byte {off} was corrupt and the read said nothing about it: {out}"
     );
 }
