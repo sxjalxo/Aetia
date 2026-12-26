@@ -17,7 +17,7 @@ use crate::time::format_rfc3339;
 /// This document's own version. Independent of the snapshot format and of the
 /// query, inspect, bench, eval and label-file versions, and moved only for a
 /// reason specific to this document.
-pub const EXPORT_SCHEMA_VERSION: u32 = 2;
+pub const EXPORT_SCHEMA_VERSION: u32 = 3;
 
 /// `(key id suffix, attr.name, attr.type)`, declared in this order. GraphML
 /// requires every `<key>` before the first `<graph>`, and every key id to be
@@ -46,6 +46,13 @@ const GRAPH_KEYS: &[(&str, &str, &str)] = &[
     ("limit_applied", "limit_applied", "long"),
     ("deduped", "deduped", "boolean"),
     ("unrepresentable_chars", "unrepresentable_chars", "long"),
+    // Emitted only when the graph's OWN data was altered, which `selector` can
+    // be. Without it a document could count a replacement no element owned.
+    (
+        "graph_unrepresentable_keys",
+        "unrepresentable_keys",
+        "string",
+    ),
 ];
 
 const NODE_KEYS: &[(&str, &str, &str)] = &[
@@ -101,10 +108,12 @@ in order, the edges between them, and any node the search found severed. \
 d_unrepresentable_chars counts characters \
 replaced with U+FFFD across this whole document because XML 1.0 cannot hold them; \
 it counts replacements performed, so the same character in two graphs counts twice. \
-A node or edge whose own data was altered carries d_unrepresentable_keys, naming \
-those attributes; an element without it was not altered. Scanning for U+FFFD cannot \
-find an alteration, because U+FFFD is legal XML and a value may have carried one \
-already. The characters themselves are not recoverable from this document.";
+A graph, node or edge whose own data was altered carries d_unrepresentable_keys, \
+as key=count pairs; an element without it was not altered. Every replacement happens \
+inside exactly one element, so those counts sum over the document to \
+d_unrepresentable_chars. Scanning for U+FFFD cannot find an alteration, because \
+U+FFFD is legal XML and a value may have carried one already. The characters \
+themselves are not recoverable from this document.";
 
 /// Left in every graph by `graphml_subgraph` and replaced by the wrapper,
 /// which alone knows the document's final count. No telemetry value can
@@ -125,8 +134,12 @@ pub struct Replaced {
     /// Replacements performed across the whole document. One character in two
     /// graphs counts twice, because it was performed twice.
     total: u64,
-    /// Attribute names altered within the element currently being written.
-    here: std::collections::BTreeSet<String>,
+    /// Attribute keys altered within the element currently being written, and
+    /// how many characters each lost. Counts rather than bare names, so the
+    /// records reconcile: every replacement happens inside exactly one
+    /// element’s datum, so the per-element counts over a whole document sum
+    /// to `total`. A test asserts that identity.
+    here: std::collections::BTreeMap<String, u64>,
 }
 
 impl Replaced {
@@ -142,7 +155,10 @@ fn datum(out: &mut String, indent: &str, key: &str, value: &str, replaced: &mut 
     let before = replaced.total;
     let escaped = xml_escape(value, &mut replaced.total);
     if replaced.total != before {
-        replaced.here.insert(key.to_string());
+        // `+=`, not `=`: `opt_datum` emits at most one datum per key, but the
+        // count is per key and a future caller emitting the same key twice must
+        // add rather than overwrite, or the sum identity would silently break.
+        *replaced.here.entry(key.to_string()).or_insert(0) += replaced.total - before;
     }
     out.push_str(&format!("{indent}<data key=\"d_{key}\">{escaped}</data>\n"));
 }
@@ -158,10 +174,14 @@ fn datum(out: &mut String, indent: &str, key: &str, value: &str, replaced: &mut 
 /// shared — the same reason `edge_kind` carries the name `kind`.
 fn close_unrepresentable(out: &mut String, indent: &str, key: &str, replaced: &mut Replaced) {
     if !replaced.here.is_empty() {
-        let names: Vec<&str> = replaced.here.iter().map(String::as_str).collect();
+        let pairs: Vec<String> = replaced
+            .here
+            .iter()
+            .map(|(k, n)| format!("{k}={n}"))
+            .collect();
         out.push_str(&format!(
             "{indent}<data key=\"d_{key}\">{}</data>\n",
-            names.join(" ")
+            pairs.join(" ")
         ));
         replaced.here.clear();
     }
@@ -312,6 +332,11 @@ fn graph_open(g: &Graph, index: usize, h: &Head, replaced: &mut Replaced) -> Str
         replaced,
     );
     datum(&mut out, ind, "deduped", flag(r.deduped), replaced);
+    // The graph's own data is altered like any other: `selector` is text the
+    // operator typed, and querying a file whose name holds a control character
+    // is the very case 13.5 exists for. Emitted before the placeholder so the
+    // document-wide total the wrapper fills in reads last.
+    close_unrepresentable(&mut out, ind, "graph_unrepresentable_keys", replaced);
     out.push_str(UNREPRESENTABLE_PLACEHOLDER);
     out
 }
@@ -777,7 +802,7 @@ mod tests {
         let target = g.nodes_by_path("/tmp/vUgefal")[0];
         let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
         let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "/tmp/vUgefal");
-        assert!(out.contains(r#"<data key="d_export_schema_version">2</data>"#));
+        assert!(out.contains(r#"<data key="d_export_schema_version">3</data>"#));
         // The snapshot's own version is reported, and is a different number.
         assert!(out.contains(&format!(
             r#"<data key="d_snapshot_format_version">{}</data>"#,
@@ -882,7 +907,7 @@ mod tests {
         // The altered node names the attribute that was altered.
         let altered = node_element_text(&out, target);
         assert!(
-            altered.contains(r#"<data key="d_unrepresentable_keys">path</data>"#),
+            altered.contains(r#"<data key="d_unrepresentable_keys">path=1</data>"#),
             "the altered node must name `path`: {altered}"
         );
 
@@ -905,6 +930,68 @@ mod tests {
                 "an untouched node must carry no alteration record"
             );
         }
+    }
+
+    /// Sum every element's record and it must equal the document-wide count.
+    ///
+    /// This is the property the per-element records exist to provide, and it
+    /// is what caught the graph scope being missing. Measured with the graph
+    /// scope absent, a `why` whose selector and whose node path both held a
+    /// `0x01` produced `<data key="d_unrepresentable_chars">2</data>` with one
+    /// node naming `path` and nothing naming the other: the records accounted
+    /// for 1 of 2, and `selector` is text the operator typed, so the case is
+    /// reachable by querying a file whose name holds a control character --
+    /// which is the case 13.5 exists for.
+    #[test]
+    fn every_replacement_is_owned_by_exactly_one_element() {
+        let g = graph_with_a_control_character_in_a_path();
+        let target = g.nodes_by_path("/tmp/a\u{1}b")[0];
+        let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
+        // The selector is the operator's text and reaches the graph's own data.
+        let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "/tmp/a\u{1}b");
+
+        let total: u64 = between(&out, r#"<data key="d_unrepresentable_chars">"#, "</data>")
+            .expect("the document states a total")
+            .parse()
+            .expect("the total is a number");
+        assert_eq!(total, 2, "one in the selector, one in the node's path");
+
+        let mut owned = 0u64;
+        let mut rest = out.as_str();
+        while let Some(at) = rest.find(r#"<data key="d_"#) {
+            rest = &rest[at..];
+            let Some(value) = between(rest, ">", "</data>") else {
+                break;
+            };
+            if rest.starts_with(r#"<data key="d_graph_unrepresentable_keys">"#)
+                || rest.starts_with(r#"<data key="d_unrepresentable_keys">"#)
+                || rest.starts_with(r#"<data key="d_edge_unrepresentable_keys">"#)
+            {
+                for pair in value.split(' ') {
+                    let (key, n) = pair.split_once('=').expect("each record is key=count");
+                    assert!(!key.is_empty(), "a record names its key");
+                    owned += n.parse::<u64>().expect("each count is a number");
+                }
+            }
+            rest = &rest[1..];
+        }
+        assert_eq!(
+            owned, total,
+            "every replacement must be owned by exactly one element"
+        );
+
+        // And the one in the selector is owned by the graph, not by a node.
+        assert!(
+            out.contains(r#"<data key="d_graph_unrepresentable_keys">selector=1</data>"#),
+            "the graph owns its own altered datum: {out}"
+        );
+    }
+
+    /// The first text between `open` and `close`, after `open`.
+    fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {
+        let at = s.find(open)? + open.len();
+        let end = s[at..].find(close)? + at;
+        Some(&s[at..end])
     }
 
     #[test]
