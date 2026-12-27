@@ -2,11 +2,15 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use aetia_model::{EntityId, EntityRef, SourceError};
+use aetia_model::{EntityId, EntityRef, NodeKind, SourceError};
+use apache_avro::types::Value;
 
-use crate::entity::entity_from_record;
+use crate::entity::{entity_from_record, UNKNOWN_PATH};
+use crate::events::edge_for;
 use crate::reader::{CdmVersion, RecordStream};
-use crate::value::{as_i64, as_str, as_uuid, attr, branch_disagreement, field, variant, Acct};
+use crate::value::{
+    as_enum, as_i64, as_str, as_uuid, attr, branch_disagreement, field, variant, Acct,
+};
 
 /// How much a file may put in the graph, as a multiple of its own size.
 ///
@@ -21,18 +25,13 @@ const MAX_GROWTH: u64 = 16;
 /// however little it says, and any record takes time to decode.
 const RECORD: usize = 64;
 
-/// A path no longer than this is not counted. A few bytes of record come with
-/// each, so they cannot expand far, and remembering which objects already have
-/// one is spared for all but the rare long path.
-const SHORT_PATH: usize = 256;
-
 /// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IndexCounts {
     /// Items the stream yielded, including the one that failed to decode.
     /// Counts attempts, not successes: `Event` records count here too.
     pub records: u64,
-    /// Distinct entities held in the index, one per UUID.
+    /// Distinct entities defined, one per UUID and host.
     pub entities: u64,
     /// Entity-shaped records this adapter does not map, or whose UUID does not
     /// decode. `Event` records are never counted here.
@@ -51,8 +50,8 @@ pub struct IndexCounts {
     /// counted here may be rejected in pass two, so this and `malformed` are
     /// not counts of distinct records. See `AttrLoss`.
     pub attrs_lost: crate::entity::AttrLoss,
-    /// Records whose UUID was already indexed. The first record for a UUID
-    /// wins; each later one is dropped and counted here.
+    /// Records whose UUID the same host had already defined. The first record
+    /// for a UUID wins; each later one is dropped and counted here.
     pub duplicates: u64,
     /// The subset of `duplicates` whose kind differs from the stored entity's.
     pub kind_conflicts: u64,
@@ -66,6 +65,35 @@ pub struct IndexCounts {
     pub out_of_order: Option<(usize, usize)>,
 }
 
+/// The host a record was collected on, where the release says so on every one.
+///
+/// CDM20 carries it on the envelope. CDM18 carries it on some records and not
+/// others, and the one CDM18 trace read so far is of a single host, so there it
+/// is not consulted.
+pub(crate) fn host_of(envelope: &Value, version: CdmVersion) -> Option<u128> {
+    match version {
+        CdmVersion::V18 => None,
+        CdmVersion::V20 => field(envelope, "hostId").and_then(as_uuid),
+    }
+}
+
+/// A UUID as one host uses it, for a UUID more than one host defines. Distinct
+/// for distinct hosts, because multiplying by an odd number loses nothing.
+fn on_host(host: u128, uuid: u128) -> u128 {
+    uuid.wrapping_add(host.wrapping_mul(0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c835))
+}
+
+/// A CDM20 channel object, by what an event naming it can mean.
+#[derive(Clone, Copy, Debug)]
+struct Channel {
+    /// Only a process that inherited it, or was handed its descriptor, can hold
+    /// it: an unnamed pipe or a socket pair.
+    inherited: bool,
+    /// Its two ends are known, so an event on the object itself leaves out
+    /// which way the data went.
+    split: bool,
+}
+
 /// What every entity in a trace is, built by reading the file once.
 ///
 /// A CDM `Event` names its subject and object by bare UUID, and the same
@@ -76,7 +104,20 @@ pub struct IndexCounts {
 /// pass cheaper than buffering unresolved events.
 #[derive(Debug, Default)]
 pub struct KindIndex {
-    entities: HashMap<EntityId, EntityRef>,
+    /// Keyed by `KindIndex::key`, which tells one host's use of a UUID from
+    /// another's. The entity's own `id` is what the graph sees.
+    entities: HashMap<u128, EntityRef>,
+    /// The first host seen, whose UUIDs are their own keys. `None` for a release
+    /// that names no host.
+    first_host: Option<u128>,
+    /// Whether a second host was seen, which is when a UUID may be shared.
+    many_hosts: bool,
+    channels: HashMap<u128, Channel>,
+    /// Each channel that names both its ends, as `(channel, end, end)`: the keys
+    /// first, then the ends' own UUIDs. Emptied by `resolve_ends`.
+    pairs: Vec<(u128, [(u128, u128); 2])>,
+    /// From one end of a channel to the other, by key.
+    peers: HashMap<u128, u128>,
     counts: IndexCounts,
     /// `counts.unsupported`, broken down by CDM record type name. Bounded by
     /// the number of distinct type names, not by the number of records.
@@ -94,9 +135,10 @@ pub struct KindIndex {
     /// The release of the first input opened, and that input, which every
     /// later one must match. `None` when there were no inputs.
     pub(crate) release: Option<(CdmVersion, PathBuf)>,
-    /// Objects an event has already given a path longer than `SHORT_PATH`. The
-    /// graph keeps an object's first path, so only that one is counted.
-    long_paths: HashSet<EntityId>,
+    /// The first path an event gives each object, by key, or `None` once an event
+    /// that can be an edge has given it one. Moved into the files among them by
+    /// `name_files`.
+    paths: HashMap<u128, Option<String>>,
 }
 
 /// What one input may still put in the graph.
@@ -179,7 +221,89 @@ impl KindIndex {
                 break;
             }
         }
+        index.resolve_ends();
+        index.name_files();
+        index.separate_hosts();
         Ok(index)
+    }
+
+    /// What `entities` files a UUID under. A UUID names one object on one host:
+    /// CADETS derives a file's from the file, so machines installed from one
+    /// image give different files the same one.
+    fn key(&self, host: Option<u128>, uuid: u128) -> u128 {
+        match host {
+            Some(h) if self.first_host != Some(h) => on_host(h, uuid),
+            _ => uuid,
+        }
+    }
+
+    /// Makes the ends of a channel the objects its events flow through.
+    ///
+    /// CDM20 events name an end, never the channel, and an end has no record of
+    /// a kind this adapter maps: it is a `SrcSinkObject`, or a `FileObject` when
+    /// it was used before the channel was reported. Run once every record has
+    /// been read, because either can come after the channel.
+    fn resolve_ends(&mut self) {
+        for (channel, ends) in std::mem::take(&mut self.pairs) {
+            // Not an end if it is something else already: a process does not become
+            // a pipe because a channel names it, and the end of one channel, or a
+            // channel itself, is a pipe by now.
+            let free = |(key, _): &(u128, u128)| {
+                let known = self.entities.get(key);
+                known.is_none_or(|e| e.kind == NodeKind::File)
+            };
+            if ends[0].0 == ends[1].0 || !ends.iter().all(free) {
+                continue;
+            }
+            for (key, uuid) in ends {
+                self.entities
+                    .insert(key, EntityRef::new(EntityId(uuid), NodeKind::Pipe));
+            }
+            self.peers.insert(ends[0].0, ends[1].0);
+            self.peers.insert(ends[1].0, ends[0].0);
+            if let Some(c) = self.channels.get_mut(&channel) {
+                c.split = true;
+            }
+        }
+    }
+
+    /// Gives each file no edge will name the first path an event gave it. In a
+    /// CDM20 trace that is the event opening it, which is no edge, and the reads
+    /// and writes that are edges carry none.
+    fn name_files(&mut self) {
+        for (key, path) in std::mem::take(&mut self.paths) {
+            if let Some(e) = self.entities.get_mut(&key) {
+                if e.kind == NodeKind::File {
+                    e.attrs.path = path;
+                }
+            }
+        }
+    }
+
+    /// Gives each host its own entity for a UUID that several define. One that
+    /// a single host defines stays as the log has it, so it can be looked up.
+    fn separate_hosts(&mut self) {
+        let Some(first) = self.first_host.filter(|_| self.many_hosts) else {
+            return;
+        };
+        let mut seen = HashSet::with_capacity(self.entities.len());
+        let shared: HashSet<EntityId> = self
+            .entities
+            .values()
+            .filter(|e| !seen.insert(e.id))
+            .map(|e| e.id)
+            .collect();
+        for (key, e) in &mut self.entities {
+            if shared.contains(&e.id) {
+                // The first host's key is the UUID itself, which would leave the
+                // name standing for one host's object as if it were the only one.
+                e.id = EntityId(if *key == e.id.0 {
+                    on_host(first, *key)
+                } else {
+                    *key
+                });
+            }
+        }
     }
 
     /// Hold every input to the first one's release. A snapshot records one
@@ -240,6 +364,10 @@ impl KindIndex {
                 }
             };
             room.take(RECORD, ordinal)?;
+            let host = host_of(&value, stream.version());
+            if let Some(h) = host {
+                self.many_hosts |= *self.first_host.get_or_insert(h) != h;
+            }
 
             // A CDM20 record that contradicts itself is damage, and neither of
             // its two names is believed. Pass two's error carries the reason.
@@ -269,12 +397,11 @@ impl KindIndex {
                 {
                     span = Some((span.map_or(ts, |(f, _)| f), ts));
                 }
-                // The one attribute this adapter reads on the event path. Pass
-                // two reads it again, for use; this read exists only to account
-                // for a value that is present and cannot convert, which pass two
-                // cannot do because `AttrLoss` is pass one's. The value is
-                // dropped here: events stay pass two's job and pass one keeps no
-                // per-event state.
+                // The one attribute this adapter reads on the event path, and the
+                // only name a file has. Read here for two things pass two cannot
+                // do: account for a value that is present and cannot convert,
+                // because `AttrLoss` is pass one's, and see the paths of events
+                // that become no edge. Pass two reads it again for those that do.
                 let path = attr(record, "predicateObjectPath").read(
                     Acct::Count(
                         &mut self.counts.attrs_lost.event_path,
@@ -282,10 +409,17 @@ impl KindIndex {
                     ),
                     as_str,
                 );
-                if let Some(p) = path.filter(|p| p.len() > SHORT_PATH) {
-                    let object = field(record, "predicateObject").and_then(as_uuid);
-                    if object.is_some_and(|o| self.long_paths.insert(EntityId(o))) {
+                let object = field(record, "predicateObject").and_then(as_uuid);
+                if let (Some(p), Some(o)) = (path.filter(|p| *p != UNKNOWN_PATH), object) {
+                    // An edge carries its own path, and the graph keeps the first,
+                    // so a second one from here would only contradict it.
+                    let ty = field(record, "type").and_then(as_enum);
+                    let on_edge = ty.is_some_and(|t| edge_for(t, NodeKind::File).is_some());
+                    let known = self.paths.get(&self.key(host, o));
+                    if known.is_none_or(|k| on_edge && k.is_some()) {
                         room.take(p.len(), ordinal)?;
+                        let path = (!on_edge).then(|| p.to_string());
+                        self.paths.insert(self.key(host, o), path);
                     }
                 }
                 continue;
@@ -294,19 +428,27 @@ impl KindIndex {
             match entity_from_record(name, record, &mut self.counts.attrs_lost) {
                 // First record for a UUID wins, matching how the graph builder
                 // merges attributes. A later record is dropped and counted.
-                Some(entity) => match self.entities.entry(entity.id) {
-                    Entry::Vacant(slot) => {
-                        self.counts.entities += 1;
-                        room.take(entity.attrs.text_len(), ordinal)?;
-                        slot.insert(entity);
-                    }
-                    Entry::Occupied(slot) => {
-                        self.counts.duplicates += 1;
-                        if slot.get().kind != entity.kind {
-                            self.counts.kind_conflicts += 1;
+                Some(entity) => {
+                    let key = self.key(host, entity.id.0);
+                    match self.entities.entry(key) {
+                        Entry::Vacant(slot) => {
+                            self.counts.entities += 1;
+                            room.take(entity.attrs.text_len(), ordinal)?;
+                            slot.insert(entity);
+                            if name == "IpcObject" {
+                                // Two entities more than the record itself.
+                                room.take(2 * RECORD, ordinal)?;
+                                self.note_channel(host, key, record);
+                            }
+                        }
+                        Entry::Occupied(slot) => {
+                            self.counts.duplicates += 1;
+                            if slot.get().kind != entity.kind {
+                                self.counts.kind_conflicts += 1;
+                            }
                         }
                     }
-                },
+                }
                 None => {
                     self.counts.unsupported += 1;
                     let reason = crate::entity::unsupported_reason(name, record);
@@ -325,8 +467,45 @@ impl KindIndex {
         Ok(span)
     }
 
-    pub fn entity(&self, id: EntityId) -> Option<&EntityRef> {
-        self.entities.get(&id)
+    fn note_channel(&mut self, host: Option<u128>, key: u128, record: &Value) {
+        let inherited = matches!(
+            field(record, "type").and_then(as_enum),
+            Some("IPC_OBJECT_PIPE_UNNAMED" | "IPC_OBJECT_SOCKET_PAIR")
+        );
+        let split = false;
+        self.channels.insert(key, Channel { inherited, split });
+        let end = |name| {
+            let uuid = field(record, name).and_then(as_uuid)?;
+            Some((self.key(host, uuid), uuid))
+        };
+        if let (Some(a), Some(b)) = (end("uuid1"), end("uuid2")) {
+            self.pairs.push((key, [a, b]));
+        }
+    }
+
+    /// The entity `host` means by `uuid`.
+    pub fn entity(&self, host: Option<u128>, uuid: EntityId) -> Option<&EntityRef> {
+        self.entities.get(&self.key(host, uuid.0))
+    }
+
+    /// The other end of the channel `uuid` is an end of. What is written to one
+    /// end is read from the other.
+    pub fn peer(&self, host: Option<u128>, uuid: EntityId) -> Option<&EntityRef> {
+        self.entities.get(self.peers.get(&self.key(host, uuid.0))?)
+    }
+
+    /// Whether `uuid` is a channel whose events name its ends instead.
+    pub fn is_split(&self, host: Option<u128>, uuid: EntityId) -> bool {
+        self.channels
+            .get(&self.key(host, uuid.0))
+            .is_some_and(|c| c.split)
+    }
+
+    /// Whether `uuid` is a channel no process can reach by name.
+    pub fn is_inherited(&self, host: Option<u128>, uuid: EntityId) -> bool {
+        self.channels
+            .get(&self.key(host, uuid.0))
+            .is_some_and(|c| c.inherited)
     }
 
     pub fn counts(&self) -> IndexCounts {
@@ -352,10 +531,9 @@ impl KindIndex {
 mod tests {
     use super::*;
     use aetia_model::{EntityId, NodeKind};
-    use apache_avro::types::Value;
 
     fn kind_of(idx: &KindIndex, id: EntityId) -> Option<NodeKind> {
-        idx.entity(id).map(|e| e.kind)
+        idx.entity(None, id).map(|e| e.kind)
     }
 
     use aetia_fixtures::{cdm_uuid as uuid, datum, wrap};
@@ -461,7 +639,7 @@ mod tests {
             )],
         );
         let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
-        let e = idx.entity(EntityId(1)).expect("indexed");
+        let e = idx.entity(None, EntityId(1)).expect("indexed");
         assert_eq!(e.attrs.pid, Some(4991));
     }
 
@@ -565,7 +743,7 @@ mod tests {
         );
         let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert_eq!(idx.counts().entities, 1);
-        assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(111));
+        assert_eq!(idx.entity(None, EntityId(1)).unwrap().attrs.pid, Some(111));
         let c = idx.counts();
         assert_eq!(c.records, 2);
         assert_eq!(c.entities, 1);
@@ -699,7 +877,7 @@ mod tests {
         let idx = KindIndex::build(std::slice::from_ref(&path), Some(&schema)).expect("index");
         assert_eq!(kind_of(&idx, EntityId(1)), Some(NodeKind::Process));
         assert_eq!(kind_of(&idx, EntityId(2)), Some(NodeKind::File));
-        assert_eq!(idx.entity(EntityId(1)).unwrap().attrs.pid, Some(4991));
+        assert_eq!(idx.entity(None, EntityId(1)).unwrap().attrs.pid, Some(4991));
         let c = idx.counts();
         assert_eq!(c.records, 2);
         assert!(!c.truncated);

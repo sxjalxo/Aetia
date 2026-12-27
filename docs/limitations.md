@@ -150,13 +150,12 @@ Stated here rather than discovered later.
   uses, has only `UnnamedPipeObject`, which is not reachable by name. The
   exclusion still rests on the fork-edge argument: if a created pipe does lose
   causality, answers look complete when they are not (§6).
-- **On CDM20, creating a pipe or socket still marks both ends severed.** CDM20
-  socket and pipe subtypes of `IpcObject` are `Pipe` nodes, and the node does
-  not say which. `IPC_OBJECT_SOCKET_PATHNAME`, `IPC_OBJECT_SOCKET_ABSTRACT` and
-  `IPC_OBJECT_PIPE_NAMED` are reached by name by unrelated processes, so the
-  adapter does not try to separate them from inherited channels. It
-  over-attributes instead: an answer about an inherited channel can read
-  `complete: false` although nothing was lost.
+- **On CDM20, creating a channel that has a name still marks both ends
+  severed.** `IPC_OBJECT_SOCKET_PATHNAME`, `IPC_OBJECT_SOCKET_ABSTRACT` and
+  `IPC_OBJECT_PIPE_NAMED` are reached by name by unrelated processes, so no fork
+  edge accounts for them. An unnamed pipe and a socket pair can only be inherited
+  and mark nothing, as on CDM18. `IPC_OBJECT_SOCKET_UNNAMED` is treated as named,
+  which can only make an answer look less complete than it is.
 - **Severance marking is best-effort in one respect.** It no longer depends on
   record order, but an attribution naming an entity no mapped edge ever named
   cannot be placed on a node; those are counted in `unattributable_drops`.
@@ -506,9 +505,9 @@ Stated here rather than discovered later.
   **The original clause survives for CDM20 and is still unmeasured.** CDM20's
   named socket subtypes -- `IPC_OBJECT_SOCKET_PATHNAME`,
   `IPC_OBJECT_PIPE_NAMED`, `IPC_OBJECT_SOCKET_ABSTRACT` -- are objects an event
-  could name a real path for, and that path would still be discarded. No E5
-  trace has been read, so whether it happens cannot be known, and the adapter
-  was not given behaviour for a case no trace has shown.
+  could name a real path for, and that path would still be discarded. The one E5
+  file read holds none of the three, so whether it happens is not known, and the
+  adapter was not given behaviour for a case no trace has shown.
 
   **The cost of the reading, stated.** Angle brackets are legal in a FreeBSD
   path, so a file genuinely named `<unknown>` is read as unnamed. The
@@ -520,13 +519,26 @@ Stated here rather than discovered later.
   `IPC_OBJECT_SOCKET_PAIR` and `IPC_OBJECT_SOCKET_UNNAMED` objects are kept as
   distinct nodes. The difference between these two follows from where identity
   comes from; Sysmon has no part in it, since it maps no unix sockets.
-- **Socket operations on a CDM20 IPC object are gaps.** `EVENT_SENDTO`,
-  `EVENT_RECVFROM`, `EVENT_SENDMSG`, `EVENT_RECVMSG`, `EVENT_CONNECT` and
-  `EVENT_ACCEPT` have no legal edge against a `Pipe`, whose only edges are
-  `PipeRead` and `PipeWrite`, so each is counted as `<Type> on Pipe` and
-  attributes severance to both ends. This is the accepted cost of mapping the
-  socket subtypes to `Pipe` rather than giving each a node kind of its own,
-  which would have moved the snapshot format.
+- **Connecting and accepting on a CDM20 IPC object are gaps.** Sends and receives
+  are `PipeWrite` and `PipeRead`, as writes and reads are. `EVENT_CONNECT` and
+  `EVENT_ACCEPT` have no legal edge against a `Pipe`, so each is counted as
+  `<Type> on Pipe` and marks both ends severed.
+- **An event on a two-ended CDM20 channel that does not say which end is a gap.**
+  An unnamed pipe or socket pair is two nodes, one for each direction, and an
+  event naming the channel itself fits neither. 11 of the 9,841,665 events in
+  [the E5 run](e5-run.md) are like this.
+- **A unix socket that CADETS reports as a file is not followed.** On E5 a
+  connected unix socket is a `FileObject` of type `FILE_OBJECT_UNIX_SOCKET`, and
+  no record links its two sides, so what one process sends cannot be matched to
+  who received it. The events are counted as `<Type> on File` and mark the process
+  severed: 170,387 of them in the one file read.
+- **Which host a node is from is not shown.** One CDM20 trace can hold several
+  hosts. The reader keeps them apart, but no attribute carries the host, so
+  `path:/etc/passwd` answers once for each and does not say which is which.
+- **A UUID that several hosts define cannot be looked up.** Each host's file gets
+  an identity of its own, so `uuid:` with the shared value finds nothing rather
+  than one of them. Every other UUID is the one in the log. Whether a UUID is
+  shared depends on what was read, so a build from more files can change it.
 - **`EVENT_SPLICE`, `EVENT_VMSPLICE` and `EVENT_TEE` are still gaps, but they
   no longer make an answer falsely complete.** They move data between pipes,
   files and memory, and no edge in this model holds that. They used to be
@@ -552,8 +564,8 @@ Stated here rather than discovered later.
   **What this is not** is a mapping. No edge is emitted, nothing says what moved
   or which way, and the three remain in the unsupported breakdown. An analyst
   learns that a flow was lost at this node and must go to the trace to learn
-  what it was. All three are CDM20-only event types and no E5 trace has been
-  read, so this is measured on a fixture and on no real data.
+  what it was. All three are CDM20-only event types and the one E5 file read
+  holds none, so this is measured on a fixture and on no real data.
 - **An event on a refused object reports that the object was never defined.**
   A record the adapter refuses as a gap, such as a netlink `IpcObject` or a
   thread, is not indexed, so an event naming it is counted `whose object was
@@ -586,12 +598,12 @@ Stated here rather than discovered later.
   bought to disambiguate no observed events. It has not been built for that
   reason, and this paragraph is the reason rather than an oversight.
 
-  It would fire where a refused type IS one the events reference -- the
-  `IpcObject` and thread cases named above, which belong to CDM20. No E5 trace
-  has been read (see the CDM20 entry above), so that case cannot be measured
-  yet. Anyone who reads one should check this count first: a nonzero "never
-  defined" on a trace that also refused entity records is the signal that this
-  conflation has started to matter.
+  It would fire where a refused type IS one the events reference. The E5 file
+  was that case at first: events named the ends of pipes, which are refused as
+  `SrcSinkObject`, and 93,122 were counted as undefined. The reader now takes the
+  ends from the `IpcObject` record, and the count on that file is zero. A nonzero
+  "never defined" on a trace that also refused entity records is still the signal
+  to look for.
 - **A CDM20 record whose `RecordType` contradicts its union index is damage,
   and the reason now reaches the command line.** The read goes on past it.
   `malformed` carried three causes in one number -- a decode error, this
@@ -634,18 +646,12 @@ Stated here rather than discovered later.
   checked against its records, because there is nothing in them to check. With
   neither a namespace nor that field, the release settled at open stands on
   nothing.
-- **CDM20 has been read from fixtures only.** No E5 record has been read: the
-  real-data gate is pending and has never executed. The CDM20 fixtures generate
-  their schema from the adapter's own branch and `RecordType` tables, so they
-  follow a table that is wrong; what holds the tables is a unit test comparing
-  every entry with a hand copy from the CDM20 schema, which is fetched and not
-  committed. Neither CDM20 fixture holds a record whose `type` contradicts its
-  index, a null `localPrincipal`, null `NetFlowObject` fields or an
-  `UnknownProvenanceNode`; unit tests cover each instead. Nor does either
-  present `IpcObjectType` as an Avro enum, which is what the CDM20 schema
-  declares: every type inside a fixture's datum is a plain string. The adapter
-  reads both spellings, and the enum one is covered by unit tests and not
-  through a container.
+- **One CDM20 file has been read, and no attack in it.** [The E5 run](e5-run.md)
+  covers the first of 122 files, which ends nine days before the first CADETS
+  attack, so there is no recall figure for CDM20. It holds unnamed pipes and
+  socket pairs and none of the other `IpcObject` subtypes, no thread, and no
+  `UnknownProvenanceNode`, so those are still read from fixtures and unit tests
+  only.
 - **CDM group membership is unread, not unrepresentable.** `Principal` in
   `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
   CADETS adapter reads none of it, so a `Group` node is only ever created by

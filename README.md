@@ -13,7 +13,8 @@ tools built on top can argue about detection instead of about plumbing.
 **Status: 0.6.0, in development.** The model, the graph, the query engine, three
 adapters — a DARPA Transparent Computing CDM18 and CDM20 reader, a Linux auditd
 reader and a Windows Sysmon reader over `.evtx` files — and the CLI all exist and
-are tested; CDM20 has been read from fixtures only. An auditd log can also be
+are tested. CDM20 has been run over the first file of E5 CADETS, and its attacks
+have not been read ([the E5 run](docs/e5-run.md)). An auditd log can also be
 followed as it grows or read from a pipe, and a query answers as text, JSON,
 Graphviz dot or GraphML.
 [Limitations](docs/limitations.md) lists what does not exist yet. The synthetic benchmark workload has been *measured*
@@ -34,13 +35,13 @@ files, 3.17 GB, read as one logical trace.
 |---|---|
 | Records ingested | 13,911,713 |
 | Graph | 503,726 nodes, 1,761,817 edges |
-| Snapshot | 161,609,072 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--no-dedupe` | 6,336,441 edges, 294,273,136 bytes, identical answers |
+| Snapshot | 161,611,888 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,336,441 edges, 294,275,952 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
 | Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |
 | `why` over 7,296 nodes | 113 ms end to end as text on a default build with no depth budget, median of ten, 1.6x faster than with no collapse |
-| Tests | 1,164, debug and release, gated in CI |
+| Tests | 1,170, debug and release, gated in CI |
 
 The timings were taken on 2026-12-27, after 0.6.0, on the machine named in
 [the real-dataset run](docs/e3-run.md#re-measured-on-2026-12-27).
@@ -114,6 +115,7 @@ explains the one surprising line in that report.
 | [Why adding one node kind breaks the snapshot format](docs/why-adding-one-node-kind-breaks-the-format.md) | What a format break cost, and what it bought |
 | [Using Aetia](docs/usage.md) | The commands, what each one does, and the crate layout |
 | [The real-dataset run](docs/e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
+| [The E5 run](docs/e5-run.md) | The first real CDM20 file through the reader, and the three assumptions it disproved |
 | [The Sysmon run](docs/sysmon-run.md) | One real Sysmon file through the adapter: parsing and mapping checked, with no recall or precision figure and why |
 | [Limitations](docs/limitations.md) | What has not been built, and what the published figures cannot be read as |
 | [docs/design.md](docs/design.md) | The specification |

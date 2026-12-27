@@ -260,7 +260,8 @@ pub(crate) fn entity_from_record(
         // PipeWrite exist, and no UnixSocket edge carries transit. The cost is
         // that a pathname socket renders as Pipe and the subtype survives
         // nowhere. The record has no path field, and a path on an Event is
-        // attached to a File only, so these nodes stay unnamed.
+        // attached to a File only, so these nodes stay unnamed. An IpcObject
+        // that names its two ends is replaced by them in `KindIndex`.
         //
         // Netlink is a channel to the KERNEL rather than between processes, and
         // the two Windows mechanisms have no kind here, so those are refused.

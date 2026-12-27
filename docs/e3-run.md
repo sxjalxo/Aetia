@@ -197,6 +197,12 @@ confirm it. That verdict's difference from the 1,105 roots, 11 severed and
 `complete: false` recorded above predates this change and belongs to the
 created-pipe fix.
 
+**A later build is 2,816 bytes larger,** 161,611,888, and 294,275,952 with
+`--no-dedupe`. [The E5 run](e5-run.md) led to naming a file from any event that
+gives its path, and 81 of the 404,420 files here gain a name. Compared node by
+node, nothing else moved: no existing name, and no node, edge or drop count. The
+sizes elsewhere on this page are from before it.
+
 Every one of the 6.58M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
 1.27M, `EVENT_OPEN` 1.23M and so on. **No `whose subject was never defined` or
