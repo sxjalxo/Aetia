@@ -10,6 +10,24 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+No document version moves.
+
+- **A crafted `.evtx` can no longer fill memory.** A template can write one value
+  out many times, and a 1.4 MB file built that way took 3.9 GB and wrote a 983 MB
+  snapshot. The text of a file's events may now not pass eight times the size of
+  the file. No value Windows writes grows that much, so a genuine log cannot
+  reach it. A record that would pass it is counted malformed, the rest are read,
+  and `--strict` refuses the file. The one above now peaks at 77 MB. 0.6.0 listed
+  this as known and put it at a thousandfold; the worst case was nearer three.
+- **A Sysmon build says why a record was malformed.** It printed the count alone.
+  It now names each cause and the first record it applied to, as a CADETS build
+  already does, for up to ten causes.
+- **The Sysmon reader is tested over whole files.** `aetia-fixtures` can write an
+  `.evtx` with templates, several chunks and the value types Sysmon declares. The
+  committed tests had covered an empty file and a damaged one.
+
 ## 0.6.0 — 2026-12-27
 
 **Upgrade if you build from input or open snapshots you did not make.** In 0.5.0

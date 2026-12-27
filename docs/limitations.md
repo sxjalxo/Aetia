@@ -936,9 +936,11 @@ Stated here rather than discovered later.
     decoder allows. A 522 KB file that asks for more is refused after peaking at
     1.5 GB.
   - An `.evtx` record is a template plus the values that fill it, and a template
-    may use one value many times. A 1 MB file built that way took 1.1 GB and
-    produced a 213 MB snapshot. The parser stops a record at 16 MB of text and a
-    64 KB chunk at 64 MB, so a larger file needs more in proportion.
+    may use one value many times. A 1.4 MB file built that way took 3.9 GB in
+    0.6.0. Now the text of a file's events may not pass eight times the size of
+    the file, which no genuine value comes near, and a record that would pass it
+    is counted malformed. The same file peaks at 77 MB. One that stays just
+    inside the limit needs about 30 times its own size.
 
   An auditd log does not expand: 53 MB of the shape that cost most took 213 MB.
   Build untrusted input under a memory limit.
@@ -983,10 +985,11 @@ Stated here rather than discovered later.
   `PipeWrite` would assert flow the record does not report. Events 7, 8 and 10
   (image load, remote thread, process access) are deferred, not refused.
 - **The Sysmon reader has no committed test against a real file.** No `.evtx` may
-  be committed: the corpus is GPL and this repository is Apache-2.0. The reader's
-  only tests are `write_empty_evtx` and `write_damaged_evtx`, an empty file and a
-  damaged one, so its behaviour on real data rests on one documented run, over
-  one 50-record file ([the Sysmon run](sysmon-run.md)). That run produces no
+  be committed: the corpus is GPL and this repository is Apache-2.0. The tests
+  read files that `aetia-fixtures` writes, with templates, several chunks and the
+  value types Sysmon declares. That shows the reader and a reading of the format
+  agree, not that either agrees with Windows. Behaviour on real data rests on one
+  documented run, over one 50-record file ([the Sysmon run](sysmon-run.md)). That run produces no
   recall or precision figure, because the corpus has technique names and no
   ground-truth entity labels, and it does not close the second-dataset roadmap
   item.
@@ -999,8 +1002,9 @@ Stated here rather than discovered later.
   emits with the right direction. The only signal is an unexpectedly high
   `weakly_keyed_entities`, indistinguishable from a port that was genuinely
   absent. A wrong `SourceIp` fails loudly, as `Malformed`. Likewise the
-  `TimeCreated/SystemTime` fallback has never fired, since every real record had
-  a usable `UtcTime`.
+  `TimeCreated/SystemTime` fallback has never fired on real data, since every
+  real record had a usable `UtcTime`. Both are tested over written files, which
+  use the documented names and so cannot show that the names are right.
 - **A Sysmon connection records the peer and discards the local socket.**
   `Connect` ignores `Source*` and `Accept` ignores `Destination*`, including an
   inbound listening port. That is a modelling choice and not a dropped value,
