@@ -12,6 +12,7 @@ mod entity;
 mod events;
 mod index;
 mod reader;
+mod schema_cost;
 mod source;
 mod value;
 

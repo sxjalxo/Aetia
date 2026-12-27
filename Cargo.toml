@@ -19,7 +19,7 @@ aetia-auditd = { path = "crates/aetia-auditd" }
 aetia-eval = { path = "crates/aetia-eval" }
 aetia-sysmon = { path = "crates/aetia-sysmon" }
 aetia-json = { path = "crates/aetia-json" }
-apache-avro = "0.17"
+apache-avro = "0.23"
 evtx = { version = "0.17", default-features = false }
 thiserror = "2"
 bytemuck = { version = "1", features = ["derive"] }

@@ -164,6 +164,13 @@ structured format gets a parser and line-oriented text does not. Appendix D.1
 has the alternatives rejected and the measured dependency footprint. The parser
 is named in one module of one crate.
 
+An Avro container carries its own schema, so whoever wrote the input also wrote
+the type it is decoded as. `apache-avro` limits what one record may allocate and
+how deep it may nest. It does not limit a schema that makes every record that
+expensive, so `aetia-cadets` checks the schema once at open: nothing repeated by
+a count may take zero bytes, and no single input byte may lead to more than 4,096
+values and name bytes. The schema in the E3 files peaks at 217.
+
 No graph library, no database, no async runtime.
 
 ## 4. Canonical Model (`aetia-model`)

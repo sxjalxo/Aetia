@@ -3,6 +3,9 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use aetia_model::SourceError;
+
+use crate::schema_cost;
+use apache_avro::reader::datum::GenericDatumReader;
 use apache_avro::types::Value;
 use apache_avro::{Reader, Schema, Writer};
 
@@ -98,7 +101,7 @@ const VERSION_DISAGREEMENT: &str = "the release was settled when the stream was 
 /// The namespace the root record of a schema declares, when it declares one.
 fn root_namespace(schema: &Schema) -> Option<&str> {
     match schema {
-        Schema::Record(r) => r.name.namespace.as_deref(),
+        Schema::Record(r) => r.name.namespace(),
         _ => None,
     }
 }
@@ -125,6 +128,12 @@ fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, String>
             "schema namespace is {ns:?}, but this adapter reads {CDM18_NAMESPACE:?} or {CDM20_NAMESPACE:?}: {WRONG_VERSION}"
         )),
     }
+}
+
+/// Refuse a schema that asks for unbounded work, before any record is read
+/// under it. See `schema_cost`.
+fn check_schema_cost(schema: &Schema) -> Result<(), SourceError> {
+    schema_cost::check(schema).map_err(|reason| SourceError::Malformed { offset: 0, reason })
 }
 
 /// The `CDMVersion` an envelope declares and where it sat, when the record is
@@ -155,7 +164,7 @@ fn envelope_version(v: &Value, hint: Option<usize>) -> Option<(&str, usize)> {
 /// ordinal is the identifier that can actually be recovered later.
 ///
 /// The stream ends after its first error, on both paths, and the `Malformed`
-/// says so. The container reader (apache-avro 0.17.0 sets `errored` and then
+/// says so. The container reader (`apache-avro` sets `errored` and then
 /// returns `None`) stops by itself, so a corrupt block would otherwise be a
 /// silent gap. On the raw path framing is lost after a bad record: later
 /// decodes would be misaligned and their ordinals would no longer identify real
@@ -227,6 +236,7 @@ impl RecordStream {
                 offset: 0,
                 reason: format!("not a readable Avro container: {e}"),
             })?;
+            check_schema_cost(r.writer_schema())?;
             // A container carries its own schema, so the version is knowable
             // before any record is decoded.
             let declared = check_schema_namespace(r.writer_schema()).map_err(|reason| {
@@ -250,6 +260,7 @@ impl RecordStream {
                 offset: 0,
                 reason: format!("schema will not parse: {e}"),
             })?;
+            check_schema_cost(&schema)?;
             let declared = check_schema_namespace(&schema).map_err(|reason| {
                 SourceError::Void(aetia_model::VoidRead {
                     input: path.display().to_string(),
@@ -310,7 +321,9 @@ impl RecordStream {
                 // clean end from a record truncated in its first varint.
                 match reader.fill_buf() {
                     Ok([]) => return None,
-                    Ok(_) => apache_avro::from_avro_datum(schema, reader, None),
+                    Ok(_) => GenericDatumReader::builder(schema)
+                        .build()
+                        .and_then(|r| r.read_value(reader)),
                     Err(e) => {
                         self.next_ordinal += 1;
                         return Some(Err(io(e)));
@@ -365,14 +378,13 @@ impl RecordStream {
 /// to the first read error (see `RecordStream`).
 pub fn write_ocf(path: &Path, records: &[Value], schema: &Schema) -> Result<(), SourceError> {
     let file = File::create(path).map_err(io)?;
-    let mut writer = Writer::new(schema, file);
+    let malformed = |e: apache_avro::Error| SourceError::Malformed {
+        offset: 0,
+        reason: e.to_string(),
+    };
+    let mut writer = Writer::new(schema, file).map_err(malformed)?;
     for r in records {
-        writer
-            .append(r.clone())
-            .map_err(|e| SourceError::Malformed {
-                offset: 0,
-                reason: e.to_string(),
-            })?;
+        writer.append_value_ref(r).map_err(malformed)?;
     }
     // into_inner writes the header even when no record was appended; flush()
     // alone would leave an empty container as a zero-byte file.
@@ -395,6 +407,13 @@ mod tests {
 
     fn toy(n: i64) -> Value {
         Value::Record(vec![("n".to_string(), Value::Long(n))])
+    }
+
+    fn raw_datum(schema: &Schema, n: i64) -> Vec<u8> {
+        apache_avro::writer::datum::GenericDatumWriter::builder(schema)
+            .build()
+            .and_then(|w| w.write_value_to_vec(toy(n)))
+            .expect("datum")
     }
 
     fn tmp(name: &str) -> std::path::PathBuf {
@@ -475,7 +494,7 @@ mod tests {
         let schema = toy_schema();
         let mut bytes = Vec::new();
         for n in [7, 8, 9] {
-            bytes.extend(apache_avro::to_avro_datum(&schema, toy(n)).expect("datum"));
+            bytes.extend(raw_datum(&schema, n));
         }
         let path = tmp("raw-stream.bin");
         std::fs::write(&path, &bytes).expect("write");
@@ -499,7 +518,7 @@ mod tests {
         let schema = toy_schema();
         let mut bytes = Vec::new();
         for n in [1, 1 << 40] {
-            bytes.extend(apache_avro::to_avro_datum(&schema, toy(n)).expect("datum"));
+            bytes.extend(raw_datum(&schema, n));
         }
         bytes.truncate(bytes.len() - 2); // cut the second record mid-varint
         let path = tmp("truncated.bin");
@@ -526,7 +545,7 @@ mod tests {
     #[test]
     fn a_malformed_record_mid_stream_ends_the_stream_despite_decodable_bytes_after_it() {
         let schema = toy_schema();
-        let datum = |n| apache_avro::to_avro_datum(&schema, toy(n)).expect("datum");
+        let datum = |n| raw_datum(&schema, n);
         let mut bytes = datum(1);
         bytes.extend([0xFF; 10]); // a varint that never terminates: undecodable
         bytes.extend(datum(3));

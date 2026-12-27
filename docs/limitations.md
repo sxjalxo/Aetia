@@ -928,6 +928,30 @@ Stated here rather than discovered later.
   and an answer writes it out for each: a 258 KB snapshot with one 100,000-byte
   path on 1,000 files gives a 101 MB JSON document. A sound snapshot can do the
   same, so it is not refused. `--max-nodes` bounds it.
+- **A small input file can still need a lot of memory.** All three adapters were
+  given input built to break them, and what is left is inputs that expand. The
+  cost is proportional to the file, so it is bounded, but the factor is large:
+
+  - A compressed CDM container may expand each block to 512 MB, the most the Avro
+    decoder allows. A 522 KB file that asks for more is refused after peaking at
+    1.5 GB.
+  - An `.evtx` record is a template plus the values that fill it, and a template
+    may use one value many times. A 1 MB file built that way took 1.1 GB and
+    produced a 213 MB snapshot. The parser stops a record at 16 MB of text and a
+    64 KB chunk at 64 MB, so a larger file needs more in proportion.
+
+  An auditd log does not expand: 53 MB of the shape that cost most took 213 MB.
+  Build untrusted input under a memory limit.
+
+  Besides those, 48,622 randomly damaged copies of small fixtures were built, in
+  all three formats. None panicked and none took over a second. That is a sample,
+  not a proof: the crashes fixed so far came from files built on purpose.
+- **A CDM value nested deeper than the Avro decoder allows ends the read.** CDM's
+  `Value` can contain an array of `Value`. Decoding one recurses, so without a
+  limit a small file overflows the stack. The limit is 32 decoding steps, which
+  reaches six values deep inside an event's parameters. No record in the three
+  E3 CADETS files reaches it. A record past it is counted malformed, nothing
+  after it is read, and the report says the read was cut short.
 - **`EdgeKind::Delete` is never emitted by the Sysmon adapter, and that is a
   scope reduction.** Sysmon events 23 and 26 (file delete) were cut from the
   branch. Their field names are unconfirmed: the only source was a community fork

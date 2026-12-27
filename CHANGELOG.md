@@ -38,6 +38,22 @@ No document version moves. The text output of a deep answer does change shape.
 - **Labelling nodes no longer costs nodes times labels.** The text, DOT and
   GraphML renderers searched a list for every node drawn. An `impact` with
   128,000 results rendered as text in 1.9 s, and now takes 0.12 s.
+- **A crafted CDM container can no longer crash a build or make it allocate
+  gigabytes.** A 187-byte file whose schema contains itself overflowed the stack,
+  as did 10 KB of nested records. A 223-byte file claiming 2^29 array items
+  reserved 28 GB, and a fixed-width type of 2^40 bytes aborted the process. Each
+  is now an ordinary error. `apache-avro` moves from 0.17 to 0.23 for its limits
+  on depth and allocation, and the adapter refuses at open a schema that would
+  make every input byte expensive. The three E3 CADETS files, 13.9 million
+  records, build the same snapshots byte for byte in the same time.
+- **A CDM string cut off by the end of its block is an error.** It was read as a
+  null, so the record passed for a sound one with a field missing.
+- **CDM values nested more than about six deep stop the read**, and the report
+  says so. There was no limit before. `docs/limitations.md` has the detail.
+- **A Sysmon `UtcTime` with an absurd year no longer becomes a real date.** The
+  year 252527349277667565 overflowed and came out as 2019-04-16 in a release
+  build, and panicked in a debug one. Such a time is now unusable, so
+  `SystemTime` stands in and the report counts it, as for any other bad time.
 
 ## 0.5.0 — 2026-12-27
 
