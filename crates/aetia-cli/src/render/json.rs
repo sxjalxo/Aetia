@@ -153,9 +153,15 @@ pub fn subgraph_json(
 pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 5,
+        "schema_version": 6,
         "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
         "provenance": {
+            // Whether `--verify` checked every section checksum before this
+            // answer was computed: a fact about this read, where the rest of
+            // the block is about the build. `false` means nothing was checked,
+            // never that a check failed, because a failed one prints no
+            // document.
+            "verified": g.verified(),
             "read": { "truncated": r.truncated },
             "limit_applied": r.limit_applied,
             // A sibling of `limit_applied`, not a member of `read`: the

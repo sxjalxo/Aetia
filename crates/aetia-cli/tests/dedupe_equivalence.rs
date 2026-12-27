@@ -66,6 +66,7 @@ fn query_json(snapshot: &Path, kind: QueryKind, selector: &str) -> serde_json::V
         Format::Json,
         false,
         false,
+        false,
     )
     .expect("query");
     serde_json::from_str(&out).expect("json")
@@ -84,6 +85,7 @@ fn query_text(snapshot: &Path, kind: QueryKind, selector: &str, format: Format) 
             max_depth: None,
         },
         format,
+        false,
         false,
         false,
     )
@@ -573,9 +575,17 @@ fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
     // Write standing for three records prints `(+2)`, and a plain build, where
     // every edge is one record, prints no `(+` anywhere.
     let path = |snap: &Path| {
-        aetia_cli::run_path_query(snap, "pid:4721", "/tmp/vUgefal", "0", Format::Text, false)
-            .expect("path")
-            .0
+        aetia_cli::run_path_query(
+            snap,
+            "pid:4721",
+            "/tmp/vUgefal",
+            "0",
+            Format::Text,
+            false,
+            false,
+        )
+        .expect("path")
+        .0
     };
     let (pp, pd) = (path(&plain), path(&dd));
     println!(

@@ -106,6 +106,18 @@ pub fn collapse(g: &Graph, edges: &[EdgeId]) -> Vec<CollapsedEdge> {
     out
 }
 
+/// Whether the snapshot's checksums were checked on this read, printed either
+/// way by `inspect` and by every query: a line that appeared only when they
+/// were would make its absence the signal, and a reader who does not know the
+/// flag exists reads silence as assurance.
+pub(crate) fn verification_statement(verified: bool) -> &'static str {
+    if verified {
+        "verified: every section checksum matches"
+    } else {
+        "verified: no (section checksums were NOT checked; pass --verify to check them)"
+    }
+}
+
 /// The one-line completeness statement every `path` format carries, on BOTH
 /// outcomes.
 ///

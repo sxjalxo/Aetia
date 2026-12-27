@@ -13,4 +13,5 @@ NetworkEndpoint 10.0.0.9:443 [root]
                (already shown above)
 
 complete: true   roots: 2   truncated: 0   severed: 0   nodes: 5   edges: 4
+verified: no (section checksums were NOT checked; pass --verify to check them)
 

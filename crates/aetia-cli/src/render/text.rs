@@ -5,7 +5,7 @@ use aetia_model::{NodeId, NodeKind};
 use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
-use crate::render::{collapse, completeness_statement, PathQuery};
+use crate::render::{collapse, completeness_statement, verification_statement, PathQuery};
 use crate::time::{format_rfc3339, format_time_of_day};
 
 /// The record ordinal behind an edge, or `?` when the snapshot cannot say.
@@ -194,6 +194,8 @@ pub fn render_text_subgraph(
         ));
     }
     out.push('\n');
+    out.push_str(verification_statement(g.verified()));
+    out.push('\n');
     out
 }
 
@@ -296,6 +298,10 @@ fn completeness_block(g: &Graph, a: &PathAnswer, proven: &str, unproven: &str) -
             None => out.push_str(&format!("  severed: {}\n", describe_node(g, *n))),
         }
     }
+    // Beside the claim it bounds: "this absence is proven" is about the ingest,
+    // and says nothing of whether the bytes still say what they said.
+    out.push_str(verification_statement(g.verified()));
+    out.push('\n');
     out
 }
 

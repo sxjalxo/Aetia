@@ -88,18 +88,11 @@ fn text(g: &Graph, verified: bool) -> String {
             ));
         }
     }
-    // Stated either way. Printing this line only under `--verify` made its
-    // ABSENCE the signal, and an absent line is not a statement: a reader who
-    // does not know the flag exists reads unverified output as sound. Measured
-    // on a 267,824-byte snapshot with one byte flipped: 40 of 41 single-byte
-    // flips were read with exit 0, and one of them changed a reported fact
-    // (`node 103` became `node 152` in the attribute-conflict sample) with
-    // nothing in the output to say the snapshot had not been checked.
-    out.push_str(if verified {
-        "verified: every section checksum matches\n"
-    } else {
-        "verified: no (section checksums were NOT checked; pass --verify to check them)\n"
-    });
+    // Stated either way, for the reason `verification_statement` gives.
+    // Measured on a 267,824-byte snapshot: 40 of 41 single-byte flips were read
+    // here with exit 0, and one changed a reported fact.
+    out.push_str(crate::render::verification_statement(verified));
+    out.push('\n');
     out
 }
 

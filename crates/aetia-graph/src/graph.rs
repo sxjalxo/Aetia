@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
 use aetia_model::{EdgeId, EdgeKind, EntityId, IngestReport, NodeId, NodeKind, Timestamp};
 
@@ -119,6 +119,8 @@ pub struct Graph {
     /// snapshot holds; 0, which is no section's id, until one does. Set by
     /// `note_inconsistent`, reported by `check_reads`.
     pub(crate) inconsistent: AtomicU16,
+    /// Set by a `verify_all` that checked every section and found each sound.
+    pub(crate) verified: AtomicBool,
 }
 
 impl Graph {
@@ -358,6 +360,16 @@ impl Graph {
             0 => Ok(()),
             id => Err(SnapshotError::Inconsistent { id }),
         }
+    }
+
+    /// Whether `verify_all` has checked every section checksum of this snapshot
+    /// and found each one sound.
+    ///
+    /// `false` means nothing was checked, never that a check failed: a caller
+    /// learns that from `verify_all` itself. It is `false` for a graph that was
+    /// built rather than opened, whose `verify_all` has nothing to check.
+    pub fn verified(&self) -> bool {
+        self.verified.load(Ordering::Relaxed)
     }
 
     /// Record that an accessor failed closed. The first one is kept: later ones

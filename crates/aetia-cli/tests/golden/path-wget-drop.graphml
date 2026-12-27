@@ -20,6 +20,7 @@
   <key id="d_read_truncated" for="graph" attr.name="read_truncated" attr.type="boolean"/>
   <key id="d_limit_applied" for="graph" attr.name="limit_applied" attr.type="long"/>
   <key id="d_deduped" for="graph" attr.name="deduped" attr.type="boolean"/>
+  <key id="d_verified" for="graph" attr.name="verified" attr.type="boolean"/>
   <key id="d_unrepresentable_chars" for="graph" attr.name="unrepresentable_chars" attr.type="long"/>
   <key id="d_graph_unrepresentable_keys" for="graph" attr.name="unrepresentable_keys" attr.type="string"/>
   <key id="d_kind" for="node" attr.name="kind" attr.type="string"/>
@@ -52,7 +53,7 @@
   <key id="d_source_offset_count" for="edge" attr.name="source_offset_count" attr.type="long"/>
   <key id="d_edge_unrepresentable_keys" for="edge" attr.name="unrepresentable_keys" attr.type="string"/>
   <graph id="g0" edgedefault="directed">
-    <data key="d_export_schema_version">3</data>
+    <data key="d_export_schema_version">4</data>
     <data key="d_query_kind">path</data>
     <data key="d_selector">pid:4721</data>
     <data key="d_to_selector">/tmp/vUgefal</data>
@@ -68,6 +69,7 @@
     <data key="d_snapshot_edge_count">4</data>
     <data key="d_read_truncated">false</data>
     <data key="d_deduped">false</data>
+    <data key="d_verified">false</data>
     <data key="d_unrepresentable_chars">0</data>
     <node id="g0_n1">
       <data key="d_kind">Process</data>

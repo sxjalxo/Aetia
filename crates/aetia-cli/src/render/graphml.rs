@@ -17,7 +17,7 @@ use crate::time::format_rfc3339;
 /// This document's own version. Independent of the snapshot format and of the
 /// query, inspect, bench, eval and label-file versions, and moved only for a
 /// reason specific to this document.
-pub const EXPORT_SCHEMA_VERSION: u32 = 3;
+pub const EXPORT_SCHEMA_VERSION: u32 = 4;
 
 /// `(key id suffix, attr.name, attr.type)`, declared in this order. GraphML
 /// requires every `<key>` before the first `<graph>`, and every key id to be
@@ -45,6 +45,7 @@ const GRAPH_KEYS: &[(&str, &str, &str)] = &[
     // default would turn "uncapped" into "capped at zero".
     ("limit_applied", "limit_applied", "long"),
     ("deduped", "deduped", "boolean"),
+    ("verified", "verified", "boolean"),
     ("unrepresentable_chars", "unrepresentable_chars", "long"),
     // Emitted only when the graph's OWN data was altered, which `selector` can
     // be. Without it a document could count a replacement no element owned.
@@ -332,6 +333,7 @@ fn graph_open(g: &Graph, index: usize, h: &Head, replaced: &mut Replaced) -> Str
         replaced,
     );
     datum(&mut out, ind, "deduped", flag(r.deduped), replaced);
+    datum(&mut out, ind, "verified", flag(g.verified()), replaced);
     // The graph's own data is altered like any other: `selector` is text the
     // operator typed, and querying a file whose name holds a control character
     // is the very case 13.5 exists for. Emitted before the placeholder so the
@@ -802,7 +804,7 @@ mod tests {
         let target = g.nodes_by_path("/tmp/vUgefal")[0];
         let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
         let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "/tmp/vUgefal");
-        assert!(out.contains(r#"<data key="d_export_schema_version">3</data>"#));
+        assert!(out.contains(r#"<data key="d_export_schema_version">4</data>"#));
         // The snapshot's own version is reported, and is a different number.
         assert!(out.contains(&format!(
             r#"<data key="d_snapshot_format_version">{}</data>"#,

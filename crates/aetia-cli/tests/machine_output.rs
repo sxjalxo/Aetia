@@ -22,6 +22,7 @@ fn why_doc(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Value
         Format::Json,
         false,
         false,
+        false,
     )
     .unwrap();
     serde_json::from_str(&out).expect("valid json")
@@ -39,7 +40,7 @@ fn why_json(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Valu
 #[test]
 fn json_carries_its_own_schema_version_and_the_query_that_produced_it() {
     let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 5);
+    assert_eq!(v["schema_version"], 6);
     assert_eq!(v["query"]["kind"], "why");
     assert_eq!(v["query"]["selector"], "/tmp/vUgefal");
     assert!(v["query"]["at"].is_string());
@@ -72,6 +73,7 @@ fn json_never_carries_timings() {
         None,
         no_budgets(),
         Format::Json,
+        false,
         false,
         true,
     )
@@ -127,6 +129,7 @@ fn dot_output_is_parseable_shaped_and_labels_the_target() {
         Format::Dot,
         false,
         false,
+        false,
     )
     .unwrap();
     assert!(out.starts_with("digraph aetia {"), "{out}");
@@ -152,6 +155,7 @@ fn fail_on_truncated_turns_an_incomplete_answer_into_exit_three() {
         Format::Text,
         true,
         false,
+        false,
     )
     .unwrap();
     assert_eq!(code.code(), 3);
@@ -174,6 +178,7 @@ fn without_the_flag_a_truncated_answer_still_exits_zero() {
         Format::Text,
         false,
         false,
+        false,
     )
     .unwrap();
     assert_eq!(
@@ -193,15 +198,23 @@ fn path_json(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Va
 }
 
 fn path_doc(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Value {
-    let (out, _) =
-        run_path_query(&snapshot(fixture), from, to, after, Format::Json, false).unwrap();
+    let (out, _) = run_path_query(
+        &snapshot(fixture),
+        from,
+        to,
+        after,
+        Format::Json,
+        false,
+        false,
+    )
+    .unwrap();
     serde_json::from_str(&out).expect("valid json")
 }
 
 #[test]
 fn path_json_reports_hops_and_both_endpoints() {
     let v = path_json("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(v["schema_version"], 5);
+    assert_eq!(v["schema_version"], 6);
     assert_eq!(v["query"]["kind"], "path");
     assert_eq!(v["result"]["hops"], 3);
     assert_eq!(v["nodes"].as_array().unwrap().len(), 4);
@@ -210,7 +223,7 @@ fn path_json_reports_hops_and_both_endpoints() {
 #[test]
 fn an_ambiguous_selector_yields_one_document_with_one_result_per_match() {
     let v = why_doc("recreated-path", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 5);
+    assert_eq!(v["schema_version"], 6);
     assert_eq!(v["results"].as_array().unwrap().len(), 2);
 }
 
@@ -237,6 +250,7 @@ fn dot_labels_an_incomplete_result_at_graph_level() {
         Format::Dot,
         false,
         false,
+        false,
     )
     .unwrap();
     assert!(out.contains("INCOMPLETE: truncated (max-depth)"), "{out}");
@@ -249,7 +263,7 @@ fn dot_labels_an_incomplete_result_at_graph_level() {
 #[test]
 fn path_json_is_one_results_array_like_every_other_query() {
     let doc = path_doc("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(doc["schema_version"], 5);
+    assert_eq!(doc["schema_version"], 6);
     let results = doc["results"].as_array().expect("a results array");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["query"]["kind"], "path");
@@ -268,10 +282,11 @@ fn a_route_that_does_not_exist_is_still_a_json_document() {
         "0",
         Format::Json,
         false,
+        false,
     )
     .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&out).expect("valid json");
-    assert_eq!(doc["schema_version"], 5);
+    assert_eq!(doc["schema_version"], 6);
     assert_eq!(
         doc["results"].as_array().unwrap().len(),
         1,
@@ -290,6 +305,7 @@ fn a_route_that_does_not_exist_is_still_a_digraph() {
         "pid:4721",
         "0",
         Format::Dot,
+        false,
         false,
     )
     .unwrap();
@@ -325,6 +341,7 @@ fn a_missing_route_still_echoes_the_anchor_in_dot() {
         "pid:4991",
         "0",
         Format::Dot,
+        false,
         false,
     )
     .unwrap();
@@ -376,7 +393,7 @@ fn write_fixture(name: &str, graph: aetia_graph::Graph) -> std::path::PathBuf {
 
 fn path_out(name: &str, g: aetia_graph::Graph, from: &str, to: &str, format: Format) -> String {
     let p = write_fixture(name, g);
-    let (out, code) = run_path_query(&p, from, to, "0", format, false).expect("query");
+    let (out, code) = run_path_query(&p, from, to, "0", format, false, false).expect("query");
     assert_eq!(code.code(), 0);
     out
 }
@@ -404,6 +421,7 @@ fn the_whole_incomplete_negative_dot_is_pinned_byte_for_byte() {
             "digraph aetia {",
             "  rankdir=LR;",
             "  node [shape=box];",
+            "  // verified: no (section checksums were NOT checked; pass --verify to check them)",
             "  label=\"no path from pid:100 to path:/tmp/island at or after 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: false   1 expanded node had outbound edges dropped at ingest, so this absence is unproven\";",
             "  labelloc=t;",
             "}",
@@ -426,6 +444,7 @@ fn the_whole_complete_negative_dot_is_pinned_byte_for_byte() {
             "digraph aetia {",
             "  rankdir=LR;",
             "  node [shape=box];",
+            "  // verified: no (section checksums were NOT checked; pass --verify to check them)",
             "  label=\"no path from path:/etc/shadow to path:/tmp/vUgefal at or after 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: true   no expanded node had outbound edges dropped at ingest, so this absence is proven; a drop that named nothing marks no node and is not counted here\";",
             "  labelloc=t;",
             "}",
@@ -451,6 +470,7 @@ fn the_whole_incomplete_route_dot_is_pinned_byte_for_byte() {
             "digraph aetia {",
             "  rankdir=LR;",
             "  node [shape=box];",
+            "  // verified: no (section checksums were NOT checked; pass --verify to check them)",
             "  label=\"path   after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: false   1 expanded node had outbound edges dropped at ingest, so a shorter route may exist that this graph cannot show\";",
             "  labelloc=t;",
             "  n0 [label=\"Process 100 start\", style=dashed, xlabel=\"severed frontier: an outbound edge of the start process was dropped\"];",
@@ -478,6 +498,7 @@ fn the_whole_complete_route_dot_is_pinned_byte_for_byte() {
             "digraph aetia {",
             "  rankdir=LR;",
             "  node [shape=box];",
+            "  // verified: no (section checksums were NOT checked; pass --verify to check them)",
             "  label=\"path   after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: true   no expanded node had outbound edges dropped at ingest, so no shorter route is hidden; a drop that named nothing marks no node and is not counted here\";",
             "  labelloc=t;",
             "  n1 [label=\"Process 4721 nginx: worker process\"];",
@@ -510,11 +531,12 @@ fn a_path_negative_emits_one_result_element_carrying_completeness() {
     assert_eq!(
         doc,
         serde_json::json!({
-            "schema_version": 5,
+            "schema_version": 6,
             "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
             "provenance": {
                 "read": { "truncated": false },
                 "limit_applied": null,
+                "verified": false,
                 "deduped": false,
                 "inputs": [],
                 "drops_naming_nothing": null,
@@ -706,8 +728,8 @@ fn severed_at_is_the_sorted_deduplicated_union_across_pairs() {
         "outbound edges dropped",
     );
     let p = write_fixture("json-union", b.freeze(Fidelity::unqualified()));
-    let (out, _) =
-        run_path_query(&p, "path:/tmp/s", "pid:99", "0", Format::Json, false).expect("query");
+    let (out, _) = run_path_query(&p, "path:/tmp/s", "pid:99", "0", Format::Json, false, false)
+        .expect("query");
     let v: serde_json::Value = serde_json::from_str(&out).expect("json");
     let r = &v["results"][0];
     assert_eq!(r["query"]["from_matches"], 2, "two pairs were searched");
@@ -751,6 +773,7 @@ fn a_severed_node_off_the_route_is_in_the_label_and_not_drawn() {
             "digraph aetia {",
             "  rankdir=LR;",
             "  node [shape=box];",
+            "  // verified: no (section checksums were NOT checked; pass --verify to check them)",
             "  label=\"path   after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: false   1 expanded node had outbound edges dropped at ingest, so a shorter route may exist that this graph cannot show\";",
             "  labelloc=t;",
             "  n0 [label=\"Process 100 start\"];",
@@ -857,7 +880,7 @@ fn path_and_why_report_the_same_direction_for_the_same_node() {
     let p = write_fixture("json-direction-parity", g);
 
     let (path_out, _) =
-        run_path_query(&p, "pid:100", "pid:101", "0", Format::Json, false).expect("path");
+        run_path_query(&p, "pid:100", "pid:101", "0", Format::Json, false, false).expect("path");
     let path_doc: serde_json::Value = serde_json::from_str(&path_out).expect("json");
     let from_path = path_doc["results"][0]["severed"]
         .as_array()
@@ -874,6 +897,7 @@ fn path_and_why_report_the_same_direction_for_the_same_node() {
         Some("0"),
         no_budgets(),
         Format::Json,
+        false,
         false,
         false,
     )
@@ -907,6 +931,7 @@ fn each_severed_route_node_reports_its_own_drop_reason_in_dot() {
             "digraph aetia {",
             "  rankdir=LR;",
             "  node [shape=box];",
+            "  // verified: no (section checksums were NOT checked; pass --verify to check them)",
             "  label=\"path   after: 1970-01-01T00:00:00.000000000Z   from: 1 match   to: 1 match   complete: false   2 expanded nodes had outbound edges dropped at ingest, so a shorter route may exist that this graph cannot show\";",
             "  labelloc=t;",
             "  n0 [label=\"Process 100 start\", style=dashed, xlabel=\"severed frontier: an exec by the start process was never recorded\"];",
@@ -959,7 +984,7 @@ fn a_snapshot_with_no_manifest_still_states_its_provenance() {
 #[test]
 fn an_edge_lists_every_record_behind_it() {
     let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 5);
+    assert_eq!(v["schema_version"], 6);
 
     let edges = v["edges"].as_array().expect("edges");
     assert!(!edges.is_empty());
@@ -991,6 +1016,7 @@ fn graphml_for_a_multi_match_selector_is_one_document() {
         None,
         no_budgets(),
         Format::Graphml,
+        false,
         false,
         false,
     )
@@ -1055,6 +1081,7 @@ fn graphml_counts_replacements_across_every_graph_at_the_dispatch_site() {
         None,
         no_budgets(),
         Format::Graphml,
+        false,
         false,
         false,
     )
@@ -1263,6 +1290,7 @@ fn graphml_and_json_agree_on_every_source_offset() {
             format,
             false,
             false,
+            false,
         )
         .unwrap()
         .0
@@ -1295,6 +1323,7 @@ fn graphml_and_json_agree_on_offsets_across_several_graphs() {
             None,
             no_budgets(),
             format,
+            false,
             false,
             false,
         )
@@ -1340,7 +1369,7 @@ fn graphml_and_json_agree_on_offsets_across_several_graphs() {
 fn graphml_and_json_agree_on_a_path_answer_s_offsets() {
     let snap = snapshot("wget-drop");
     let run = |format| {
-        run_path_query(&snap, "pid:4721", "/tmp/vUgefal", "0", format, false)
+        run_path_query(&snap, "pid:4721", "/tmp/vUgefal", "0", format, false, false)
             .unwrap()
             .0
     };
@@ -1409,6 +1438,7 @@ fn graphml_and_json_agree_when_one_edge_carries_several_offsets() {
             None,
             no_budgets(),
             format,
+            false,
             false,
             false,
         )
@@ -1525,6 +1555,7 @@ fn a_group_nodes_gid_reaches_the_query_document_and_zero_is_not_absence() {
         None,
         no_budgets(),
         Format::Json,
+        false,
         false,
         false,
     )

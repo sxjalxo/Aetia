@@ -665,9 +665,11 @@ Sections (each 64-byte aligned):
   by `.gitignore`, so a break costs a rebuild; no reserved padding is carried,
   because reserved bytes would be a guess at the next field.
 - Header and section table (including their CRCs) are validated on every open,
-  which is O(1). Full per-section CRC verification runs only under
-  `aetia inspect --verify`; hashing gigabytes on every query would destroy the
-  fast-open property that motivates the snapshot.
+  which is O(1). Full per-section CRC verification runs only under `--verify`,
+  on `inspect` and on the five query commands; hashing gigabytes on every query
+  would destroy the fast-open property that motivates the snapshot.
+  `Graph::verified` records that it ran and passed, and every renderer reads it
+  from there, so an answer cannot claim a check that did not happen.
 - What `open` does not check is checked at use. An accessor that meets a value
   no sound snapshot holds (an index out of range, an unknown kind, an adjacency
   entry filed under a node the edge does not touch) drops it and notes the
@@ -1288,11 +1290,11 @@ a different set, which is exactly what the gap used to hide.
 ```
 aetia build       <input>...|- [--source cadets|auditd|sysmon] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored] [--follow [--follow-idle MS]]
 aetia inspect     trace.aetia [--verify] [--format text|json]
-aetia why         trace.aetia <selector> [--at TS]    [budgets] [--format ...]
-aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--format ...]
-aetia descendants trace.aetia <selector> [--after TS] [budgets] [--format ...]
-aetia impact      trace.aetia <selector> [--after TS] [budgets] [--format ...]
-aetia path        trace.aetia <from-selector> <to-selector> --after TS [--format ...]
+aetia why         trace.aetia <selector> [--at TS]    [budgets] [--verify] [--format ...]
+aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--verify] [--format ...]
+aetia descendants trace.aetia <selector> [--after TS] [budgets] [--verify] [--format ...]
+aetia impact      trace.aetia <selector> [--after TS] [budgets] [--verify] [--format ...]
+aetia path        trace.aetia <from-selector> <to-selector> --after TS [--verify] [--format ...]
 aetia bench       <build|all> --out results.json [--scale N] [--seed N] [--iterations N] [--quick]
 aetia eval        --snapshot <path> --labels <path> [--out <path>] [--format text|json]
 ```
@@ -1460,7 +1462,12 @@ NetworkEndpoint 81.49.200.166:80                       [root]
             File /tmp/vUgefal                          [target]
 
 complete: true   roots: 1   truncated: 0   severed: 0   nodes: 5   edges: 6 (4 shown after collapse)
+verified: no (section checksums were NOT checked; pass --verify to check them)
 ```
+
+The `verified:` line is printed by every answer. Under `--verify` it reads
+`verified: every section checksum matches`. DOT carries the same sentence as a
+comment, JSON and GraphML a boolean.
 
 Terminal classification is visible in output: `[root]`,
 `[truncated frontier]`, `[severed frontier]`, `[target]`. Reporting a truncated
@@ -1490,7 +1497,8 @@ which is how they are shown here:
     "drops_naming_nothing": null,
     "inputs": [ { "name": "...", "records": 0 } ],
     "limit_applied": null,
-    "read": { "truncated": false }
+    "read": { "truncated": false },
+    "verified": false
   },
   "results": [
     {
@@ -1505,7 +1513,7 @@ which is how they are shown here:
       "severed": []
     }
   ],
-  "schema_version": 5
+  "schema_version": 6
 }
 ```
 
@@ -1630,11 +1638,12 @@ adapter’s reticence as the input’s completeness, and on real data the gap is
 wide: over 20,000 CADETS records, 9,423 of 9,549 unsupported events named
 nothing, so 35 severed nodes spoke for 126 drops. The
 other JSON documents version independently: the query document above, now at
-`schema_version` 5 (2 when it gained its own `provenance` block, 3 when
+`schema_version` 6 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
 list of every record behind the edge, 4 when `provenance` gained `deduped`, 5
 when `provenance` gained `drops_naming_nothing` and `nodes[]` gained `gid` —
-two changes that each move this version, taken together so it moves once),
+two changes that each move this version, taken together so it moves once, 6
+when `provenance` gained `verified`),
 `aetia bench --out`, now at **3** (2 → 3 when the benchmark could measure
 telemetry already on disk), and `aetia eval --out`, now at **3** (1 → 2
 when a scenario gained the two coverage statuses and the aggregate the two
@@ -3711,21 +3720,23 @@ every `(from, to)` pair, as the other formats do.
 
 ### 13.3 Versioning, and the seventh document
 
-The document carries `export_schema_version`, currently **3**, in every
+The document carries `export_schema_version`, currently **4**, in every
 `<graph>`. It is independent of the other six versions, which takes the project
 from six independently versioned documents to **seven**: the snapshot format
-(10), and the query (4), inspect (7), bench (3), eval (3) and label-file (2)
+(10), and the query (6), inspect (8), bench (3), eval (3) and label-file (2)
 documents, and this one. Adding it moved none of the other six, and the golden
 files for the text, JSON and DOT renderers did not change.
 
-**What moved it to 2, and then to 3.** The `unrepresentable_keys` key of 13.5,
-declared first for `node` and `edge`, then for `graph` as well once the graph’s
+**What moved it to 2, to 3, and then to 4.** For the first two, the
+`unrepresentable_keys` key of 13.5, declared first for `node` and `edge`, then for `graph` as well once the graph’s
 own data proved able to carry an alteration that no element owned. A reader of
 an earlier version meets keys it does not know and a datum it will not find,
 which is what a version is for. The three GraphML golden documents moved with
 each bump, by the declarations, the version number and the `<desc>`; the text,
 JSON and DOT goldens moved with neither, because none of the other six
-documents did.
+documents did. Version 4 added the `verified` graph key. The query document
+moved for the same fact in the same change, and for its own reason: each has
+readers who never see the other.
 
 **The alternative, refused:** declaring the query document's version and moving
 with it. A GraphML reader would then face a version bump for a change to a JSON
@@ -3805,6 +3816,7 @@ an empty string or a sentinel.
 | `read_truncated` | boolean | always | the build stopped early |
 | `limit_applied` | long | **only when a limit applied** | the `--limit` the build used |
 | `deduped` | boolean | always | the build collapsed duplicate edges |
+| `verified` | boolean | always | `--verify` checked every section before this answer; `false` means nothing was checked, never that a check failed |
 | `unrepresentable_chars` | long | always, in every graph | 13.5 |
 
 Notes on the table:
@@ -3869,13 +3881,10 @@ vocabulary when someone renames an enum variant. An absent `Option` emits **no
 `<data>` element**, which is how GraphML says absent. It does not emit an empty
 string, because an empty `cmdline` and no `cmdline` are different facts.
 
-**`gid` is emitted although the query JSON omits it.** That omission is a
-recorded limitation (`limitations.md`) whose stated reason is that closing it
-would move the query document's `schema_version`. A document at version 1 has
-no version to move, so the cost does not apply and a `Group` node is complete in
-this output. The consequence is an asymmetry: the two interfaces disagree about
-a `Group` node, and a consumer comparing them will find a key in one that the
-other lacks.
+**`gid` was here before the query JSON had it.** That document omitted it until
+its `schema_version` 5, because adding it alone would have moved the version,
+and this one was new and had none to move. Both carry it now, so the two
+interfaces agree about a `Group` node.
 
 #### 13.4.5 Roles
 

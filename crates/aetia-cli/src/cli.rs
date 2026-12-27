@@ -140,6 +140,12 @@ pub enum Command {
         /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
+        /// Verify every section's checksum before answering, and refuse if one
+        /// fails. Off by default: it reads the whole snapshot, where a query
+        /// alone reads only what it follows. The answer says either way whether
+        /// this was done.
+        #[arg(long)]
+        verify: bool,
         /// Write timings to stderr. They never enter the output itself.
         #[arg(long)]
         stats: bool,
@@ -161,6 +167,12 @@ pub enum Command {
         /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
+        /// Verify every section's checksum before answering, and refuse if one
+        /// fails. Off by default: it reads the whole snapshot, where a query
+        /// alone reads only what it follows. The answer says either way whether
+        /// this was done.
+        #[arg(long)]
+        verify: bool,
         #[arg(long)]
         stats: bool,
     },
@@ -182,6 +194,12 @@ pub enum Command {
         /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
+        /// Verify every section's checksum before answering, and refuse if one
+        /// fails. Off by default: it reads the whole snapshot, where a query
+        /// alone reads only what it follows. The answer says either way whether
+        /// this was done.
+        #[arg(long)]
+        verify: bool,
         #[arg(long)]
         stats: bool,
     },
@@ -202,6 +220,12 @@ pub enum Command {
         /// could not use.
         #[arg(long)]
         fail_on_truncated: bool,
+        /// Verify every section's checksum before answering, and refuse if one
+        /// fails. Off by default: it reads the whole snapshot, where a query
+        /// alone reads only what it follows. The answer says either way whether
+        /// this was done.
+        #[arg(long)]
+        verify: bool,
         #[arg(long)]
         stats: bool,
     },
@@ -221,6 +245,12 @@ pub enum Command {
         /// for it and is not among the causes.
         #[arg(long)]
         fail_on_truncated: bool,
+        /// Verify every section's checksum before answering, and refuse if one
+        /// fails. Off by default: it reads the whole snapshot, where a query
+        /// alone reads only what it follows. The answer says either way whether
+        /// this was done.
+        #[arg(long)]
+        verify: bool,
     },
     /// Ingest a telemetry file into a snapshot.
     Build {

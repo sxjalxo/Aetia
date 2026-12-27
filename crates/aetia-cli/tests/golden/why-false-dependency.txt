@@ -5,4 +5,5 @@ Process 4991 wget http://host/vUgefal [root]
       File /tmp/vUgefal [target]
 
 complete: true   roots: 1   truncated: 0   severed: 0   nodes: 2   edges: 1
+verified: no (section checksums were NOT checked; pass --verify to check them)
 

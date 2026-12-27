@@ -49,6 +49,17 @@ impl From<BudgetArgs> for Budgets {
     }
 }
 
+/// Open a snapshot for a query, checking every section first when asked. The
+/// renderers read the outcome back from `Graph::verified`, so an answer cannot
+/// claim a check that did not happen.
+fn open(snapshot: &FsPath, verify: bool) -> Result<Graph, CliError> {
+    let g = Graph::open(snapshot)?;
+    if verify {
+        g.verify_all()?;
+    }
+    Ok(g)
+}
+
 /// Run one of the four closure queries and render it.
 ///
 /// A selector may name several nodes — a re-created path is two entities — and
@@ -64,9 +75,10 @@ pub fn run_closure_query(
     budgets: BudgetArgs,
     format: Format,
     fail_on_truncated: bool,
+    verify: bool,
     stats: bool,
 ) -> Result<(String, ExitCode), CliError> {
-    let g = Graph::open(snapshot)?;
+    let g = open(snapshot, verify)?;
     let answer = closure_answer(
         &g,
         kind,
@@ -184,8 +196,9 @@ pub fn run_path_query(
     after: &str,
     format: Format,
     fail_on_truncated: bool,
+    verify: bool,
 ) -> Result<(String, ExitCode), CliError> {
-    let g = Graph::open(snapshot)?;
+    let g = open(snapshot, verify)?;
     let answer = path_answer(&g, from, to, after, format, fail_on_truncated);
     // As in `run_closure_query`: a corrupt read outranks whatever it produced.
     g.check_reads()?;

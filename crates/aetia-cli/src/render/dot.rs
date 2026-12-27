@@ -3,17 +3,24 @@ use aetia_query::{PathAnswer, Subgraph};
 
 use crate::render::json::reason_name;
 use crate::render::text::describe_node;
-use crate::render::{collapse, completeness_statement, PathQuery};
+use crate::render::{collapse, completeness_statement, verification_statement, PathQuery};
 use crate::time::format_rfc3339;
 
 fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// A comment and not part of the label: it is a fact about the file this was
+/// drawn from, for whoever opens the source, and not about the picture.
+fn verification_comment(g: &Graph) -> String {
+    format!("  // {}\n", verification_statement(g.verified()))
+}
+
 /// Graphviz output for eyeballing a result. No stability guarantee: this is a
 /// picture, not an interface.
 pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
     let mut out = String::from("digraph aetia {\n  rankdir=TB;\n  node [shape=box];\n");
+    out.push_str(&verification_comment(g));
     // Name every cause: an answer can be truncated, severed, or both.
     let mut causes: Vec<String> = Vec::new();
     if let Some(r) = sg.truncation_reason {
@@ -99,6 +106,7 @@ fn completeness_note(a: &PathAnswer, proven: &str, unproven: &str) -> String {
 
 pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
     let mut out = String::from("digraph aetia {\n  rankdir=LR;\n  node [shape=box];\n");
+    out.push_str(&verification_comment(g));
     let p = a.route.as_ref();
     let header = match p {
         Some(_) => format!(

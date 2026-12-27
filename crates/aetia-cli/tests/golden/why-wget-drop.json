@@ -7,7 +7,8 @@
     "limit_applied": null,
     "read": {
       "truncated": false
-    }
+    },
+    "verified": false
   },
   "results": [
     {
@@ -175,5 +176,5 @@
       "truncated_at": []
     }
   ],
-  "schema_version": 5
+  "schema_version": 6
 }

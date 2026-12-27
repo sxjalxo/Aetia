@@ -348,6 +348,7 @@ fn assert_severed_frontier(
         aetia_cli::Format::Text,
         true,
         false,
+        false,
     )
     .expect("query");
     assert_eq!(code.code(), 3);
