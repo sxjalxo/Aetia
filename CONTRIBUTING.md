@@ -47,7 +47,7 @@ that is a known environment flake, so re-run before investigating.
 
 These are the ones most likely to surprise you.
 
-**No new dependencies.** The dependency set is fixed in `docs/design.md` §1. A
+**No new dependencies.** The dependency set is fixed in `docs/design.md` §3. A
 change that needs a new crate needs a design discussion first.
 
 **A dropped record is counted and reported, never silently discarded.** Every
@@ -57,9 +57,9 @@ a severed frontier rather than calling that node a root. Code that swallows an
 unusable record will not be merged, however small the case looks.
 
 **Traversals respect time.** An edge may only extend a path if it happened after
-the edge that reached its source. The `false-dependency` fixture exists for both
-adapters and is defined by an edge that must be absent: it passes under a
-time-respecting walk and fails under a time-blind one. Keep it passing.
+the edge that reached its source. All three adapters have a
+`false-dependency` test, defined by an edge that must be absent: it passes under
+a time-respecting walk and fails under a time-blind one. Keep it passing.
 
 **No number goes into the README or the docs unless its meaning can be
 defended.** If you measure something, say what configuration produced it, on
