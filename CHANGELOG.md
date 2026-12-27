@@ -21,6 +21,20 @@ No document version moves.
   reach it. A record that would pass it is counted malformed, the rest are read,
   and `--strict` refuses the file. The one above now peaks at 77 MB. 0.6.0 listed
   this as known and put it at a thousandfold; the worst case was nearer three.
+- **A small compressed CDM file can no longer fill memory.** A 302 KB file took
+  1 GB, and a 4.7 MB one took 2.2 GB. The records of a file may now not hold more
+  than 16 times its size, and one compressed block may expand to 64 MB where the
+  decoder allowed 512. A file past the first limit fails the build. Those two now
+  stop at 59 and 149 MB. The three E3 files build the same snapshot as before,
+  byte for byte, and one of them recompressed in large blocks builds the same
+  graph as the original.
+- **A long command line no longer makes a CDM build slow.** It was copied into
+  every event of its process, so a 5.3 MB file with one 4 MB command line and
+  8,000 events took 5.3 s. It takes 0.06 s, and the snapshot is the same.
+- **Dropped events use less memory.** A drop naming an entity the graph did not
+  have yet was held until the end with its own copy of the reason. They are now
+  held once per entity. Two million of them, naming the same two, took 521 MB
+  and take 2 MB, and the report is the same.
 - **A Sysmon build says why a record was malformed.** It printed the count alone.
   It now names each cause and the first record it applied to, as a CADETS build
   already does, for up to ten causes.
