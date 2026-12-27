@@ -13,7 +13,7 @@ snapshots must be rebuilt rather than converted.
 ## Unreleased
 
 No document version moves. Rebuild a snapshot made from CDM20 to get the fixes
-below; one made from CDM18 gains only a few file names.
+below; one made from CDM18 gains process names and a few file names.
 
 - **Real CDM20 data has been read,** the first file of DARPA E5 CADETS, 10,000,000
   records with none malformed. It showed three faults that no fixture had, all
@@ -25,6 +25,11 @@ below; one made from CDM18 gains only a few file names.
     writes to the one that reads. Sends and receives on them are edges too.
   - Most files had no name, because the path is on the event that opens a file.
     `path:` now finds them. On E3 this names 81 more files and changes no other.
+- **A CADETS process now shows what it ran.** Every one was `(unknown)`, on E3 and
+  on E5, because the command line is on the event that runs a program. An answer now
+  reads `Process 1141 nginx` or `Process 13473 cleanup -z -t unix -u`. On E3 this
+  names 73,942 of 74,131 processes. One that ran several programs shows the first,
+  and `attribute conflicts` counts the others. Rebuild a snapshot to get them.
 - **Both CADETS attacks in E5 are evaluated,** over 240,000,000 records from 24 of its
   122 files: 12 of 12 labelled entities in 2 of 2 scenarios. The labels are in
   `eval/cadets-e5.json`.

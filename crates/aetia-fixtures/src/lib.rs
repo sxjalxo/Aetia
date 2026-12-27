@@ -1066,7 +1066,9 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
                      {{"name":"timestampNanos","type":["null","long"],"default":null}},
                      {{"name":"cid","type":["null","long"],"default":null}},
                      {{"name":"uuid1","type":["null",{{"type":"fixed","name":"End1_{b}","size":16}}],"default":null}},
-                     {{"name":"uuid2","type":["null",{{"type":"fixed","name":"End2_{b}","size":16}}],"default":null}}
+                     {{"name":"uuid2","type":["null",{{"type":"fixed","name":"End2_{b}","size":16}}],"default":null}},
+                     {{"name":"properties","type":["null",{{"type":"map","values":"string"}}],"default":null}},
+                     {{"name":"cmdLine","type":["null","string"],"default":null}}
                    ]}}"#
             )
         })
@@ -1090,7 +1092,7 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
 }
 
 /// The fields every branch of `cdm20_union_schema` declares, in its order.
-const CDM20_FIELDS: [&str; 9] = [
+const CDM20_FIELDS: [&str; 11] = [
     "uuid",
     "type",
     "predicateObjectPath",
@@ -1100,6 +1102,8 @@ const CDM20_FIELDS: [&str; 9] = [
     "cid",
     "uuid1",
     "uuid2",
+    "properties",
+    "cmdLine",
 ];
 
 /// A record on union branch `index`, carrying `fields` and null in every other

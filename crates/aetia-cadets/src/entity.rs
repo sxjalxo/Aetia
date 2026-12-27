@@ -87,7 +87,8 @@ pub struct AttrLoss {
     /// `["null","string"]` union, so this cannot fire; it is reachable through
     /// `build --schema`, where the operator supplies the schema. Counted
     /// rather than assumed away, because the schema is not this project's to
-    /// guarantee.
+    /// guarantee. Also a `cmdLine` or `exec` among an event's `properties`,
+    /// where CADETS puts them, and which CDM types as a map of strings.
     pub cmdline: u64,
     /// A `localAddress` that is not a string. CDM types this one as a plain
     /// `"string"` -- required, not a union -- so under CDM's own schema it can

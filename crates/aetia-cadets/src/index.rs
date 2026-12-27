@@ -6,7 +6,7 @@ use aetia_model::{EntityId, EntityRef, NodeKind, SourceError};
 use apache_avro::types::Value;
 
 use crate::entity::{entity_from_record, UNKNOWN_PATH};
-use crate::events::edge_for;
+use crate::events::{edge_for, property};
 use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{
     as_enum, as_i64, as_str, as_uuid, attr, branch_disagreement, field, variant, Acct,
@@ -94,6 +94,15 @@ struct Channel {
     split: bool,
 }
 
+/// What a process ran, as far as the events so far say.
+#[derive(Debug, Default)]
+struct Program {
+    /// The file it started, or until it starts one the bare name its events give.
+    exe: Option<String>,
+    cmdline: Option<String>,
+    started: bool,
+}
+
 /// What every entity in a trace is, built by reading the file once.
 ///
 /// A CDM `Event` names its subject and object by bare UUID, and the same
@@ -139,6 +148,11 @@ pub struct KindIndex {
     /// that can be an edge has given it one. Moved into the files among them by
     /// `name_files`.
     paths: HashMap<u128, Option<String>>,
+    /// What each process that acted ran, by key. Moved into the processes among
+    /// them by `name_processes`.
+    programs: HashMap<u128, Program>,
+    /// Each start of a program, as the keys of the process and of the file.
+    starts: Vec<(u128, u128)>,
 }
 
 /// What one input may still put in the graph.
@@ -223,6 +237,7 @@ impl KindIndex {
         }
         index.resolve_ends();
         index.name_files();
+        index.name_processes();
         index.separate_hosts();
         Ok(index)
     }
@@ -275,6 +290,32 @@ impl KindIndex {
             if let Some(e) = self.entities.get_mut(&key) {
                 if e.kind == NodeKind::File {
                     e.attrs.path = path;
+                }
+            }
+        }
+    }
+
+    /// Gives each process no `Exec` edge will name the first program it started,
+    /// or the name its events give if it started none. Most of a server's workers
+    /// start none: they are forks that go on running their parent's program.
+    fn name_processes(&mut self) {
+        let is = |key: &u128, kind| self.entities.get(key).is_some_and(|e| e.kind == kind);
+        let on_edge: HashSet<u128> = std::mem::take(&mut self.starts)
+            .into_iter()
+            .filter(|(_, file)| is(file, NodeKind::File))
+            .map(|(process, _)| process)
+            .collect();
+        for (key, program) in std::mem::take(&mut self.programs) {
+            if on_edge.contains(&key) {
+                continue;
+            }
+            if let Some(e) = self.entities.get_mut(&key) {
+                if e.kind == NodeKind::Process {
+                    e.attrs.exe_path = program.exe;
+                    // A process's own record can carry one, and it comes first.
+                    if e.attrs.cmdline.is_none() {
+                        e.attrs.cmdline = program.cmdline;
+                    }
                 }
             }
         }
@@ -409,11 +450,23 @@ impl KindIndex {
                     ),
                     as_str,
                 );
+                let path = path.filter(|p| *p != UNKNOWN_PATH);
                 let object = field(record, "predicateObject").and_then(as_uuid);
-                if let (Some(p), Some(o)) = (path.filter(|p| *p != UNKNOWN_PATH), object) {
+                let ty = field(record, "type").and_then(as_enum);
+                if let Some(s) = field(record, "subject").and_then(as_uuid) {
+                    let process = self.key(host, s);
+                    let started = ty == Some("EVENT_EXECUTE");
+                    let kept = self.note_program(process, record, path, started);
+                    room.take(kept, ordinal)?;
+                    // Pass two makes no edge of an event without a time.
+                    let timed = field(record, "timestampNanos").and_then(as_i64);
+                    if let Some(o) = object.filter(|_| started && timed.is_some_and(|t| t > 0)) {
+                        self.starts.push((process, self.key(host, o)));
+                    }
+                }
+                if let (Some(p), Some(o)) = (path, object) {
                     // An edge carries its own path, and the graph keeps the first,
                     // so a second one from here would only contradict it.
-                    let ty = field(record, "type").and_then(as_enum);
                     let on_edge = ty.is_some_and(|t| edge_for(t, NodeKind::File).is_some());
                     let known = self.paths.get(&self.key(host, o));
                     if known.is_none_or(|k| on_edge && k.is_some()) {
@@ -465,6 +518,44 @@ impl KindIndex {
         }
 
         Ok(span)
+    }
+
+    /// Keeps what an event says its process runs, if it says more than is known.
+    /// Returns the bytes the event may put in the graph: a start's two texts go
+    /// on its edge whether or not they are kept here.
+    fn note_program(
+        &mut self,
+        process: u128,
+        event: &Value,
+        path: Option<&str>,
+        started: bool,
+    ) -> usize {
+        let lost = &mut self.counts.attrs_lost;
+        let acct = Acct::Count(&mut lost.cmdline, &mut lost.overflowed);
+        if started {
+            let line = property(event, "cmdLine", acct);
+            let known = self.programs.entry(process).or_default();
+            if !known.started {
+                known.started = true;
+                known.cmdline = line.map(str::to_string);
+                if let Some(p) = path {
+                    known.exe = Some(p.to_string());
+                }
+            }
+            return line.map_or(0, str::len) + path.map_or(0, str::len);
+        }
+        if self.programs.contains_key(&process) {
+            return 0;
+        }
+        let Some(name) = property(event, "exec", acct) else {
+            return 0;
+        };
+        let program = Program {
+            exe: Some(name.to_string()),
+            ..Program::default()
+        };
+        self.programs.insert(process, program);
+        name.len()
     }
 
     fn note_channel(&mut self, host: Option<u128>, key: u128, record: &Value) {

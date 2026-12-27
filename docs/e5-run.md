@@ -94,8 +94,9 @@ file defines much of that: 36 of the 43 processes file 115 lacks, and
 | Records | 240,000,000, 0 malformed |
 | Events | 100,708,429 mapped, 134,421,747 unsupported |
 | Graph | 3,298,397 nodes, 21,906,151 edges |
-| Snapshot | 1,845,782,192 bytes |
-| Build | 31 minutes, one run, with other work on the machine |
+| Processes named | 1,323,518 of 1,345,249, and 903,785 with a command line |
+| Snapshot | 1,845,932,432 bytes |
+| Build | 32 minutes, with other work on the machine |
 | Events naming something no file read defines | 65,913,847, or 28% |
 
 The last row is the cost of leaving out files 1 to 94. Those events are counted
@@ -126,7 +127,8 @@ Both together took under 4 seconds.
   68,872 and 123,749 nodes behind them, 2.1% and 3.8% of the graph. Each holds that
   host's own read of `/etc/passwd`, at 14:32:40 and 15:31:27 UTC. nginx had been
   restarted the day before, and on ta1-cadets-2 the answer follows that back
-  through `sudo` and `bash` to an SSH login, and so to what led to those. Both
+  through `sudo service nginx restart` and `-bash` to an SSH login, and so to what
+  led to those. Both
   answers are severed at some nodes.
 - **The report's pid is right.** The attacker's `getpid` answered 29481, and that
   is the pid the trace gives the worker.
@@ -144,8 +146,8 @@ Both together took under 4 seconds.
   ordinary activity.
 - The absence is weak evidence. An address nothing contacted leaves no record, and
   neither would a misspelt one.
-- Processes are shown as `Process 29481 (unknown)`. CDM20 gives the command line
-  on the event that runs a program, and the reader does not take it from there yet.
+- A process shows the first program it started. The nginx process that ran `limits`
+  first is shown as `limits`, with the change to nginx as an edge.
 
 To repeat it:
 
