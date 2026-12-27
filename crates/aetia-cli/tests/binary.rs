@@ -185,3 +185,79 @@ fn bench_refuses_a_target_without_a_real_input() {
     assert!(err.contains("--target"), "{err}");
     assert!(err.contains("--input"), "{err}");
 }
+
+/// A pipe whose reader has already gone, as `head` leaves one.
+fn closed_pipe() -> std::io::PipeWriter {
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    writer
+}
+
+/// `aetia why ... | head` used to end in a panic and exit 101. The reader has
+/// what it wanted, so that is no error, and the answer keeps its own code.
+#[test]
+fn a_reader_that_stops_early_is_not_an_error() {
+    let mut whole = aetia();
+    whole
+        .arg("why")
+        .arg(snapshot("wget-drop"))
+        .arg("/tmp/vUgefal");
+    let mut cut = truncating_why();
+    cut.arg("--fail-on-truncated");
+    let mut help = aetia();
+    help.arg("--help");
+    for (mut command, code) in [(whole, 0), (cut, 3), (help, 0)] {
+        let out = command.stdout(closed_pipe()).output().expect("runs");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{command:?}: {stderr}");
+        assert_eq!(stderr, "", "{command:?}");
+    }
+}
+
+/// Nor does it matter that nobody reads the messages: the answer and the exit
+/// code are what a script goes by.
+#[test]
+fn a_closed_stderr_changes_neither_the_answer_nor_the_code() {
+    let plain = truncating_why().output().expect("runs");
+    let mut stats = truncating_why();
+    let out = stats.arg("--stats").stderr(closed_pipe()).output();
+    let out = out.expect("runs");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, plain.stdout);
+
+    let mut missing = aetia();
+    missing.arg("inspect").arg("no-such.aetia");
+    let out = missing.stderr(closed_pipe()).output().expect("runs");
+    assert_eq!(out.status.code(), Some(1));
+}
+
+/// Somewhere every write fails for a reason that is not a reader leaving: a
+/// full disk where there is a device for one, a file not open for writing here.
+#[cfg(target_os = "linux")]
+fn unwritable() -> std::fs::File {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).open("/dev/full").expect("/dev/full")
+}
+
+#[cfg(windows)]
+fn unwritable() -> std::fs::File {
+    std::fs::File::open(snapshot("wget-drop")).expect("the fixture")
+}
+
+/// Output that could not be written is a failure, and says so. Exiting 0 would
+/// leave a script holding a cut-off answer it believes is whole.
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn output_that_cannot_be_written_exits_one_and_says_why() {
+    let out = truncating_why()
+        .arg("--fail-on-truncated")
+        .stdout(unwritable())
+        .output()
+        .expect("runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with("aetia: the output could not be written: "),
+        "{stderr}"
+    );
+}
