@@ -220,18 +220,16 @@ fn a_cdm20_read_produces_no_unix_socket_node() {
     assert_eq!(seen, 12, "premise: every event was looked at");
 }
 
-/// The version gate on the exclusion, end to end and on a real sixteen-branch
-/// union. A created pipe loses no causality *when the processes sharing it can
-/// only have inherited it*, which is what the fork edge carries. On CDM20 a
-/// `Pipe` node may be any of six `IpcObject` subtypes, and three of them —
-/// `IPC_OBJECT_PIPE_NAMED` here — are reached by name by processes with no fork
-/// relationship, so that argument does not hold and the node does not carry the
-/// subtype to tell them apart. The drop is still counted under the same reason,
-/// and both ends are marked: over-attribution, this project's safe direction.
+/// The limit of the created-pipe exclusion, end to end and on a real
+/// sixteen-branch union. A created pipe loses no causality *when the processes
+/// sharing it can only have inherited it*, which is what the fork edge carries.
+/// `IPC_OBJECT_PIPE_NAMED` is reached by name by processes with no fork
+/// relationship, so that argument does not hold: the drop is counted under the
+/// same reason and both ends are marked.
 ///
-/// Its CDM18 twin is `a_dropped_pipe_creation_is_counted_but_severs_neither_end`
-/// in `tests/source.rs`, which builds `UnnamedPipeObject` and asserts the
-/// opposite. The two must disagree, or the gate is not there.
+/// `an_event_that_does_not_say_which_end_marks_what_it_could_have_been` has the
+/// unnamed pipe, and `a_dropped_pipe_creation_is_counted_but_severs_neither_end`
+/// in `tests/source.rs` the CDM18 one. Both assert the opposite.
 #[test]
 fn a_created_named_pipe_on_cdm20_severs_both_ends() {
     let dir = tmpdir("cdm20-pipe-create");
@@ -396,4 +394,310 @@ fn a_build_mixing_two_releases_is_a_void_read() {
         }
         other => panic!("a mixed-release build is a void read, not {other:?}"),
     }
+}
+
+const SUBJECT: u32 = 4;
+const FILE_OBJECT: u32 = 5;
+const IPC_OBJECT: u32 = 6;
+const SRC_SINK_OBJECT: u32 = 11;
+const EVENT: u32 = 12;
+
+fn text(s: &str) -> Value {
+    Value::String(s.to_string())
+}
+
+fn process(n: u8) -> Value {
+    let fields = vec![
+        ("uuid", cdm_uuid(n)),
+        ("type", text("SUBJECT_PROCESS")),
+        ("cid", Value::Long(i64::from(n))),
+    ];
+    fixtures::cdm20_envelope(SUBJECT, fields)
+}
+
+fn object(branch: u32, n: u8) -> Value {
+    fixtures::cdm20_envelope(branch, vec![("uuid", cdm_uuid(n))])
+}
+
+fn channel(n: u8, subtype: &str, end1: u8, end2: u8) -> Value {
+    let fields = vec![
+        ("uuid", cdm_uuid(n)),
+        ("type", text(subtype)),
+        ("uuid1", cdm_uuid(end1)),
+        ("uuid2", cdm_uuid(end2)),
+    ];
+    fixtures::cdm20_envelope(IPC_OBJECT, fields)
+}
+
+fn event(ts: i64, ty: &str, subject: u8, object: u8, path: Option<&str>) -> Value {
+    let mut fields = vec![
+        ("uuid", cdm_uuid(200)),
+        ("type", text(ty)),
+        ("subject", cdm_uuid(subject)),
+        ("predicateObject", cdm_uuid(object)),
+        ("timestampNanos", Value::Long(ts)),
+    ];
+    if let Some(p) = path {
+        fields.push(("predicateObjectPath", text(p)));
+    }
+    fixtures::cdm20_envelope(EVENT, fields)
+}
+
+fn source(name: &str, records: &[Value]) -> CadetsSource {
+    let p = tmpdir(name).join("trace.avro");
+    write_ocf(&p, records, &fixtures::cdm20_union_schema()).expect("write");
+    CadetsSource::open(&[p], None).expect("opens")
+}
+
+/// What each event became: an edge as its kind and ends, or the drop's reason
+/// and what it marked.
+type Outcome = Result<(EdgeKind, u128, u128), (String, Vec<(u128, Severed)>)>;
+
+fn outcomes(src: &mut CadetsSource) -> Vec<Outcome> {
+    src.events()
+        .map(|item| match item {
+            Ok(e) => {
+                e.validate().expect("an edge the graph accepts");
+                Ok((e.kind, e.src.id.0, e.dst.id.0))
+            }
+            Err(SourceError::UnsupportedRecord { kind, touched }) => Err((
+                kind,
+                touched.iter().map(|a| (a.entity.0, a.severed)).collect(),
+            )),
+            Err(e) => panic!("{e}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_uuid_two_hosts_define_is_a_different_file_on_each() {
+    // CADETS derives a file's UUID from the file, so two machines installed from
+    // one image give unrelated files the same one. Read as one file, a write on
+    // the first machine would explain a read on the second.
+    let on = fixtures::cdm20_on_host;
+    let mut src = source(
+        "one-uuid-two-hosts",
+        &[
+            on(101, process(10)),
+            on(102, process(11)),
+            on(101, object(FILE_OBJECT, 5)),
+            on(102, object(FILE_OBJECT, 5)),
+            on(102, object(FILE_OBJECT, 6)),
+            on(101, event(1_000, "EVENT_WRITE", 10, 5, Some("/one"))),
+            on(102, event(2_000, "EVENT_READ", 11, 5, Some("/two"))),
+            on(102, event(3_000, "EVENT_WRITE", 11, 6, None)),
+            on(101, event(4_000, "EVENT_WRITE", 10, 5, None)),
+            // Defined, but not on the host that names it.
+            on(101, event(5_000, "EVENT_WRITE", 10, 6, None)),
+        ],
+    );
+    let c = src.index_counts();
+    assert_eq!((c.entities, c.duplicates, c.kind_conflicts), (5, 0, 0));
+
+    let paths: Vec<Option<String>> = src
+        .events()
+        .filter_map(|e| e.ok())
+        .map(|e| {
+            if e.kind == EdgeKind::Read {
+                e.src
+            } else {
+                e.dst
+            }
+        })
+        .map(|file| file.attrs.path)
+        .collect();
+    let path = |p: &str| Some(p.to_string());
+    assert_eq!(paths, [path("/one"), path("/two"), None, None]);
+
+    let got = outcomes(&mut src);
+    let Ok((EdgeKind::Write, 10, one)) = got[0] else {
+        panic!("{got:?}")
+    };
+    let Ok((EdgeKind::Read, two, 11)) = got[1] else {
+        panic!("{got:?}")
+    };
+    assert_ne!(one, two, "a file each");
+    // Neither keeps the shared UUID, or looking it up would answer for one host
+    // as though it were the only one.
+    assert!(one != 5 && two != 5, "{one} {two}");
+    // One that a single host defines is left as the log has it.
+    assert_eq!(got[2], Ok((EdgeKind::Write, 11, 6)));
+    assert_eq!(got[3], Ok((EdgeKind::Write, 10, one)));
+    assert!(
+        matches!(&got[4], Err((r, _)) if r == "EVENT_WRITE whose object was never defined"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_uuid_is_unchanged_when_one_host_is_all_there_is() {
+    let on = fixtures::cdm20_on_host;
+    let records = [
+        process(10),
+        object(FILE_OBJECT, 5),
+        event(1_000, "EVENT_WRITE", 10, 5, None),
+    ];
+    let want = vec![Ok((EdgeKind::Write, 10, 5))];
+    assert_eq!(outcomes(&mut source("no-host", &records)), want);
+    let records = records.map(|r| on(101, r));
+    assert_eq!(outcomes(&mut source("one-host", &records)), want);
+}
+
+#[test]
+fn what_is_written_to_one_end_of_a_channel_is_read_from_the_other() {
+    // Real CDM20 events name an end and never the channel. The first end is
+    // also a file here and used before the channel is reported, which is what
+    // CADETS writes for a descriptor it has not placed yet.
+    let mut src = source(
+        "channel-ends",
+        &[
+            process(10),
+            process(11),
+            object(FILE_OBJECT, 21),
+            object(SRC_SINK_OBJECT, 22),
+            event(1_000, "EVENT_SENDTO", 10, 21, None),
+            channel(20, "IPC_OBJECT_SOCKET_PAIR", 21, 22),
+            event(2_000, "EVENT_RECVFROM", 11, 22, None),
+            event(3_000, "EVENT_SENDMSG", 11, 22, None),
+            event(4_000, "EVENT_RECVMSG", 10, 21, None),
+            event(5_000, "EVENT_WRITE", 10, 21, None),
+            event(6_000, "EVENT_READ", 11, 22, None),
+        ],
+    );
+    use EdgeKind::{PipeRead, PipeWrite};
+    assert_eq!(
+        outcomes(&mut src),
+        [
+            Ok((PipeWrite, 10, 22)),
+            Ok((PipeRead, 22, 11)),
+            // The other way is another node, so nothing 10 sent can seem to come
+            // back to it, or to reach whoever shares its end.
+            Ok((PipeWrite, 11, 21)),
+            Ok((PipeRead, 21, 10)),
+            Ok((PipeWrite, 10, 22)),
+            Ok((PipeRead, 22, 11)),
+        ]
+    );
+}
+
+#[test]
+fn an_event_that_does_not_say_which_end_marks_what_it_could_have_been() {
+    let both = |n| (n, Severed::Both);
+    let mut src = source(
+        "channel-unsaid",
+        &[
+            process(10),
+            channel(20, "IPC_OBJECT_PIPE_UNNAMED", 21, 22),
+            // On the channel itself: the direction is lost.
+            event(1_000, "EVENT_READ", 10, 20, None),
+            // Either way through an end, so both ends are in doubt.
+            event(2_000, "EVENT_SPLICE", 10, 21, None),
+            // Only processes that inherit it can use it, and a fork is an edge.
+            event(3_000, "EVENT_CREATE_OBJECT", 10, 20, None),
+            event(4_000, "EVENT_CLOSE", 10, 21, None),
+        ],
+    );
+    assert_eq!(
+        outcomes(&mut src),
+        [
+            Err((
+                "EVENT_READ on Pipe".to_string(),
+                vec![(10, Severed::Inbound), (20, Severed::Outbound)]
+            )),
+            Err((
+                "EVENT_SPLICE on Pipe".to_string(),
+                vec![both(10), both(21), both(22)]
+            )),
+            Err(("EVENT_CREATE_OBJECT on Pipe".to_string(), vec![])),
+            Err(("EVENT_CLOSE on Pipe".to_string(), vec![])),
+        ]
+    );
+}
+
+#[test]
+fn a_channel_cannot_claim_something_that_is_not_an_end() {
+    // Nothing genuine does this. A channel naming a process as its end must not
+    // make a pipe of it, and an end belongs to the first channel naming it.
+    let mut src = source(
+        "channel-claims",
+        &[
+            process(10),
+            channel(20, "IPC_OBJECT_PIPE_UNNAMED", 10, 22),
+            channel(30, "IPC_OBJECT_PIPE_UNNAMED", 31, 32),
+            channel(40, "IPC_OBJECT_PIPE_UNNAMED", 32, 41),
+            channel(50, "IPC_OBJECT_PIPE_UNNAMED", 51, 51),
+            channel(60, "IPC_OBJECT_PIPE_UNNAMED", 60, 61),
+            event(1_000, "EVENT_WRITE", 10, 32, None),
+            // These two name no usable pair, so each is one node as before.
+            event(2_000, "EVENT_WRITE", 10, 20, None),
+            event(3_000, "EVENT_WRITE", 10, 60, None),
+        ],
+    );
+    assert_eq!(
+        outcomes(&mut src),
+        [
+            Ok((EdgeKind::PipeWrite, 10, 31)),
+            Ok((EdgeKind::PipeWrite, 10, 20)),
+            Ok((EdgeKind::PipeWrite, 10, 60)),
+        ]
+    );
+}
+
+#[test]
+fn a_file_only_its_open_names_still_has_that_name() {
+    // CDM20 gives the path on the event opening a file, which is no edge, and
+    // leaves it off the reads and writes that are.
+    let on = fixtures::cdm20_on_host;
+    let mut src = source(
+        "named-by-open",
+        &[
+            on(101, process(10)),
+            on(102, process(11)),
+            on(101, object(FILE_OBJECT, 5)),
+            on(102, object(FILE_OBJECT, 5)),
+            on(101, object(FILE_OBJECT, 6)),
+            on(101, object(FILE_OBJECT, 7)),
+            on(101, object(FILE_OBJECT, 8)),
+            on(101, event(1_000, "EVENT_READ", 10, 5, None)),
+            on(101, event(2_000, "EVENT_OPEN", 10, 5, Some("<unknown>"))),
+            on(101, event(3_000, "EVENT_OPEN", 10, 5, Some("/first"))),
+            on(101, event(4_000, "EVENT_OPEN", 10, 5, Some("/second"))),
+            on(102, event(5_000, "EVENT_OPEN", 11, 5, Some("/other-host"))),
+            on(102, event(6_000, "EVENT_READ", 11, 5, None)),
+            // An edge that carries a path names the file itself, in either order,
+            // and an edge without one is not given a path the log did not.
+            on(101, event(7_000, "EVENT_OPEN", 10, 6, Some("/opened"))),
+            on(101, event(8_000, "EVENT_WRITE", 10, 6, None)),
+            on(101, event(9_000, "EVENT_WRITE", 10, 6, Some("/written"))),
+            on(101, event(10_000, "EVENT_WRITE", 10, 7, Some("/written"))),
+            on(101, event(11_000, "EVENT_OPEN", 10, 7, Some("/opened"))),
+            on(101, event(12_000, "EVENT_WRITE", 10, 7, None)),
+            on(101, event(13_000, "EVENT_WRITE", 10, 8, None)),
+        ],
+    );
+    let paths: Vec<Option<String>> = src
+        .events()
+        .filter_map(|e| e.ok())
+        .map(|e| {
+            if e.kind == EdgeKind::Read {
+                e.src
+            } else {
+                e.dst
+            }
+        })
+        .map(|file| file.attrs.path)
+        .collect();
+    let path = |p: &str| Some(p.to_string());
+    assert_eq!(
+        paths,
+        [
+            path("/first"),
+            path("/other-host"),
+            None,
+            path("/written"),
+            path("/written"),
+            None,
+            None,
+        ]
+    );
 }

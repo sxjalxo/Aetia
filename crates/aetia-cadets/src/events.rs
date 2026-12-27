@@ -30,8 +30,9 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
         ("EVENT_WRITE" | "EVENT_TRUNCATE", File) => Write,
         ("EVENT_READ", File) => Read,
         ("EVENT_CREATE_OBJECT", File) => Create,
-        ("EVENT_WRITE", Pipe) => PipeWrite,
-        ("EVENT_READ", Pipe) => PipeRead,
+        // A socket pair is a `Pipe` too, and is used with the socket calls.
+        ("EVENT_WRITE" | "EVENT_SENDTO" | "EVENT_SENDMSG", Pipe) => PipeWrite,
+        ("EVENT_READ" | "EVENT_RECVFROM" | "EVENT_RECVMSG", Pipe) => PipeRead,
         ("EVENT_UNLINK", File) => Delete,
 
         ("EVENT_CONNECT", NetworkEndpoint) => Connect,
@@ -168,6 +169,10 @@ pub(crate) mod tests {
         ("EVENT_CHANGE_PRINCIPAL", NodeKind::User, EdgeKind::RunsAs),
         ("EVENT_WRITE", NodeKind::Pipe, EdgeKind::PipeWrite),
         ("EVENT_READ", NodeKind::Pipe, EdgeKind::PipeRead),
+        ("EVENT_SENDTO", NodeKind::Pipe, EdgeKind::PipeWrite),
+        ("EVENT_SENDMSG", NodeKind::Pipe, EdgeKind::PipeWrite),
+        ("EVENT_RECVFROM", NodeKind::Pipe, EdgeKind::PipeRead),
+        ("EVENT_RECVMSG", NodeKind::Pipe, EdgeKind::PipeRead),
     ];
 
     /// `sides()` must agree with `edge_for` for every mapped event type: the

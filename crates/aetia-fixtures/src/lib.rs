@@ -1064,7 +1064,9 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
                      {{"name":"subject","type":["null",{{"type":"fixed","name":"Subject_{b}","size":16}}],"default":null}},
                      {{"name":"predicateObject","type":["null",{{"type":"fixed","name":"Object_{b}","size":16}}],"default":null}},
                      {{"name":"timestampNanos","type":["null","long"],"default":null}},
-                     {{"name":"cid","type":["null","long"],"default":null}}
+                     {{"name":"cid","type":["null","long"],"default":null}},
+                     {{"name":"uuid1","type":["null",{{"type":"fixed","name":"End1_{b}","size":16}}],"default":null}},
+                     {{"name":"uuid2","type":["null",{{"type":"fixed","name":"End2_{b}","size":16}}],"default":null}}
                    ]}}"#
             )
         })
@@ -1078,7 +1080,8 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
             "fields":[
               {{"name":"datum","type":[{}]}},
               {{"name":"CDMVersion","type":"string"}},
-              {{"name":"type","type":{{"type":"enum","name":"RecordType","symbols":[{}]}}}}
+              {{"name":"type","type":{{"type":"enum","name":"RecordType","symbols":[{}]}}}},
+              {{"name":"hostId","type":["null",{{"type":"fixed","name":"HostId","size":16}}],"default":null}}
             ]}}"#,
         branches.join(","),
         record_types.join(",")
@@ -1087,7 +1090,7 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
 }
 
 /// The fields every branch of `cdm20_union_schema` declares, in its order.
-const CDM20_FIELDS: [&str; 7] = [
+const CDM20_FIELDS: [&str; 9] = [
     "uuid",
     "type",
     "predicateObjectPath",
@@ -1095,12 +1098,16 @@ const CDM20_FIELDS: [&str; 7] = [
     "predicateObject",
     "timestampNanos",
     "cid",
+    "uuid1",
+    "uuid2",
 ];
 
 /// A record on union branch `index`, carrying `fields` and null in every other
 /// one. The RecordType comes from the same index, so a well-formed fixture is
 /// well-formed by construction and a disagreement has to be written on purpose.
-fn cdm20_envelope(index: u32, fields: Vec<(&str, Value)>) -> Value {
+///
+/// It names no host. `cdm20_on_host` gives it one.
+pub fn cdm20_envelope(index: u32, fields: Vec<(&str, Value)>) -> Value {
     let mut given: std::collections::HashMap<&str, Value> = fields.into_iter().collect();
     let record = CDM20_FIELDS
         .iter()
@@ -1125,7 +1132,21 @@ fn cdm20_envelope(index: u32, fields: Vec<(&str, Value)>) -> Value {
             Value::String(aetia_cadets::CDM20_VERSION.to_string()),
         ),
         ("type".to_string(), Value::Enum(index, symbol.to_string())),
+        ("hostId".to_string(), Value::Union(0, Box::new(Value::Null))),
     ])
+}
+
+/// A `cdm20_envelope` record as collected on `host`.
+pub fn cdm20_on_host(host: u8, envelope: Value) -> Value {
+    let Value::Record(mut fields) = envelope else {
+        unreachable!("cdm20_envelope returns a record");
+    };
+    for (name, value) in &mut fields {
+        if name == "hostId" {
+            *value = Value::Union(1, Box::new(cdm_uuid(host)));
+        }
+    }
+    Value::Record(fields)
 }
 
 /// A CDM20 trace whose process both writes to a named pipe and splices from
