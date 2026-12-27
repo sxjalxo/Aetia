@@ -668,6 +668,14 @@ Sections (each 64-byte aligned):
   which is O(1). Full per-section CRC verification runs only under
   `aetia inspect --verify`; hashing gigabytes on every query would destroy the
   fast-open property that motivates the snapshot.
+- What `open` does not check is checked at use. An accessor that meets a value
+  no sound snapshot holds (an index out of range, an unknown kind, an adjacency
+  entry filed under a node the edge does not touch) drops it and notes the
+  section, and `Graph::check_reads` reports the first one. Every query command
+  and `eval` asks it last and refuses with exit 1, because an answer missing the
+  dropped entry would read as a whole one. An edge whose kind does not permit
+  its endpoints' stored kinds is NOT such a value: an entity id reused under a
+  second kind keeps the first, so a sound graph can hold one.
 - Loading is `mmap` plus header validation plus zero-copy slice casts via
   `bytemuck`; queries re-parse nothing. Opening is O(1) plus page faults
   except for one linear check: the string blob is UTF-8 validated once, so
@@ -3960,7 +3968,9 @@ rotted offset index makes it fail closed. The edge then carries
 `source_offset_count` 0 and **no** `source_offsets` datum, never an invented ordinal — the refusal
 `EdgeView::source_offset` documents: a record ordinal is the evidence this crate
 exists to carry, and inventing one would point an operator at a record that did
-not produce this edge.
+not produce this edge. That is what the renderer does with
+such an edge; the commands no longer print the result, because `check_reads`
+refuses it.
 
 `render::collapse` folds every edge sharing `(src, dst, kind)` into one row for
 text and DOT. **GraphML emits one element per stored edge.** A default build

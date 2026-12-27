@@ -472,6 +472,13 @@ pub enum SnapshotError {
     CorruptTable,
     #[error("section {id} failed its checksum")]
     CorruptSection { id: u16 },
+    /// Found by reading a value, not by hashing: the accessor that met it was
+    /// in the named section, and the fault may lie in one that points there.
+    #[error(
+        "the snapshot is corrupt: a value read from section {id} is one no sound \
+         snapshot holds; `aetia inspect --verify` checks every section"
+    )]
+    Inconsistent { id: u16 },
     #[error("section {id} is not 64-byte aligned")]
     Misaligned { id: u16 },
     #[error("snapshot file is truncated")]

@@ -352,6 +352,9 @@ const SECTION_OUT_OFFSETS: u16 = 30;
 const SECTION_NODE_KIND: u16 = 1;
 const SECTION_NODE_ENTITY: u16 = 4;
 const SECTION_EDGE_KIND: u16 = 22;
+/// `SectionId::EdgeSrc` and `EdgeDst`, likewise.
+const SECTION_EDGE_SRC: u16 = 20;
+const SECTION_EDGE_DST: u16 = 21;
 /// `SectionId::StringBlob`, likewise.
 const SECTION_STRING_BLOB: u16 = 40;
 /// `SectionId::EdgeOffsetStart`, likewise.
@@ -554,6 +557,13 @@ fn bit_rot_inside_the_out_edge_body_does_not_panic_a_query() {
             );
         }
     }
+    // Failing closed is not enough on its own: an entry was dropped, so a caller must be told.
+    assert_eq!(
+        g.check_reads(),
+        Err(SnapshotError::Inconsistent {
+            id: SECTION_OUT_EDGES
+        })
+    );
     // The rot is real, and verify_all is where it is meant to be reported.
     assert_eq!(
         g.verify_all(),
@@ -603,6 +613,13 @@ fn bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query() {
         "the two edges whose bounds rotted must yield an empty list, not a panic"
     );
 
+    // Failing closed is not enough on its own: an edge lost its evidence, so a caller must be told.
+    assert_eq!(
+        g.check_reads(),
+        Err(SnapshotError::Inconsistent {
+            id: SECTION_EDGE_OFFSET_START
+        })
+    );
     // The rot is real, and verify_all is where it is meant to be reported.
     assert_eq!(
         g.verify_all(),
@@ -1627,4 +1644,107 @@ fn a_group_nodes_gid_round_trips_and_absent_is_not_zero() {
             "{store}: absent must not read as Some(0)"
         );
     }
+}
+
+/// `sample()` with one byte of one section's body replaced, opened.
+fn rotted(name: &str, section: u16, at: usize, value: u8) -> Graph {
+    let path = tmp(name);
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let e = entry_of(&bytes, section);
+    let off = u64_at(&bytes, e + 8) as usize;
+    bytes[off + at] = value;
+    std::fs::write(&path, &bytes).unwrap();
+    Graph::open(&path).expect("open does not read section bodies")
+}
+
+/// Walk every edge from both ends and read what a renderer reads.
+fn walk(g: &Graph) {
+    for n in 0..g.counts().nodes as u32 {
+        if g.try_node(NodeId(n)).is_none() {
+            continue; // where a selector stops too
+        }
+        for e in g
+            .outgoing(NodeId(n), Timestamp(i64::MIN))
+            .chain(g.incoming(NodeId(n), Timestamp(i64::MAX)))
+        {
+            let _ = (e.kind(), g.node(e.src()).kind(), g.node(e.dst()).kind());
+        }
+    }
+}
+
+/// An unknown kind or an endpoint past the node table used to panic inside a
+/// query: `kind()` trusted a check `open` never made, and an endpoint indexed
+/// the node columns directly. Each is dropped now, and noted.
+#[test]
+fn an_unknown_kind_or_endpoint_is_noted_rather_than_followed() {
+    for (section, name) in [
+        (SECTION_NODE_KIND, "rotted-node-kind.aetia"),
+        (SECTION_EDGE_KIND, "rotted-edge-kind.aetia"),
+        (SECTION_EDGE_SRC, "rotted-edge-src.aetia"),
+        (SECTION_EDGE_DST, "rotted-edge-dst.aetia"),
+    ] {
+        let g = rotted(name, section, 0, 0x7f);
+        assert_eq!(g.check_reads(), Ok(()), "nothing has been read yet");
+        walk(&g);
+        assert_eq!(
+            g.check_reads(),
+            Err(SnapshotError::Inconsistent { id: section }),
+            "{name}"
+        );
+    }
+}
+
+/// An adjacency entry can rot into another edge that exists. In range is not
+/// enough: following it would attribute one entity's edge to another.
+#[test]
+fn an_adjacency_entry_naming_another_nodes_edge_is_not_followed() {
+    let sound = sample();
+    let first = (0..sound.counts().nodes as u32)
+        .find_map(|n| sound.outgoing(NodeId(n), Timestamp(i64::MIN)).next())
+        .expect("an edge");
+    let other = (0..sound.counts().edges as u32)
+        .map(|e| sound.edge(EdgeId(e)))
+        .find(|e| e.src() != first.src())
+        .expect("an edge from another node");
+
+    let g = rotted(
+        "misfiled-edge.aetia",
+        SECTION_OUT_EDGES,
+        0,
+        other.id().0 as u8,
+    );
+    let followed = g
+        .outgoing(first.src(), Timestamp(i64::MIN))
+        .any(|e| e.src() != first.src());
+    assert!(!followed, "another node's edge was reported as this node's");
+    assert!(g.check_reads().is_err());
+}
+
+/// The checks must hold for every sound graph, including one whose edge kind
+/// does not permit its endpoints' stored kinds. An id reused under a second
+/// kind keeps the first, so such an edge is legitimate and is still followed.
+#[test]
+fn a_kind_collision_is_not_mistaken_for_corruption() {
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    for (kind, dst, ts) in [
+        (EdgeKind::Write, NodeKind::File, 1),
+        (EdgeKind::Send, NodeKind::NetworkEndpoint, 2),
+    ] {
+        b.push(Event {
+            ts: Timestamp(ts),
+            kind,
+            src: EntityRef::new(EntityId(1), NodeKind::Process),
+            dst: EntityRef::new(EntityId(2), dst),
+            source_offset: ts as u64,
+        });
+    }
+    let path = tmp("kind-collision.aetia");
+    let built = b.freeze(Fidelity::unqualified());
+    assert_eq!(built.report().kind_collisions, 1, "the premise");
+    built.write_snapshot(&path).expect("write");
+
+    let g = Graph::open(&path).expect("open");
+    assert_eq!(g.outgoing(NodeId(0), Timestamp(i64::MIN)).count(), 2);
+    assert_eq!(g.check_reads(), Ok(()));
 }

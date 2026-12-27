@@ -18,7 +18,8 @@ fn read_pod<T: Pod>(bytes: &[u8], at: usize) -> Option<T> {
 impl Graph {
     /// Memory-map an existing snapshot. Opening is O(1): the header and the
     /// section table are validated, but section contents are not hashed.
-    /// Use `verify_all` for that.
+    /// Use `verify_all` for that, and `check_reads` before presenting anything
+    /// read from a graph that was not verified.
     pub fn open(path: &Path) -> Result<Graph, SnapshotError> {
         let file = std::fs::File::open(path).map_err(|e| SnapshotError::Io(e.to_string()))?;
         // SAFETY: the file is opened read-only; concurrent truncation by another
@@ -173,6 +174,7 @@ impl Graph {
                 sections,
             })),
             report: IngestReport::default(),
+            inconsistent: Default::default(),
         };
         graph.report = graph.read_report()?;
         Ok(graph)

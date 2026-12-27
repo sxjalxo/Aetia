@@ -855,23 +855,47 @@ Stated here rather than discovered later.
   a reported fact — `node 103` became `node 152` in the attribute-conflict
   sample — with nothing in the output to say the snapshot had not been
   checked. The same 41 all fail under `--verify`, and the one that did not
-  (offset 0) fails either way. So the reader is sound and the document was not.
+  (offset 0) fails either way. Those were flips `inspect` was asked about. A
+  query reads far more of the file, and what it did is the next entry.
 
   Both documents now state it either way. The JSON gained `verified`, which
   moved `inspect`’s `schema_version` 7 to 8; `false` means nothing was checked,
   never that a check failed, because a failed check exits non-zero and prints no
   document.
 
-  **What is NOT fixed: a query answer.** `--verify` exists only on `inspect`.
-  `why`, `descendants`, `impact` and `path` never check a checksum and have no
-  flag that would make them, so a query against that same corrupt snapshot
-  answers normally and neither the text nor the JSON nor the GraphML document
-  says so. Giving them the flag is a larger decision than this entry settles: it
-  would put an O(sections) read in front of every query, and the completeness
-  statement those documents already carry is about the ingest, not about whether
-  the bytes on disk still say what they said. Until then, an operator who needs
-  the guarantee runs `inspect --verify` on the snapshot first; nothing in a
-  query answer records that they did.
+  A query answer still says nothing about it: `--verify` exists only on
+  `inspect`.
+- **A query over a corrupt snapshot refuses when it reads an impossible value,
+  and answers wrongly when it reads a merely different one.** `open` hashes no
+  section body, so a rotted value is first met by the accessor that reads it.
+  Two things used to go wrong there. An unknown node or edge kind, or an
+  endpoint past the node table, **panicked**, although `SECURITY.md` puts that
+  in scope. And where an accessor did fail closed, dropping the entry, the
+  answer came out short with nothing to say so.
+
+  Measured by flipping one byte at a time, every seventh byte of a 267,824-byte
+  CADETS snapshot, and asking four queries of each result:
+
+  | of 38,261 flips | before | after |
+  | --- | --- | --- |
+  | at least one query panicked | 260 | 0 |
+  | at least one output differed with no error, `inspect` included | 2,001 | 1,410 |
+
+  Every value a query follows is now checked as it is followed: the index is in
+  range, the kind is known, and an adjacency entry names an edge that really has
+  that node on that side. One that fails is noted on the graph, and the command
+  exits 1 with `the snapshot is corrupt` instead of printing an answer. `eval`
+  refuses the same way, before it writes its document. Opening stays O(1). The
+  checks cost about 18% of traversal time on the 104,110-edge E3 closure (16.4
+  to 19.4 ms, medians on one machine) and change no byte of its output in any of
+  the four formats.
+
+  **What is NOT fixed: the 1,410.** A flip that turns one legal value into
+  another -- a different pid, a different timestamp, a cleared severance mark --
+  cannot be told from a sound one by reading it. Only a checksum can, and no
+  query checks one or has a flag that would. An operator who needs the guarantee
+  runs `inspect --verify` on the snapshot first, and nothing in a query answer
+  records that they did.
 - **`EdgeKind::Delete` is never emitted by the Sysmon adapter, and that is a
   scope reduction.** Sysmon events 23 and 26 (file delete) were cut from the
   branch. Their field names are unconfirmed: the only source was a community fork

@@ -202,6 +202,10 @@ pub fn resolve(
     };
     hits.sort_unstable();
     hits.dedup();
+    // An index lookup has already refused an unreadable node; `addr:` and
+    // `node:` have not. What is dropped here is noted on the graph, and the
+    // command refuses rather than reporting "no match" for it.
+    hits.retain(|&id| g.try_node(id).is_some());
 
     if hits.is_empty() {
         return Err(ResolveError::NoMatch(sel.describe()));

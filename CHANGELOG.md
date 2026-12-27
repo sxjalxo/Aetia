@@ -12,6 +12,28 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+**A corrupt snapshot could panic a query, or shorten its answer in silence.**
+`open` hashes no section body, by design, and three things a query then trusted
+were never checked: that a node or edge kind is a known one, that an edge's
+endpoints exist, and that an adjacency entry belongs to the node it is filed
+under. The first two panicked. Elsewhere an accessor dropped the bad entry and
+the answer came out short without saying so.
+
+Of 38,261 single-byte flips across a CADETS snapshot, 260 panicked one of four
+queries. None does now. Each value is checked as it is followed, and a query or
+`eval` that meets an impossible one exits 1 with `the snapshot is corrupt`
+rather than printing an answer. Opening stays O(1); traversal of a 104,110-edge
+closure costs about 18% more, and sound snapshots answer byte for byte as
+before.
+
+A flip that yields a different but legal value is still answered from, as
+`limitations.md` records with its count. Only `inspect --verify` finds those.
+
+Library callers: `Graph::check_reads` reports whether an accessor dropped
+anything, and `Graph::try_node` is the checked form of `node`. `SnapshotError`
+gained `Inconsistent`. No document version moves and neither does the snapshot
+format.
+
 `inspect` did not say whether it had checked anything. `--verify` checksums
 every section and the plain form is O(1) by design; what the output did not say
 is which of the two produced it. The flag added one text line, so its absence
@@ -22,15 +44,14 @@ unable to tell a checked read from an unchecked one in either direction.
 Measured on a 267,824-byte CADETS snapshot: 40 of 41 single-byte flips were read
 with exit 0, and one changed a reported fact (`node 103` became `node 152` in
 the attribute-conflict sample) with nothing saying the snapshot was unchecked.
-All 41 fail under `--verify`. The reader is sound; the document was not.
+All 41 fail under `--verify`.
 
 Both documents now state it either way. The JSON gained `verified`, moving
 `inspect`’s `schema_version` 7 to 8. `false` means nothing was checked, never
 that a check failed: a failed check exits non-zero and prints no document.
 
 Not covered, and recorded in `limitations.md`: `--verify` exists only on
-`inspect`, so a query answer against a corrupt snapshot still answers normally
-and says nothing.
+`inspect`, so no query answer says whether its snapshot was checked.
 
 The test-only gate that parses the committed GraphML documents now checks the
 key declarations against the model, not only the data against the declarations.

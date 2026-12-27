@@ -1,9 +1,10 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use aetia_model::{EdgeId, EdgeKind, EntityId, IngestReport, NodeId, NodeKind, Timestamp};
 
 use crate::builder::{SEVERED_IN, SEVERED_OUT};
-use crate::snapshot::format::SectionId;
+use crate::snapshot::format::{SectionId, SnapshotError};
 use crate::StringId;
 
 /// The absent-value sentinel for the `u32` node attribute columns: pid,
@@ -114,6 +115,10 @@ pub(crate) enum Store {
 pub struct Graph {
     pub(crate) store: Store,
     pub(crate) report: IngestReport,
+    /// The section an accessor was reading when it first met a value no sound
+    /// snapshot holds; 0, which is no section's id, until one does. Set by
+    /// `note_inconsistent`, reported by `check_reads`.
+    pub(crate) inconsistent: AtomicU16,
 }
 
 impl Graph {
@@ -335,46 +340,179 @@ impl Graph {
         EdgeView { graph: self, id }
     }
 
+    /// Whether every value read from this graph so far was one a sound
+    /// snapshot can hold.
+    ///
+    /// `open` hashes no section body, so a rotted or crafted value is first met
+    /// by the accessor that reads it. That accessor fails closed -- it drops
+    /// the entry rather than following it -- which keeps a query from
+    /// panicking and also makes its answer short without saying so. A caller
+    /// about to present an answer asks here first, and must not present it on
+    /// an error.
+    ///
+    /// `Ok` is not a checksum: a rotted value that is still a legal one (another
+    /// node's id, a different pid) cannot be told from a sound one here. Only
+    /// `verify_all` finds those.
+    pub fn check_reads(&self) -> Result<(), SnapshotError> {
+        match self.inconsistent.load(Ordering::Relaxed) {
+            0 => Ok(()),
+            id => Err(SnapshotError::Inconsistent { id }),
+        }
+    }
+
+    /// Record that an accessor failed closed. The first one is kept: later ones
+    /// are often its consequences.
+    fn note_inconsistent(&self, id: SectionId) {
+        let _ =
+            self.inconsistent
+                .compare_exchange(0, id as u16, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// `node`, for an id or a kind that came out of the snapshot rather than
+    /// from a traversal: `None`, and noted for `check_reads`, when the kind is
+    /// not one this version knows. `None` without a note when `id` is simply
+    /// out of range, which is the caller's mistake and says nothing about the
+    /// file.
+    pub fn try_node(&self, id: NodeId) -> Option<NodeView<'_>> {
+        let kind = *self.node_kind_col().get(id.0 as usize)?;
+        if NodeKind::from_u8(kind).is_none() {
+            self.note_inconsistent(SectionId::NodeKind);
+            return None;
+        }
+        Some(self.node(id))
+    }
+
+    /// Whether a node id STORED in `section` can be followed. Out of range is
+    /// corruption here, unlike in `try_node`: the file supplied the id.
+    fn admits_stored_node(&self, id: u32, section: SectionId) -> bool {
+        if id as usize >= self.node_kind_col().len() {
+            self.note_inconsistent(section);
+            return false;
+        }
+        self.try_node(NodeId(id)).is_some()
+    }
+
+    /// The test every adjacency entry filed under `owner` passes before it is
+    /// followed: the edge exists, it really does have `owner` on the side it is
+    /// filed under, its other end is a readable node, and its kind is known.
+    ///
+    /// Deliberately NOT whether the edge's kind permits its endpoints' kinds. A
+    /// sound graph can hold one that does not: an entity id reused under a
+    /// second kind keeps the first (`kind_collisions` counts them), and edges
+    /// recorded under the second are still its edges.
+    ///
+    /// Built once per node rather than per edge: each column accessor of a
+    /// mapped graph is a hash lookup, and taking four of them per edge cost a
+    /// 104,110-edge closure 65% of its traversal time.
+    fn edge_admission(&self, owner: NodeId, dir: Side) -> impl Fn(u32) -> bool + '_ {
+        let (src, dst) = (self.edge_src_col(), self.edge_dst_col());
+        let (edge_kind, node_kind) = (self.edge_kind_col(), self.node_kind_col());
+        let (adjacency, near, near_col, far, far_col) = match dir {
+            Side::Out => (
+                SectionId::OutEdges,
+                SectionId::EdgeSrc,
+                src,
+                SectionId::EdgeDst,
+                dst,
+            ),
+            Side::In => (
+                SectionId::InEdges,
+                SectionId::EdgeDst,
+                dst,
+                SectionId::EdgeSrc,
+                src,
+            ),
+        };
+        move |e| {
+            let i = e as usize;
+            let fault = match (near_col.get(i), far_col.get(i), edge_kind.get(i)) {
+                (Some(&n), Some(&f), Some(&k)) => {
+                    if n != owner.0 {
+                        near
+                    } else if EdgeKind::from_u8(k).is_none() {
+                        SectionId::EdgeKind
+                    } else {
+                        match node_kind.get(f as usize) {
+                            None => far,
+                            Some(&k) if NodeKind::from_u8(k).is_none() => SectionId::NodeKind,
+                            Some(_) => return true,
+                        }
+                    }
+                }
+                _ => adjacency,
+            };
+            self.note_inconsistent(fault);
+            false
+        }
+    }
+
     /// Crate-private: `StringId` is a physical offset into the string blob,
     /// and the mapped layout is never public.
     pub(crate) fn string(&self, id: StringId) -> Option<&str> {
         let offsets = self.string_offsets_col();
         let i = id.0 as usize;
-        if id.is_none() || i + 1 >= offsets.len() {
+        if id.is_none() {
+            return None;
+        }
+        if i + 1 >= offsets.len() {
+            self.note_inconsistent(SectionId::StringOffsets);
             return None;
         }
         // `get` rather than an index: a corrupt blob can leave these offsets
         // out of range or off a char boundary, and open does not hash bodies,
         // so this is reachable by ordinary corruption. Fail closed.
         let (start, end) = (offsets[i] as usize, offsets[i + 1] as usize);
-        self.text().get(start..end)
+        let text = self.text().get(start..end);
+        if text.is_none() {
+            self.note_inconsistent(SectionId::StringOffsets);
+        }
+        text
     }
 
     /// One node's CSR slice, read defensively.
     ///
     /// `open` validates the sizes a snapshot *declares*; it deliberately does
     /// not hash section bodies, so the *values* inside an offsets array are
-    /// only as trustworthy as the medium. Everything here is unreachable for a
-    /// snapshot this crate wrote and did not rot, and returning an empty slice
-    /// is the fail-closed answer if one of them did.
-    fn csr_slice<'a>(offsets: &[u32], edges: &'a [u32], n: NodeId) -> &'a [u32] {
+    /// only as trustworthy as the medium. An empty slice is the fail-closed
+    /// answer if one of them rotted, and it is noted for `check_reads`, because
+    /// a node that silently lost its edges reads as a genuine root. An `n` out
+    /// of range is the caller's mistake and is not noted: `open` pins the
+    /// offsets array to the node count.
+    fn csr_slice<'a>(
+        &self,
+        offsets: &[u32],
+        edges: &'a [u32],
+        n: NodeId,
+        section: SectionId,
+    ) -> &'a [u32] {
         let i = n.0 as usize;
         let (Some(&a), Some(&b)) = (offsets.get(i), offsets.get(i + 1)) else {
             return &[];
         };
         let (a, b) = (a as usize, b as usize);
         if a > b || b > edges.len() {
+            self.note_inconsistent(section);
             return &[];
         }
         &edges[a..b]
     }
 
     fn out_slice(&self, n: NodeId) -> &[u32] {
-        Self::csr_slice(self.out_offsets_col(), self.out_edges_col(), n)
+        self.csr_slice(
+            self.out_offsets_col(),
+            self.out_edges_col(),
+            n,
+            SectionId::OutOffsets,
+        )
     }
 
     fn in_slice(&self, n: NodeId) -> &[u32] {
-        Self::csr_slice(self.in_offsets_col(), self.in_edges_col(), n)
+        self.csr_slice(
+            self.in_offsets_col(),
+            self.in_edges_col(),
+            n,
+            SectionId::InOffsets,
+        )
     }
 
     /// Edges that influenced `id` at or before `at_or_before`, oldest first.
@@ -390,12 +528,14 @@ impl Graph {
         let ts = self.edge_ts_col();
         // `get` rather than an index throughout: a corrupt adjacency entry is
         // reachable by ordinary bit-rot, since section bodies are not hashed
-        // on the open path. An out-of-range entry is dropped, never followed.
+        // on the open path. An entry that cannot be followed is dropped, and
+        // noted so that `check_reads` can refuse the answer it is missing from.
         let end =
             slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t <= at_or_before.0));
+        let admits = self.edge_admission(id, Side::In);
         slice[..end]
             .iter()
-            .filter(move |&&e| (e as usize) < ts.len())
+            .filter(move |&&e| admits(e))
             .map(|&e| self.edge(EdgeId(e)))
     }
 
@@ -410,14 +550,41 @@ impl Graph {
         let ts = self.edge_ts_col();
         let start =
             slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t < at_or_after.0));
+        let admits = self.edge_admission(id, Side::Out);
         slice[start..]
             .iter()
-            .filter(move |&&e| (e as usize) < ts.len())
+            .filter(move |&&e| admits(e))
             .map(|&e| self.edge(EdgeId(e)))
     }
 
     fn opt_u32(v: u32) -> Option<u32> {
         (v != NONE_U32).then_some(v)
+    }
+
+    /// Ports are stored in `u32` columns so that absence has a sentinel. A
+    /// value past `u16` was never written, and truncating it would report a
+    /// port nobody recorded.
+    fn opt_port(&self, v: u32, section: SectionId) -> Option<u16> {
+        let port = u16::try_from(Self::opt_u32(v)?).ok();
+        if port.is_none() {
+            self.note_inconsistent(section);
+        }
+        port
+    }
+
+    /// A lookup's range of an index's node array, empty and noted if it holds
+    /// an id that cannot be followed.
+    fn index_hits<'a>(&self, nodes: Option<&'a [u32]>, section: SectionId) -> &'a [NodeId] {
+        // `open` pins the two arrays to the same length, so the range is in
+        // bounds unless the KEYS rotted out of order, which can invert it.
+        let Some(nodes) = nodes else {
+            self.note_inconsistent(section);
+            return &[];
+        };
+        if !nodes.iter().all(|&n| self.admits_stored_node(n, section)) {
+            return &[];
+        }
+        bytemuck::cast_slice(nodes)
     }
 
     /// Every node that carried this filesystem path. A path may map to several
@@ -428,23 +595,20 @@ impl Graph {
         let text = |sid: u32| self.string(StringId(sid)).unwrap_or_default();
         let start = keys.partition_point(|&sid| text(sid) < path);
         let end = keys.partition_point(|&sid| text(sid) <= path);
-        // `open` pins the two arrays to the same length, so this range is in
-        // bounds. Sliced through `get` anyway: a lookup answering "no match"
-        // beats a panic in the middle of an investigation.
-        match self.path_index_node_col().get(start..end) {
-            Some(nodes) => bytemuck::cast_slice(nodes),
-            None => &[],
-        }
+        self.index_hits(
+            self.path_index_node_col().get(start..end),
+            SectionId::PathIndexNode,
+        )
     }
 
     pub fn nodes_by_pid(&self, pid: u32) -> &[NodeId] {
         let keys = self.pid_index_key_col();
         let start = keys.partition_point(|&p| p < pid);
         let end = keys.partition_point(|&p| p <= pid);
-        match self.pid_index_node_col().get(start..end) {
-            Some(nodes) => bytemuck::cast_slice(nodes),
-            None => &[],
-        }
+        self.index_hits(
+            self.pid_index_node_col().get(start..end),
+            SectionId::PidIndexNode,
+        )
     }
 
     pub fn node_by_entity(&self, id: EntityId) -> Option<NodeId> {
@@ -453,8 +617,17 @@ impl Graph {
         if keys.get(i) != Some(&id.0) {
             return None;
         }
-        self.entity_index_node_col().get(i).copied().map(NodeId)
+        let node = *self.entity_index_node_col().get(i)?;
+        self.admits_stored_node(node, SectionId::EntityIndexNode)
+            .then_some(NodeId(node))
     }
+}
+
+/// Which adjacency an edge entry was read from.
+#[derive(Clone, Copy)]
+enum Side {
+    In,
+    Out,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -476,8 +649,12 @@ impl<'g> NodeView<'g> {
         self.id
     }
 
+    /// Panics on a kind this version does not know, which `open` does not look
+    /// for. Unreachable for a node that came from `incoming`, `outgoing`, a
+    /// lookup or `try_node`: each refuses such a node first.
     pub fn kind(&self) -> NodeKind {
-        NodeKind::from_u8(self.graph.node_kind_col()[self.i()]).expect("validated node kind")
+        NodeKind::from_u8(self.graph.node_kind_col()[self.i()])
+            .expect("a node reached without try_node has an unknown kind")
     }
 
     pub fn entity(&self) -> EntityId {
@@ -511,11 +688,17 @@ impl<'g> NodeView<'g> {
     }
 
     pub fn local_port(&self) -> Option<u16> {
-        Graph::opt_u32(self.graph.node_local_port_col()[self.i()]).map(|v| v as u16)
+        self.graph.opt_port(
+            self.graph.node_local_port_col()[self.i()],
+            SectionId::NodeLocalPort,
+        )
     }
 
     pub fn remote_port(&self) -> Option<u16> {
-        Graph::opt_u32(self.graph.node_remote_port_col()[self.i()]).map(|v| v as u16)
+        self.graph.opt_port(
+            self.graph.node_remote_port_col()[self.i()],
+            SectionId::NodeRemotePort,
+        )
     }
 
     pub fn path(&self) -> Option<&'g str> {
@@ -591,8 +774,11 @@ impl EdgeView<'_> {
         NodeId(self.graph.edge_dst_col()[self.i()])
     }
 
+    /// Panics on a kind this version does not know, as `NodeView::kind` does.
+    /// Unreachable for an edge that came from `incoming` or `outgoing`.
     pub fn kind(&self) -> EdgeKind {
-        EdgeKind::from_u8(self.graph.edge_kind_col()[self.i()]).expect("validated edge kind")
+        EdgeKind::from_u8(self.graph.edge_kind_col()[self.i()])
+            .expect("an edge reached without a traversal has an unknown kind")
     }
 
     pub fn ts(&self) -> Timestamp {
@@ -621,9 +807,8 @@ impl EdgeView<'_> {
     ///
     /// Read defensively, for the reason `csr_slice` spells out: `open` checks
     /// only the LAST start entry against the flat array's element count, so an
-    /// interior entry can rot with every declared size intact. Unreachable for
-    /// a snapshot this crate wrote and did not rot; an empty slice is the
-    /// fail-closed answer if one did.
+    /// interior entry can rot with every declared size intact. An empty slice
+    /// is the fail-closed answer if one did, noted for `check_reads`.
     pub fn source_offsets(&self) -> &[u64] {
         let start = self.graph.edge_offset_start_col();
         let (Some(&a), Some(&b)) = (start.get(self.i()), start.get(self.i() + 1)) else {
@@ -632,6 +817,7 @@ impl EdgeView<'_> {
         let (a, b) = (a as usize, b as usize);
         let offs = self.graph.edge_offset_col();
         if a > b || b > offs.len() {
+            self.graph.note_inconsistent(SectionId::EdgeOffsetStart);
             return &[];
         }
         &offs[a..b]

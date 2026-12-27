@@ -40,7 +40,11 @@ pub fn run_eval(
         labels_fp,
         &g,
     );
-    let evaluation = Evaluation::new(inputs, score(&g, &parsed));
+    let scored = score(&g, &parsed);
+    // Before the document is written: a recall figure over a graph that dropped
+    // entries on the way is not a measurement.
+    g.check_reads()?;
+    let evaluation = Evaluation::new(inputs, scored);
 
     let json = serde_json::to_string_pretty(&evaluation)
         .map_err(|e| CliError::Io(format!("cannot serialize the evaluation: {e}")))?;
