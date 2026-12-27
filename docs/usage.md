@@ -9,13 +9,20 @@ aetia build    <input>... -o snapshot.aetia [--source cadets|auditd|sysmon] [--s
                [--follow [--follow-idle MS]]
 aetia build    - -o snapshot.aetia --source auditd [--strict] [--limit N] [--no-dedupe]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
-aetia why      snapshot.aetia <selector> [--at T] [--verify] [--format text|json|dot|graphml]
-aetia impact   snapshot.aetia <selector> [--at T]
-aetia ancestors | descendants | path
+aetia why         snapshot.aetia <selector> [--at T]    [budgets] [--verify] [--format text|json|dot|graphml]
+aetia ancestors   snapshot.aetia <selector> [--at T]    [budgets] [--verify] [--format ...]
+aetia descendants snapshot.aetia <selector> [--after T] [budgets] [--verify] [--format ...]
+aetia impact      snapshot.aetia <selector> [--after T] [budgets] [--verify] [--format ...]
+aetia path        snapshot.aetia <from> <to> --after T  [--verify] [--format ...]
 aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
                [--input <path>...] [--target <selector>...]
 aetia eval     --snapshot S --labels L [--out P] [--format text|json]
 ```
+
+`T` is in nanoseconds since the Unix epoch. The budgets are `--max-depth`,
+`--max-nodes` and `--max-edges`, and an answer that one of them cut short says so.
+With `--fail-on-truncated`, an answer that is not complete, for that reason or
+because records were dropped, also exits 3.
 
 `aetia build` ingests a CDM18 or CDM20 Avro trace, a Linux audit log with
 `--source auditd`, or Windows Sysmon `.evtx` files with `--source sysmon`, into a snapshot — an mmap-backed file whose adjacency is read
@@ -46,12 +53,14 @@ label file is `../eval/cadets-e3.json`, 36 entities transcribed by hand from the
 DARPA TC E3 ground-truth report; `design.md` §9 is the binding description,
 including what the figure cannot be read as.
 
-**It has now been run once against the real E3 snapshot, and the figure covers
-1 of 4 scenarios.** §3.1 — the one evaluated of the four — reported a
-labelled-entity recall of **7 of 7** over a result of 7,301 nodes, with zero
-unresolved and zero malformed selectors; §3.8, §3.13 and §3.14 reported
-`NOT EVALUATED` and the run exited 1, because the attack paths they anchor on
-are absent from the published trace. That is a
+**It has been run against the real E3 snapshot, and the figure covers 1 of 4
+scenarios.** §3.1 — the one evaluated of the four — reports a labelled-entity
+recall of **7 of 7** over a result of 7,301 nodes, with zero unresolved and zero
+malformed selectors. §3.8, §3.13 and §3.14 report `NOT COVERED`, because the
+attack paths they anchor on are absent from the published trace, and the run
+exits 0. The first run, on 2026-12-05, gave the same figure but exited 1: a
+scenario could not yet be declared outside a dataset, so those three were
+`NOT EVALUATED`. Their absence is a
 property of the dataset, not of Aetia: exact-string counts over the three raw
 Avro inputs find `/tmp/grain`, `/tmp/XIM`, `/tmp/done.so` and `/tmp/pEja72mA`
 **zero** times each, while §3.1's `/tmp/vUgefal` and `/var/log/devc` are present
@@ -191,14 +200,15 @@ a different population. The figures are still **pre-collapse**, because that is
 what the benchmark measures, so they are not what a default `aetia build` of
 the same trace costs — [the real-dataset run](e3-run.md) carries both.
 
-That last command prints the drop-accounting report, which is the thing worth
-reading:
+The `build` command above prints the drop-accounting report, which is the thing
+worth reading:
 
 ```
 nodes: 200   edges: 4533
 node kinds: Process 50   File 150
 edge kinds: Spawn 49   Write 2500   Read 2500
 pass one: records: 5449   entities: 300   unsupported: 0   malformed: 0   duplicates: 0   kind conflicts: 0
+attributes: every present value was usable (0 dropped)
 events seen: 5149   mapped: 5049   dropped: 0   malformed: 0   unsupported: 100
 attribute conflicts: 0   kind collisions: 0   duplicate edges: 4527
 severed nodes: 67 (inbound 40, outbound 27; ...)
@@ -254,8 +264,8 @@ run:
 `--follow`, `--schema` and `--limit` are refused for `--source sysmon` rather
 than ignored. Only event IDs 1, 3 and 11 are mapped; every other ID is counted
 as unsupported and named in the build summary, and `docs/limitations.md` says
-why for each. For development, `aetia-fixtures` generates CDM and auditd traces programmatically,
-including the scalable synthetic one used above.
+why for each. For development, `aetia-fixtures` generates CDM and auditd traces and
+`.evtx` files programmatically, including the scalable synthetic trace used above.
 
 ## Reading attribute conflicts
 
@@ -308,7 +318,7 @@ rather than misread, and must be rebuilt.
 | `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs, grouped by audit serial, with every entity id synthesised |
 | `aetia-sysmon` | The Windows Sysmon adapter over native `.evtx` files (event IDs 1, 3 and 11); the only crate that depends on the `evtx` parser |
 | `aetia-json` | Key-sorted JSON rendering for query and inspect output and the bench baseline, so key order does not depend on `serde_json` feature unification |
-| `aetia-fixtures` | Scenario, CDM and auditd trace fixtures, including a seeded synthetic generator |
+| `aetia-fixtures` | Scenario, CDM, auditd and `.evtx` fixtures, including a seeded synthetic generator |
 | `aetia-cli` | The `aetia` binary |
 | `aetia-bench` | Measurement: the seeded synthetic workload, the instrumented ingest loop, graph and query statistics, and the baseline gate. `--input` points the same loop at telemetry already on disk, which is how the real-trace figures in [the real-dataset run](e3-run.md) were taken |
 | `aetia-eval` | Retrieval evaluation: the ground-truth label schema and loader, labelled-entity recall, and the evaluation document |
