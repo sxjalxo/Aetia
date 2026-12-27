@@ -2,11 +2,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use aetia_model::{
-    Attribution, EntityId, EntityRef, Event, Fidelity, FidelityError, NodeKind, Severed, Source,
-    SourceError, Timestamp,
+    Attribution, EdgeKind, EntityId, EntityRef, Event, Fidelity, FidelityError, NodeKind, Severed,
+    Source, SourceError, Timestamp,
 };
 
-use crate::events::edge_for;
+use crate::events::{edge_for, property};
 use crate::index::{host_of, IndexCounts, KindIndex};
 use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{
@@ -631,6 +631,19 @@ impl EventIter<'_> {
         // settles it. Filtered after the read, so a present non-string path is
         // still counted in pass one exactly as before.
         let path = path.filter(|p| *p != crate::entity::UNKNOWN_PATH);
+        // A process is given the program it starts, and one that starts several
+        // keeps the first, with the others counted as conflicts. Pass one names
+        // those that no edge of this kind reaches.
+        if kind == EdgeKind::Exec {
+            if dst.attrs.exe_path.is_none() {
+                dst.attrs.exe_path = path.map(str::to_string);
+            }
+            if dst.attrs.cmdline.is_none() {
+                let counted = "a present non-string command line is already counted in pass one, against AttrLoss::cmdline";
+                dst.attrs.cmdline =
+                    property(record, "cmdLine", Acct::Exempt(counted)).map(str::to_string);
+            }
+        }
         if let Some(p) = path {
             let target = if subject_is_src { &mut dst } else { &mut src };
             if target.kind == NodeKind::File && target.attrs.path.is_none() {

@@ -1,4 +1,16 @@
 use aetia_model::{EdgeKind, NodeKind};
+use apache_avro::types::Value;
+
+use crate::value::{as_str, attr, field, Acct};
+
+/// A text entry of an event's `properties`, where CADETS puts what CDM has no
+/// field for. An empty one is the producer having nothing to say: it reports an
+/// ordinary `cc` with an empty `cmdLine`.
+pub(crate) fn property<'v>(event: &'v Value, name: &str, acct: Acct<'_>) -> Option<&'v str> {
+    attr(field(event, "properties")?, name)
+        .read(acct, as_str)
+        .filter(|s| !s.is_empty())
+}
 
 /// The edge a CDM event produces, given what kind of thing its
 /// `predicateObject` turned out to be.
@@ -66,6 +78,26 @@ pub(crate) mod tests {
             edge_for("EVENT_READ", NodeKind::NetworkEndpoint),
             Some(EdgeKind::Recv)
         );
+    }
+
+    #[test]
+    fn a_property_that_is_not_text_is_counted_and_an_empty_one_is_not() {
+        let given = [
+            ("exec", Value::String("nginx".into())),
+            ("empty", Value::String(String::new())),
+            ("number", Value::Long(7)),
+        ];
+        let map = given.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let event = Value::Record(vec![("properties".into(), Value::Map(map))]);
+        let (mut lost, mut over) = (0, false);
+        let mut read = |name| property(&event, name, Acct::Count(&mut lost, &mut over));
+        assert_eq!(read("exec"), Some("nginx"));
+        assert_eq!(read("empty"), None);
+        assert_eq!(read("absent"), None);
+        assert_eq!(read("number"), None);
+        assert_eq!((lost, over), (1, false));
+        let none = Value::Record(vec![]);
+        assert_eq!(property(&none, "exec", Acct::Exempt("a test")), None);
     }
 
     #[test]

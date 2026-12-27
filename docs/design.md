@@ -4701,6 +4701,16 @@ damage, and `--strict` rejects them.
   leaves it off the reads and writes. A file touched by no path-carrying event
   stays unnamed. The path is attached to a `File` only, so a `Pipe` never has
   one.
+- What a process ran comes from its events too, because CADETS leaves `cmdLine`
+  null on the process. An `EVENT_EXECUTE` carries the program as its path and the
+  command line in `properties`, and names the process on its `Exec` edge. A
+  process that starts several programs keeps the first, and each later value that
+  differs counts as an attribute conflict, as in Appendix C; every program is
+  still there as an edge. A process no such edge reaches is named in pass one: by
+  the first start whose file was never defined, or, if it started nothing, by the
+  `exec` name its events carry. That name is a bare `nginx` and not a path, so an
+  `exe_path` with no slash is one the log gave no path for. An empty `cmdLine` is
+  read as absence: CADETS reports an ordinary `cc` with one.
 - `<unknown>` in that field is the CADETS producer saying the object has no
   path, and is read as absence rather than stored. It used to be stored: on the
   committed E3 snapshot `path:<unknown>` resolved to 21,355 File nodes, so a

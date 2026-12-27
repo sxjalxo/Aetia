@@ -245,8 +245,8 @@ Stated here rather than discovered later.
   exemption at all: it converted, so it is a successful read whose value is
   discarded afterwards, and a value that converted is not a dropped value.
   Fields this adapter never reads at all -- such as `predicateObject2`,
-  `properties`, `threadId` and `programPoint`, among the many CDM fields it
-  ignores -- are outside the counter by design: a counter covering them
+  `threadId`, `programPoint`, and everything in `properties` but `cmdLine` and
+  `exec`, among the many CDM fields it ignores -- are outside the counter by design: a counter covering them
   would measure how much of CDM Aetia models, not what a build lost. This
   entry used to say the event path had no counter at all because `AttrLoss`
   is pass-one only. `AttrLoss` still is, and that was never the reason: pass
@@ -657,9 +657,12 @@ Stated here rather than discovered later.
   pid or UUID, and every match is scored. On E5 the first attack's address was
   used again that night on a third host, so that scenario's result is 266,783
   nodes where the attack itself is 8.
-- **A CDM20 process has no command line.** CDM20 gives it on the event that runs a
-  program and not on the process, and the reader does not take it from there, so
-  every E5 process is shown as `(unknown)`.
+- **A process shows the first program it started, whatever the time asked about.**
+  A CDM process that ran `sh -c atrun` and then became `atrun` is shown as the
+  first, in an answer about either. Each later value is counted as an attribute
+  conflict, and each program is its own `Exec` edge with its own time. One that
+  started nothing shows the bare name its events give, such as `nginx`, and one
+  that never acted shows `(unknown)`.
 - **CDM group membership is unread, not unrepresentable.** `Principal` in
   `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
   CADETS adapter reads none of it, so a `Group` node is only ever created by

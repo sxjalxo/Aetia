@@ -41,7 +41,7 @@ files, 3.17 GB, read as one logical trace.
 | Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |
 | `why` over 7,296 nodes | 113 ms end to end as text on a default build with no depth budget, median of ten, 1.6x faster than with no collapse |
-| Tests | 1,171, debug and release, gated in CI |
+| Tests | 1,175, debug and release, gated in CI |
 
 The timings were taken on 2026-12-27, after 0.6.0, on the machine named in
 [the real-dataset run](docs/e3-run.md#re-measured-on-2026-12-27).

@@ -701,3 +701,207 @@ fn a_file_only_its_open_names_still_has_that_name() {
         ]
     );
 }
+
+/// An event as CADETS writes one, with what CDM has no field for in a map.
+fn event_with(
+    ts: i64,
+    ty: &str,
+    ends: (u8, u8),
+    path: Option<&str>,
+    extra: &[(&str, &str)],
+) -> Value {
+    let mut fields = vec![
+        ("uuid", cdm_uuid(200)),
+        ("type", text(ty)),
+        ("subject", cdm_uuid(ends.0)),
+        ("predicateObject", cdm_uuid(ends.1)),
+        ("timestampNanos", Value::Long(ts)),
+        (
+            "properties",
+            Value::Map(
+                extra
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), text(v)))
+                    .collect(),
+            ),
+        ),
+    ];
+    if let Some(p) = path {
+        fields.push(("predicateObjectPath", text(p)));
+    }
+    fixtures::cdm20_envelope(EVENT, fields)
+}
+
+/// Each process's program and command line as the graph would keep them, and
+/// how many later values disagreed.
+fn programs(src: &mut CadetsSource) -> Vec<(u128, Option<String>, Option<String>, u32)> {
+    let mut seen: std::collections::BTreeMap<u128, (aetia_model::NodeAttrs, u32)> =
+        std::collections::BTreeMap::new();
+    for e in src.events().filter_map(|e| e.ok()) {
+        for end in [e.src, e.dst] {
+            if end.kind == NodeKind::Process {
+                let (kept, conflicts) = seen.entry(end.id.0).or_default();
+                *conflicts += kept.merge_from(&end.attrs).count_ones();
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|(id, (a, n))| (id, a.exe_path, a.cmdline, n))
+        .collect()
+}
+
+#[test]
+fn a_process_has_the_command_line_of_the_program_it_started() {
+    let mut src = source(
+        "command-lines",
+        &[
+            process(10),
+            process(11),
+            process(12),
+            object(FILE_OBJECT, 5),
+            object(FILE_OBJECT, 6),
+            event_with(1_000, "EVENT_READ", (10, 5), None, &[("exec", "sshd")]),
+            event_with(
+                2_000,
+                "EVENT_EXECUTE",
+                (10, 5),
+                Some("/bin/sh"),
+                &[("exec", "sshd"), ("cmdLine", "/bin/sh -c atrun")],
+            ),
+            event_with(3_000, "EVENT_READ", (10, 6), None, &[("exec", "sh")]),
+            // A second start is a second program, and both its values lose.
+            event_with(
+                4_000,
+                "EVENT_EXECUTE",
+                (10, 6),
+                Some("/usr/libexec/atrun"),
+                &[("cmdLine", "atrun")],
+            ),
+            event_with(5_000, "EVENT_READ", (10, 6), None, &[("exec", "atrun")]),
+            // CADETS leaves the command line empty for some programs.
+            event_with(
+                6_000,
+                "EVENT_EXECUTE",
+                (11, 5),
+                Some("/usr/bin/cc"),
+                &[("cmdLine", "")],
+            ),
+            event_with(
+                7_000,
+                "EVENT_EXECUTE",
+                (12, 5),
+                Some("<unknown>"),
+                &[("cmdLine", "cc -c x.c")],
+            ),
+        ],
+    );
+    let some = |s: &str| Some(s.to_string());
+    assert_eq!(
+        programs(&mut src),
+        [
+            (10, some("/bin/sh"), some("/bin/sh -c atrun"), 2),
+            (11, some("/usr/bin/cc"), None, 0),
+            (12, None, some("cc -c x.c"), 0),
+        ]
+    );
+}
+
+#[test]
+fn a_process_no_exec_edge_names_is_named_from_its_other_events() {
+    let on = fixtures::cdm20_on_host;
+    let start = |ts, ends, path, line| {
+        event_with(ts, "EVENT_EXECUTE", ends, Some(path), &[("cmdLine", line)])
+    };
+    let read =
+        |ts, process, name| event_with(ts, "EVENT_READ", (process, 5), None, &[("exec", name)]);
+    let mut src = source(
+        "no-exec-edge",
+        &[
+            // A worker acts before anything defines it, and starts nothing.
+            on(
+                101,
+                event_with(500, "EVENT_CLOSE", (10, 5), None, &[("exec", "nginx")]),
+            ),
+            on(101, process(10)),
+            on(101, process(11)),
+            on(101, process(12)),
+            on(101, process(13)),
+            on(101, process(14)),
+            on(102, process(10)),
+            on(101, object(FILE_OBJECT, 5)),
+            on(102, object(FILE_OBJECT, 5)),
+            on(101, read(1_000, 10, "nginx")),
+            on(101, read(1_500, 10, "renamed")),
+            on(102, read(2_000, 10, "cron")),
+            // The programs this one started were never defined, so no edge can
+            // hold them. The first of them replaces the name it had before.
+            on(101, read(3_000, 11, "make")),
+            on(101, start(4_000, (11, 90), "/bin/sh", "sh -ev")),
+            on(101, start(5_000, (11, 91), "/usr/bin/cc", "cc -c x.c")),
+            on(101, read(6_000, 11, "cc")),
+            // One start is an edge, so the other is not laid over it.
+            on(101, start(7_000, (12, 90), "/bin/sh", "sh -ev")),
+            on(101, start(8_000, (12, 5), "/usr/bin/cc", "cc -c x.c")),
+            on(101, read(9_000, 12, "cc")),
+            // A start with no time makes no edge either.
+            on(101, start(0, (13, 5), "/bin/ls", "ls")),
+            on(101, read(10_000, 13, "ls")),
+            on(101, event(11_000, "EVENT_READ", 14, 5, None)),
+        ],
+    );
+    let mut found = programs(&mut src);
+    // The two hosts' process 10 has a derived id on each.
+    let shared: Vec<_> = found
+        .iter()
+        .filter(|p| p.0 > 255)
+        .map(|p| p.1.clone())
+        .collect();
+    assert_eq!(shared.len(), 2);
+    assert!(shared.contains(&Some("nginx".into())) && shared.contains(&Some("cron".into())));
+    found.retain(|p| p.0 <= 255);
+    let some = |s: &str| Some(s.to_string());
+    assert_eq!(
+        found,
+        [
+            (11, some("/bin/sh"), some("sh -ev"), 0),
+            (12, some("/usr/bin/cc"), some("cc -c x.c"), 0),
+            (13, some("/bin/ls"), some("ls"), 0),
+            (14, None, None, 0),
+        ]
+    );
+}
+
+#[test]
+fn a_command_line_on_the_process_itself_comes_before_an_events() {
+    let given = |n: u8| {
+        let fields = vec![
+            ("uuid", cdm_uuid(n)),
+            ("type", text("SUBJECT_PROCESS")),
+            ("cmdLine", text("own")),
+        ];
+        fixtures::cdm20_envelope(SUBJECT, fields)
+    };
+    let start = |ts, ends| {
+        let line = [("cmdLine", "from the event")];
+        event_with(ts, "EVENT_EXECUTE", ends, Some("/bin/ls"), &line)
+    };
+    let mut src = source(
+        "own-command-line",
+        &[
+            given(10),
+            given(11),
+            object(FILE_OBJECT, 5),
+            start(1_000, (10, 5)),
+            start(2_000, (11, 90)),
+            event(3_000, "EVENT_READ", 11, 5, None),
+        ],
+    );
+    let some = |s: &str| Some(s.to_string());
+    assert_eq!(
+        programs(&mut src),
+        [
+            (10, some("/bin/ls"), some("own"), 0),
+            (11, some("/bin/ls"), some("own"), 0),
+        ]
+    );
+}
