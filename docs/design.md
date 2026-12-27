@@ -679,6 +679,12 @@ Sections (each 64-byte aligned):
   dropped entry would read as a whole one. An edge whose kind does not permit
   its endpoints' stored kinds is NOT such a value: an entity id reused under a
   second kind keeps the first, so a sound graph can hold one.
+- Two of those checks look at more than one value. The starts in the edge-offset
+  index must never decrease, because two runs that are each in range can still
+  overlap, and nothing in either shows it. That is one linear pass, made on the
+  first read of an edge's evidence and not by `open`. And once anything has been
+  noted, adjacency yields nothing more: the answer is already refused, and
+  walking on is what would let a crafted file cost nodes times edges.
 - Loading is `mmap` plus header validation plus zero-copy slice casts via
   `bytemuck`; queries re-parse nothing. Opening is O(1) plus page faults
   except for one linear check: the string blob is UTF-8 validated once, so
@@ -1466,6 +1472,13 @@ complete: true   roots: 1   truncated: 0   severed: 0   nodes: 5   edges: 6 (4 s
 verified: no (section checksums were NOT checked; pass --verify to check them)
 ```
 
+Indentation stops at 40 levels, which is step 20 of a closure tree and step 40 of
+a route. Past it each line carries its step number instead, `[21]`, and an edge
+marked `[n]` leaves the nearest node above it marked `[n]`; the answer ends with a
+note saying so. Without a stop the output grows with the square of the depth. The
+tree is drawn on an explicit stack, because its depth is the length of a causal
+chain and the telemetry decides that.
+
 The `verified:` line is printed by every answer. Under `--verify` it reads
 `verified: every section checksum matches`. DOT carries the same sentence as a
 comment, JSON and GraphML a boolean.
@@ -1913,7 +1926,7 @@ default, and was folded in the same way.
 | a deduplicated graph keeps its adjacency through a reopen, outgoing and incoming both in timestamp order | `a_deduplicated_graph_keeps_its_adjacency_through_a_reopen`, same file |
 | the collapse with `--limit` still records the limit, and answers as a plain build of the same prefix | `dedupe_with_a_limit_records_the_limit_and_answers_like_a_plain_prefix`, `dedupe_equivalence.rs` |
 | a short `EdgeOffset` array is rejected on open | `a_deduplicated_snapshot_with_a_short_offset_array_is_rejected`, `snapshot_roundtrip.rs` |
-| an interior rotted `EdgeOffsetStart` entry does not panic: walking every edge's `source_offsets()` yields an empty list for the two edges whose bounds rotted rather than a panic or an offset the writer never stored, and `verify_all` reports the section as corrupt | `bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query`, same file |
+| an interior rotted `EdgeOffsetStart` entry does not panic: once the starts are out of order every edge's `source_offsets()` is an empty list, including an edge whose own bounds are intact, rather than a panic or an offset the writer never stored, and `verify_all` reports the section as corrupt | `bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query`, same file |
 | a deduplicated snapshot records that it was deduplicated, across a reopen — and a plain one records that it was not | `a_deduplicated_build_travels_inside_the_snapshot` and `a_plain_build_travels_as_not_deduplicated`, same file |
 | `size_of::<ReportBlock>()` has not moved without the format version moving with it: the expected size is looked up by the current `FORMAT_VERSION`, so a version with no row, or a size that differs from its row, fails | `the_report_block_size_is_pinned_to_the_format_version`, `crates/aetia-graph/src/snapshot/format.rs` |
 | a deduplicating build's summary carries the `EDGES DEDUPLICATED` line, and a plain build's does not | `the_summary_says_when_edges_were_deduplicated_and_only_then`, `crates/aetia-cli/tests/build.rs` |

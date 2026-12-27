@@ -909,6 +909,25 @@ Stated here rather than discovered later.
   of a fixture. It is off by default because it reads the whole file: about
   45 ms more per query on the E3 snapshot, warm, where a one-node question took
   64 ms. An answer given without it says so.
+- **`--verify` says a snapshot is undamaged, not that it is honest.** The
+  checksums carry no key, so whoever edits a snapshot can recompute them. A file
+  edited that way can state any graph that a sound file could, and it will be
+  answered with `verified: true`. Trust in a snapshot comes from knowing who
+  built it.
+
+  What a crafted file should not be able to do is crash a query, or get an answer
+  whose parts contradict each other. Two fixture snapshots were edited 51,360
+  ways, one to seven values at a time, with every checksum recomputed, and each
+  was put to 14 queries covering all five commands and all four formats. The
+  checksums passed on 41,075 of them; none panicked and none took over 1.5 s.
+  That is a sample over small files, not a proof, and it missed both defects that
+  were then found by building files on purpose: overlapping runs in the offset
+  index, and a text renderer that overflowed the stack on a long chain.
+
+  What is left is size. A string is stored once and may be shared by every node,
+  and an answer writes it out for each: a 258 KB snapshot with one 100,000-byte
+  path on 1,000 files gives a 101 MB JSON document. A sound snapshot can do the
+  same, so it is not refused. `--max-nodes` bounds it.
 - **`EdgeKind::Delete` is never emitted by the Sysmon adapter, and that is a
   scope reduction.** Sysmon events 23 and 26 (file delete) were cut from the
   branch. Their field names are unconfirmed: the only source was a community fork
