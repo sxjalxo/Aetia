@@ -1,12 +1,30 @@
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use aetia_model::{EntityId, EntityRef, SourceError};
 
 use crate::entity::entity_from_record;
 use crate::reader::{CdmVersion, RecordStream};
-use crate::value::{as_i64, as_str, attr, branch_disagreement, field, variant, Acct};
+use crate::value::{as_i64, as_str, as_uuid, attr, branch_disagreement, field, variant, Acct};
+
+/// How much a file may put in the graph, as a multiple of its own size.
+///
+/// A container may be compressed, and a run of one letter or of one record
+/// compresses a thousandfold, so 300 KB could fill a gigabyte. A genuine log
+/// comes nowhere near: E3 shrinks 7.7 times in large deflated blocks, which is
+/// 30 bytes or more for an average record, and what it keeps is a small part
+/// of what it holds.
+const MAX_GROWTH: u64 = 16;
+
+/// What each record counts for besides its text. An event leaves an edge
+/// however little it says, and any record takes time to decode.
+const RECORD: usize = 64;
+
+/// A path no longer than this is not counted. A few bytes of record come with
+/// each, so they cannot expand far, and remembering which objects already have
+/// one is spared for all but the rare long path.
+const SHORT_PATH: usize = 256;
 
 /// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,6 +94,43 @@ pub struct KindIndex {
     /// The release of the first input opened, and that input, which every
     /// later one must match. `None` when there were no inputs.
     pub(crate) release: Option<(CdmVersion, PathBuf)>,
+    /// Objects an event has already given a path longer than `SHORT_PATH`. The
+    /// graph keeps an object's first path, so only that one is counted.
+    long_paths: HashSet<EntityId>,
+}
+
+/// What one input may still put in the graph.
+struct Room<'a> {
+    path: &'a Path,
+    left: u64,
+}
+
+impl Room<'_> {
+    fn of(path: &Path) -> Result<Room<'_>, SourceError> {
+        let len = std::fs::metadata(path)
+            .map_err(|e| SourceError::Io(e.to_string()))?
+            .len();
+        Ok(Room {
+            path,
+            left: len.saturating_mul(MAX_GROWTH),
+        })
+    }
+
+    /// Running out fails the build. No genuine log gets here, so there is no
+    /// good part of the file to keep.
+    fn take(&mut self, len: usize, offset: u64) -> Result<(), SourceError> {
+        self.left = self
+            .left
+            .checked_sub(len as u64)
+            .ok_or_else(|| SourceError::Malformed {
+                offset,
+                reason: format!(
+                    "the records of {} up to here hold more than {MAX_GROWTH} times the size of the file, so it was built to expand and is refused",
+                    self.path.display()
+                ),
+            })?;
+        Ok(())
+    }
 }
 
 impl KindIndex {
@@ -158,6 +213,7 @@ impl KindIndex {
     ) -> Result<Option<(i64, i64)>, SourceError> {
         let mut stream = RecordStream::open(path, schema)?;
         self.check_release(path, stream.version())?;
+        let mut room = Room::of(path)?;
         // First and last positive event timestamp in this file. Pass two drops
         // a zero or negative one, so it is no part of the span.
         let mut span: Option<(i64, i64)> = None;
@@ -169,7 +225,7 @@ impl KindIndex {
             }
             let Some(item) = stream.next() else { break };
             self.counts.records += 1;
-            let (_, value) = match item {
+            let (ordinal, value) = match item {
                 Ok(pair) => pair,
                 Err(e) => {
                     // The stream fuses after an error, so nothing after this
@@ -183,6 +239,7 @@ impl KindIndex {
                     break;
                 }
             };
+            room.take(RECORD, ordinal)?;
 
             // A CDM20 record that contradicts itself is damage, and neither of
             // its two names is believed. Pass two's error carries the reason.
@@ -218,13 +275,19 @@ impl KindIndex {
                 // cannot do because `AttrLoss` is pass one's. The value is
                 // dropped here: events stay pass two's job and pass one keeps no
                 // per-event state.
-                attr(record, "predicateObjectPath").read(
+                let path = attr(record, "predicateObjectPath").read(
                     Acct::Count(
                         &mut self.counts.attrs_lost.event_path,
                         &mut self.counts.attrs_lost.overflowed,
                     ),
                     as_str,
                 );
+                if let Some(p) = path.filter(|p| p.len() > SHORT_PATH) {
+                    let object = field(record, "predicateObject").and_then(as_uuid);
+                    if object.is_some_and(|o| self.long_paths.insert(EntityId(o))) {
+                        room.take(p.len(), ordinal)?;
+                    }
+                }
                 continue;
             }
 
@@ -234,6 +297,7 @@ impl KindIndex {
                 Some(entity) => match self.entities.entry(entity.id) {
                     Entry::Vacant(slot) => {
                         self.counts.entities += 1;
+                        room.take(entity.attrs.text_len(), ordinal)?;
                         slot.insert(entity);
                     }
                     Entry::Occupied(slot) => {

@@ -171,6 +171,12 @@ expensive, so `aetia-cadets` checks the schema once at open: nothing repeated by
 a count may take zero bytes, and no single input byte may lead to more than 4,096
 values and name bytes. The schema in the E3 files peaks at 217.
 
+A container may also be compressed, so its size says little about what it holds.
+Pass one therefore keeps a budget of 16 times the size of the file, and every
+record spends 64 bytes of it plus the text it leaves in the graph. A file that
+runs out fails the build. It is not read in part, because no genuine log gets
+near the limit, and there is no good half of a file built to expand.
+
 No graph library, no database, no async runtime.
 
 ## 4. Canonical Model (`aetia-model`)

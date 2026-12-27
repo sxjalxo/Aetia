@@ -932,9 +932,15 @@ Stated here rather than discovered later.
   given input built to break them, and what is left is inputs that expand. The
   cost is proportional to the file, so it is bounded, but the factor is large:
 
-  - A compressed CDM container may expand each block to 512 MB, the most the Avro
-    decoder allows. A 522 KB file that asks for more is refused after peaking at
-    1.5 GB.
+  - A compressed CDM container shrinks a repeated letter or record a
+    thousandfold. A 302 KB file of long paths took 1 GB in 0.6.0, and a 4.7 MB
+    file of one unusable event repeated took 2.2 GB. Now the records of a file may not
+    hold more than 16 times its size, counting each as 64 bytes and the text it
+    leaves in the graph, or the build fails. A block may expand to 64 MB, which
+    costs 193 MB at the peak. A real E3 file recompressed in 16 MB blocks is
+    accepted and builds the same graph. What is left is small records that all
+    differ: a 5.4 MB file of a million processes peaks at 764 MB, about 140 times
+    its size.
   - An `.evtx` record is a template plus the values that fill it, and a template
     may use one value many times. A 1.4 MB file built that way took 3.9 GB in
     0.6.0. Now the text of a file's events may not pass eight times the size of

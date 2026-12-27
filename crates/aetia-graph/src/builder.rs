@@ -43,6 +43,23 @@ pub(crate) struct BuilderNode {
     pub(crate) severance_reason: Option<String>,
 }
 
+/// The drops that named one entity before it was a node.
+#[derive(Debug)]
+struct Deferred {
+    severed: u8,
+    /// The first one's, which is the one a node keeps.
+    reason: String,
+    drops: u64,
+}
+
+fn sides(severed: Severed) -> u8 {
+    match severed {
+        Severed::Inbound => SEVERED_IN,
+        Severed::Outbound => SEVERED_OUT,
+        Severed::Both => SEVERED_IN | SEVERED_OUT,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BuilderEdge {
     pub(crate) src: NodeId,
@@ -62,8 +79,9 @@ pub struct GraphBuilder {
     report: IngestReport,
     limit: Option<u64>,
     /// Attributions whose entity was not a node when the drop arrived. Resolved
-    /// at freeze, so marking does not depend on record order.
-    deferred: Vec<(Attribution, String)>,
+    /// at freeze, so marking does not depend on record order. One entry per
+    /// entity, since a log can drop millions of events that name the same few.
+    deferred: HashMap<EntityId, Deferred>,
     /// Drops that arrived naming nothing at all. Deliberately NOT part of
     /// `IngestReport`: that struct is persisted, and a new field in it moves
     /// the snapshot format and strands every snapshot on disk. This is read
@@ -87,7 +105,7 @@ impl GraphBuilder {
                 ..IngestReport::default()
             },
             limit: None,
-            deferred: Vec::new(),
+            deferred: HashMap::new(),
             drops_without_attribution: 0,
             dedupe: false,
         }
@@ -178,34 +196,37 @@ impl GraphBuilder {
         }
         for a in touched {
             match self.ids.get(&a.entity) {
-                Some(&id) => self.mark(id, a.severed, reason),
-                None => self.deferred.push((*a, reason.to_string())),
+                Some(&id) => self.mark(id, sides(a.severed), reason),
+                None => {
+                    let d = self.deferred.entry(a.entity).or_insert_with(|| Deferred {
+                        severed: 0,
+                        reason: reason.to_string(),
+                        drops: 0,
+                    });
+                    d.severed |= sides(a.severed);
+                    d.drops += 1;
+                }
             }
         }
     }
 
     /// OR the severed side into the node; the first reason recorded wins.
-    fn mark(&mut self, id: NodeId, severed: Severed, reason: &str) {
+    fn mark(&mut self, id: NodeId, severed: u8, reason: &str) {
         let node = &mut self.nodes[id.0 as usize];
-        node.severed |= match severed {
-            Severed::Inbound => SEVERED_IN,
-            Severed::Outbound => SEVERED_OUT,
-            Severed::Both => SEVERED_IN | SEVERED_OUT,
-        };
+        node.severed |= severed;
         if node.severance_reason.is_none() {
             node.severance_reason = Some(reason.to_string());
         }
     }
 
-    /// Apply deferred attributions whose entity has since become a node, in
-    /// stream order, so a reason an in-stream drop already recorded is never
-    /// displaced. Those whose entity never became a node are counted in
+    /// Apply deferred attributions whose entity has since become a node. A
+    /// reason an in-stream drop already recorded is never displaced. Those whose entity never became a node are counted in
     /// `unattributable_drops`.
     pub(crate) fn resolve_deferred(&mut self) {
-        for (a, reason) in std::mem::take(&mut self.deferred) {
-            match self.ids.get(&a.entity) {
-                Some(&id) => self.mark(id, a.severed, &reason),
-                None => self.report.unattributable_drops += 1,
+        for (entity, d) in std::mem::take(&mut self.deferred) {
+            match self.ids.get(&entity) {
+                Some(&id) => self.mark(id, d.severed, &d.reason),
+                None => self.report.unattributable_drops += d.drops,
             }
         }
     }
@@ -820,6 +841,28 @@ mod tests {
             .nodes
             .iter()
             .all(|n| n.severed == 0 && n.severance_reason.is_none()));
+    }
+
+    /// They are held as one entry per entity, which must lose none of them.
+    #[test]
+    fn drops_naming_one_unknown_entity_are_held_once_and_counted_each() {
+        let drop = |b: &mut GraphBuilder, entity, severed, reason| {
+            let entity = EntityId(entity);
+            b.note_drop(&[Attribution { entity, severed }], reason)
+        };
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        for _ in 0..1000 {
+            drop(&mut b, 99, Severed::Inbound, "never defined");
+        }
+        drop(&mut b, 2, Severed::Inbound, "first");
+        drop(&mut b, 2, Severed::Outbound, "second");
+        assert_eq!(b.deferred.len(), 2);
+        b.push(wget_writes_file(10, 0));
+        b.resolve_deferred();
+        assert_eq!(b.report().unattributable_drops, 1000);
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severed, SEVERED_IN | SEVERED_OUT);
+        assert_eq!(n.severance_reason.as_deref(), Some("first"));
     }
 
     /// An unknown entity must not stop the attributions after it from being
