@@ -209,10 +209,10 @@ No graph library, no database, no async runtime.
 
 | Kind | Identity | Typed attributes |
 |---|---|---|
-| `Process` | subject UUID | pid, ppid, cmdline, exe path, start ts |
+| `Process` | subject UUID; under CDM20 every UUID here is read with the host that reported it (Appendix A) | pid, ppid, cmdline, exe path, start ts |
 | `File` | file object UUID | path (may be absent) |
 | `NetworkEndpoint` | netflow UUID | local/remote address and port |
-| `Pipe` | pipe UUID; under CDM20 also the UUID of a unix socket (Appendix A) | — |
+| `Pipe` | pipe UUID; under CDM20 also the UUID of a unix socket, or of one end of an unnamed pipe or socket pair (Appendix A) | — |
 | `User` | principal UUID | uid, username |
 | `Group` | gid (auditd only) | gid |
 | `UnixSocket` | socket name, hashed over bytes; pathname and abstract sockets key in separate domains (auditd only) | path (the name, escaped for display; an abstract socket is shown and selected as `abstract:<name>`, so it cannot be read as a filesystem path) |
@@ -949,18 +949,17 @@ change gives it up for this pair on CDM18. The premise above is now
 load-bearing: if a created pipe does lose causality, answers now look complete
 when they are not.
 
-**The exclusion stops at CDM18, because the argument does.** The fork edge
-accounts for a channel the processes inherited, not for one they reach by name.
-CDM18, which the DARPA E3 trace uses, has one pipe-like object,
+**The exclusion stops at inherited channels, because the argument does.** The
+fork edge accounts for a channel the processes inherited, not for one they reach
+by name. CDM18, which the DARPA E3 trace uses, has one pipe-like object,
 `UnnamedPipeObject`, which is not reachable by name. CDM20 replaces it with
-`IpcObject`, whose pipe and socket subtypes all map to `Pipe` (Appendix A), and
-the node does not carry the subtype. A socket pair, and arguably an unnamed
-socket, is inherited much as a pipe is, but `IPC_OBJECT_SOCKET_PATHNAME`,
-`IPC_OBJECT_SOCKET_ABSTRACT` and `IPC_OBJECT_PIPE_NAMED` are reached by name by
-processes with no fork relationship. The adapter cannot tell a named channel
-from an inherited one there and does not try: on CDM20, creating any of them
-attributes both ends. That over-attributes for the inherited ones, which errs
-in the safe direction.
+`IpcObject`, whose pipe and socket subtypes all map to `Pipe` (Appendix A). There
+the exclusion takes `IPC_OBJECT_PIPE_UNNAMED` and `IPC_OBJECT_SOCKET_PAIR` alone.
+`IPC_OBJECT_SOCKET_PATHNAME`, `IPC_OBJECT_SOCKET_ABSTRACT` and
+`IPC_OBJECT_PIPE_NAMED` are reached by name by processes with no fork
+relationship, so creating one attributes both ends. An unnamed socket is arguably
+inherited too and is treated as named, which errs in the safe direction. The node
+does not carry the subtype; the adapter keeps it while it reads.
 
 **Known limitation: severance carries no timestamp.** A drop is a property of a
 node, not of a point in time, so a record dropped at `ts 9000` makes
@@ -3282,9 +3281,9 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   two arms has a defensible candidate in the one scenario this dataset covers.
   That is gated on a further dataset, below, and not on anything in this entry.
 - ATLAS adapter; further DARPA TC datasets including E5. The CADETS adapter
-  now reads **CDM20**, the version E5 ships (Appendix A). What has not happened
-  is a run over E5 data: that real-data gate is pending and has never executed,
-  so nothing here says how the CDM20 path behaves on a real trace.
+  now reads **CDM20**, the version E5 ships (Appendix A), and has been run over
+  the first file of E5 CADETS (`docs/e5-run.md`). What has not happened is an
+  evaluation: neither CADETS attack is in that file.
 - PyO3 Python bindings over the stabilized Rust API.
 - Live and streaming telemetry adapters: tailing a running auditd, Sysmon,
   Falco, Tetragon. The auditd adapter in Appendix C reads a completed log file,
@@ -4593,13 +4592,12 @@ additional envelope fields. Comparing the two schemas shows that it missed
 required to nullable, `Event.name` becoming `Event.names` with its type changed
 from `string` to `array<string>`, two fields inserted mid-record
 (`Host.ta1Version` and `NetFlowObject.initTcpSeqNum`), the removal of
-`FILE_OBJECT_NAMED_PIPE`, and new symbols in five enums. **None of those needed
+`FILE_OBJECT_NAMED_PIPE`, and new symbols in five enums. **Only `hostId` needed
 a line of mapping code**, and that was not foreseen. Fields are read by name
 and unions are unwrapped recursively, so neither position nor nullability
-matters. The adapter reads none of the three things that changed incompatibly:
-a search of its source for `hostId` finds nothing, the only `"name"` hits are
-schema literals inside tests, and a search of every crate for `NAMED_PIPE`
-finds nothing. A new enum symbol on something unmapped is never consulted, and
+matters. The adapter reads neither `Event.names` nor `FILE_OBJECT_NAMED_PIPE`.
+It did not read `hostId` either, and the first real file showed that it must
+(below). A new enum symbol on something unmapped is never consulted, and
 a new event type is an ordinary counted gap. That is the cost in code, not in
 what a reader gets: three of the new event types, `EVENT_SPLICE`,
 `EVENT_VMSPLICE` and `EVENT_TEE`, move data, and leaving them unmapped loses it.
@@ -4608,6 +4606,16 @@ holds them in `UNDIRECTED_FLOWS` and marks both endpoints severed both ways, so
 an answer touching one stops claiming to be whole. The direction is not guessed,
 because CDM puts the second descriptor in `predicateObject2`, which this adapter
 does not read (`limitations.md`).
+
+**A CDM20 entity is its UUID and its host.** The envelope of every CDM20 record
+names the host that wrote it, and one trace can hold several. CADETS derives a
+file's UUID from the file, so machines installed from one image give theirs the
+same one, and taking the UUID alone would join them and invent flows between
+machines. A record is matched only to entities of its own host. An entity one host
+defines keeps its UUID as its id. One that several define gets an id made from
+both, on every one of those hosts, so that looking up the shared UUID finds
+nothing and not whichever host came first. A CDM18 envelope names no host, and its
+UUIDs are used as they are.
 
 #### Reading the drop breakdown
 
@@ -4667,8 +4675,8 @@ and so can turn an answer's terminal into a `[severed frontier]` — only for
 event types this adapter models as influence. A dropped bookkeeping event
 (`EVENT_OPEN`, `EVENT_CLOSE`, `EVENT_LSEEK`) lost no causal edge, so it appears
 in the breakdown above and marks nothing. Pipe creation on CDM18 is the same:
-the fork edge already carries the link. On CDM20 it attributes both ends,
-because a `Pipe` there may be a channel reached by name (§6). A drop that does
+the fork edge already carries the link. On CDM20 it is too for an unnamed pipe or
+a socket pair, and attributes both ends of a channel reached by name (§6). A drop that does
 attribute is one that lost a real edge, which includes a modelled flow whose
 object kind this model has no edge for. Without that restriction, events that
 touch nearly every process and file on a real trace would make nearly every
@@ -4686,7 +4694,10 @@ damage, and `--strict` rejects them.
 - `ppid` is never populated; the parent relationship reaches the graph as a
   `Spawn` edge instead.
 - A file's path comes only from an event's `predicateObjectPath`, because
-  `FileObject` carries no path field. A file touched by no path-carrying event
+  `FileObject` carries no path field. An edge names the file with its own event's
+  path, and the first one wins. A file no edge names takes the first path any of
+  its events gives, because CDM20 puts the path on the open, which is no edge, and
+  leaves it off the reads and writes. A file touched by no path-carrying event
   stays unnamed. The path is attached to a `File` only, so a `Pipe` never has
   one.
 - `<unknown>` in that field is the CADETS producer saying the object has no
@@ -4717,11 +4728,21 @@ and unix sockets, told apart by a subtype.
 | `IPC_OBJECT_WINDOWS_MAILSLOT` | gap: no node kind fits |
 
 The sockets go to `Pipe` and not to `UnixSocket` because the adapter chooses an
-edge kind from the object's node kind. `EVENT_READ` and `EVENT_WRITE` on a
-`Pipe` become `PipeRead` and `PipeWrite`; no edge kind carries data to or from a
-`UnixSocket`, so those events would all be gaps. What this costs is in
-`limitations.md`. `uuid1`, `uuid2`, `fd1` and `fd2`, which describe the two
-ends, are not read.
+edge kind from the object's node kind. Reads and receives on a `Pipe` become
+`PipeRead`, and writes and sends `PipeWrite`; no edge kind carries data to or from
+a `UnixSocket`, so those events would all be gaps. What this costs is in
+`limitations.md`.
+
+**A channel whose record names two ends is two nodes.** `uuid1` and `uuid2` are
+the ends, and real events name an end and never the channel. What is written to
+one end is read from the other, so each end is a `Pipe` node standing for what can
+be read from it: a read is an edge from the end it names, and a write is an edge
+to the other. One node for both directions would let a process that only sent on a
+socket pair look like the source of what its peer sent. An end is taken over when
+it is undefined or defined as a file, which is how CADETS reports a descriptor
+before it knows what it is, and left alone otherwise. An event that names the
+channel itself does not say which way the data went, so it is a gap. `fd1` and
+`fd2` are not read.
 
 ---
 

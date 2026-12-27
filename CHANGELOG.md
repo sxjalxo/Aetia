@@ -12,8 +12,21 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
-No document version moves.
+No document version moves. Rebuild a snapshot made from CDM20 to get the fixes
+below; one made from CDM18 gains only a few file names.
 
+- **Real CDM20 data has been read,** the first file of DARPA E5 CADETS, 10,000,000
+  records with none malformed. It showed three faults that no fixture had, all
+  fixed. [The E5 run](docs/e5-run.md) has the figures.
+  - Files on different hosts that share a UUID were one file, so a write on one
+    machine could explain a read on another. They are now separate files.
+  - Unnamed pipes and socket pairs were missing from the graph, because events name
+    their ends and the reader did not know them. They now join the process that
+    writes to the one that reads. Sends and receives on them are edges too.
+  - Most files had no name, because the path is on the event that opens a file.
+    `path:` now finds them. On E3 this names 81 more files and changes no other.
+- **Creating an unnamed pipe or a socket pair on CDM20 no longer makes an answer
+  incomplete,** as it already did not on CDM18.
 - **A crafted `.evtx` can no longer fill memory.** A template can write one value
   out many times, and a 1.4 MB file built that way took 3.9 GB and wrote a 983 MB
   snapshot. The text of a file's events may now not pass eight times the size of
