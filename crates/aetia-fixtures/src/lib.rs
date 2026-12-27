@@ -1223,8 +1223,8 @@ pub fn cdm20_contradicting_trace(dir: &std::path::Path) -> std::io::Result<std::
 pub fn cdm20_minimal_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     let p = dir.join("cdm20-minimal.avro");
     let schema = cdm20_union_schema();
-    let mut w = apache_avro::Writer::new(&schema, std::fs::File::create(&p)?);
-    w.append(cdm20_envelope(11, vec![])).expect("append");
+    let mut w = apache_avro::Writer::new(&schema, std::fs::File::create(&p)?).expect("writer");
+    w.append_value(cdm20_envelope(11, vec![])).expect("append");
     w.flush().expect("flush");
     Ok(p)
 }
@@ -1243,7 +1243,7 @@ pub fn cdm20_trace_declaring_version(
 ) -> std::io::Result<std::path::PathBuf> {
     let p = dir.join(format!("cdm20-declaring-{version}.avro"));
     let schema = cdm20_union_schema();
-    let mut w = apache_avro::Writer::new(&schema, std::fs::File::create(&p)?);
+    let mut w = apache_avro::Writer::new(&schema, std::fs::File::create(&p)?).expect("writer");
     let Value::Record(mut fields) = cdm20_envelope(11, vec![]) else {
         unreachable!("cdm20_envelope returns a record");
     };
@@ -1258,7 +1258,7 @@ pub fn cdm20_trace_declaring_version(
         replaced, 1,
         "the envelope must carry exactly one CDMVersion"
     );
-    w.append(Value::Record(fields)).expect("append");
+    w.append_value(Value::Record(fields)).expect("append");
     w.flush().expect("flush");
     Ok(p)
 }
@@ -1476,11 +1476,8 @@ mod tests {
         let apache_avro::Schema::Record(record) = &schema else {
             panic!("the envelope is a record: {schema:?}");
         };
-        assert_eq!(record.name.name, "TCCDMDatum");
-        assert_eq!(
-            record.name.namespace.as_deref(),
-            Some(aetia_cadets::CDM18_NAMESPACE)
-        );
+        assert_eq!(record.name.name(), "TCCDMDatum");
+        assert_eq!(record.name.namespace(), Some(aetia_cadets::CDM18_NAMESPACE));
         let datum = record
             .fields
             .iter()
@@ -1493,7 +1490,7 @@ mod tests {
             .variants()
             .iter()
             .map(|v| match v {
-                apache_avro::Schema::Record(r) => r.name.name.as_str(),
+                apache_avro::Schema::Record(r) => r.name.name(),
                 other => panic!("every branch is a record: {other:?}"),
             })
             .collect();
@@ -1565,7 +1562,7 @@ mod tests {
 
     fn name_of(schema: &apache_avro::Schema) -> &str {
         match schema {
-            apache_avro::Schema::Record(r) => r.name.name.as_str(),
+            apache_avro::Schema::Record(r) => r.name.name(),
             other => panic!("every branch is a record: {other:?}"),
         }
     }

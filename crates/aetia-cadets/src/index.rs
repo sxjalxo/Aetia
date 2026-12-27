@@ -332,7 +332,12 @@ mod tests {
         let schema = wrapper_schema();
         let mut bytes = Vec::new();
         for r in records {
-            bytes.extend(apache_avro::to_avro_datum(&schema, r.clone()).expect("datum"));
+            bytes.extend(
+                apache_avro::writer::datum::GenericDatumWriter::builder(&schema)
+                    .build()
+                    .and_then(|w| w.write_value_to_vec(r.clone()))
+                    .expect("datum"),
+            );
         }
         let data_path = dir.join(name);
         std::fs::write(&data_path, bytes).expect("raw data");

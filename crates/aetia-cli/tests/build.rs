@@ -793,7 +793,12 @@ fn truncated_trace(test: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let schema = schema();
     let mut bytes = Vec::new();
     for r in wget_records() {
-        bytes.extend(apache_avro::to_avro_datum(&schema, r).expect("encode"));
+        bytes.extend(
+            apache_avro::writer::datum::GenericDatumWriter::builder(&schema)
+                .build()
+                .and_then(|w| w.write_value_to_vec(r))
+                .expect("encode"),
+        );
     }
     bytes.pop();
     let (input, schema_path) = (d.join("raw.bin"), d.join("schema.avsc"));
@@ -978,7 +983,12 @@ fn truncated_trace_with_a_repeated_event(test: &str) -> (std::path::PathBuf, std
     records.insert(5, duplicate);
     let mut bytes = Vec::new();
     for r in records {
-        bytes.extend(apache_avro::to_avro_datum(&schema, r).expect("encode"));
+        bytes.extend(
+            apache_avro::writer::datum::GenericDatumWriter::builder(&schema)
+                .build()
+                .and_then(|w| w.write_value_to_vec(r))
+                .expect("encode"),
+        );
     }
     bytes.pop();
     let (input, schema_path) = (d.join("raw.bin"), d.join("schema.avsc"));
