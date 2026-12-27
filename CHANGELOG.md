@@ -63,7 +63,11 @@ four formats. Two versions move: the query JSON's `schema_version` 5 to 6, for
 statement and DOT a comment. The snapshot format does not move, so no snapshot
 needs rebuilding. `Graph::verified` is the same fact for library callers.
 
-Not covered, and recorded in `limitations.md`: `eval` has no `--verify`.
+**`eval` checks every section before it scores, with no flag.** Flipping each
+section byte of a 4,608-byte fixture snapshot in turn, 1,126 were scored and 49
+of those changed the aggregate while still exiting 0. All are now refused with
+exit 1 and no document. It already read the whole file to fingerprint it. The
+evaluation document does not change and stays at `schema_version` 3.
 
 The test-only gate that parses the committed GraphML documents now checks the
 key declarations against the model, not only the data against the declarations.

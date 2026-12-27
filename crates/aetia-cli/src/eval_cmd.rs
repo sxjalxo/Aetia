@@ -26,6 +26,10 @@ pub fn run_eval(
     // that could be mistaken for a result exists.
     let parsed = aetia_eval::load(labels)?;
     let g = Graph::open(snapshot)?;
+    // Always, where a query only offers it: the figure is the one that gets
+    // published, and the fingerprint below reads the whole file anyway, so the
+    // O(1) open a query protects is not something this command ever had.
+    g.verify_all()?;
 
     // Streamed, never read whole: a real snapshot is ~160 MB and the mmap
     // already holds it.
@@ -41,8 +45,9 @@ pub fn run_eval(
         &g,
     );
     let scored = score(&g, &parsed);
-    // Before the document is written: a recall figure over a graph that dropped
-    // entries on the way is not a measurement.
+    // Checksums say the file is as it was written, not that what was written
+    // was sound. Before the document is written, because a recall figure over a
+    // graph that dropped entries on the way is not a measurement.
     g.check_reads()?;
     let evaluation = Evaluation::new(inputs, scored);
 

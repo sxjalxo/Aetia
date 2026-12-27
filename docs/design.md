@@ -667,7 +667,8 @@ Sections (each 64-byte aligned):
 - Header and section table (including their CRCs) are validated on every open,
   which is O(1). Full per-section CRC verification runs only under `--verify`,
   on `inspect` and on the five query commands; hashing gigabytes on every query
-  would destroy the fast-open property that motivates the snapshot.
+  would destroy the fast-open property that motivates the snapshot. `eval` runs
+  it unasked, because it reads the whole file for the fingerprint regardless.
   `Graph::verified` records that it ran and passed, and every renderer reads it
   from there, so an answer cannot claim a check that did not happen.
 - What `open` does not check is checked at use. An accessor that meets a value
@@ -1787,8 +1788,10 @@ or when an evaluated scenario resolved no `present` label at all — one rule,
 stated in `eval_cmd.rs` beside the code that applies it. Two things are **not**
 in that rule: a well-formed selector that matched no node, which is a finding
 about the trace; and a coverage declaration the dataset bore out, which is an
-expected operational state. Both exit 0. The document is still written on a non-zero exit, so partial results
-stay inspectable.
+expected operational state. Both exit 0. The document is still written on a
+non-zero exit, so partial results stay inspectable. The exception is a snapshot
+that fails a checksum or holds an impossible value: that exits 1 and writes
+nothing, because no part of such a result can be relied on.
 
 **Why 1 and not 2.** Code 2 has a real claim on it — an unresolvable anchor
 literally is a selector matching nothing — and it was rejected anyway, for two

@@ -38,6 +38,8 @@ is a usage error rather than a silent precedence rule.
 **labelled-entity recall** — of the entities a label file names, how many a
 scenario's anchor query returned — beside the result size that makes it
 interpretable. Both inputs are required: it never falls back to generated data.
+It checks every section checksum of the snapshot first, and a snapshot that
+fails one is refused rather than scored.
 It reports **no precision**, deliberately and for a stated reason, and it says
 "not measurable" rather than `0 of 0` when nothing was measured. The committed
 label file is `../eval/cadets-e3.json`, 36 entities transcribed by hand from the
