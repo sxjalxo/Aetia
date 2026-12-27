@@ -1806,6 +1806,10 @@ This distinguishes "the query worked and found nothing", "the query worked but
 was incomplete" (a budget truncated it, or a frontier was severed by records the
 adapter could not use), and "the query failed".
 
+A reader that closes the output early, as `head` does, changes none of these.
+Output that could not be written for any other reason is a 1, since what was
+written is cut short and does not say so.
+
 **`eval` obeys the same contract, and its non-zero is 1.** It exits 1 when any
 scenario's anchor did not resolve, when a scenario's coverage declaration was
 contradicted by an anchor that resolved, when any label selector was malformed,
