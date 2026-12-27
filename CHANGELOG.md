@@ -10,7 +10,56 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.5.0 — 2026-12-27
+
+Four things a consumer must act on. **Three document versions moved**: the query
+JSON 4 to 6, the inspect JSON 6 to 8 and the GraphML export 1 to 4. Each move
+adds keys; none that 0.4.0 wrote was removed or renamed. The snapshot format did
+not move, so a snapshot 0.4.0 wrote opens here. **`--strict` refuses more**: a
+build that needed a fallback assumption, and several Sysmon `.evtx` inputs in one
+build. **A corrupt snapshot is refused** where it used to panic a query or
+shorten its answer, and `eval` will not score one at all.
+
+**The fourth is quieter: the same CADETS input can give a different answer.** A
+created pipe no longer marks its endpoints severed on CDM18, the three
+descriptor-moving events now do on CDM20, and a path of `<unknown>` is read as no
+path. All three are decided when a snapshot is built, so an existing snapshot
+opens and keeps its old answers until it is rebuilt from its inputs.
+
+The text output of every query gained a `verified:` line, and a complete `path`
+answer a clause saying what its proof does not cover. Neither is versioned, so a
+script that compares text whole will notice.
+
+What the release adds is mostly the ability to tell when not to trust an answer.
+Every query and `inspect` says whether the snapshot's checksums were checked, and
+`--verify` checks them. A build report says how many drops named nothing, why a
+record was malformed, and whether a `--limit` cut a group. A GraphML export says
+which attribute it had to alter.
+
+### Schema versions
+
+| Schema | 0.4.0 | 0.5.0 | |
+|---|---|---|---|
+| Snapshot format | 10 | 10 | unchanged |
+| Query JSON | 4 | **6** | 5: `provenance.drops_naming_nothing` and `nodes[].gid`; 6: `provenance.verified` |
+| Inspect JSON | 6 | **8** | 7: `severance.drops_naming_nothing`; 8: `verified` |
+| Bench results JSON | 3 | 3 | unchanged |
+| Eval report JSON | 3 | 3 | unchanged |
+| Label file | 2 | 2 | unchanged |
+| GraphML export | 1 | **4** | 2 and 3: `unrepresentable_keys`; 4: `verified` |
+
+For library callers, `SnapshotError` gained `Inconsistent`, so an exhaustive
+match on it no longer compiles, and `aetia_cli::run_closure_query` and
+`run_path_query` take a `verify` argument.
+
+### Known
+
+A query without `--verify` still answers from a flipped byte that holds a legal
+value; its answer says `verified: no`. CDM20 has still been read from fixtures
+only, and the retrieval figure is still 7 of 7 labelled entities in one scenario
+of four. [Limitations](docs/limitations.md) has the rest.
+
+### What changed, newest first
 
 **A corrupt snapshot could panic a query, or shorten its answer in silence.**
 `open` hashes no section body, by design, and three things a query then trusted
