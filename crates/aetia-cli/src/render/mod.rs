@@ -3,9 +3,11 @@ pub mod graphml;
 pub mod json;
 pub mod text;
 
+use std::collections::HashSet;
+
 use aetia_graph::Graph;
 use aetia_model::{EdgeId, EdgeKind, NodeId, Timestamp};
-use aetia_query::PathAnswer;
+use aetia_query::{PathAnswer, Subgraph};
 
 /// What `path` was asked, carried into every renderer.
 ///
@@ -104,6 +106,25 @@ pub fn collapse(g: &Graph, edges: &[EdgeId]) -> Vec<CollapsedEdge> {
     // Groups read in time order: kind must never outrank time in a causal tool.
     out.sort_by_key(|c| (c.first_ts, c.src, c.dst, c.kind as u8));
     out
+}
+
+/// The labelled nodes of an answer, as sets. The answer holds them as lists, and
+/// asking a list about every node drawn costs nodes x labels.
+pub(crate) struct Labelled {
+    pub roots: HashSet<NodeId>,
+    pub truncated: HashSet<NodeId>,
+    pub severed: HashSet<NodeId>,
+}
+
+impl Labelled {
+    pub fn of(sg: &Subgraph) -> Self {
+        let set = |ids: &[NodeId]| ids.iter().copied().collect();
+        Self {
+            roots: set(&sg.roots),
+            truncated: set(&sg.truncated_at),
+            severed: set(&sg.severed_at),
+        }
+    }
 }
 
 /// Whether the snapshot's checksums were checked on this read, printed either
