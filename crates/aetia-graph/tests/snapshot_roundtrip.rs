@@ -588,6 +588,8 @@ fn bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query() {
     // is interior: rotting it leaves the section's declared length at
     // edge_count + 1 and leaves the last entry equal to 3, so every open-path
     // check passes. Edge 0's end bound becomes 127 and edge 1's range inverts.
+    // Edge 2's own bounds are intact, but with the starts out of order nothing
+    // says its run is still its own.
     let e = entry_of(&bytes, SECTION_EDGE_OFFSET_START);
     let off = u64_at(&bytes, e + 8) as usize;
     bytes[off + 4] = 0x7f;
@@ -609,8 +611,8 @@ fn bit_rot_inside_the_edge_offset_start_body_does_not_panic_a_query() {
         }
     }
     assert_eq!(
-        failed_closed, 2,
-        "the two edges whose bounds rotted must yield an empty list, not a panic"
+        failed_closed, 3,
+        "no edge may cite records once the starts are out of order"
     );
 
     // Failing closed is not enough on its own: an edge lost its evidence, so a caller must be told.
@@ -1692,6 +1694,79 @@ fn an_unknown_kind_or_endpoint_is_noted_rather_than_followed() {
             Err(SnapshotError::Inconsistent { id: section }),
             "{name}"
         );
+    }
+}
+
+/// `bytes` with section `id`'s u32 entries replaced and every checksum made
+/// right again: what a deliberate file looks like, and `verify_all` accepts it.
+fn crafted(name: &str, g: &Graph, id: u16, entries: &[u32]) -> Graph {
+    let path = tmp(name);
+    g.write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let e = entry_of(&bytes, id);
+    let (off, len) = (
+        u64_at(&bytes, e + 8) as usize,
+        u64_at(&bytes, e + 16) as usize,
+    );
+    assert_eq!(len, entries.len() * 4, "the section's shape is kept");
+    for (i, v) in entries.iter().enumerate() {
+        bytes[off + 4 * i..off + 4 * i + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    let crc = crc32fast::hash(&bytes[off..off + len]);
+    bytes[e + 32..e + 36].copy_from_slice(&crc.to_le_bytes());
+    let sections = u32_at(&bytes, 32) as usize;
+    reseal(&mut bytes, sections);
+    std::fs::write(&path, &bytes).unwrap();
+    let g = Graph::open(&path).expect("every declared size is kept");
+    assert_eq!(g.verify_all(), Ok(()), "a checksum is not authentication");
+    g
+}
+
+/// Two edges can each hold an in-range run of offsets that overlap, and neither
+/// shows it. Before the starts were checked as a whole, a 1.2 MB file built
+/// this way was answered with 579 MB that said `verified: true`, every edge
+/// citing records that belong to others.
+#[test]
+fn an_edge_does_not_cite_records_that_belong_to_another() {
+    // Edges 0 and 2 both claim all three records; only edge 1's run inverts,
+    // and nothing reads edge 1.
+    let g = crafted(
+        "overlapping-offsets.aetia",
+        &sample(),
+        SECTION_EDGE_OFFSET_START,
+        &[0, 3, 0, 3],
+    );
+    for i in [0, 2] {
+        let edge = g.edge(EdgeId(i));
+        let cited = edge.source_offsets();
+        assert!(cited.is_empty(), "edge {i} cited {cited:?}");
+    }
+    assert_eq!(
+        g.check_reads(),
+        Err(SnapshotError::Inconsistent {
+            id: SECTION_EDGE_OFFSET_START
+        })
+    );
+}
+
+/// Offsets that give many nodes the whole adjacency array made a walk cost
+/// nodes x edges, all of it rejected one entry at a time and refused only at
+/// the end. The first rejection ends it.
+#[test]
+fn a_walk_stops_at_the_first_corrupt_read() {
+    let sound = sample();
+    let owners: Vec<NodeId> = (0..sound.counts().nodes as u32)
+        .map(NodeId)
+        .filter(|&n| sound.out_degree(n) > 0)
+        .collect();
+    assert!(owners.len() > 1, "the premise: a second node to walk on to");
+    let g = rotted("stopped-walk.aetia", SECTION_EDGE_KIND, 0, 0x7f);
+    let before = g.out_degree(owners[1]);
+    assert!(before > 0);
+    walk(&g);
+    assert!(g.check_reads().is_err());
+    for n in owners {
+        assert_eq!(g.out_degree(n), 0, "node {n:?} was still walked");
     }
 }
 
