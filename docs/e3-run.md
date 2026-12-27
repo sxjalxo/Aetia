@@ -549,6 +549,30 @@ jump remains, and is roughly 200x smaller in absolute terms. Nothing in this
 change addresses the underlying hub. It is recorded so the next reader does
 not rediscover it.
 
+### Re-measured on 2026-12-27
+
+The same machine and inputs, with the code merged as `f4f277a`. These are the
+figures the README quotes. The sections above keep the figures and the commits
+they were taken at.
+
+| | no collapse | default (collapsed) |
+|---|---|---|
+| build, total wall, one run | 102.3 s | 100.9 s |
+| snapshot (format 10) | 294,273,136 B | 161,609,072 B |
+| `why path:/tmp/vUgefal`, text, median of 10 | 180.7 ms | 112.9 ms |
+| the same as JSON | 2,476.8 ms | 1,054.8 ms |
+
+The bench harness, which measures the build with no collapse, reports 62,850
+mapped events/sec, 30.0 MB/s and a peak RSS of 1,333.5 MiB.
+
+The answer has not changed: 7,296 nodes, 1,116 roots and `complete: true`.
+`aetia eval` again reports **7 of 7** in **1 of 4 scenarios** over 7,301 nodes.
+
+The JSON answer is slower because it is 32 MB, or 69 MB with no collapse, and
+producing it is most of the time. The older sections do not say which format their
+query timings used, so how much of the difference from 223.5 ms is the code is
+not known.
+
 ## Which commit produced which figure
 
 The record figures were first recorded at commit `61d1606` and re-measured

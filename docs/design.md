@@ -3671,11 +3671,11 @@ endpoints are synthesised from names, and the only weak key is an endpoint
 with no usable port.
 
 And its evidence is thin. It has one real file of 50 records, no `Accept`
-record, and a reader tested against nothing but an empty and a damaged file.
-§12.0's non-circular false-dependency test was not repeated for it; the claim
-that the time filter holds over three formats is a claim about two, with a
-third that maps cleanly. Treat the two-adapter argument above as unchanged and
-the third adapter as evidence about breadth of coverage, not about the model.
+record in it, and a reader otherwise tested over generated files. §12.0's
+non-circular false-dependency test has since been repeated for it, over records
+built in the test, in `crates/aetia-query/tests/sysmon_false_dependency.rs`.
+Breaking the time comparison fails it along with the other two. So the time
+filter is shown over three formats, the third of them without a real trace.
 
 What it did add to the testing findings is §12.5's point restated: the failure
 that matters is the one that fires no counter. A wrong JSON pointer reads

@@ -10,16 +10,18 @@ Aetia is **not** an attack detector. It is the layer underneath one — a
 dependable, reusable way to construct and query security provenance, so that
 tools built on top can argue about detection instead of about plumbing.
 
-**Status: v0.1, in development.** The model, the graph, the query engine, three
+**Status: 0.6.0, in development.** The model, the graph, the query engine, three
 adapters — a DARPA Transparent Computing CDM18 and CDM20 reader, a Linux auditd
 reader and a Windows Sysmon reader over `.evtx` files — and the CLI all exist and
-are tested; CDM20 has been read from fixtures only.
+are tested; CDM20 has been read from fixtures only. An auditd log can also be
+followed as it grows or read from a pipe, and a query answers as text, JSON,
+Graphviz dot or GraphML.
 [Limitations](docs/limitations.md) lists what does not exist yet. The synthetic benchmark workload has been *measured*
 against the real E3 trace and does not resemble it, so its figures gate
 regressions rather than predict real-trace behaviour — which is why the
 harness can now be pointed at a real trace instead, and
 [what it costs](docs/e3-run.md#what-it-costs-on-the-real-trace) is reported
-from E3 itself, on one stated machine, once. This project does not publish
+from E3 itself, on one stated machine. This project does not publish
 numbers whose meaning it cannot defend, and that figure is a measurement of one
 laptop rather than a benchmark claim.
 
@@ -32,17 +34,20 @@ files, 3.17 GB, read as one logical trace.
 |---|---|
 | Records ingested | 13,911,713 |
 | Graph | 503,726 nodes, 1,761,817 edges |
-| Snapshot | 159,871,472 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--no-dedupe` | 6,336,441 edges, 292,535,536 bytes, identical answers |
+| Snapshot | 161,609,072 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,336,441 edges, 294,273,136 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
-| Build time | 1m42s default (wall), 1m49s with no collapse (summed stages) — one machine, one run each |
-| Ingest rate | 57,949 mapped events/sec, 27.6 MB/s, 1,328.5 MiB peak RSS (pre-collapse) |
-| `why` over 7,296 nodes | 223.5 ms end to end on a default build with no depth budget, median of ten, 1.26x faster than with no collapse |
-| Tests | 776, debug and release, gated in CI |
+| Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
+| Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |
+| `why` over 7,296 nodes | 113 ms end to end as text on a default build with no depth budget, median of ten, 1.6x faster than with no collapse |
+| Tests | 1,164, debug and release, gated in CI |
 
-Ground-truth evaluation has been executed once, on 2026-12-05 at `0bba8b7`:
+The timings were taken on 2026-12-27, after 0.6.0, on the machine named in
+[the real-dataset run](docs/e3-run.md#re-measured-on-2026-12-27).
+
+Ground-truth evaluation was first executed on 2026-12-05 at `0bba8b7`:
 labelled-entity recall of **7 of 7 in 1 of 4 scenarios**, over a result of 7,301
-nodes. `7 of 7` is never to be quoted without `1 of 4 scenarios` beside it — the
+nodes. The current build reproduces it. `7 of 7` is never to be quoted without `1 of 4 scenarios` beside it — the
 other three scenarios' attack paths are absent from the published trace, which is
 a property of the dataset rather than of Aetia. The full record, with the commit
 behind every figure, is in [the real-dataset run](docs/e3-run.md), and what bounds
@@ -58,10 +63,9 @@ after the edge that reached its source. A process that wrote a file at 10:00 and
 read a secret at 10:05 did not leak that secret into the file, and `why` on the
 file will not say it did. The decisive test is a fixture called
 `false-dependency`, defined by an edge that must be *absent*: it passes under a
-time-respecting walk and fails under a time-blind one. It exists for both
-the CDM and auditd adapters, over two unrelated telemetry formats, and breaking
-the substrate's time comparison fails both under the same test name. The Sysmon
-adapter does not have one yet.
+time-respecting walk and fails under a time-blind one. All three adapters have a
+version of it, over three unrelated telemetry formats, and breaking the
+substrate's time comparison fails all three.
 
 **A dropped record is counted and reported, never silently discarded.** Real
 telemetry contains records an adapter cannot map — unknown entity types,
@@ -107,6 +111,7 @@ explains the one surprising line in that report.
 | | |
 |---|---|
 | [Why we refused CPR merging](docs/why-we-refused-cpr-merging.md) | Where lossless and lossy graph reduction divide, and what the fidelity counters replace it with |
+| [Why adding one node kind breaks the snapshot format](docs/why-adding-one-node-kind-breaks-the-format.md) | What a format break cost, and what it bought |
 | [Using Aetia](docs/usage.md) | The commands, what each one does, and the crate layout |
 | [The real-dataset run](docs/e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
 | [The Sysmon run](docs/sysmon-run.md) | One real Sysmon file through the adapter: parsing and mapping checked, with no recall or precision figure and why |
