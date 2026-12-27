@@ -10,6 +10,35 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+No document version moves. The text output of a deep answer does change shape.
+
+- **A long causal chain no longer crashes the text output.** The tree was drawn
+  by recursing once per step, so `why` on a sound snapshot of a 4,000-step chain
+  overflowed the stack and killed the process. `text` is the default format. The
+  other three formats were never affected.
+- **Text indentation stops at 40 levels.** Past that a line carries its step
+  number, `[21]`, and the answer ends with a note saying how to read it.
+  Indentation that never stopped made the output grow with the square of the
+  depth: a `path` over 16,000 steps printed 769 MB, and now prints 5 MB. The E3
+  `why path:/tmp/vUgefal` tree is 459 levels deep; it goes from 16.8 MB to
+  8.2 MB, with the same lines in the same order. An answer that stays within 40
+  levels is unchanged.
+- **A crafted snapshot can no longer make an edge cite records that belong to
+  other edges.** Two runs in the offset index could overlap while each was in
+  range, and with the checksums recomputed `--verify` passed the file. A 1.2 MB
+  snapshot built that way was answered with 579 MB, exit 0, `verified: true`. It
+  is now refused as corrupt. The check is linear in the edges and runs once, on
+  the first read of an edge's evidence: about 5 ms on the E3 snapshot. `open`
+  and `inspect` do not pay it.
+- **A walk stops at the first corrupt read.** It used to go on to the end and
+  refuse there, which overlapping adjacency ranges could make cost nodes times
+  edges.
+- **Labelling nodes no longer costs nodes times labels.** The text, DOT and
+  GraphML renderers searched a list for every node drawn. An `impact` with
+  128,000 results rendered as text in 1.9 s, and now takes 0.12 s.
+
 ## 0.5.0 — 2026-12-27
 
 Four things a consumer must act on. **Three document versions moved**: the query

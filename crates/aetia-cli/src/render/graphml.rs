@@ -5,13 +5,15 @@
 //! is byte-stable for a given answer. A change to what it emits is a change to
 //! a published contract.
 
+use std::collections::HashSet;
+
 use aetia_graph::Graph;
 use aetia_model::{EdgeId, NodeId, Timestamp};
 use aetia_query::{PathAnswer, Subgraph};
 
 use crate::query_cmd::QueryKind;
 use crate::render::json::{reason_name, severance_direction};
-use crate::render::PathQuery;
+use crate::render::{Labelled, PathQuery};
 use crate::time::format_rfc3339;
 
 /// This document's own version. Independent of the snapshot format and of the
@@ -484,12 +486,13 @@ pub fn graphml_subgraph(
         path: None,
     };
     let mut out = graph_open(g, index, &head, replaced);
+    let labelled = Labelled::of(sg);
     for &id in &sg.nodes {
         let roles = Roles {
             target: id == sg.target,
-            root: sg.roots.contains(&id),
-            truncated: sg.truncated_at.contains(&id),
-            severed: sg.severed_at.contains(&id),
+            root: labelled.roots.contains(&id),
+            truncated: labelled.truncated.contains(&id),
+            severed: labelled.severed.contains(&id),
             on_route: None,
         };
         node_element(&mut out, g, index, id, roles, replaced);
@@ -538,14 +541,16 @@ pub fn graphml_path(
     };
     let mut out = graph_open(g, index, &head, replaced);
     let hops: &[NodeId] = route.map_or(&[], |p| &p.nodes);
-    let off_route = a.severed_at.iter().filter(|n| !hops.contains(n));
+    let on_route: HashSet<NodeId> = hops.iter().copied().collect();
+    let severed: HashSet<NodeId> = a.severed_at.iter().copied().collect();
+    let off_route = a.severed_at.iter().filter(|n| !on_route.contains(n));
     for &id in hops.iter().chain(off_route) {
         let roles = Roles {
             target: Some(id) == target,
             root: false,
             truncated: false,
-            severed: a.severed_at.contains(&id),
-            on_route: Some(hops.contains(&id)),
+            severed: severed.contains(&id),
+            on_route: Some(on_route.contains(&id)),
         };
         node_element(&mut out, g, index, id, roles, replaced);
     }

@@ -1,9 +1,14 @@
+use std::collections::HashSet;
+
 use aetia_graph::Graph;
+use aetia_model::NodeId;
 use aetia_query::{PathAnswer, Subgraph};
 
 use crate::render::json::reason_name;
 use crate::render::text::describe_node;
-use crate::render::{collapse, completeness_statement, verification_statement, PathQuery};
+use crate::render::{
+    collapse, completeness_statement, verification_statement, Labelled, PathQuery,
+};
 use crate::time::format_rfc3339;
 
 fn escape(s: &str) -> String {
@@ -35,6 +40,7 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
             causes.join(", ")
         ));
     }
+    let labelled = Labelled::of(sg);
     for n in &sg.nodes {
         // Roles are not exclusive: a target that is also a budget frontier
         // must show both, or its incompleteness disappears.
@@ -44,13 +50,13 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
             role.push_str(", style=filled, fillcolor=lightgrey");
             labels.push("target".to_string());
         }
-        if sg.truncated_at.contains(n) {
+        if labelled.truncated.contains(n) {
             if *n != sg.target {
                 role.push_str(", style=dashed");
             }
             labels.push("truncated frontier".to_string());
         }
-        if sg.severed_at.contains(n) {
+        if labelled.severed.contains(n) {
             // No `truncated_at` test here: the closure partitions the two, so
             // a node in `severed_at` is never in `truncated_at` and the arm
             // above cannot have set a style.
@@ -65,7 +71,7 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
                 None => "severed frontier".to_string(),
             });
         }
-        if sg.roots.contains(n) {
+        if labelled.roots.contains(n) {
             role.push_str(", peripheries=2");
             labels.push("root".to_string());
         }
@@ -144,8 +150,9 @@ pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
     // never visits are not drawn: this renders the route, and inventing nodes
     // and edges for it would misrepresent the picture. They are counted in the
     // graph label above, which is where the incompleteness lives.
+    let severed: HashSet<NodeId> = a.severed_at.iter().copied().collect();
     for n in &p.nodes {
-        let role = if a.severed_at.contains(n) {
+        let role = if severed.contains(n) {
             let what = match g.node(*n).severance_reason() {
                 Some(reason) => format!("severed frontier: {}", escape(reason)),
                 None => "severed frontier".to_string(),

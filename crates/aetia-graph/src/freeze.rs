@@ -202,6 +202,7 @@ impl GraphBuilder {
             report,
             inconsistent: Default::default(),
             verified: Default::default(),
+            offset_starts_ascend: Default::default(),
         }
     }
 }

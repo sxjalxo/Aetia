@@ -1,11 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use aetia_graph::Graph;
 use aetia_model::{NodeId, NodeKind};
 use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
-use crate::render::{collapse, completeness_statement, verification_statement, PathQuery};
+use crate::render::{
+    collapse, completeness_statement, verification_statement, CollapsedEdge, Labelled, PathQuery,
+};
 use crate::time::{format_rfc3339, format_time_of_day};
 
 /// The record ordinal behind an edge, or `?` when the snapshot cannot say.
@@ -62,25 +64,25 @@ pub fn describe_node(g: &Graph, id: NodeId) -> String {
 /// The reason rides along because text is the default format: Appendix A tells
 /// an operator to read the reason to tell an expected gap from damage, and
 /// until now only `--format json` carried it.
-fn label(g: &Graph, sg: &Subgraph, id: NodeId) -> String {
+fn label(g: &Graph, target: NodeId, labelled: &Labelled, id: NodeId) -> String {
     let mut roles: Vec<&str> = Vec::new();
-    if id == sg.target {
+    if id == target {
         roles.push("target");
     }
-    if sg.truncated_at.contains(&id) {
+    if labelled.truncated.contains(&id) {
         roles.push("truncated frontier");
     }
-    if sg.severed_at.contains(&id) {
+    if labelled.severed.contains(&id) {
         roles.push("severed frontier");
     }
-    if sg.roots.contains(&id) {
+    if labelled.roots.contains(&id) {
         roles.push("root");
     }
     if roles.is_empty() {
         return String::new();
     }
     let mut out = format!(" [{}]", roles.join(" + "));
-    if sg.severed_at.contains(&id) {
+    if labelled.severed.contains(&id) {
         if let Some(reason) = g.node(id).severance_reason() {
             out.push_str(&format!("   severance: {reason}"));
         }
@@ -150,9 +152,17 @@ pub fn render_text_subgraph(
         starts = vec![sg.target];
     }
 
-    let mut seen: Vec<NodeId> = Vec::new();
+    let labelled = Labelled::of(sg);
+    let mut tree = Tree {
+        g,
+        target: sg.target,
+        labelled: &labelled,
+        children: &children,
+        seen: HashSet::new(),
+        deepest: 0,
+    };
     for start in starts {
-        walk(g, sg, &children, start, 0, &mut seen, &mut out);
+        tree.walk(start, &mut out);
     }
 
     // Anything in the result the walk never reached (a cycle upstream of the
@@ -160,15 +170,16 @@ pub fn render_text_subgraph(
     // partial tree can never pass for the whole result.
     let mut labelled = false;
     for node in sg.nodes.iter().copied() {
-        if seen.contains(&node) {
+        if tree.seen.contains(&node) {
             continue;
         }
         if !labelled {
             out.push_str("\n(in the result but unreachable from any start node above:)\n");
             labelled = true;
         }
-        walk(g, sg, &children, node, 0, &mut seen, &mut out);
+        tree.walk(node, &mut out);
     }
+    out.push_str(&depth_note(tree.deepest, LEVELS_PER_STEP));
 
     out.push('\n');
     out.push_str(&format!(
@@ -215,32 +226,88 @@ fn structural_roots(sg: &Subgraph, collapsed: &[crate::render::CollapsedEdge]) -
         .collect()
 }
 
-fn walk(
-    g: &Graph,
-    sg: &Subgraph,
-    children: &BTreeMap<NodeId, Vec<&crate::render::CollapsedEdge>>,
-    node: NodeId,
-    depth: usize,
-    seen: &mut Vec<NodeId>,
-    out: &mut String,
-) {
-    let pad = "   ".repeat(depth);
-    out.push_str(&format!(
-        "{pad}{}{}\n",
-        describe_node(g, node),
-        label(g, sg, node)
-    ));
+/// Two indent levels per step of a closure tree: one for the edge line, one for
+/// the node under it.
+const LEVELS_PER_STEP: usize = 2;
 
-    if seen.contains(&node) {
-        out.push_str(&format!("{pad}   (already shown above)\n"));
-        return;
+/// How deep a line is indented before it carries its step number instead.
+///
+/// A real answer goes far past any screen: one E3 `why` is 459 levels deep, so
+/// its last lines began in column 1,377. And indentation that never stops makes
+/// the output grow with the SQUARE of the depth, whatever the input's size: a
+/// 16,000-step route printed 769 MB.
+const MAX_INDENT: usize = 40;
+
+/// The left margin of a line `level` indent levels deep.
+fn margin(level: usize, levels_per_step: usize) -> String {
+    let pad = "   ".repeat(level.min(MAX_INDENT));
+    if level > MAX_INDENT {
+        format!("{pad}[{}] ", level / levels_per_step)
+    } else {
+        pad
     }
-    seen.push(node);
+}
 
-    let Some(edges) = children.get(&node) else {
-        return;
-    };
-    for e in edges {
+/// What the `[n]` of a deep line means, when any was printed.
+fn depth_note(deepest: usize, levels_per_step: usize) -> String {
+    if deepest <= MAX_INDENT {
+        return String::new();
+    }
+    format!(
+        "\n(indentation stops at step {}: past it [n] is the step, and an edge marked [n] leaves \
+the nearest node above it marked [n])\n",
+        MAX_INDENT / levels_per_step
+    )
+}
+
+struct Tree<'a> {
+    g: &'a Graph,
+    target: NodeId,
+    labelled: &'a Labelled,
+    children: &'a BTreeMap<NodeId, Vec<&'a CollapsedEdge>>,
+    seen: HashSet<NodeId>,
+    deepest: usize,
+}
+
+impl Tree<'_> {
+    /// Draw the tree under `start`, each node expanded where it is first met.
+    ///
+    /// On an explicit stack, not by recursion: the depth is the length of a
+    /// causal chain, which the telemetry decides. Recursing overflowed the
+    /// thread's stack, and so killed the process, on a sound snapshot of a
+    /// 4,000-step chain.
+    fn walk(&mut self, start: NodeId, out: &mut String) {
+        // The edge a node is reached by travels with it, so that it is printed
+        // directly above the node and after everything under its older sibling.
+        let mut pending: Vec<(Option<&CollapsedEdge>, NodeId, usize)> = vec![(None, start, 0)];
+        while let Some((edge, node, level)) = pending.pop() {
+            self.deepest = self.deepest.max(level);
+            if let Some(e) = edge {
+                self.edge_line(e, level - LEVELS_PER_STEP, out);
+            }
+            let pad = margin(level, LEVELS_PER_STEP);
+            out.push_str(&format!(
+                "{pad}{}{}\n",
+                describe_node(self.g, node),
+                label(self.g, self.target, self.labelled, node)
+            ));
+            if !self.seen.insert(node) {
+                out.push_str(&format!("{pad}   (already shown above)\n"));
+                continue;
+            }
+            let edges = self.children.get(&node).map_or(&[][..], |v| v);
+            pending.extend(
+                edges
+                    .iter()
+                    .rev()
+                    .map(|e| (Some(*e), e.dst, level + LEVELS_PER_STEP)),
+            );
+        }
+    }
+
+    /// The line for an edge leaving a node drawn at `level`.
+    fn edge_line(&self, e: &CollapsedEdge, level: usize, out: &mut String) {
+        let pad = margin(level, LEVELS_PER_STEP);
         let times = if e.count == 1 {
             format_time_of_day(e.first_ts)
         } else {
@@ -263,9 +330,8 @@ fn walk(
         out.push_str(&format!(
             "{pad}   +- {:?}{count}  {times}  rec#{}{extra}\n",
             e.kind,
-            render_record(g.edge(e.representative).source_offset()),
+            render_record(self.g.edge(e.representative).source_offset()),
         ));
-        walk(g, sg, children, e.dst, depth + 2, seen, out);
     }
 }
 
@@ -344,7 +410,7 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
     ));
     out.push('\n');
     for (i, node) in p.nodes.iter().enumerate() {
-        out.push_str(&format!("{}{}\n", "   ".repeat(i), describe_node(g, *node)));
+        out.push_str(&format!("{}{}\n", margin(i, 1), describe_node(g, *node)));
         if let Some(edge) = p.edges.get(i) {
             let e = g.edge(*edge);
             let extra = match e.source_offsets().len() {
@@ -353,12 +419,13 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
             };
             out.push_str(&format!(
                 "{}+- {:?}  {}  rec#{}{extra}\n",
-                "   ".repeat(i),
+                margin(i, 1),
                 e.kind(),
                 format_time_of_day(e.ts()),
                 render_record(e.source_offset())
             ));
         }
     }
+    out.push_str(&depth_note(p.nodes.len().saturating_sub(1), 1));
     out
 }

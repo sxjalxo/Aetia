@@ -452,7 +452,7 @@ fn walk<F: Frontier>(
         // it is only pushed to `truncated_at` when the walk saw it still had
         // an in-direction edge. Redundant today; it keeps the documented
         // disjointness from depending on that two-step argument.
-        .filter(|n| !truncated_at.contains(n))
+        .filter(|n| truncated_at.binary_search(n).is_err())
         .filter(|n| is_severed(*n))
         .filter(|n| is_terminal(*n))
         .collect();
@@ -462,7 +462,7 @@ fn walk<F: Frontier>(
         let mut roots: Vec<NodeId> = nodes
             .iter()
             .copied()
-            .filter(|n| !truncated_at.contains(n))
+            .filter(|n| truncated_at.binary_search(n).is_err())
             .filter(|n| severed_at.binary_search(n).is_err())
             .filter(|n| is_terminal(*n))
             .collect();

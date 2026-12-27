@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use aetia_graph::Graph;
 use aetia_model::{EdgeId, NodeId, Timestamp};
@@ -96,6 +96,7 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAns
     // region can falsify. Different claims, different rules — do not "fix"
     // this into agreement with `closure.rs`.
     let mut severed: Vec<NodeId> = Vec::new();
+    let mut noted: HashSet<NodeId> = HashSet::new();
 
     if from == to {
         // The answer is one node, and `nodes_in_result` is the size of the
@@ -143,7 +144,7 @@ pub fn path(g: &Graph, from: NodeId, to: NodeId, start_at: Timestamp) -> PathAns
         let mut next: HashMap<NodeId, LevelEntry> = HashMap::new();
         for node in order {
             stats.frontier_pops += 1;
-            if g.node(node).severed_outbound() && !severed.contains(&node) {
+            if g.node(node).severed_outbound() && noted.insert(node) {
                 severed.push(node);
             }
             let entry = &levels[current][&node];

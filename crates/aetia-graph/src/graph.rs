@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::OnceLock;
 
 use aetia_model::{EdgeId, EdgeKind, EntityId, IngestReport, NodeId, NodeKind, Timestamp};
 
@@ -121,6 +122,9 @@ pub struct Graph {
     pub(crate) inconsistent: AtomicU16,
     /// Set by a `verify_all` that checked every section and found each sound.
     pub(crate) verified: AtomicBool,
+    /// Whether `EdgeOffsetStart` never decreases, settled on the first
+    /// `source_offsets` call. See `offset_starts_ascend`.
+    pub(crate) offset_starts_ascend: OnceLock<bool>,
 }
 
 impl Graph {
@@ -490,6 +494,13 @@ impl Graph {
     /// a node that silently lost its edges reads as a genuine root. An `n` out
     /// of range is the caller's mistake and is not noted: `open` pins the
     /// offsets array to the node count.
+    ///
+    /// Every slice is empty once anything has been noted. The answer is refused
+    /// by then, so there is nothing left to be short of, and going on is what
+    /// makes a crafted file expensive: offsets that give every node the whole
+    /// array cost nodes x edges to walk, all of it rejected entry by entry.
+    /// Ranges that overlap always reach that note, because an edge has one
+    /// owner per side.
     fn csr_slice<'a>(
         &self,
         offsets: &[u32],
@@ -497,6 +508,9 @@ impl Graph {
         n: NodeId,
         section: SectionId,
     ) -> &'a [u32] {
+        if self.inconsistent.load(Ordering::Relaxed) != 0 {
+            return &[];
+        }
         let i = n.0 as usize;
         let (Some(&a), Some(&b)) = (offsets.get(i), offsets.get(i + 1)) else {
             return &[];
@@ -507,6 +521,23 @@ impl Graph {
             return &[];
         }
         &edges[a..b]
+    }
+
+    /// Whether each edge's run of source offsets is its own.
+    ///
+    /// The runs partition one array, so the starts never decrease. Two runs that
+    /// are each in range can still overlap, and nothing about either one shows
+    /// it: a 1.2 MB file built that way was answered with 579 MB, every edge
+    /// citing thousands of records that belong to others. Adjacency needs no
+    /// such check, because an entry there names its owner and an offset does
+    /// not.
+    ///
+    /// Linear in the edges, once, and only for a caller that reads evidence:
+    /// `open` and `inspect` do not pay it.
+    fn offset_starts_ascend(&self) -> bool {
+        *self
+            .offset_starts_ascend
+            .get_or_init(|| self.edge_offset_start_col().is_sorted())
     }
 
     fn out_slice(&self, n: NodeId) -> &[u32] {
@@ -819,19 +850,21 @@ impl EdgeView<'_> {
     ///
     /// Read defensively, for the reason `csr_slice` spells out: `open` checks
     /// only the LAST start entry against the flat array's element count, so an
-    /// interior entry can rot with every declared size intact. An empty slice
-    /// is the fail-closed answer if one did, noted for `check_reads`.
+    /// interior entry can rot with every declared size intact. If the starts do
+    /// not ascend, no edge's run can be trusted to be its own: every edge
+    /// yields an empty slice, noted for `check_reads`.
     pub fn source_offsets(&self) -> &[u64] {
         let start = self.graph.edge_offset_start_col();
         let (Some(&a), Some(&b)) = (start.get(self.i()), start.get(self.i() + 1)) else {
             return &[];
         };
-        let (a, b) = (a as usize, b as usize);
         let offs = self.graph.edge_offset_col();
-        if a > b || b > offs.len() {
-            self.graph.note_inconsistent(SectionId::EdgeOffsetStart);
-            return &[];
+        match offs.get(a as usize..b as usize) {
+            Some(run) if self.graph.offset_starts_ascend() => run,
+            _ => {
+                self.graph.note_inconsistent(SectionId::EdgeOffsetStart);
+                &[]
+            }
         }
-        &offs[a..b]
     }
 }

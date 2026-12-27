@@ -176,6 +176,7 @@ impl Graph {
             report: IngestReport::default(),
             inconsistent: Default::default(),
             verified: Default::default(),
+            offset_starts_ascend: Default::default(),
         };
         graph.report = graph.read_report()?;
         Ok(graph)
