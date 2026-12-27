@@ -2264,7 +2264,8 @@ metric is a function of content and read order.
 
 ### Evaluation: two separations, both binding
 
-**Status: shipped and executed once.** `aetia eval`, the label file, the scoring
+**Status: shipped, and executed on E3 and on E5.** The E5 run is in `e5-run.md`; what
+follows is about E3. `aetia eval`, the label file, the scoring
 and the evaluation document all exist, are tested at fixture scale, and have now
 been run against the real E3 snapshot; §10 records that run and closes its
 fourth checklist item as *executed*.
@@ -3277,13 +3278,13 @@ Deliberately excluded from v0.1. Each requires its own design pass.
   `role: target` is defined and unused.
 
   Separately from that deferral, the per-scenario absence that **did** ship has
-  never run on real data, and §9 records why E3 cannot make it: neither of its
-  two arms has a defensible candidate in the one scenario this dataset covers.
-  That is gated on a further dataset, below, and not on anything in this entry.
+  run on real data once, on E5 (`e5-run.md`), in its weaker arm: an address that
+  matched nothing. §9 records why E3 cannot make either. A label that resolves and
+  is outside its scenario's closure is still untested on real data.
 - ATLAS adapter; further DARPA TC datasets including E5. The CADETS adapter
   now reads **CDM20**, the version E5 ships (Appendix A), and has been run over
-  the first file of E5 CADETS (`docs/e5-run.md`). What has not happened is an
-  evaluation: neither CADETS attack is in that file.
+  24 of the 122 files of E5 CADETS, with both of its attacks evaluated
+  (`docs/e5-run.md`).
 - PyO3 Python bindings over the stabilized Rust API.
 - Live and streaming telemetry adapters: tailing a running auditd, Sysmon,
   Falco, Tetragon. The auditd adapter in Appendix C reads a completed log file,

@@ -1,9 +1,11 @@
 # The E5 run
 
-The first real CDM20 records through the reader. It covers one file of 122, so it
-says how the reader handles real CDM20 and nothing about finding an attack.
+Real CDM20 records through the reader, in two runs. The first read one file and
+showed what the reader had wrong. The second read 24 of the trace's 122 files and
+scored both CADETS attacks: **12 of 12 labelled entities that the trace holds, in
+2 of 2 scenarios**, with 4 more labels that the trace does not hold.
 
-## What was read
+## The first file
 
 `ta1-cadets-1-e5-official-2.bin`, the first file of DARPA Transparent Computing
 E5 CADETS: 291,519,727 bytes compressed, matching the published MD5, and
@@ -67,9 +69,87 @@ result is the same, 7 of 7 in 1 of 4 scenarios.
 - **The rest of the unsupported events** are mostly opens, closes, seeks and
   process changes, which describe access and not influence.
 
-## What this run cannot say
+## The attacks
 
-There is no recall figure. The two CADETS attacks in the ground truth are on 16
-and 17 May, and this file ends on 7 May. The whole trace is about 34 GB
-compressed and has not been read, and a file from the middle of it would lack the
-entities defined before it.
+DARPA attacked the CADETS hosts twice, both times through a backdoor in nginx. The
+report gives them as sections 9.3 and 10.4.
+
+| | First, 16 May 2019 | Second, 17 May 2019 |
+|---|---|---|
+| Entry | HTTP POST from 128.55.12.167 | the same |
+| Implant fetched from | 98.23.182.25:80 | the same |
+| Called back to | 4.21.51.250:80, from ta1-cadets-1 | 128.55.12.233:80, from ta1-cadets-1 and -2 |
+| Outcome | connection lost after 12 minutes | `/etc/passwd` read on both hosts |
+
+### What was built
+
+The first file and files 95 to 117, as one trace, on 2026-12-28 on the same
+machine. Every file matched its published MD5. A late file cannot be read alone:
+in file 115, 82% of the events name something defined in an earlier one. The first
+file defines much of that: 36 of the 43 processes file 115 lacks, and
+`/etc/passwd` on every host.
+
+| | |
+|---|---|
+| Records | 240,000,000, 0 malformed |
+| Events | 100,708,429 mapped, 134,421,747 unsupported |
+| Graph | 3,298,397 nodes, 21,906,151 edges |
+| Snapshot | 1,845,782,192 bytes |
+| Build | 31 minutes, one run, with other work on the machine |
+| Events naming something no file read defines | 65,913,847, or 28% |
+
+The last row is the cost of leaving out files 1 to 94. Those events are counted
+and mark what they touched as severed.
+
+### The result
+
+`eval/cadets-e5.json` holds 17 labels transcribed from the report. Each anchor is
+the address the implant called back to, taken backward and forward.
+
+| | 9.3 | 10.4 |
+|---|---|---|
+| Labelled-entity recall | 4 of 4 | 8 of 8 |
+| Labels the trace does not hold | 0 | 4 |
+| Asserted absent, and absent | none asserted | 1 of 1 |
+| Result size | 266,783 nodes | 192,624 nodes |
+
+Both together took under 4 seconds.
+
+- **The first attack is answered in 7 nodes and is complete.** `why
+  addr:4.21.51.250:80` gives the POST, the implant's server, the nginx worker and
+  its callback, with nothing severed. The 266,783 above is not that attack.
+  ta1-cadets-3 contacted the same address at 02:14 UTC that night, and the address
+  selects both. The report does not describe that activity. It does say the implant
+  was tested on that host, on the evening before the first attack. From the first file,
+  100 and 116 alone the scenario is 8 nodes, with the same 4 of 4.
+- **The second attack is found inside a large answer.** Its two callbacks have
+  68,872 and 123,749 nodes behind them, 2.1% and 3.8% of the graph. Each holds that
+  host's own read of `/etc/passwd`, at 14:32:40 and 15:31:27 UTC. nginx had been
+  restarted the day before, and on ta1-cadets-2 the answer follows that back
+  through `sudo` and `bash` to an SSH login, and so to what led to those. Both
+  answers are severed at some nodes.
+- **The report's pid is right.** The attacker's `getpid` answered 29481, and that
+  is the pid the trace gives the worker.
+- **Four labels are local port numbers,** such as `128.55.12.75:34919`. CADETS
+  recorded those connections without their local address, so nothing can match
+  them. `aetia eval` leaves such labels out of the denominator and names them.
+
+### What it does not say
+
+- Labels were transcribed after the attacks had been located in the trace. Each
+  rests on the report's own words, which `as_written` quotes.
+- Two of the 12 are the anchors themselves, and the POST and nginx's own address
+  are two ends of one connection. Fewer than 12 separate things were found.
+- Recall says nothing about the unlabelled nodes, and most of the second answer is
+  ordinary activity.
+- The absence is weak evidence. An address nothing contacted leaves no record, and
+  neither would a misspelt one.
+- Processes are shown as `Process 29481 (unknown)`. CDM20 gives the command line
+  on the event that runs a program, and the reader does not take it from there yet.
+
+To repeat it:
+
+```
+aetia build ta1-cadets-1-e5-official-2.bin ta1-cadets-1-e5-official-2.bin.{95..117} --out e5.aetia
+aetia eval --snapshot e5.aetia --labels eval/cadets-e5.json
+```

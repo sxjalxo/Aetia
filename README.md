@@ -13,8 +13,8 @@ tools built on top can argue about detection instead of about plumbing.
 **Status: 0.6.0, in development.** The model, the graph, the query engine, three
 adapters — a DARPA Transparent Computing CDM18 and CDM20 reader, a Linux auditd
 reader and a Windows Sysmon reader over `.evtx` files — and the CLI all exist and
-are tested. CDM20 has been run over the first file of E5 CADETS, and its attacks
-have not been read ([the E5 run](docs/e5-run.md)). An auditd log can also be
+are tested. CDM20 has been run over 24 of the 122 files of E5 CADETS, which hold both
+of its attacks ([the E5 run](docs/e5-run.md)). An auditd log can also be
 followed as it grows or read from a pipe, and a query answers as text, JSON,
 Graphviz dot or GraphML.
 [Limitations](docs/limitations.md) lists what does not exist yet. The synthetic benchmark workload has been *measured*
@@ -41,7 +41,7 @@ files, 3.17 GB, read as one logical trace.
 | Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |
 | `why` over 7,296 nodes | 113 ms end to end as text on a default build with no depth budget, median of ten, 1.6x faster than with no collapse |
-| Tests | 1,170, debug and release, gated in CI |
+| Tests | 1,171, debug and release, gated in CI |
 
 The timings were taken on 2026-12-27, after 0.6.0, on the machine named in
 [the real-dataset run](docs/e3-run.md#re-measured-on-2026-12-27).
@@ -53,6 +53,11 @@ other three scenarios' attack paths are absent from the published trace, which i
 a property of the dataset rather than of Aetia. The full record, with the commit
 behind every figure, is in [the real-dataset run](docs/e3-run.md), and what bounds
 it is in [Limitations](docs/limitations.md).
+
+On E5 CADETS, over 240,000,000 records, both attacks are evaluated: **12 of 12 in 2
+of 2 scenarios**, with 4 further labels the trace holds no record of. The answer to
+the second attack is large, 192,624 of 3,298,397 nodes, and
+[the E5 run](docs/e5-run.md#the-attacks) says what that means.
 
 ## The two claims
 
@@ -115,7 +120,7 @@ explains the one surprising line in that report.
 | [Why adding one node kind breaks the snapshot format](docs/why-adding-one-node-kind-breaks-the-format.md) | What a format break cost, and what it bought |
 | [Using Aetia](docs/usage.md) | The commands, what each one does, and the crate layout |
 | [The real-dataset run](docs/e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
-| [The E5 run](docs/e5-run.md) | The first real CDM20 file through the reader, and the three assumptions it disproved |
+| [The E5 run](docs/e5-run.md) | Real CDM20 through the reader: the assumptions it disproved, and both CADETS attacks evaluated |
 | [The Sysmon run](docs/sysmon-run.md) | One real Sysmon file through the adapter: parsing and mapping checked, with no recall or precision figure and why |
 | [Limitations](docs/limitations.md) | What has not been built, and what the published figures cannot be read as |
 | [docs/design.md](docs/design.md) | The specification |
