@@ -10,9 +10,52 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.6.0 — 2026-12-27
 
-No document version moves. The text output of a deep answer does change shape.
+**Upgrade if you build from input or open snapshots you did not make.** In 0.5.0
+a CDM file of 187 bytes can crash a build, one of 223 bytes can make it reserve
+28 GB, and a crafted snapshot can pass `--verify` while its edges cite records
+that belong to others. Those are fixed here.
+
+Two things a consumer must act on. **The text output of a deep answer changes
+shape**: past 40 levels the indentation stops and lines carry a step number. Text
+is not versioned, so a script that reads it whole will notice. **A CDM file that
+nests values more than about six deep is now read only up to that record**, and
+the report says the read was cut short.
+
+No document version moves. A snapshot 0.5.0 wrote opens here and one written here
+opens in 0.5.0. Built from the same E3 file by both, the two differ only in the
+adapter version they record and the checksums over it.
+
+An existing snapshot keeps what it was built with. One built from a Sysmon log
+with an absurd `UtcTime` year, or a CDM file with a cut-off string, has to be
+rebuilt to lose the wrong value.
+
+### Schema versions
+
+| Schema | 0.5.0 | 0.6.0 | |
+|---|---|---|---|
+| Snapshot format | 10 | 10 | unchanged |
+| Query JSON | 6 | 6 | unchanged |
+| Inspect JSON | 8 | 8 | unchanged |
+| Bench results JSON | 3 | 3 | unchanged |
+| Eval report JSON | 3 | 3 | unchanged |
+| Label file | 2 | 2 | unchanged |
+| GraphML export | 4 | 4 | unchanged |
+
+For library callers, `aetia-cadets` takes and returns `apache-avro` types, so a
+crate that uses both has to move to `apache-avro` 0.23.
+
+### Known
+
+A small file can still need a lot of memory: a compressed CDM block or an `.evtx`
+template can expand about a thousandfold. The cost is proportional to the file.
+What 0.5.0 listed is unchanged: a query without `--verify` still answers from a
+flipped byte that holds a legal value, CDM20 has been read from fixtures only,
+and the retrieval figure is 7 of 7 labelled entities in one scenario of four.
+[Limitations](docs/limitations.md) has the rest.
+
+### What changed
 
 - **A long causal chain no longer crashes the text output.** The tree was drawn
   by recursing once per step, so `why` on a sound snapshot of a 4,000-step chain
