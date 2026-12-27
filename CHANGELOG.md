@@ -33,6 +33,10 @@ below; one made from CDM18 gains process names and a few file names.
 - **Both CADETS attacks in E5 are evaluated,** over 240,000,000 records from 24 of its
   122 files: 12 of 12 labelled entities in 2 of 2 scenarios. The labels are in
   `eval/cadets-e5.json`.
+- **`aetia why … | head` no longer crashes.** Any command whose output was closed
+  before the end stopped with a Rust panic and exit code 101. It now stops quietly
+  with the code it would have had. Output that cannot be written for another reason,
+  such as a full disk, exits 1 and says why.
 - **Creating an unnamed pipe or a socket pair on CDM20 no longer makes an answer
   incomplete,** as it already did not on CDM18.
 - **A crafted `.evtx` can no longer fill memory.** A template can write one value

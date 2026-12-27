@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::Path as FsPath;
 
 use aetia_graph::Graph;
@@ -156,8 +157,10 @@ fn closure_answer(
 
         if stats {
             // stderr, never the output itself: a duration would make two runs
-            // of the same query differ and break every golden test.
-            eprintln!(
+            // of the same query differ and break every golden test. Nor does a
+            // closed stderr cost the answer, as `eprintln!` would have it.
+            let _ = writeln!(
+                std::io::stderr(),
                 "{}: nodes_in_result={} frontier_pops={} edges_examined={} depth={} elapsed={:?}",
                 kind.name(),
                 sg.stats.nodes_in_result,

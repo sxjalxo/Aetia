@@ -1,3 +1,5 @@
+use std::io::Write;
+
 use clap::Parser;
 
 use aetia_cli::{
@@ -25,6 +27,33 @@ fn clap_exit(e: clap::Error) -> std::process::ExitCode {
     };
     let _ = e.print();
     std::process::ExitCode::from(code.code() as u8)
+}
+
+/// Writes a command's whole output, and returns the code to exit with.
+///
+/// Not `print!`, which panics when it cannot write, and which leaves the last
+/// line to a flush at exit whose failure nobody sees. A reader that has gone, as
+/// `head` does once it has its lines, is no failure: the answer was reached, so it
+/// keeps its own code. Anything else, such as a full disk, leaves an output that is
+/// cut short with nothing in it to say so.
+fn deliver(rendered: &str, code: ExitCode) -> ExitCode {
+    let mut out = std::io::stdout().lock();
+    let written = out
+        .write_all(rendered.as_bytes())
+        .and_then(|()| out.flush());
+    match written {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            complain(&format!("the output could not be written: {e}"));
+            ExitCode::Error
+        }
+        _ => code,
+    }
+}
+
+/// Says what went wrong on stderr. If that is closed there is nobody to tell, and
+/// the exit code still says it.
+fn complain(what: &str) {
+    let _ = writeln!(std::io::stderr(), "aetia: {what}");
 }
 
 fn main() -> std::process::ExitCode {
@@ -198,14 +227,12 @@ fn main() -> std::process::ExitCode {
         )
         .map(|rendered| (rendered, ExitCode::Ok)),
     };
-    match result {
-        Ok((rendered, code)) => {
-            print!("{rendered}");
-            std::process::ExitCode::from(code.code() as u8)
-        }
+    let code = match result {
+        Ok((rendered, code)) => deliver(&rendered, code),
         Err(e) => {
-            eprintln!("aetia: {e}");
-            std::process::ExitCode::from(e.exit_code().code() as u8)
+            complain(&e.to_string());
+            e.exit_code()
         }
-    }
+    };
+    std::process::ExitCode::from(code.code() as u8)
 }
