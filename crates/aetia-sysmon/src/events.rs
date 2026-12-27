@@ -54,7 +54,9 @@ pub(crate) fn parse_time(s: &str) -> Option<i64> {
     let year: i64 = d.next()?.parse().ok()?;
     let month: i64 = d.next()?.parse().ok()?;
     let day: i64 = d.next()?.parse().ok()?;
-    if d.next().is_some() || !(1..=12).contains(&month) {
+    // No year outside these four digits fits in 64-bit nanoseconds, and the
+    // arithmetic below overflows on one large enough.
+    if d.next().is_some() || !(1..=9999).contains(&year) || !(1..=12).contains(&month) {
         return None;
     }
     let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
@@ -746,5 +748,17 @@ mod tests {
         assert_eq!(parse_time("2026-01-01 00:-1:00.000"), None);
         assert_eq!(parse_time("2026-01-01 00:00:-1.000"), None);
         assert!(parse_time("2026-01-01 00:00:00.000").is_some());
+    }
+
+    #[test]
+    fn a_year_too_large_for_the_arithmetic_is_not_a_time() {
+        // Unchecked, this one wraps to midnight on 2019-04-16.
+        assert_eq!(parse_time("252527349277667565-01-01 00:00:00"), None);
+        assert_eq!(parse_time("9223372036854775807-12-31 00:00:00"), None);
+        assert_eq!(parse_time("-9223372036854775808-01-01 00:00:00"), None);
+        // Four digits, and still outside 64-bit nanoseconds.
+        assert_eq!(parse_time("9999-12-31 23:59:59"), None);
+        assert_eq!(parse_time("0001-01-01 00:00:00"), None);
+        assert!(parse_time("2262-04-11 00:00:00").is_some());
     }
 }
