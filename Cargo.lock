@@ -130,6 +130,7 @@ dependencies = [
 name = "aetia-sysmon"
 version = "0.6.0"
 dependencies = [
+ "aetia-fixtures",
  "aetia-model",
  "evtx",
  "serde_json",

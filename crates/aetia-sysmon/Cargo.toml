@@ -11,3 +11,6 @@ aetia-model = { workspace = true }
 evtx = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+aetia-fixtures = { workspace = true }

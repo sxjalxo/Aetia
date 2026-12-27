@@ -16,6 +16,7 @@ pub use auditd::{
     auditd_false_dependency_trace, auditd_pid_reuse_trace, auditd_shared_socket_trace,
 };
 pub mod synthetic;
+pub mod sysmon;
 pub use synthetic::{synthetic_trace, SyntheticTargets};
 
 pub const NET: u128 = 0x01;
