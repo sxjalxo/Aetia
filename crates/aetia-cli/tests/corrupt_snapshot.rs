@@ -4,20 +4,34 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 use aetia_cli::{
-    inspect, run_closure_query, run_path_query, BudgetArgs, CliError, ExitCode, Format,
+    inspect, run_closure_query, run_path_query, BudgetArgs, Cli, CliError, ExitCode, Format,
     InspectFormat, QueryKind,
 };
+use clap::Parser;
 use common::snapshot;
 
 const FIXTURE: &str = "wget-drop";
 
 fn closure(p: &Path, kind: QueryKind, selector: &str, format: Format) -> Result<String, CliError> {
+    closure_verifying(p, kind, selector, format, false)
+}
+
+fn closure_verifying(
+    p: &Path,
+    kind: QueryKind,
+    selector: &str,
+    format: Format,
+    verify: bool,
+) -> Result<String, CliError> {
     let budgets = BudgetArgs {
         max_nodes: None,
         max_edges: None,
         max_depth: None,
     };
-    run_closure_query(p, kind, selector, None, None, budgets, format, false, false).map(|r| r.0)
+    run_closure_query(
+        p, kind, selector, None, None, budgets, format, false, verify, false,
+    )
+    .map(|r| r.0)
 }
 
 /// Every query shape, over the first and last node so that both directions
@@ -32,7 +46,42 @@ fn every_query(p: &Path, last: u32) {
     let _ = closure(p, QueryKind::Descendants, &a, Format::Graphml);
     let _ = closure(p, QueryKind::Why, "path:/tmp/vUgefal", Format::Text);
     let _ = closure(p, QueryKind::Why, "addr:81.49.200.166", Format::Text);
-    let _ = run_path_query(p, &a, &b, "0", Format::Json, false);
+    let _ = run_path_query(p, &a, &b, "0", Format::Json, false, false);
+}
+
+/// Every offset of `sound` at which `bad` holds for a copy with that one byte
+/// flipped.
+fn flips_where(sound: &[u8], tag: &str, bad: impl Fn(usize, &Path) -> bool + Sync) -> Vec<usize> {
+    const WORKERS: usize = 8;
+    let dir = std::env::temp_dir().join(format!("aetia-flips-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut found: Vec<usize> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..WORKERS)
+            .map(|w| {
+                let (dir, bad) = (&dir, &bad);
+                s.spawn(move || {
+                    let p = dir.join(format!("{w}.aetia"));
+                    let mut found = Vec::new();
+                    for off in (w..sound.len()).step_by(WORKERS) {
+                        let mut bytes = sound.to_vec();
+                        bytes[off] ^= 0xFF;
+                        std::fs::write(&p, &bytes).expect("write");
+                        if bad(off, &p) {
+                            found.push(off);
+                        }
+                    }
+                    found
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect()
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    found.sort_unstable();
+    found
 }
 
 /// `SECURITY.md` puts a panic reachable from a snapshot in scope, and `open`
@@ -47,35 +96,9 @@ fn no_single_byte_flip_panics_a_query() {
         .counts()
         .nodes as u32
         - 1;
-    let dir = std::env::temp_dir().join(format!("aetia-flips-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
-
-    const WORKERS: usize = 8;
-    let panicked: Vec<usize> = std::thread::scope(|s| {
-        let workers: Vec<_> = (0..WORKERS)
-            .map(|w| {
-                let (sound, dir) = (&sound, &dir);
-                s.spawn(move || {
-                    let p = dir.join(format!("{w}.aetia"));
-                    let mut bad = Vec::new();
-                    for off in (w..sound.len()).step_by(WORKERS) {
-                        let mut bytes = sound.clone();
-                        bytes[off] ^= 0xFF;
-                        std::fs::write(&p, &bytes).expect("write");
-                        if catch_unwind(AssertUnwindSafe(|| every_query(&p, last))).is_err() {
-                            bad.push(off);
-                        }
-                    }
-                    bad
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|w| w.join().unwrap())
-            .collect()
+    let panicked = flips_where(&sound, "panic", |_, p| {
+        catch_unwind(AssertUnwindSafe(|| every_query(p, last))).is_err()
     });
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         panicked.is_empty(),
         "a flip at {} of {} offsets panicked a query: {panicked:?}",
@@ -108,4 +131,86 @@ fn a_query_over_a_corrupt_snapshot_refuses_rather_than_answering_short() {
     let said = err.to_string();
     assert!(said.contains("the snapshot is corrupt"), "{said}");
     assert!(said.contains("inspect --verify"), "{said}");
+}
+
+/// The offsets of every section body, read from the file's own table: a
+/// 40-byte header holding the section count at 32, then 40-byte entries holding
+/// an offset at 8 and a length at 16.
+fn section_bodies(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    (0..u32_at(32))
+        .map(|i| 40 + 40 * i)
+        .map(|e| u64_at(e + 8)..u64_at(e + 8) + u64_at(e + 16))
+        .collect()
+}
+
+/// What `--verify` is for: a flip that leaves a legal value, which a query
+/// otherwise answers from. Every byte of every section is refused, by a closure
+/// and by a path; alignment padding holds nothing and is not covered.
+#[test]
+fn a_verified_query_refuses_a_flip_anywhere_in_a_section() {
+    let sound = std::fs::read(snapshot(FIXTURE)).expect("fixture");
+    let bodies = section_bodies(&sound);
+    let answered = flips_where(&sound, "verify", |off, p| {
+        bodies.iter().any(|b| b.contains(&off))
+            && (closure_verifying(p, QueryKind::Why, "node:0", Format::Json, true).is_ok()
+                || run_path_query(p, "node:0", "node:1", "0", Format::Json, false, true).is_ok())
+    });
+    assert!(answered.is_empty(), "answered over a flip at {answered:?}");
+
+    // The premise: without the flag some of the same bytes are answered from,
+    // differently. If this ever finds none, the flag has nothing to add.
+    let honest = closure(&snapshot(FIXTURE), QueryKind::Why, "node:0", Format::Json).unwrap();
+    let wrong = flips_where(&sound, "unverified", |_, p| {
+        closure(p, QueryKind::Why, "node:0", Format::Json).is_ok_and(|a| a != honest)
+    });
+    assert!(!wrong.is_empty());
+}
+
+/// Every format of both query shapes says whether the check was made, and the
+/// flag changes nothing else about an answer.
+#[test]
+fn every_answer_says_whether_its_snapshot_was_verified() {
+    let p = snapshot(FIXTURE);
+    let ask = |format, verify| {
+        [
+            closure_verifying(&p, QueryKind::Why, "node:0", format, verify).unwrap(),
+            run_path_query(&p, "node:0", "node:1", "0", format, false, verify)
+                .unwrap()
+                .0,
+        ]
+    };
+    const NO: &str =
+        "verified: no (section checksums were NOT checked; pass --verify to check them)";
+    const YES: &str = "verified: every section checksum matches";
+    for (format, no, yes) in [
+        (Format::Text, NO, YES),
+        (Format::Dot, NO, YES),
+        (Format::Json, "\"verified\": false", "\"verified\": true"),
+        (
+            Format::Graphml,
+            "<data key=\"d_verified\">false</data>",
+            "<data key=\"d_verified\">true</data>",
+        ),
+    ] {
+        for (plain, checked) in ask(format, false).iter().zip(&ask(format, true)) {
+            assert_eq!(plain.matches(no).count(), 1, "{format:?}: {plain}");
+            assert_eq!(&plain.replace(no, yes), checked, "{format:?}");
+        }
+    }
+}
+
+#[test]
+fn every_query_command_takes_verify() {
+    for args in [
+        &["why", "g.aetia", "node:0"][..],
+        &["ancestors", "g.aetia", "node:0"],
+        &["descendants", "g.aetia", "node:0"],
+        &["impact", "g.aetia", "node:0"],
+        &["path", "g.aetia", "node:0", "node:1", "--after", "0"],
+    ] {
+        let line = ["aetia"].iter().chain(args).chain(&["--verify"]);
+        assert!(Cli::try_parse_from(line).is_ok(), "{args:?}");
+    }
 }

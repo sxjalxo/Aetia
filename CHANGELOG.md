@@ -26,8 +26,9 @@ rather than printing an answer. Opening stays O(1); traversal of a 104,110-edge
 closure costs about 18% more, and sound snapshots answer byte for byte as
 before.
 
-A flip that yields a different but legal value is still answered from, as
-`limitations.md` records with its count. Only `inspect --verify` finds those.
+A flip that yields a different but legal value is still answered from by
+default, as `limitations.md` records with its count. Only `--verify` finds
+those.
 
 Library callers: `Graph::check_reads` reports whether an accessor dropped
 anything, and `Graph::try_node` is the checked form of `node`. `SnapshotError`
@@ -50,8 +51,19 @@ Both documents now state it either way. The JSON gained `verified`, moving
 `inspect`’s `schema_version` 7 to 8. `false` means nothing was checked, never
 that a check failed: a failed check exits non-zero and prints no document.
 
-Not covered, and recorded in `limitations.md`: `--verify` exists only on
-`inspect`, so no query answer says whether its snapshot was checked.
+**`why`, `ancestors`, `descendants`, `impact` and `path` take `--verify`.** It
+checksums every section before answering and exits 1 with no answer if one
+fails. It is opt-in, because it reads the whole snapshot where a query reads
+only what it follows: about 45 ms more per query on the E3 snapshot.
+
+Every answer now says whether that was done, with or without the flag, in all
+four formats. Two versions move: the query JSON's `schema_version` 5 to 6, for
+`provenance.verified`, and the GraphML `export_schema_version` 3 to 4, for a
+`verified` graph key. Text gained a `verified:` line after the completeness
+statement and DOT a comment. The snapshot format does not move, so no snapshot
+needs rebuilding. `Graph::verified` is the same fact for library callers.
+
+Not covered, and recorded in `limitations.md`: `eval` has no `--verify`.
 
 The test-only gate that parses the committed GraphML documents now checks the
 key declarations against the model, not only the data against the declarations.

@@ -201,6 +201,7 @@ impl GraphBuilder {
             store: Store::Owned(Box::new(cols)),
             report,
             inconsistent: Default::default(),
+            verified: Default::default(),
         }
     }
 }

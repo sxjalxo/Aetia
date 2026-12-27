@@ -35,6 +35,7 @@ fn run(fixture: &str, kind: QueryKind, selector: &str, format: Format) -> String
         format,
         false,
         false,
+        false,
     )
     .unwrap();
     out
@@ -408,9 +409,16 @@ fn assert_well_formed(xml: &str) -> Parsed {
 }
 
 fn path_graphml(fixture: &str, from: &str, to: &str) -> String {
-    let (out, _) =
-        aetia_cli::run_path_query(&snapshot(fixture), from, to, "0", Format::Graphml, false)
-            .unwrap();
+    let (out, _) = aetia_cli::run_path_query(
+        &snapshot(fixture),
+        from,
+        to,
+        "0",
+        Format::Graphml,
+        false,
+        false,
+    )
+    .unwrap();
     out
 }
 
@@ -708,6 +716,7 @@ fn every_graphml_node_declaration_agrees_with_the_model() {
                 max_depth: None,
             },
             format,
+            false,
             false,
             false,
         )

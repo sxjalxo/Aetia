@@ -1324,6 +1324,7 @@ fn why_doc_of(snapshot: &std::path::Path, selector: &str) -> serde_json::Value {
         aetia_cli::Format::Json,
         false,
         false,
+        false,
     )
     .expect("query");
     serde_json::from_str(&out).expect("valid json")
@@ -1468,6 +1469,7 @@ fn a_query_against_an_empty_graph_is_no_match_not_a_crash() {
                 max_depth: None,
             },
             aetia_cli::Format::Json,
+            false,
             false,
             false,
         )

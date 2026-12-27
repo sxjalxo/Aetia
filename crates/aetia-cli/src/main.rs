@@ -46,6 +46,7 @@ fn main() -> std::process::ExitCode {
             budgets,
             format,
             fail_on_truncated,
+            verify,
             stats,
         } => run_closure_query(
             &snapshot,
@@ -56,6 +57,7 @@ fn main() -> std::process::ExitCode {
             budgets,
             format,
             fail_on_truncated,
+            verify,
             stats,
         ),
         Command::Ancestors {
@@ -66,6 +68,7 @@ fn main() -> std::process::ExitCode {
             budgets,
             format,
             fail_on_truncated,
+            verify,
             stats,
         } => run_closure_query(
             &snapshot,
@@ -76,6 +79,7 @@ fn main() -> std::process::ExitCode {
             budgets,
             format,
             fail_on_truncated,
+            verify,
             stats,
         ),
         Command::Descendants {
@@ -86,6 +90,7 @@ fn main() -> std::process::ExitCode {
             budgets,
             format,
             fail_on_truncated,
+            verify,
             stats,
         } => run_closure_query(
             &snapshot,
@@ -96,6 +101,7 @@ fn main() -> std::process::ExitCode {
             budgets,
             format,
             fail_on_truncated,
+            verify,
             stats,
         ),
         Command::Impact {
@@ -106,6 +112,7 @@ fn main() -> std::process::ExitCode {
             budgets,
             format,
             fail_on_truncated,
+            verify,
             stats,
         } => run_closure_query(
             &snapshot,
@@ -116,6 +123,7 @@ fn main() -> std::process::ExitCode {
             budgets,
             format,
             fail_on_truncated,
+            verify,
             stats,
         ),
         Command::Path {
@@ -125,7 +133,16 @@ fn main() -> std::process::ExitCode {
             after,
             format,
             fail_on_truncated,
-        } => run_path_query(&snapshot, &from, &to, &after, format, fail_on_truncated),
+            verify,
+        } => run_path_query(
+            &snapshot,
+            &from,
+            &to,
+            &after,
+            format,
+            fail_on_truncated,
+            verify,
+        ),
         Command::Bench {
             which,
             out,

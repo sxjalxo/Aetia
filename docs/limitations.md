@@ -842,8 +842,8 @@ Stated here rather than discovered later.
   scoped for every answer rather than qualified for the answers that need it, so
   a build whose every drop named something reads the same bound as one whose
   drops named nothing.
-- **An `inspect` document now says whether its checksums were checked, and a
-  query answer still cannot.** `--verify` checksums every section and the plain
+- **Every `inspect` document and query answer says whether its checksums were
+  checked, and an evaluation document does not.** `--verify` checksums every section and the plain
   form is O(1) by design, which is `design.md` 13’s specification and not a
   defect. The defect was that the output did not say which of the two a reader
   was holding: `--verify` added one text line, so its ABSENCE was the only
@@ -863,8 +863,12 @@ Stated here rather than discovered later.
   never that a check failed, because a failed check exits non-zero and prints no
   document.
 
-  A query answer still says nothing about it: `--verify` exists only on
-  `inspect`.
+  The five query commands take the same flag and state the same thing, in every
+  format: a `verified:` line in text, `provenance.verified` in the JSON
+  (`schema_version` 5 to 6), a `verified` graph key in GraphML
+  (`export_schema_version` 3 to 4) and a comment in DOT. `eval` has no such flag
+  and its document says nothing about it; `inspect --verify` first is the only
+  way to know there.
 - **A query over a corrupt snapshot refuses when it reads an impossible value,
   and answers wrongly when it reads a merely different one.** `open` hashes no
   section body, so a rotted value is first met by the accessor that reads it.
@@ -892,10 +896,12 @@ Stated here rather than discovered later.
 
   **What is NOT fixed: the 1,410.** A flip that turns one legal value into
   another -- a different pid, a different timestamp, a cleared severance mark --
-  cannot be told from a sound one by reading it. Only a checksum can, and no
-  query checks one or has a flag that would. An operator who needs the guarantee
-  runs `inspect --verify` on the snapshot first, and nothing in a query answer
-  records that they did.
+  cannot be told from a sound one by reading it. Only a checksum can, and a
+  query checks none unless given `--verify`. With it, a flip anywhere in any
+  section is refused before the query runs, which a test asserts at every byte
+  of a fixture. It is off by default because it reads the whole file: about
+  45 ms more per query on the E3 snapshot, warm, where a one-node question took
+  64 ms. An answer given without it says so.
 - **`EdgeKind::Delete` is never emitted by the Sysmon adapter, and that is a
   scope reduction.** Sysmon events 23 and 26 (file delete) were cut from the
   branch. Their field names are unconfirmed: the only source was a community fork

@@ -175,6 +175,7 @@ impl Graph {
             })),
             report: IngestReport::default(),
             inconsistent: Default::default(),
+            verified: Default::default(),
         };
         graph.report = graph.read_report()?;
         Ok(graph)
@@ -186,7 +187,8 @@ impl Graph {
     ///
     /// Returns `Ok(())` for a graph that was built rather than opened. That is
     /// a deliberate no-op, not a passing check: an owned graph has never been
-    /// serialized, so there are no checksums to verify.
+    /// serialized, so there are no checksums to verify, and `verified` stays
+    /// false.
     pub fn verify_all(&self) -> Result<(), SnapshotError> {
         let Store::Mapped(m) = &self.store else {
             return Ok(());
@@ -213,6 +215,8 @@ impl Graph {
                 return Err(SnapshotError::CorruptSection { id: entry.id });
             }
         }
+        self.verified
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 

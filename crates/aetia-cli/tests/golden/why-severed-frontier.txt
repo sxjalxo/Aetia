@@ -7,4 +7,5 @@ Pipe [severed frontier]   severance: EVENT_WRITE whose subject was never defined
             File /tmp/payload [target]
 
 complete: false   roots: 0   truncated: 0   severed: 1   nodes: 3   edges: 2
+verified: no (section checksums were NOT checked; pass --verify to check them)
 

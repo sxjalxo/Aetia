@@ -1,6 +1,7 @@
 digraph aetia {
   rankdir=TB;
   node [shape=box];
+  // verified: no (section checksums were NOT checked; pass --verify to check them)
   label="INCOMPLETE: severed";
   labelloc=t;
   n0 [label="Pipe", style=dashed, xlabel="severed frontier: EVENT_WRITE whose subject was never defined"];

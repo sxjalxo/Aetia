@@ -11,4 +11,5 @@ NetworkEndpoint 81.49.200.166:80 [root]
                         File /tmp/vUgefal [target]
 
 complete: true   roots: 1   truncated: 0   severed: 0   nodes: 5   edges: 4
+verified: no (section checksums were NOT checked; pass --verify to check them)
 

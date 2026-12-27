@@ -9,7 +9,7 @@ aetia build    <input>... -o snapshot.aetia [--source cadets|auditd|sysmon] [--s
                [--follow [--follow-idle MS]]
 aetia build    - -o snapshot.aetia --source auditd [--strict] [--limit N] [--no-dedupe]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
-aetia why      snapshot.aetia <selector> [--at T] [--format text|json|dot|graphml]
+aetia why      snapshot.aetia <selector> [--at T] [--verify] [--format text|json|dot|graphml]
 aetia impact   snapshot.aetia <selector> [--at T]
 aetia ancestors | descendants | path
 aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
@@ -234,6 +234,13 @@ empty severed list are not a measure of what the input lost, and the statement
 line says so. How many drops named nothing is not stored in a snapshot; a build
 report is the only place it is said, and `provenance.drops_naming_nothing` in
 the JSON is `null` to state that rather than imply a zero.
+
+Every answer also says whether the snapshot itself was checked. A query opens a
+snapshot without reading all of it, so a damaged byte that still holds a legal
+value is answered from. `--verify`, on `inspect` and on every query command,
+checksums the whole file first and refuses if any section fails; without it the
+answer reads `verified: no`. Use it once on a snapshot that was copied or stored,
+or on every answer that will be published.
 
 For real data, `design.md` Appendix A is the runbook for DARPA TC E3 and
 Appendix C is the same for a Linux audit log you capture yourself. Appendix D
