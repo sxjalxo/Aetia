@@ -843,12 +843,12 @@ Stated here rather than discovered later.
   a build whose every drop named something reads the same bound as one whose
   drops named nothing.
 - **Every `inspect` document and query answer says whether its checksums were
-  checked, and an evaluation document does not.** `--verify` checksums every section and the plain
-  form is O(1) by design, which is `design.md` 13’s specification and not a
-  defect. The defect was that the output did not say which of the two a reader
-  was holding: `--verify` added one text line, so its ABSENCE was the only
-  signal, and the JSON document had no key at all — `--format json` and
-  `--verify --format json` were byte-identical.
+  checked, and an older evaluation document cannot.** `--verify` checksums every
+  section and the plain form is O(1) by design, which is `design.md` 13’s
+  specification and not a defect. The defect was that the output did not say
+  which of the two a reader was holding: `--verify` added one text line, so its
+  ABSENCE was the only signal, and the JSON document had no key at all —
+  `--format json` and `--verify --format json` were byte-identical.
 
   Measured on a 267,824-byte CADETS snapshot with one byte flipped at a time:
   **40 of 41 single-byte flips were read with exit 0**, and one of them changed
@@ -866,9 +866,16 @@ Stated here rather than discovered later.
   The five query commands take the same flag and state the same thing, in every
   format: a `verified:` line in text, `provenance.verified` in the JSON
   (`schema_version` 5 to 6), a `verified` graph key in GraphML
-  (`export_schema_version` 3 to 4) and a comment in DOT. `eval` has no such flag
-  and its document says nothing about it; `inspect --verify` first is the only
-  way to know there.
+  (`export_schema_version` 3 to 4) and a comment in DOT.
+
+  `eval` has no flag, because it always checks: it reads the whole file to
+  fingerprint it, so there was no O(1) open to protect. Before it did, flipping
+  each section byte of a 4,608-byte fixture snapshot in turn gave 1,126 that
+  were scored, and 49 of those changed the aggregate and still exited 0. Its
+  document gained no key and stays at `schema_version` 3, so a document written
+  before this change looks the same as one written after.
+  `inputs.snapshot_fingerprint` is what settles an older one: `inspect --verify`
+  on the snapshot it names, or a second run.
 - **A query over a corrupt snapshot refuses when it reads an impossible value,
   and answers wrongly when it reads a merely different one.** `open` hashes no
   section body, so a rotted value is first met by the accessor that reads it.

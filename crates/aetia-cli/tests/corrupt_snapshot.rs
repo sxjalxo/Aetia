@@ -4,8 +4,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 use aetia_cli::{
-    inspect, run_closure_query, run_path_query, BudgetArgs, Cli, CliError, ExitCode, Format,
-    InspectFormat, QueryKind,
+    inspect, run_closure_query, run_eval, run_path_query, BudgetArgs, Cli, CliError, ExitCode,
+    Format, InspectFormat, QueryKind,
 };
 use clap::Parser;
 use common::snapshot;
@@ -213,4 +213,24 @@ fn every_query_command_takes_verify() {
         let line = ["aetia"].iter().chain(args).chain(&["--verify"]);
         assert!(Cli::try_parse_from(line).is_ok(), "{args:?}");
     }
+}
+
+/// A recall figure is the number that gets published, so `eval` checks every
+/// section itself rather than offering to. Before it did, 1,126 of these flips
+/// were scored, and 49 changed the aggregate and still exited 0.
+#[test]
+fn eval_refuses_a_flip_anywhere_in_a_section_and_writes_no_document() {
+    let labels = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/fixture-wget-drop.json");
+    let sound = std::fs::read(snapshot(FIXTURE)).expect("fixture");
+    let bodies = section_bodies(&sound);
+    let scored = flips_where(&sound, "eval", |off, p| {
+        let out = p.with_extension(format!("{off}.json"));
+        bodies.iter().any(|b| b.contains(&off))
+            && (run_eval(p, &labels, Some(&out), InspectFormat::Json).is_ok() || out.exists())
+    });
+    assert!(
+        scored.is_empty(),
+        "{} flips scored: {scored:?}",
+        scored.len()
+    );
 }
