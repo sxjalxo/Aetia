@@ -67,8 +67,37 @@ pub fn run_closure_query(
     stats: bool,
 ) -> Result<(String, ExitCode), CliError> {
     let g = Graph::open(snapshot)?;
+    let answer = closure_answer(
+        &g,
+        kind,
+        selector,
+        node,
+        at,
+        budgets,
+        format,
+        fail_on_truncated,
+        stats,
+    );
+    // Ahead of the answer's own error: on a corrupt snapshot "no match" can
+    // mean the match was dropped, and that is not the query finding nothing.
+    g.check_reads()?;
+    answer
+}
+
+#[allow(clippy::too_many_arguments)] // `run_closure_query`'s, with the graph opened
+fn closure_answer(
+    g: &Graph,
+    kind: QueryKind,
+    selector: &str,
+    node: Option<u32>,
+    at: Option<&str>,
+    budgets: BudgetArgs,
+    format: Format,
+    fail_on_truncated: bool,
+    stats: bool,
+) -> Result<(String, ExitCode), CliError> {
     let sel = Selector::parse(selector)?;
-    let targets = resolve(&g, &sel, node)?;
+    let targets = resolve(g, &sel, node)?;
     let matched = targets.len();
 
     let mut rendered = String::new();
@@ -83,27 +112,27 @@ pub fn run_closure_query(
     for target in targets {
         let when = match at {
             Some(text) => parse_time(text)?,
-            None if kind.is_forward() => default_forward_observation_time(&g, target),
-            None => default_observation_time(&g, target),
+            None if kind.is_forward() => default_forward_observation_time(g, target),
+            None => default_observation_time(g, target),
         };
         let sg = match kind {
-            QueryKind::Why => why(&g, target, when, budgets.into()),
-            QueryKind::Ancestors => ancestors(&g, target, when, budgets.into()),
-            QueryKind::Descendants => descendants(&g, target, when, budgets.into()),
-            QueryKind::Impact => impact(&g, target, when, budgets.into()),
+            QueryKind::Why => why(g, target, when, budgets.into()),
+            QueryKind::Ancestors => ancestors(g, target, when, budgets.into()),
+            QueryKind::Descendants => descendants(g, target, when, budgets.into()),
+            QueryKind::Impact => impact(g, target, when, budgets.into()),
         };
         complete &= sg.complete;
 
         match format {
             Format::Text => {
-                rendered.push_str(&render_text_subgraph(&g, &sg, kind, selector, matched))
+                rendered.push_str(&render_text_subgraph(g, &sg, kind, selector, matched))
             }
-            Format::Json => json_results.push(subgraph_json(&g, &sg, kind, selector)),
-            Format::Dot => rendered.push_str(&render_dot_subgraph(&g, &sg)),
+            Format::Json => json_results.push(subgraph_json(g, &sg, kind, selector)),
+            Format::Dot => rendered.push_str(&render_dot_subgraph(g, &sg)),
             Format::Graphml => {
                 let index = graphml_graphs.len();
                 graphml_graphs.push(graphml_subgraph(
-                    &g,
+                    g,
                     &sg,
                     kind,
                     selector,
@@ -131,7 +160,7 @@ pub fn run_closure_query(
         }
     }
     if format == Format::Json {
-        rendered = wrap_json_results(&g, json_results);
+        rendered = wrap_json_results(g, json_results);
     }
     if format == Format::Graphml {
         rendered = wrap_graphml_graphs(graphml_graphs, graphml_replaced.total());
@@ -157,10 +186,24 @@ pub fn run_path_query(
     fail_on_truncated: bool,
 ) -> Result<(String, ExitCode), CliError> {
     let g = Graph::open(snapshot)?;
+    let answer = path_answer(&g, from, to, after, format, fail_on_truncated);
+    // As in `run_closure_query`: a corrupt read outranks whatever it produced.
+    g.check_reads()?;
+    answer
+}
+
+fn path_answer(
+    g: &Graph,
+    from: &str,
+    to: &str,
+    after: &str,
+    format: Format,
+    fail_on_truncated: bool,
+) -> Result<(String, ExitCode), CliError> {
     let start_at: Timestamp = parse_time(after)?;
 
-    let from_nodes = resolve(&g, &Selector::parse(from)?, None)?;
-    let to_nodes = resolve(&g, &Selector::parse(to)?, None)?;
+    let from_nodes = resolve(g, &Selector::parse(from)?, None)?;
+    let to_nodes = resolve(g, &Selector::parse(to)?, None)?;
 
     // A selector may name several entities, and this query answers for ONE
     // pair. Reporting the counts is what keeps that honest: `node:<id>`
@@ -192,7 +235,7 @@ pub fn run_path_query(
     let mut stats = aetia_query::QueryStats::default();
     for a in &from_nodes {
         for b in &to_nodes {
-            let ans = path_query(&g, *a, *b, start_at);
+            let ans = path_query(g, *a, *b, start_at);
             complete &= ans.complete;
             severed_at.extend(ans.severed_at);
             stats.frontier_pops += ans.stats.frontier_pops;
@@ -219,10 +262,10 @@ pub fn run_path_query(
     // emitting a sentence under `--format json` left a consumer unable to
     // tell "no route exists" from "the tool broke", both at exit 0.
     let rendered = match format {
-        Format::Graphml => render_graphml_path(&g, &q, &answer),
-        Format::Text => render_text_path(&g, &q, &answer),
-        Format::Json => render_json_path(&g, &q, &answer),
-        Format::Dot => render_dot_path(&g, &q, &answer),
+        Format::Graphml => render_graphml_path(g, &q, &answer),
+        Format::Text => render_text_path(g, &q, &answer),
+        Format::Json => render_json_path(g, &q, &answer),
+        Format::Dot => render_dot_path(g, &q, &answer),
     };
     let code = if fail_on_truncated && !answer.complete {
         ExitCode::Incomplete

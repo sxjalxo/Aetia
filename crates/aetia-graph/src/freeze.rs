@@ -200,6 +200,7 @@ impl GraphBuilder {
         Graph {
             store: Store::Owned(Box::new(cols)),
             report,
+            inconsistent: Default::default(),
         }
     }
 }

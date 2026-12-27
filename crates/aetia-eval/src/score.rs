@@ -53,7 +53,7 @@ impl AddrIndex {
         let mut by_ip_port: HashMap<(String, u16), Vec<NodeId>> = HashMap::new();
         for i in 0..g.counts().nodes {
             let id = NodeId(i as u32);
-            let n = g.node(id);
+            let Some(n) = g.try_node(id) else { continue };
             // An address pairs with its OWN port: a local address with the
             // local port, a remote address with the remote port.
             for (addr, port) in [
