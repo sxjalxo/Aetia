@@ -69,6 +69,10 @@ beside it** — it is 7 of the file's 36 entities in one of its four scenarios,
 not a verdict on Aetia's retrieval on E3. See [Limitations](limitations.md) and
 `design.md` §9 and §10.
 
+A second label file, `../eval/cadets-e5.json`, covers both CADETS attacks in the E5
+trace: 12 of 12 in 2 of 2 scenarios, over 24 of its 122 files. [The E5
+run](e5-run.md#the-attacks) has the result sizes and what bounds them.
+
 Having a measurement mechanism is not the same as having measured, so the two
 are tabulated apart:
 

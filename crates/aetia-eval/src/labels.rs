@@ -841,6 +841,26 @@ mod tests {
         assert!(l.scenarios.iter().map(|s| s.entities.len()).sum::<usize>() > 0);
     }
 
+    /// The E5 file holds both CADETS attacks and leaves neither out. The one
+    /// absence it asserts is the address the implants were not built to reach.
+    #[test]
+    fn the_committed_e5_label_file_covers_both_attacks() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/cadets-e5.json");
+        let l = load(&p).expect("the committed ground truth must load under the current schema");
+        assert_eq!(l.schema_version, LABEL_SCHEMA_VERSION);
+        let ids: Vec<&str> = l.scenarios.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["9.3", "10.4"]);
+        assert!(l.scenarios.iter().all(|s| s.coverage == Coverage::Expected));
+        let absent: Vec<&str> = l
+            .scenarios
+            .iter()
+            .flat_map(|s| &s.entities)
+            .filter(|e| e.outcome == Outcome::Absent)
+            .map(|e| e.selector.as_str())
+            .collect();
+        assert_eq!(absent, ["addr:108.192.100.31"]);
+    }
+
     /// Which scenarios the committed ground truth declares uncovered is an
     /// editorial claim about the DARPA E3 trace, evidenced per scenario in
     /// section 9 and resolved anchor by anchor before it was made. The loader's

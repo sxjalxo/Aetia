@@ -123,8 +123,9 @@ Stated here rather than discovered later.
   That third bound is still a **reading** of the ground-truth report rather than
   a measurement: the run evaluated none of the three scenarios it bears on.
 
-  **The run exercised no absence assertion, and this dataset cannot supply
-  one.** All seven of §3.1's labels are `present`; the file's only `absent`
+  **The E3 run exercised no absence assertion, and that dataset cannot supply
+  one.** E5 supplied one, of the weaker kind: an address the report says the
+  implants were not built to reach, and which the trace does not hold. All seven of §3.1's labels are `present`; the file's only `absent`
   label belongs to §3.8, which is declared outside the dataset's coverage. That
   is not a pending transcription task. Absence here is scoped to a scenario's
   closure, so exercising it needs either an entity the report names and the
@@ -505,8 +506,8 @@ Stated here rather than discovered later.
   **The original clause survives for CDM20 and is still unmeasured.** CDM20's
   named socket subtypes -- `IPC_OBJECT_SOCKET_PATHNAME`,
   `IPC_OBJECT_PIPE_NAMED`, `IPC_OBJECT_SOCKET_ABSTRACT` -- are objects an event
-  could name a real path for, and that path would still be discarded. The one E5
-  file read holds none of the three, so whether it happens is not known, and the
+  could name a real path for, and that path would still be discarded. The E5
+  files read hold none of the three, so whether it happens is not known, and the
   adapter was not given behaviour for a case no trace has shown.
 
   **The cost of the reading, stated.** Angle brackets are legal in a FreeBSD
@@ -564,8 +565,8 @@ Stated here rather than discovered later.
   **What this is not** is a mapping. No edge is emitted, nothing says what moved
   or which way, and the three remain in the unsupported breakdown. An analyst
   learns that a flow was lost at this node and must go to the trace to learn
-  what it was. All three are CDM20-only event types and the one E5 file read
-  holds none, so this is measured on a fixture and on no real data.
+  what it was. All three are CDM20-only event types and the E5 files read
+  hold none, so this is measured on a fixture and on no real data.
 - **An event on a refused object reports that the object was never defined.**
   A record the adapter refuses as a gap, such as a netlink `IpcObject` or a
   thread, is not indexed, so an event naming it is counted `whose object was
@@ -646,12 +647,19 @@ Stated here rather than discovered later.
   checked against its records, because there is nothing in them to check. With
   neither a namespace nor that field, the release settled at open stands on
   nothing.
-- **One CDM20 file has been read, and no attack in it.** [The E5 run](e5-run.md)
-  covers the first of 122 files, which ends nine days before the first CADETS
-  attack, so there is no recall figure for CDM20. It holds unnamed pipes and
-  socket pairs and none of the other `IpcObject` subtypes, no thread, and no
+- **24 of the 122 E5 files have been read.** They hold both CADETS attacks, and 28%
+  of their events name something defined in a file that was not read
+  ([the E5 run](e5-run.md#the-attacks)). They hold unnamed pipes and socket pairs
+  and none of the other `IpcObject` subtypes, no thread, and no
   `UnknownProvenanceNode`, so those are still read from fixtures and unit tests
   only.
+- **An anchor cannot say when or where.** A label file selects by path, address,
+  pid or UUID, and every match is scored. On E5 the first attack's address was
+  used again that night on a third host, so that scenario's result is 266,783
+  nodes where the attack itself is 8.
+- **A CDM20 process has no command line.** CDM20 gives it on the event that runs a
+  program and not on the process, and the reader does not take it from there, so
+  every E5 process is shown as `(unknown)`.
 - **CDM group membership is unread, not unrepresentable.** `Principal` in
   `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
   CADETS adapter reads none of it, so a `Group` node is only ever created by

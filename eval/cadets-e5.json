@@ -1,0 +1,166 @@
+{
+  "schema_version": 2,
+  "dataset": {
+    "name": "darpa-tc-e5-cadets",
+    "source": "TA51_Final_report_E5.pdf",
+    "sections": [
+      "9.3",
+      "10.4"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "9.3",
+      "date": "2019-05-16",
+      "name": "nginx backdoor, connection lost",
+      "entities": [
+        {
+          "selector": "addr:128.55.12.167",
+          "as_written": "The malformed HTTP POST was sent from 128.55.12.167 and resulted in C2 to 4.21.51.250:80.",
+          "role": "entry",
+          "outcome": "present",
+          "note": "The machine every POST in this section came from. Bare form, because the report never gives the source port."
+        },
+        {
+          "selector": "addr:98.23.182.25:80",
+          "as_written": "[eth0:1117] 98.23.182.25:80 -> 128.55.12.167:8117",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The server the implant was fetched from. Section 9.2 lists `[eth0:1117] 98.23.182.25:80 -> 128.55.12.167:8117`, and the shellcode server in the event log listens on port 8117. The report does not write the two together, so this is a reading of both."
+        },
+        {
+          "selector": "addr:4.21.51.250:80",
+          "as_written": "The malformed HTTP POST was sent from 128.55.12.167 and resulted in C2 to 4.21.51.250:80.",
+          "role": "c2",
+          "outcome": "present",
+          "note": "Also the anchor, so finding it says only that the anchor resolved."
+        },
+        {
+          "selector": "addr:128.55.12.51:80",
+          "as_written": "cat http_post_ca51 | nc 128.55.12.51 80",
+          "role": "target",
+          "outcome": "present",
+          "note": "nginx's own address on ta1-cadets-1, the host that called back. The narrative says ta1-cadets-2 was the one exploited, but the console in the event log answers `hostname` with ta1-cadets-1, and the log is followed. The attempts on 128.55.12.75 got no connection, so nothing in the report ties them to this anchor and they carry no label. An inbound connection holds both ends, so this label and the entry can be met by one node."
+        }
+      ],
+      "anchors": [
+        {
+          "kind": "why",
+          "selector": "addr:4.21.51.250:80"
+        },
+        {
+          "kind": "descendants",
+          "selector": "addr:4.21.51.250:80"
+        }
+      ]
+    },
+    {
+      "id": "10.4",
+      "date": "2019-05-17",
+      "name": "nginx backdoor, /etc/passwd read on both hosts",
+      "entities": [
+        {
+          "selector": "addr:128.55.12.167",
+          "as_written": "The malformed HTTP POST was sent from 128.55.12.167 and resulted in C2 to 128.55.12.233:80.",
+          "role": "entry",
+          "outcome": "present",
+          "note": "The machine every POST in this section came from. Bare form, because the report never gives the source port."
+        },
+        {
+          "selector": "addr:98.23.182.25:80",
+          "as_written": "using 98.23.182.25:80 to download Drakon APT",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The server the implant was fetched from, written as a pair."
+        },
+        {
+          "selector": "addr:128.55.12.233:80",
+          "as_written": "The malformed HTTP POST was sent from 128.55.12.167 and resulted in C2 to 128.55.12.233:80.",
+          "role": "c2",
+          "outcome": "present",
+          "note": "Also the anchor, so finding it says only that the anchor resolved. Both hosts connected to it."
+        },
+        {
+          "selector": "addr:128.55.12.167:8888",
+          "as_written": "we used a Drakon APT with the wrong address, 128.55.12.167:8888",
+          "role": "c2",
+          "outcome": "present",
+          "note": "Where the first two implants on ta1-cadets-1 connected by mistake. The same nginx worker may have served the later request, which is what would make this part of the history of the final connection. The report does not say so."
+        },
+        {
+          "selector": "path:/etc/passwd",
+          "as_written": "exfil'ing /etc/password from both hosts",
+          "role": "target",
+          "outcome": "present",
+          "note": "The narrative writes `password`. The commands are `cd etc` and `cat passwd`, and the output is the file."
+        },
+        {
+          "selector": "pid:29481",
+          "as_written": "[*] pid: 29481",
+          "role": "target",
+          "outcome": "present",
+          "note": "The answer to `getpid` on ta1-cadets-2: the exploited nginx worker."
+        },
+        {
+          "selector": "addr:128.55.12.75:80",
+          "as_written": "cat http_post_ca75 | nc 128.55.12.75 80",
+          "role": "target",
+          "outcome": "present",
+          "note": "nginx's own address on ta1-cadets-2. An inbound connection holds both ends, so this label and the entry can be met by one node."
+        },
+        {
+          "selector": "addr:128.55.12.51:80",
+          "as_written": "cat http_post_ca51   | nc 128.55.12.51 80",
+          "role": "target",
+          "outcome": "present",
+          "note": "nginx's own address on ta1-cadets-1. The log breaks this line over two."
+        },
+        {
+          "selector": "addr:128.55.12.75:34919",
+          "as_written": "128.55.12.75:34919 -->  128.55.12.233:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The local end of the connection from ta1-cadets-2. The same connection as 128.55.12.233:80, named by its other end."
+        },
+        {
+          "selector": "addr:128.55.12.51:35518",
+          "as_written": "128.55.12.51:35518 -->  128.55.12.233:80",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The local end of the connection from ta1-cadets-1."
+        },
+        {
+          "selector": "addr:128.55.12.51:31245",
+          "as_written": "128.55.12.51:31245 --> 128.55.12.167:8888",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The local end of the first connection to the wrong address."
+        },
+        {
+          "selector": "addr:128.55.12.51:29938",
+          "as_written": "128.55.12.51:29938 -->  128.55.12.167:8888",
+          "role": "c2",
+          "outcome": "present",
+          "note": "The local end of the second connection to the wrong address."
+        },
+        {
+          "selector": "addr:108.192.100.31",
+          "as_written": "108.192.100.31:80 for C2. That failed, though",
+          "role": "c2",
+          "outcome": "absent",
+          "note": "The implants were meant to connect here. The note that follows says they were built with 128.55.12.167:8888 instead, so no connection to this address should exist. A pass is weak evidence: an address that nothing contacted leaves no record, and neither would a misspelt one."
+        }
+      ],
+      "anchors": [
+        {
+          "kind": "why",
+          "selector": "addr:128.55.12.233:80"
+        },
+        {
+          "kind": "descendants",
+          "selector": "addr:128.55.12.233:80"
+        }
+      ]
+    }
+  ]
+}

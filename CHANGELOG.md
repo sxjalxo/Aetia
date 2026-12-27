@@ -25,6 +25,9 @@ below; one made from CDM18 gains only a few file names.
     writes to the one that reads. Sends and receives on them are edges too.
   - Most files had no name, because the path is on the event that opens a file.
     `path:` now finds them. On E3 this names 81 more files and changes no other.
+- **Both CADETS attacks in E5 are evaluated,** over 240,000,000 records from 24 of its
+  122 files: 12 of 12 labelled entities in 2 of 2 scenarios. The labels are in
+  `eval/cadets-e5.json`.
 - **Creating an unnamed pipe or a socket pair on CDM20 no longer makes an answer
   incomplete,** as it already did not on CDM18.
 - **A crafted `.evtx` can no longer fill memory.** A template can write one value
