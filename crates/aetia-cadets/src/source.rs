@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use aetia_model::{
-    Attribution, EntityId, Event, Fidelity, FidelityError, NodeKind, Severed, Source, SourceError,
-    Timestamp,
+    Attribution, EntityId, EntityRef, Event, Fidelity, FidelityError, NodeKind, Severed, Source,
+    SourceError, Timestamp,
 };
 
 use crate::events::edge_for;
@@ -105,6 +106,7 @@ impl Source for CadetsSource {
             base: 0,
             stream: None,
             opened: None,
+            sent: HashSet::new(),
         }
     }
 
@@ -120,6 +122,14 @@ impl Source for CadetsSource {
     }
 }
 
+/// An entity with more text than this gives it to its first event only.
+///
+/// An event carries both its entities whole, and the graph keeps the first
+/// value it is given, so repeating them is only a cost. With a command line of
+/// megabytes, copied for every event of its process, it is the cost of the file
+/// squared: 5 MB took six seconds, and 50 MB would have taken ten minutes.
+const LONG_TEXT: usize = 4096;
+
 pub struct EventIter<'a> {
     index: &'a KindIndex,
     /// Every input's release, which pass one held them all to. Carried here
@@ -133,9 +143,20 @@ pub struct EventIter<'a> {
     base: u64,
     stream: Option<std::iter::Take<RecordStream>>,
     opened: Option<SourceError>,
+    /// Entities with long text that an event has already carried.
+    sent: HashSet<EntityId>,
 }
 
 impl EventIter<'_> {
+    /// The entity as an event carries it: see `LONG_TEXT`. Only for an event
+    /// that will be yielded, since the graph has to be given the text once.
+    fn mention(&mut self, e: &EntityRef) -> EntityRef {
+        if e.attrs.text_len() > LONG_TEXT && !self.sent.insert(e.id) {
+            return EntityRef::new(e.id, e.kind);
+        }
+        e.clone()
+    }
+
     /// Puts a read error's offset in trace coordinates, the same as every
     /// ordinal this iterator reports. `RecordStream` numbers records within
     /// one file, and its message names that local ordinal too, so both are
@@ -457,7 +478,7 @@ impl EventIter<'_> {
     /// creator can only be a process that shares the pipe by inheritance or by
     /// receiving its descriptor over a channel whose own events attribute.
     fn map_event(
-        &self,
+        &mut self,
         ordinal: u64,
         record: &apache_avro::types::Value,
     ) -> Result<Event, SourceError> {
@@ -502,13 +523,14 @@ impl EventIter<'_> {
         };
         let attributed = || attribution_for(ty, subject_id, object_id);
 
-        let subject = self.index.entity(subject_id).ok_or_else(|| {
+        let index = self.index;
+        let subject = index.entity(subject_id).ok_or_else(|| {
             unsupported(
                 format!("{ty} whose subject was never defined"),
                 attributed(),
             )
         })?;
-        let object = self.index.entity(object_id).ok_or_else(|| {
+        let object = index.entity(object_id).ok_or_else(|| {
             unsupported(format!("{ty} whose object was never defined"), attributed())
         })?;
 
@@ -558,16 +580,13 @@ impl EventIter<'_> {
             ));
         };
 
-        let mut src = if subject_is_src {
-            subject.clone()
+        let (from, to) = if subject_is_src {
+            (subject, object)
         } else {
-            object.clone()
+            (object, subject)
         };
-        let mut dst = if subject_is_src {
-            object.clone()
-        } else {
-            subject.clone()
-        };
+        let mut src = self.mention(from);
+        let mut dst = self.mention(to);
 
         // The object's path is the only route by which a file gets a name:
         // CDM18's FileObject carries no path field at all. `Attr::read`

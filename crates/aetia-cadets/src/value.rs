@@ -134,9 +134,12 @@ pub(crate) fn as_i32(v: &Value) -> Option<i32> {
 }
 
 pub(crate) fn as_enum(v: &Value) -> Option<&str> {
+    /// Longer than any CDM symbol. A symbol is quoted in the reason a record
+    /// was not mapped, and the reasons are kept.
+    const LONGEST: usize = 128;
     match unwrap_union(v) {
         Value::Enum(_, symbol) => Some(symbol.as_str()),
-        Value::String(s) => Some(s.as_str()),
+        Value::String(s) if s.len() <= LONGEST => Some(s.as_str()),
         _ => None,
     }
 }
@@ -370,6 +373,9 @@ mod tests {
             as_enum(&Value::Enum(3, "EVENT_WRITE".into())),
             Some("EVENT_WRITE")
         );
+        let text = |n| Value::String("x".repeat(n));
+        assert!(as_enum(&text(128)).is_some());
+        assert_eq!(as_enum(&text(129)), None, "too long to be a symbol");
     }
 
     #[test]

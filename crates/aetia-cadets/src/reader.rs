@@ -130,6 +130,11 @@ fn check_schema_namespace(schema: &Schema) -> Result<Option<CdmVersion>, String>
     }
 }
 
+/// The most one block may decompress to, and one record allocate. The decoder's
+/// own default is eight times this. A writer starts a new block every few
+/// kilobytes to a few megabytes; the largest in the E3 files is 457 bytes.
+const MAX_BLOCK: usize = 64 * 1024 * 1024;
+
 /// Refuse a schema that asks for unbounded work, before any record is read
 /// under it. See `schema_cost`.
 fn check_schema_cost(schema: &Schema) -> Result<(), SourceError> {
@@ -222,6 +227,9 @@ impl RecordStream {
     /// argument. A raw datum stream does not, and is rejected unless one is
     /// supplied. Yielded `u64`s are zero-based record ordinals, not byte offsets.
     pub fn open(path: &Path, schema: Option<&Path>) -> Result<RecordStream, SourceError> {
+        // Process-wide, and the first caller decides: a program that has set or
+        // used the decoder's limit already keeps the one it has.
+        apache_avro::util::max_allocation_bytes(MAX_BLOCK);
         let mut file = File::open(path).map_err(io)?;
         let mut magic = [0u8; 4];
         let is_container = match file.read_exact(&mut magic) {

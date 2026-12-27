@@ -833,3 +833,131 @@ fn a_non_file_object_path_is_dropped_without_counting_a_loss() {
         "nothing failed to convert, so nothing was a dropped value"
     );
 }
+
+/// `process`, with a command line.
+fn process_running(n: u8, cmdline: &str) -> Value {
+    datum(
+        "Subject",
+        vec![
+            ("uuid", uuid(n)),
+            ("type", Value::String("SUBJECT_PROCESS".into())),
+            ("cid", Value::Long(7)),
+            ("startTimestampNanos", Value::Long(1)),
+            ("cmdLine", Value::String(cmdline.into())),
+        ],
+    )
+}
+
+/// Copying a command line into every event of its process made the cost of a
+/// file the square of its size.
+#[test]
+fn a_long_command_line_is_carried_by_the_first_event_only() {
+    let file = || datum("FileObject", vec![("uuid", uuid(2))]);
+    let write_at = |ts| event("EVENT_WRITE", 1, 2, ts, Some("/tmp/a"));
+    for (name, len, repeated) in [("short.bin", 4_000, true), ("long.bin", 5_000, false)] {
+        let cmdline = "x".repeat(len);
+        let path = write(
+            name,
+            &[
+                process_running(1, &cmdline),
+                file(),
+                // Unusable, so it must not be the one that carries the text.
+                write_at(0),
+                write_at(10),
+                write_at(11),
+            ],
+        );
+        let mut src = CadetsSource::open(&[path], None).expect("open");
+        for pass in 0..2 {
+            let e: Vec<_> = src.events().filter_map(Result::ok).collect();
+            assert_eq!(e.len(), 2, "{name}, pass {pass}");
+            assert_eq!(e[0].src.attrs.cmdline.as_ref(), Some(&cmdline), "{name}");
+            assert_eq!(e[1].src.attrs.cmdline.is_some(), repeated, "{name}");
+            assert_eq!((e[1].src.id, e[1].src.kind), (e[0].src.id, e[0].src.kind));
+            // The object's text is short, so it is whole both times.
+            assert_eq!(e[1].dst.attrs.path.as_deref(), Some("/tmp/a"));
+        }
+    }
+}
+
+/// Written with the codec a compressing tool would use.
+fn write_deflated(name: &str, records: &[Value]) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("aetia-deflated-{name}"));
+    let schema = schema();
+    let mut w = apache_avro::Writer::builder()
+        .schema(&schema)
+        .writer(std::fs::File::create(&path).expect("create"))
+        .codec(apache_avro::Codec::Deflate(Default::default()))
+        .block_size(1 << 20)
+        .build()
+        .expect("writer");
+    for r in records {
+        w.append_value_ref(r).expect("append");
+    }
+    w.flush().expect("flush");
+    path
+}
+
+#[test]
+fn a_compressed_trace_reads_the_same_as_a_plain_one() {
+    let mut records = vec![
+        process_running(1, "sh -c id"),
+        datum("FileObject", vec![("uuid", uuid(2))]),
+    ];
+    records.extend((1..500).map(|ts| event("EVENT_WRITE", 1, 2, ts, Some("/var/log/messages"))));
+    let read = |p| {
+        let mut s = CadetsSource::open(&[p], None).expect("open");
+        s.events().map(|e| e.expect("mapped")).collect::<Vec<_>>()
+    };
+    let (plain, deflated) = (
+        write("plain.bin", &records),
+        write_deflated("honest", &records),
+    );
+    let size = |p: &std::path::Path| std::fs::metadata(p).expect("written").len();
+    assert!(size(&deflated) * 5 < size(&plain), "it did compress");
+    assert_eq!(read(plain), read(deflated));
+}
+
+#[test]
+fn a_compressed_trace_built_to_expand_is_refused() {
+    let long = "x".repeat(200_000);
+    let command = [process_running(1, &long)];
+    // The same through a path, which reaches the graph from the event.
+    let path = [
+        process(1, 7),
+        datum("FileObject", vec![("uuid", uuid(2))]),
+        event("EVENT_WRITE", 1, 2, 10, Some(&long)),
+    ];
+    for (name, records) in [("command", &command[..]), ("path", &path[..])] {
+        let p = write_deflated(name, records);
+        let e = CadetsSource::open(&[p], None).err().expect("refused");
+        assert!(e.to_string().contains("built to expand"), "{name}: {e}");
+        // Uncompressed, the same records are only long.
+        let p = write(&format!("{name}-plain.bin"), records);
+        assert!(CadetsSource::open(&[p], None).is_ok(), "{name}");
+    }
+}
+
+/// One record repeated compresses as well as one letter does, and every copy
+/// of an event leaves an edge.
+#[test]
+fn a_compressed_trace_that_repeats_one_event_is_refused() {
+    let mut records = vec![process(1, 7), datum("FileObject", vec![("uuid", uuid(2))])];
+    // Copies of one value: a record is a map here, and two maps built alike
+    // still encode in different orders.
+    records.extend(vec![event("EVENT_WRITE", 1, 2, 10, None); 50_000]);
+    let path = write_deflated("same-event", &records);
+    let e = CadetsSource::open(&[path], None).err().expect("refused");
+    assert!(e.to_string().contains("built to expand"), "{e}");
+}
+
+#[test]
+fn a_path_repeated_by_many_events_is_counted_once() {
+    let long = "x".repeat(2_000);
+    let mut records = vec![process(1, 7), datum("FileObject", vec![("uuid", uuid(2))])];
+    records.extend((1..400).map(|ts| event("EVENT_WRITE", 1, 2, ts, Some(&long))));
+    let p = write_deflated("repeated", &records);
+    let size = std::fs::metadata(&p).expect("written").len();
+    assert!(size * 16 < 400 * 2_000, "counting each would refuse it");
+    assert!(CadetsSource::open(&[p], None).is_ok());
+}

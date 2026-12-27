@@ -101,6 +101,17 @@ fn a_string_cut_off_by_the_end_of_its_block_is_an_error_and_not_a_null() {
     refused_on_read("cut", &record(r#""string""#), &block);
 }
 
+#[test]
+fn a_record_may_not_ask_for_more_than_sixty_four_megabytes() {
+    let mut block = long(65 << 20);
+    block.extend(b"abc");
+    let e = refused_on_read("large", &record(r#""string""#), &block);
+    assert!(
+        e.contains("67108864"),
+        "the adapter's limit, not the decoder's: {e}"
+    );
+}
+
 /// CDM's `Value` can hold an array of `Value`, so depth is something a genuine
 /// schema permits. This is the same nesting a real record has around it: the
 /// envelope, an event, its parameters, then `depth` values inside one another.

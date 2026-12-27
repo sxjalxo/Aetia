@@ -20,6 +20,34 @@ pub struct NodeAttrs {
     pub username: Option<String>,
 }
 
+impl NodeAttrs {
+    /// The bytes of text held, which is the part of a node an input decides
+    /// the size of.
+    pub fn text_len(&self) -> usize {
+        // Every field is named, so a new one cannot be left out unnoticed.
+        let NodeAttrs {
+            pid: _,
+            ppid: _,
+            cmdline,
+            exe_path,
+            start_ts: _,
+            path,
+            local_addr,
+            local_port: _,
+            remote_addr,
+            remote_port: _,
+            uid: _,
+            gid: _,
+            username,
+        } = self;
+        [cmdline, exe_path, path, local_addr, remote_addr, username]
+            .into_iter()
+            .flatten()
+            .map(String::len)
+            .sum()
+    }
+}
+
 /// Which attribute of a node two events disagreed about. The discriminant
 /// order is `NodeAttrs`'s field declaration order, and `merge_from` sets bit
 /// `as_index()` for a conflict in that field. Reordering either list breaks
