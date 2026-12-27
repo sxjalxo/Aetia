@@ -3405,8 +3405,8 @@ and that is the same structure: an edge INTO the writing process, arriving
 after the write, whose source must not become an ancestor of what was written.
 Translating the property was the point — a third adapter testable only by
 reproducing another's event list would be no independent evidence. It drives
-`map_record` over records built in the test rather than a `.evtx` file, since
-the `evtx` crate reads rather than writes; nothing between a record and an edge
+`map_record` over records built in the test rather than a `.evtx` file, since it
+is about edges and not about the container; nothing between a record and an edge
 is skipped, and the container parser cannot affect a property about edges and
 timestamps.
 
@@ -5473,7 +5473,8 @@ installation writes. It does not read a live channel; streaming is §11.
 
 It evaluates against one file of the EVTX-ATTACK-SAMPLES corpus (50 records),
 which is third-party, GPL-licensed and gitignored, so no `.evtx` is committed
-and the reader has no fixture of real data. The 60 files of the corpus that were
+and the reader has no fixture of real data. `aetia-fixtures` writes `.evtx` files
+of its own for the tests. The 60 files of the corpus that were
 inventoried (it is 278 on disk) were checked for event IDs; that inventory is why the event-ID scope below is what
 it is (D.5).
 
@@ -5677,8 +5678,8 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
 2. **The `Accept` path is unverified against real data.** No inbound event-3
    record was available. `SourceIp`, `SourcePort` and the assumption that Sysmon
    puts the peer in `Source*` when `Initiated=false` come from documentation.
-3. **The `TimeCreated/SystemTime` fallback has never fired.** Every real record
-   carried a usable `UtcTime`.
+3. **The `TimeCreated/SystemTime` fallback has never fired on real data.** Every
+   real record carried a usable `UtcTime`.
 4. **The local side of a connection is discarded by design.** `Connect` discards
    `Source*` and `Accept` discards `Destination*`, including an inbound
    listening port. This is a modelling choice, that the adapter models the peer
@@ -5701,9 +5702,9 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    attribute would settle it — stated without a number, because naming one
    is what let this sentence and its twin in `limitations.md` both go stale. A later rise should be investigated, not dismissed, and that is
    now cheap.
-6. **The reader has thin test coverage.** `write_empty_evtx` and
-   `write_damaged_evtx` are its only exercise, because no `.evtx` may be
-   committed (D.1). Its behaviour on a real file rests on one run.
+6. **The reader is tested over files this project wrote.** No real `.evtx` may be
+   committed (D.1), so the tests share this project's reading of the format. Its
+   behaviour on a real file rests on one run.
 7. **Delete is not emitted at all** (D.5). A graph from this adapter has no
    record of a file being removed, so an absent `Delete` edge is not evidence a
    file survived.

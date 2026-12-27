@@ -28,15 +28,38 @@ pub struct InputCount {
     pub unreadable: u64,
 }
 
+/// How much event text a file may yield, as a multiple of its own size.
+///
+/// Every value of a record Windows wrote takes up its own bytes in the file,
+/// and none grows much on the way to text: UTF-16 to UTF-8 by half at most, a
+/// GUID from 16 bytes to 38, a FILETIME by about three and a half times. But a
+/// record is a template filled with values, and a template may write one value
+/// out any number of times, so a crafted file of a megabyte could put a
+/// gigabyte into the graph. The parser bounds one chunk, not their sum.
+const MAX_EXPANSION: u64 = 8;
+
+/// The bytes of text in a record's `EventData`.
+fn text_len(r: &serde_json::Value) -> u64 {
+    let data = r.pointer("/Event/EventData").and_then(|d| d.as_object());
+    data.into_iter()
+        .flat_map(|d| d.values())
+        .filter_map(|v| v.as_str())
+        .map(|s| s.len() as u64)
+        .sum()
+}
+
 type Records = Box<dyn Iterator<Item = Result<serde_json::Value, RecordError>>>;
 
 /// The `Source::Events` type. Public because `events()` returns it.
 ///
 /// Walks the inputs in the order given, one record at a time, so memory stays
-/// bounded by what one record maps to.
+/// bounded by what one record maps to. What the caller keeps is bounded by the
+/// input: see `MAX_EXPANSION`.
 pub struct EventIter<'a> {
     paths: std::slice::Iter<'a, PathBuf>,
     current: Option<Records>,
+    /// Text the current file may still yield.
+    text_left: u64,
     ids: &'a mut Identities,
     pending: VecDeque<Result<Event, SourceError>>,
 }
@@ -51,11 +74,14 @@ impl Iterator for EventIter<'_> {
             }
             let Some(records) = self.current.as_mut() else {
                 let path = self.paths.next()?;
+                let io = |e: String| SourceError::Io(format!("{}: {e}", path.display()));
+                match std::fs::metadata(path) {
+                    Ok(m) => self.text_left = m.len().saturating_mul(MAX_EXPANSION),
+                    Err(e) => return Some(Err(io(e.to_string()))),
+                }
                 match reader::records(path) {
                     Ok(r) => self.current = Some(Box::new(r)),
-                    Err(e) => {
-                        return Some(Err(SourceError::Io(format!("{}: {e}", path.display()))))
-                    }
+                    Err(e) => return Some(Err(io(e.to_string()))),
                 }
                 continue;
             };
@@ -65,17 +91,33 @@ impl Iterator for EventIter<'_> {
             };
             match rec {
                 Err(e) => {
-                    let offset = match &e {
-                        RecordError::Unreadable { record_id, .. } => *record_id,
-                        RecordError::Unlocated { .. } => 0,
+                    // The id is the offset. Left out of the reason, records
+                    // that failed the same way are counted together.
+                    let (offset, reason) = match e {
+                        RecordError::Unreadable { record_id, detail } => {
+                            (record_id, format!("unreadable: {detail}"))
+                        }
+                        e @ RecordError::Unlocated { .. } => (0, e.to_string()),
                     };
-                    return Some(Err(SourceError::Malformed {
-                        offset,
-                        reason: e.to_string(),
-                    }));
+                    return Some(Err(SourceError::Malformed { offset, reason }));
                 }
                 Ok(v) => match map_record(&v, self.ids) {
-                    Mapped::Events(evs) => self.pending.extend(evs.into_iter().map(Ok)),
+                    // Only this record is refused: a smaller one after it
+                    // may still fit in what is left.
+                    Mapped::Events(evs) => match self.text_left.checked_sub(text_len(&v)) {
+                        Some(left) => {
+                            self.text_left = left;
+                            self.pending.extend(evs.into_iter().map(Ok));
+                        }
+                        None => {
+                            return Some(Err(SourceError::Malformed {
+                                offset: record_id(&v),
+                                reason: format!(
+                                    "the text of its events would pass {MAX_EXPANSION} times the size of its file, which no log that Windows wrote can reach"
+                                ),
+                            }))
+                        }
+                    },
                     Mapped::Unsupported { event_id } => {
                         return Some(Err(SourceError::UnsupportedRecord {
                             kind: format!("sysmon event {event_id}"),
@@ -160,6 +202,7 @@ impl Source for SysmonSource {
         EventIter {
             paths: self.paths.iter(),
             current: None,
+            text_left: 0,
             ids: &mut self.ids,
             pending: VecDeque::new(),
         }

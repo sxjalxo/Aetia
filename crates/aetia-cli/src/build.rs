@@ -179,7 +179,7 @@ fn ingest_and_write<S: Source>(
     }
     builder.set_inputs(inputs);
 
-    let reasons = ingest(source.events(), &mut builder, strict)?;
+    let (reasons, malformed) = ingest(source.events(), &mut builder, strict)?;
     // Decided AFTER the pass, for an input whose stop reason is not knowable
     // before it. Sound because the borrow `source.events()` took ends with
     // the statement above -- `source.fidelity()` below relies on the same
@@ -218,6 +218,7 @@ fn ingest_and_write<S: Source>(
     Ok(Ingested {
         graph,
         reasons,
+        malformed,
         drops_without_attribution,
     })
 }
@@ -228,9 +229,57 @@ fn ingest_and_write<S: Source>(
 struct Ingested {
     graph: Graph,
     reasons: BTreeMap<String, u64>,
+    /// Why records were malformed. Printed for Sysmon: CADETS reports its own,
+    /// and auditd yields none.
+    malformed: Malformed,
     /// Drops that named nothing, so the severance figures could not move for
     /// them. Build report only.
     drops_without_attribution: u64,
+}
+
+/// Why records were malformed, for the first few distinct reasons.
+#[derive(Debug, Default)]
+struct Malformed {
+    /// How many records gave each reason, and the offset of the first.
+    by_reason: BTreeMap<String, (u64, u64)>,
+    /// Records whose reason did not fit in the map.
+    others: u64,
+}
+
+impl Malformed {
+    /// A reason can quote the input, so a hostile one can make every reason
+    /// different. The count is exact whatever this holds.
+    const MAX_REASONS: usize = 10;
+
+    fn note(&mut self, e: SourceError) {
+        let (offset, reason) = match e {
+            SourceError::Malformed { offset, reason } => (offset, reason),
+            e => (0, e.to_string()),
+        };
+        if let Some((n, _)) = self.by_reason.get_mut(&reason) {
+            *n += 1;
+        } else if self.by_reason.len() < Self::MAX_REASONS {
+            self.by_reason.insert(reason, (1, offset));
+        } else {
+            self.others += 1;
+        }
+    }
+
+    fn render(&self) -> String {
+        let mut s = String::new();
+        for (reason, (n, first)) in &self.by_reason {
+            // Offset 0 is a failure that named no record.
+            let first = match first {
+                0 => String::new(),
+                r => format!(" (first at record {r})"),
+            };
+            let _ = writeln!(s, "  malformed records: {n} x {reason}{first}");
+        }
+        if self.others > 0 {
+            let _ = writeln!(s, "  malformed records: {} x other reasons", self.others);
+        }
+        s
+    }
 }
 
 /// `wrote`, node and edge totals, and the two kind breakdowns.
@@ -653,6 +702,7 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         graph,
         reasons,
         drops_without_attribution,
+        ..
     } = ingest_and_write(
         &mut source,
         out,
@@ -823,6 +873,7 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         graph,
         reasons,
         drops_without_attribution,
+        ..
     } = ingest_and_write(
         &mut source,
         out,
@@ -948,6 +999,7 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     let Ingested {
         graph,
         reasons,
+        malformed,
         drops_without_attribution,
     } = ingest_and_write(
         &mut source,
@@ -969,12 +1021,13 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         unreadable,
     );
     s.push_str(&render_graph_report(&graph, drops_without_attribution));
+    s.push_str(&malformed.render());
     s.push_str(&render_unsupported_reasons(&reasons));
     Ok(s)
 }
 
 /// Drive events into the builder. Returns the unsupported-event reasons,
-/// counted verbatim (never parsed). The source bounds itself under `--limit`.
+/// counted verbatim (never parsed), and the malformed ones. The source bounds itself under `--limit`.
 ///
 /// An unsupported record is counted, strict or not. Any other error counts as
 /// malformed, and strict aborts on it and on an event the builder rejects.
@@ -984,8 +1037,9 @@ fn ingest(
     events: impl Iterator<Item = Result<Event, SourceError>>,
     builder: &mut GraphBuilder,
     strict: bool,
-) -> Result<BTreeMap<String, u64>, CliError> {
+) -> Result<(BTreeMap<String, u64>, Malformed), CliError> {
     let mut reasons: BTreeMap<String, u64> = BTreeMap::new();
+    let mut malformed = Malformed::default();
     for item in events {
         match item {
             Ok(event) => {
@@ -1005,10 +1059,11 @@ fn ingest(
                     return Err(CliError::Ingest(format!("malformed record: {e}")));
                 }
                 builder.record_malformed();
+                malformed.note(e);
             }
         }
     }
-    Ok(reasons)
+    Ok((reasons, malformed))
 }
 
 #[cfg(test)]
@@ -1848,6 +1903,66 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         assert!(
             summary.contains("records read: 0   unreadable: 2"),
             "{summary}"
+        );
+        assert!(
+            summary.contains("  malformed records: 2 x unreadable: "),
+            "the two share a cause and the report names it: {summary}"
+        );
+        assert!(summary.contains("(first at record 1)"), "{summary}");
+    }
+
+    #[test]
+    fn a_sysmon_build_reports_what_a_record_lacked() {
+        use aetia_fixtures::sysmon::{write_evtx, Field, Record};
+        let time = ("UtcTime", Field::Text("2026-01-01 00:00:00.000"));
+        let process = ("ProcessGuid", Field::Guid([1; 16]));
+        let record = |data: Vec<(&'static str, Field<'static>)>| Record {
+            event_id: 11,
+            system_time: 1_767_225_600,
+            data,
+        };
+        let target = ("TargetFilename", Field::Text("C:\\x"));
+        let d = tmp("sysmon_lacking");
+        let log = d.join("in.evtx");
+        write_evtx(
+            &log,
+            &[
+                record(vec![time, process, target]),
+                record(vec![time, process]),
+                record(vec![time, process]),
+            ],
+        )
+        .expect("fixture");
+        let summary = build(
+            &[log],
+            &d.join("out.aetia"),
+            SourceKind::Sysmon,
+            BuildOptions::default(),
+        )
+        .expect("lenient succeeds");
+        assert!(summary.contains("nodes: 2   edges: 1"), "{summary}");
+        assert!(
+            summary.contains(
+                "  malformed records: 2 x event 11 has no TargetFilename (first at record 2)\n"
+            ),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn a_reason_per_record_cannot_grow_the_report_without_end() {
+        let mut m = Malformed::default();
+        for i in 1..=1_000 {
+            m.note(SourceError::Malformed {
+                offset: i,
+                reason: format!("reason {i}"),
+            });
+        }
+        let s = m.render();
+        assert_eq!(s.lines().count(), Malformed::MAX_REASONS + 1, "{s}");
+        assert!(
+            s.ends_with("  malformed records: 990 x other reasons\n"),
+            "{s}"
         );
     }
 

@@ -25,11 +25,9 @@
 //!
 //! This drives `map_record`, the adapter's real mapping, over records built
 //! here instead of reading a `.evtx` file. The container parser is bypassed
-//! deliberately: the property under test is about edges and timestamps, the
-//! `evtx` crate reads rather than writes, and the two writers the adapter does
-//! expose produce an empty file or a deliberately damaged one, neither of
-//! which can carry a record that maps. Nothing between a record and an edge is
-//! skipped.
+//! deliberately: the property under test is about edges and timestamps.
+//! `aetia-sysmon`'s `evtx_file` test covers the container. Nothing between a
+//! record and an edge is skipped.
 
 use aetia_graph::{Graph, GraphBuilder};
 use aetia_model::{Fidelity, NodeId, NodeKind, Timestamp};
