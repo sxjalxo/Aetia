@@ -2107,7 +2107,8 @@ in the test that needs it.
    stdin and in a log that changes while it is followed. A run must end in time,
    by exiting with a documented code and without a panic, must say why when it
    fails, and must leave either no snapshot or one that passes its checksums. The
-   damage comes from fixed numbers, so a case is the same one every time. CI runs
+   damage comes from fixed numbers, so a case is the same one every time, but for
+   the timing of a followed log. CI runs
    it on Linux with every other test; the job `damaged-input`, started by hand,
    runs far more cases under a 4 GiB limit.
 

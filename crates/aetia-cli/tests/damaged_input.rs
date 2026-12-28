@@ -12,7 +12,7 @@
 //! why when it fails. A snapshot it wrote must pass its own checksums.
 //!
 //! Each case is damaged by its own number, so a failure names the case, and
-//! its files are kept. `AETIA_DAMAGED_CASES` sets how many cases each test
+//! its files are kept. Only a followed log also depends on timing. `AETIA_DAMAGED_CASES` sets how many cases each test
 //! runs, for a longer look than the suite can afford.
 
 mod common;
@@ -408,9 +408,7 @@ fn cdm20_trace(path: &Path) {
     aetia_cadets::write_ocf(path, &records, &fixtures::cdm20_union_schema()).expect("write");
 }
 
-#[test]
-fn a_damaged_cdm_trace_is_read_or_refused() {
-    let _turn = turn();
+fn cdm_seeds() -> [Seed; 4] {
     let dir = seed_dir("cdm-seeds");
     let own = dir.join("cdm20.bin");
     cdm20_trace(&own);
@@ -418,10 +416,21 @@ fn a_damaged_cdm_trace_is_read_or_refused() {
         own,
         fixtures::synthetic_trace(&dir, 200, 1).expect("trace").0,
         fixtures::envelope_trace(&dir).expect("trace"),
-        fixtures::unix_socket_trace(&dir).expect("trace"),
+        fixtures::pipe_flow_trace(&dir).expect("trace"),
     ]
     .map(|p| container(&p));
     std::fs::remove_dir_all(&dir).expect("clean up");
+    seeds
+}
+
+#[test]
+fn a_damaged_cdm_trace_is_read_or_refused() {
+    let _turn = turn();
+    let seeds = cdm_seeds();
+    // A trace written from an unordered map would not be the same bytes twice,
+    // and the number of a failing case would then name nothing.
+    let again = cdm_seeds();
+    assert!(seeds.iter().zip(&again).all(|(a, b)| a.bytes == b.bytes));
     builds("cdm", "cadets", 200, 25, &seeds);
 }
 
