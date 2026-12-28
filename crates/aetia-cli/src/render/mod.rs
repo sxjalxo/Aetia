@@ -52,10 +52,11 @@ pub fn on_host(g: &Graph, id: NodeId) -> String {
     format!(" on {}", g.node(id).host().unwrap_or("unknown host"))
 }
 
-/// The same, only where it differs from the host of `answer`, the node the head
-/// of the answer names.
+/// The same, but nothing for a node known to be on the host of `answer`, the node
+/// the head of the answer names. An unknown host is never known to be the same.
 pub fn on_other_host(g: &Graph, id: NodeId, answer: NodeId) -> String {
-    if g.node(id).host() == g.node(answer).host() {
+    let host = g.node(id).host();
+    if host.is_some() && host == g.node(answer).host() {
         return String::new();
     }
     on_host(g, id)

@@ -1098,3 +1098,180 @@ fn a_picture_says_the_host_of_each_node() {
         "{out}"
     );
 }
+
+/// `two_hosts` with one more record read from `src` by `dst`.
+fn read_on(b: &mut aetia_graph::GraphBuilder, ts: i64, src: u128, dst: aetia_model::EntityRef) {
+    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeKind, Timestamp};
+    b.push(Event {
+        ts: Timestamp(ts),
+        kind: EdgeKind::Read,
+        src: EntityRef::new(EntityId(src), NodeKind::File),
+        dst,
+        source_offset: 10,
+    });
+}
+
+/// The route between two entities, as `path` prints it.
+fn route_text(g: &aetia_graph::Graph, from: u128, to: u128) -> String {
+    use aetia_model::{EntityId, Timestamp};
+    let node = |e| g.node_by_entity(EntityId(e)).unwrap();
+    let q = aetia_cli::render::PathQuery {
+        from: "from",
+        to: "to",
+        host: None,
+        after: Timestamp(0),
+        from_matches: 1,
+        to_matches: 1,
+    };
+    let a = aetia_query::path(g, node(from), node(to), Timestamp(0));
+    assert!(a.route.is_some(), "a route");
+    aetia_cli::render::text::render_text_path(g, &q, &a)
+}
+
+#[test]
+fn a_node_of_unknown_host_says_so_under_an_answer_of_unknown_host() {
+    use aetia_model::{EntityId, EntityRef, Fidelity, NodeKind};
+    let mut b = aetia_fixtures::two_hosts_builder();
+    let mut middle = EntityRef::new(EntityId(0x31), NodeKind::Process);
+    middle.attrs.pid = Some(7);
+    read_on(&mut b, 4_000, 0x30, middle);
+    read_on(
+        &mut b,
+        4_001,
+        0x30,
+        EntityRef::new(EntityId(0x32), NodeKind::Process),
+    );
+    let g = b.freeze(Fidelity::unqualified());
+    let from = g.node_by_entity(EntityId(0x30)).unwrap();
+    let budgets = aetia_query::Budgets::default();
+    let sg = aetia_query::descendants(&g, from, aetia_model::Timestamp(0), budgets);
+    let kind = QueryKind::Descendants;
+    let out = aetia_cli::render::text::render_text_subgraph(&g, &sg, kind, "x", 1);
+    let line = out
+        .lines()
+        .find(|l| l.contains("Process 7 "))
+        .expect("drawn");
+    let (what, _) = line.split_once(" [").unwrap_or((line, ""));
+    assert!(what.ends_with(" on unknown host"), "{out}");
+}
+
+#[test]
+fn a_severed_node_of_a_route_answer_says_its_host() {
+    use aetia_model::{Attribution, EntityId, Fidelity, Severed};
+    let mut b = aetia_fixtures::two_hosts_builder();
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(0x22),
+            severed: Severed::Outbound,
+        }],
+        "lost",
+    );
+    let out = route_text(&b.freeze(Fidelity::unqualified()), 0x21, 0x23);
+    assert!(
+        out.contains("  severed: Process 100 cat /etc/passwd on alpha (lost)\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_route_marks_only_the_hops_off_the_host_it_starts_on() {
+    use aetia_model::{EntityId, EntityRef, Fidelity, NodeKind};
+    let mut b = aetia_fixtures::two_hosts_builder();
+    read_on(
+        &mut b,
+        4_000,
+        0x23,
+        EntityRef::new(EntityId(0x25), NodeKind::Process),
+    );
+    let out = route_text(&b.freeze(Fidelity::unqualified()), 0x21, 0x25);
+    let hops: Vec<&str> = out
+        .lines()
+        .skip_while(|l| !l.is_empty())
+        .map(str::trim_start)
+        .filter(|l| !l.is_empty() && !l.starts_with("+-"))
+        .collect();
+    assert_eq!(
+        hops,
+        [
+            "File /etc/passwd",
+            "Process 100 cat /etc/passwd",
+            "File /tmp/alpha-only",
+            "Process 100 cat /etc/passwd on beta",
+        ],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_drawn_route_says_the_host_of_each_node() {
+    let path = snapshot("two-hosts");
+    let (from, to) = ("/etc/passwd", "/tmp/alpha-only");
+    let out = run_path_query(&path, from, to, None, "0", Format::Dot, false, false)
+        .unwrap()
+        .0;
+    assert!(
+        out.contains(r#"[label="File /etc/passwd\non alpha""#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"[label="File /tmp/alpha-only\non alpha""#),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_snapshot_of_one_host_prints_no_host() {
+    use aetia_model::{
+        Attribution, EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeKind, Severed, Timestamp,
+    };
+    let build = |host: Option<&str>| {
+        let end = |id, kind, path: &str| {
+            let mut r = EntityRef::new(EntityId(id), kind);
+            r.attrs.path = Some(path.into());
+            r.attrs.host = host.map(Into::into);
+            r
+        };
+        let file = |id, path| end(id, NodeKind::File, path);
+        let tool = || end(2, NodeKind::Process, "/bin/tool");
+        let mut b = aetia_graph::GraphBuilder::new("test", "0.1.0");
+        for (ts, kind, src, dst) in [
+            (1_000, EdgeKind::Read, file(1, "/in"), tool()),
+            (2_000, EdgeKind::Write, tool(), file(3, "/out")),
+        ] {
+            b.push(Event {
+                ts: Timestamp(ts),
+                kind,
+                src,
+                dst,
+                source_offset: ts as u64,
+            });
+        }
+        // So that the route answer lists a severed node too.
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Outbound,
+            }],
+            "lost",
+        );
+        b.freeze(Fidelity::unqualified())
+    };
+    let closure = |g: &aetia_graph::Graph| {
+        let from = g.node_by_entity(EntityId(1)).unwrap();
+        let budgets = aetia_query::Budgets::default();
+        let sg = aetia_query::descendants(g, from, Timestamp(0), budgets);
+        aetia_cli::render::text::render_text_subgraph(g, &sg, QueryKind::Descendants, "/in", 1)
+    };
+    let (one, none) = (build(Some("solo")), build(None));
+    assert_eq!(closure(&one), closure(&none));
+    let route = route_text(&one, 1, 3);
+    assert!(route.contains("  severed: "), "{route}");
+    assert_eq!(route, route_text(&none, 1, 3));
+
+    let dir = std::env::temp_dir().join(format!("aetia-cli-one-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("one-host.aetia");
+    one.write_snapshot(&file).unwrap();
+    let out = aetia_cli::inspect(&file, false, aetia_cli::InspectFormat::Text).unwrap();
+    assert!(out.contains("hosts: 1 (solo: 3 nodes)\n"), "{out}");
+}

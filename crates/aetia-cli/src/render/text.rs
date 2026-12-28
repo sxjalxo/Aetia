@@ -365,18 +365,15 @@ fn completeness_block(g: &Graph, a: &PathAnswer, proven: &str, unproven: &str) -
     let mut out = completeness_statement(a, proven, unproven);
     out.push('\n');
     for n in &a.severed_at {
-        match g.node(*n).severance_reason() {
-            Some(reason) => out.push_str(&format!(
-                "  severed: {}{} ({reason})\n",
-                describe_node(g, *n),
-                on_host(g, *n)
-            )),
-            None => out.push_str(&format!(
-                "  severed: {}{}\n",
-                describe_node(g, *n),
-                on_host(g, *n)
-            )),
-        }
+        let reason = g
+            .node(*n)
+            .severance_reason()
+            .map_or_else(String::new, |r| format!(" ({r})"));
+        out.push_str(&format!(
+            "  severed: {}{}{reason}\n",
+            describe_node(g, *n),
+            on_host(g, *n)
+        ));
     }
     // Beside the claim it bounds: "this absence is proven" is about the ingest,
     // and says nothing of whether the bytes still say what they said.
