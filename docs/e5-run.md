@@ -123,7 +123,23 @@ files: 3,303,535 nodes and 22,493,246 edges, with 101,902,021 events mapped and
 minutes with other work on the machine, and peaked at 10,108 MiB; the peak of the
 earlier build was not measured. The two scenarios give the same recall over 267,569
 and 193,007 nodes, 0.3% and 0.2% more, and the first attack is still answered in 7
-nodes and complete. The figures below are from the earlier build.
+nodes and complete.
+
+**Each node now says which host it is on,** from snapshot format 11. Files 1, 100 and 116
+alone, built on 2026-12-28 at `19788b2`, give the 306,172 nodes and 2,359,718 edges that
+0.8.0 does, compared value by value:
+
+| Host | Nodes |
+|---|---|
+| ta1-cadets-1 | 96,136 |
+| ta1-cadets-2 | 98,808 |
+| ta1-cadets-3 | 111,228 |
+
+`impact path:/etc/passwd` gives three answers, and each now names its host. With `--host
+ta1-cadets-2` it gives one. The snapshot is 199,735,920 bytes against 198,510,992. The
+names come from the first file. The 24-file trace has not been built again at this format.
+
+The figures below are from the first build of all 24 files.
 
 - **The first attack is answered in 7 nodes and is complete.** `why
   addr:4.21.51.250:80` gives the POST, the implant's server, the nginx worker and

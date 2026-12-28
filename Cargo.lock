@@ -56,6 +56,7 @@ dependencies = [
  "aetia-sysmon",
  "apache-avro",
  "clap",
+ "crc32fast",
  "quick-xml",
  "serde",
  "serde_json",

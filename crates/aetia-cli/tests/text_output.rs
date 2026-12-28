@@ -20,6 +20,7 @@ fn why_renders_the_chain_with_evidence_on_every_edge() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         no_budgets(),
         Format::Text,
         false,
@@ -49,6 +50,7 @@ fn the_observation_time_is_echoed_in_the_header() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         no_budgets(),
         Format::Text,
         false,
@@ -69,6 +71,7 @@ fn a_recreated_path_reports_both_matches_separately() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         no_budgets(),
         Format::Text,
         false,
@@ -85,6 +88,7 @@ fn parallel_edges_collapse_in_display_while_the_count_stays_honest() {
         &snapshot("read-storm"),
         QueryKind::Why,
         "pid:700",
+        None,
         None,
         None,
         no_budgets(),
@@ -118,6 +122,7 @@ fn a_truncated_frontier_is_labelled_as_such_not_as_a_root() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         budgets,
         Format::Text,
         false,
@@ -143,6 +148,7 @@ fn an_explicit_observation_time_excludes_the_false_dependency() {
         QueryKind::Why,
         "/tmp/vUgefal",
         None,
+        None,
         Some("4000"),
         no_budgets(),
         Format::Text,
@@ -164,6 +170,7 @@ fn impact_renders_forward_from_the_entry_point() {
         QueryKind::Impact,
         "pid:4721",
         None,
+        None,
         Some("0"),
         no_budgets(),
         Format::Text,
@@ -181,6 +188,7 @@ fn path_renders_the_route_between_two_selectors() {
         &snapshot("wget-drop"),
         "pid:4721",
         "/tmp/vUgefal",
+        None,
         "0",
         Format::Text,
         false,
@@ -192,12 +200,43 @@ fn path_renders_the_route_between_two_selectors() {
     assert_eq!(code.code(), 0);
 }
 
+/// An absence found under `--host` is an absence on that host only.
+#[test]
+fn no_route_says_which_host_was_searched() {
+    let run = |host, format| {
+        run_path_query(
+            &snapshot("two-hosts"),
+            "/tmp/alpha-only",
+            "/etc/passwd",
+            host,
+            "0",
+            format,
+            false,
+            false,
+        )
+        .unwrap()
+        .0
+    };
+    let said = "no path from /tmp/alpha-only to /etc/passwd on host alpha at or after ";
+    let text = run(Some("alpha"), Format::Text);
+    assert!(text.starts_with(said), "{text}");
+    let dot = run(Some("alpha"), Format::Dot);
+    assert!(dot.contains(&format!("label=\"{said}")), "{dot}");
+
+    let plain = "no path from /tmp/alpha-only to /etc/passwd at or after ";
+    let text = run(None, Format::Text);
+    assert!(text.starts_with(plain), "{text}");
+    let dot = run(None, Format::Dot);
+    assert!(dot.contains(&format!("label=\"{plain}")), "{dot}");
+}
+
 #[test]
 fn an_unreachable_path_says_so_and_is_not_an_error() {
     let (out, code) = run_path_query(
         &snapshot("wget-drop"),
         "/tmp/vUgefal",
         "pid:4721",
+        None,
         "0",
         Format::Text,
         false,
@@ -214,6 +253,7 @@ fn a_selector_matching_nothing_exits_with_code_two() {
         &snapshot("wget-drop"),
         QueryKind::Why,
         "/nonexistent",
+        None,
         None,
         None,
         no_budgets(),
@@ -237,6 +277,7 @@ fn ancestors_renders_the_whole_chain_not_just_the_target() {
         &snapshot("wget-drop"),
         QueryKind::Ancestors,
         "/tmp/vUgefal",
+        None,
         None,
         None,
         no_budgets(),
@@ -265,6 +306,7 @@ fn impact_renders_every_node_it_influenced_not_only_the_sink() {
         &snapshot("wget-drop"),
         QueryKind::Impact,
         "pid:4721",
+        None,
         None,
         Some("0"),
         no_budgets(),
@@ -364,6 +406,7 @@ fn a_cycle_upstream_of_the_target_is_not_silently_dropped() {
         "pid:30",
         None,
         None,
+        None,
         no_budgets(),
         Format::Text,
         false,
@@ -389,6 +432,7 @@ fn the_tree_nests_each_hop_deeper_than_its_parent() {
         &snapshot("wget-drop"),
         QueryKind::Why,
         "/tmp/vUgefal",
+        None,
         None,
         None,
         no_budgets(),
@@ -429,6 +473,7 @@ fn an_explicit_at_that_differs_from_the_default_changes_the_result() {
             QueryKind::Why,
             "pid:4991",
             None,
+            None,
             at,
             no_budgets(),
             Format::Text,
@@ -465,6 +510,7 @@ fn an_explicit_at_that_differs_from_the_default_changes_impact_too() {
         QueryKind::Impact,
         "pid:4721",
         None,
+        None,
         Some("2500"),
         no_budgets(),
         Format::Text,
@@ -486,6 +532,7 @@ fn node_narrows_an_ambiguous_selector_to_one_target() {
             QueryKind::Why,
             "/tmp/vUgefal",
             Some(node),
+            None,
             None,
             no_budgets(),
             Format::Text,
@@ -528,6 +575,7 @@ fn path_picks_the_fewest_hops_across_every_resolved_pair() {
         &snap,
         "pid:77",
         "/tmp/target",
+        None,
         "0",
         Format::Text,
         false,
@@ -547,6 +595,7 @@ fn path_over_a_recreated_path_echoes_the_endpoints_it_chose() {
             &snapshot("recreated-path"),
             "pid:4991",
             "/tmp/vUgefal",
+            None,
             after,
             Format::Text,
             false,
@@ -573,6 +622,7 @@ fn path_text_reports_how_many_entities_each_selector_matched() {
         &snapshot("recreated-path"),
         "pid:4991",
         "/tmp/vUgefal",
+        None,
         "0",
         Format::Text,
         false,
@@ -595,6 +645,7 @@ fn a_missing_route_still_reports_the_match_counts() {
         &snapshot("recreated-path"),
         "/tmp/vUgefal",
         "pid:4991",
+        None,
         "0",
         Format::Text,
         false,
@@ -630,6 +681,7 @@ fn an_incomplete_path_exits_three_only_when_asked() {
         &g,
         "pid:100",
         "path:/tmp/island",
+        None,
         "0",
         Format::Text,
         false,
@@ -642,6 +694,7 @@ fn an_incomplete_path_exits_three_only_when_asked() {
         &g,
         "pid:100",
         "path:/tmp/island",
+        None,
         "0",
         Format::Text,
         true,
@@ -662,6 +715,7 @@ fn a_complete_path_exits_zero_even_with_the_flag() {
         &g,
         "path:/etc/shadow",
         "path:/tmp/vUgefal",
+        None,
         "0",
         Format::Text,
         true,
@@ -701,8 +755,17 @@ fn one_incomplete_pair_makes_the_aggregate_incomplete() {
             "outbound edges of the first /tmp/s were dropped",
         );
     });
-    let (out, code) =
-        run_path_query(&g, "path:/tmp/s", "pid:9", "0", Format::Text, true, false).expect("query");
+    let (out, code) = run_path_query(
+        &g,
+        "path:/tmp/s",
+        "pid:9",
+        None,
+        "0",
+        Format::Text,
+        true,
+        false,
+    )
+    .expect("query");
     assert!(
         out.contains("hops: 1"),
         "the later pair found a route: {out}"
@@ -718,8 +781,17 @@ fn an_incomplete_path_says_so_in_text() {
         "path-severed-shallow",
         aetia_fixtures::path_severed_shallow(),
     );
-    let (out, _) =
-        run_path_query(&g, "pid:100", "pid:101", "0", Format::Text, false, false).expect("query");
+    let (out, _) = run_path_query(
+        &g,
+        "pid:100",
+        "pid:101",
+        None,
+        "0",
+        Format::Text,
+        false,
+        false,
+    )
+    .expect("query");
     assert!(out.contains("complete: false"), "{out}");
 }
 
@@ -731,7 +803,8 @@ fn an_incomplete_path_says_so_in_text() {
 
 fn path_text(name: &str, g: aetia_graph::Graph, from: &str, to: &str) -> String {
     let p = write_fixture(name, g);
-    let (out, code) = run_path_query(&p, from, to, "0", Format::Text, false, false).expect("query");
+    let (out, code) =
+        run_path_query(&p, from, to, None, "0", Format::Text, false, false).expect("query");
     assert_eq!(code, ExitCode::Ok);
     out
 }
@@ -947,4 +1020,288 @@ fn a_group_node_is_described_by_its_gid_and_an_absent_gid_is_unknown_not_zero() 
     assert_eq!(label(1), "Group 1000");
     assert_eq!(label(2), "Group 0", "root's group is a value, not absence");
     assert_eq!(label(3), "Group (unknown)");
+}
+
+fn two_hosts(selector: &str, host: Option<&str>, format: Format) -> String {
+    let b = BudgetArgs {
+        max_nodes: None,
+        max_edges: None,
+        max_depth: None,
+    };
+    let path = snapshot("two-hosts");
+    let kind = QueryKind::Impact;
+    run_closure_query(
+        &path, kind, selector, None, host, None, b, format, false, false, false,
+    )
+    .expect("answers")
+    .0
+}
+
+#[test]
+fn an_answer_says_its_host_when_the_snapshot_holds_several() {
+    let out = two_hosts("/etc/passwd", None, Format::Text);
+    let heads: Vec<&str> = out.lines().filter(|l| l.starts_with("impact")).collect();
+    let head = |e: &str, host: &str, at: &str| {
+        format!(
+            "impact /etc/passwd   (2 matches: {e:0>32}, on {host}, at 1970-01-01T00:00:00.{at}Z)"
+        )
+    };
+    assert_eq!(
+        heads,
+        [
+            head("21", "alpha", "000001000"),
+            head("24", "beta", "000003000")
+        ]
+    );
+    assert_eq!(
+        out.matches("alpha").count(),
+        2,
+        "the head and the file's own name:\n{out}"
+    );
+
+    let out = two_hosts("/etc/passwd", Some("beta"), Format::Text);
+    assert!(out.contains("(1 match: "), "{out}");
+    assert!(!out.contains("alpha"), "{out}");
+}
+
+#[test]
+fn a_node_on_another_host_than_the_answer_says_so() {
+    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeKind, Timestamp};
+    // No log seen so far joins two hosts. The renderer does not assume that.
+    let mut b = aetia_fixtures::two_hosts_builder();
+    let end = |id| EntityRef::new(EntityId(id), NodeKind::Process);
+    for (n, src, dst) in [(1, 0x23, end(0x25)), (2, 0x23, end(0x30))] {
+        b.push(Event {
+            ts: Timestamp(4_000 + n),
+            kind: EdgeKind::Read,
+            src: EntityRef::new(EntityId(src), NodeKind::File),
+            dst,
+            source_offset: 10,
+        });
+    }
+    let g = b.freeze(Fidelity::unqualified());
+    let from = g.node_by_entity(EntityId(0x23)).unwrap();
+    let budgets = aetia_query::Budgets {
+        max_nodes: None,
+        max_edges: None,
+        max_depth: None,
+    };
+    let sg = aetia_query::descendants(&g, from, Timestamp(0), budgets);
+    let kind = QueryKind::Descendants;
+    let out = aetia_cli::render::text::render_text_subgraph(&g, &sg, kind, "/tmp/alpha-only", 1);
+    assert!(out.contains("Process 100 cat /etc/passwd on beta"), "{out}");
+    assert!(out.contains("Process ? (unknown) on unknown host"), "{out}");
+}
+
+#[test]
+fn a_route_says_the_host_of_both_its_ends() {
+    let run = |host| {
+        let path = snapshot("two-hosts");
+        let (from, to) = ("/etc/passwd", "/tmp/alpha-only");
+        run_path_query(&path, from, to, host, "0", Format::Text, false, false)
+            .unwrap()
+            .0
+    };
+    for host in [None, Some("alpha")] {
+        let out = run(host);
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("resolved:"))
+            .expect("a route");
+        assert_eq!(
+            line, "resolved: node#0 on alpha -> node#2 on alpha",
+            "{out}"
+        );
+        assert!(!out.contains("beta"), "{out}");
+    }
+}
+
+#[test]
+fn a_picture_says_the_host_of_each_node() {
+    let out = two_hosts("/etc/passwd", Some("beta"), Format::Dot);
+    assert!(
+        out.contains(r#"[label="File /etc/passwd\non beta""#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"[label="Process 100 cat /etc/passwd\non beta""#),
+        "{out}"
+    );
+}
+
+/// `two_hosts` with one more record read from `src` by `dst`.
+fn read_on(b: &mut aetia_graph::GraphBuilder, ts: i64, src: u128, dst: aetia_model::EntityRef) {
+    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeKind, Timestamp};
+    b.push(Event {
+        ts: Timestamp(ts),
+        kind: EdgeKind::Read,
+        src: EntityRef::new(EntityId(src), NodeKind::File),
+        dst,
+        source_offset: 10,
+    });
+}
+
+/// The route between two entities, as `path` prints it.
+fn route_text(g: &aetia_graph::Graph, from: u128, to: u128) -> String {
+    use aetia_model::{EntityId, Timestamp};
+    let node = |e| g.node_by_entity(EntityId(e)).unwrap();
+    let q = aetia_cli::render::PathQuery {
+        from: "from",
+        to: "to",
+        host: None,
+        after: Timestamp(0),
+        from_matches: 1,
+        to_matches: 1,
+    };
+    let a = aetia_query::path(g, node(from), node(to), Timestamp(0));
+    assert!(a.route.is_some(), "a route");
+    aetia_cli::render::text::render_text_path(g, &q, &a)
+}
+
+#[test]
+fn a_node_of_unknown_host_says_so_under_an_answer_of_unknown_host() {
+    use aetia_model::{EntityId, EntityRef, Fidelity, NodeKind};
+    let mut b = aetia_fixtures::two_hosts_builder();
+    let mut middle = EntityRef::new(EntityId(0x31), NodeKind::Process);
+    middle.attrs.pid = Some(7);
+    read_on(&mut b, 4_000, 0x30, middle);
+    read_on(
+        &mut b,
+        4_001,
+        0x30,
+        EntityRef::new(EntityId(0x32), NodeKind::Process),
+    );
+    let g = b.freeze(Fidelity::unqualified());
+    let from = g.node_by_entity(EntityId(0x30)).unwrap();
+    let budgets = aetia_query::Budgets::default();
+    let sg = aetia_query::descendants(&g, from, aetia_model::Timestamp(0), budgets);
+    let kind = QueryKind::Descendants;
+    let out = aetia_cli::render::text::render_text_subgraph(&g, &sg, kind, "x", 1);
+    let line = out
+        .lines()
+        .find(|l| l.contains("Process 7 "))
+        .expect("drawn");
+    let (what, _) = line.split_once(" [").unwrap_or((line, ""));
+    assert!(what.ends_with(" on unknown host"), "{out}");
+}
+
+#[test]
+fn a_severed_node_of_a_route_answer_says_its_host() {
+    use aetia_model::{Attribution, EntityId, Fidelity, Severed};
+    let mut b = aetia_fixtures::two_hosts_builder();
+    b.note_drop(
+        &[Attribution {
+            entity: EntityId(0x22),
+            severed: Severed::Outbound,
+        }],
+        "lost",
+    );
+    let out = route_text(&b.freeze(Fidelity::unqualified()), 0x21, 0x23);
+    assert!(
+        out.contains("  severed: Process 100 cat /etc/passwd on alpha (lost)\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_route_marks_only_the_hops_off_the_host_it_starts_on() {
+    use aetia_model::{EntityId, EntityRef, Fidelity, NodeKind};
+    let mut b = aetia_fixtures::two_hosts_builder();
+    read_on(
+        &mut b,
+        4_000,
+        0x23,
+        EntityRef::new(EntityId(0x25), NodeKind::Process),
+    );
+    let out = route_text(&b.freeze(Fidelity::unqualified()), 0x21, 0x25);
+    let hops: Vec<&str> = out
+        .lines()
+        .skip_while(|l| !l.is_empty())
+        .map(str::trim_start)
+        .filter(|l| !l.is_empty() && !l.starts_with("+-"))
+        .collect();
+    assert_eq!(
+        hops,
+        [
+            "File /etc/passwd",
+            "Process 100 cat /etc/passwd",
+            "File /tmp/alpha-only",
+            "Process 100 cat /etc/passwd on beta",
+        ],
+        "{out}"
+    );
+}
+
+#[test]
+fn a_drawn_route_says_the_host_of_each_node() {
+    let path = snapshot("two-hosts");
+    let (from, to) = ("/etc/passwd", "/tmp/alpha-only");
+    let out = run_path_query(&path, from, to, None, "0", Format::Dot, false, false)
+        .unwrap()
+        .0;
+    assert!(
+        out.contains(r#"[label="File /etc/passwd\non alpha""#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"[label="File /tmp/alpha-only\non alpha""#),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_snapshot_of_one_host_prints_no_host() {
+    use aetia_model::{
+        Attribution, EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeKind, Severed, Timestamp,
+    };
+    let build = |host: Option<&str>| {
+        let end = |id, kind, path: &str| {
+            let mut r = EntityRef::new(EntityId(id), kind);
+            r.attrs.path = Some(path.into());
+            r.attrs.host = host.map(Into::into);
+            r
+        };
+        let file = |id, path| end(id, NodeKind::File, path);
+        let tool = || end(2, NodeKind::Process, "/bin/tool");
+        let mut b = aetia_graph::GraphBuilder::new("test", "0.1.0");
+        for (ts, kind, src, dst) in [
+            (1_000, EdgeKind::Read, file(1, "/in"), tool()),
+            (2_000, EdgeKind::Write, tool(), file(3, "/out")),
+        ] {
+            b.push(Event {
+                ts: Timestamp(ts),
+                kind,
+                src,
+                dst,
+                source_offset: ts as u64,
+            });
+        }
+        // So that the route answer lists a severed node too.
+        b.note_drop(
+            &[Attribution {
+                entity: EntityId(2),
+                severed: Severed::Outbound,
+            }],
+            "lost",
+        );
+        b.freeze(Fidelity::unqualified())
+    };
+    let closure = |g: &aetia_graph::Graph| {
+        let from = g.node_by_entity(EntityId(1)).unwrap();
+        let budgets = aetia_query::Budgets::default();
+        let sg = aetia_query::descendants(g, from, Timestamp(0), budgets);
+        aetia_cli::render::text::render_text_subgraph(g, &sg, QueryKind::Descendants, "/in", 1)
+    };
+    let (one, none) = (build(Some("solo")), build(None));
+    assert_eq!(closure(&one), closure(&none));
+    let route = route_text(&one, 1, 3);
+    assert!(route.contains("  severed: "), "{route}");
+    assert_eq!(route, route_text(&none, 1, 3));
+
+    let dir = std::env::temp_dir().join(format!("aetia-cli-one-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("one-host.aetia");
+    one.write_snapshot(&file).unwrap();
+    let out = aetia_cli::inspect(&file, false, aetia_cli::InspectFormat::Text).unwrap();
+    assert!(out.contains("hosts: 1 (solo: 3 nodes)\n"), "{out}");
 }

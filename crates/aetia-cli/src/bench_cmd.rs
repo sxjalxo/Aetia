@@ -90,7 +90,7 @@ pub fn run_bench(
                 let mut resolved = Vec::with_capacity(selectors.len());
                 for s in selectors {
                     let sel = Selector::parse(s)?;
-                    let nodes = resolve(&mapped, &sel, None)?;
+                    let nodes = resolve(&mapped, &sel, None, None)?;
                     // One case per selector, anchored on its first match. A
                     // selector matching several nodes would otherwise silently
                     // become several cases sharing one name.

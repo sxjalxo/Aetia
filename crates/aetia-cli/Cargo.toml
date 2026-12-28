@@ -31,5 +31,6 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 aetia-fixtures = { workspace = true }
+crc32fast = { workspace = true }
 apache-avro = { workspace = true }
 quick-xml = { workspace = true }

@@ -1,6 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 11 for the host a node is from: a `NodeHost` column, and a `Host`
+/// section with one row per host and its number of nodes. A trace can hold
+/// several machines, and nothing in the file said which one a node belonged
+/// to. `conflicts_by_attr` grew by one slot for the new attribute, taking the
+/// block from 448 to 456 bytes. Forward-only, as every bump before it.
+///
 /// Bumped to 10 for the `UnixSocket` node kind and the `ConnectUnix` edge
 /// kind: a unix-domain `connect` is a real IPC flow that reached the kernel,
 /// and 195 of the 290 connects on the real auditd capture are unix-family.
@@ -66,7 +72,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -140,7 +146,7 @@ pub struct ReportBlock {
     /// An array, so it follows the other arrays rather than taking a scalar's
     /// slot before them. Appending it took the block from 328 to 432 bytes for
     /// format 9.
-    pub conflicts_by_attr: [u64; 13],
+    pub conflicts_by_attr: [u64; 14],
 }
 
 /// The report block's serialized size, pinned.
@@ -168,6 +174,8 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 456 = 448 plus one more u64 in conflicts_by_attr, for the host.
+        //
         // 448 = source_name (4) + adapter_version (4) + nineteen u64 counters
         // and flags (152) + nodes_by_kind [u64; 7] (56) + edges_by_kind
         // [u64; 16] (128) + conflicts_by_attr [u64; 13] (104). Alignment is 8
@@ -196,6 +204,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            11 => 456,
             10 => 448,
             9 => 432,
             8 => 328,
@@ -232,7 +241,7 @@ const _: () = assert!(std::mem::size_of::<ManifestEntry>() == 16);
 /// string-blob id of the value the merge discarded. Three `u32`s, so there is
 /// no interior padding for `Pod` to refuse.
 ///
-/// Bounded by construction -- four rows per attribute, so at most 52 -- which is
+/// Bounded by construction -- four rows per attribute, so at most 56 -- which is
 /// why this is a section of rows and not a per-conflict column: it is O(1) in
 /// trace size, not O(conflicts).
 #[repr(C)]
@@ -244,6 +253,18 @@ pub struct AttrConflictEntry {
 }
 
 const _: () = assert!(std::mem::size_of::<AttrConflictEntry>() == 12);
+
+/// One host: its interned name and how many nodes are on it. Ascending by the
+/// name's bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct HostEntry {
+    pub name: u32,
+    pub _pad: u32,
+    pub nodes: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<HostEntry>() == 16);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
@@ -264,6 +285,7 @@ pub enum SectionId {
     NodeLocalAddr = 14,
     NodeRemoteAddr = 15,
     NodeGid = 16,
+    NodeHost = 17,
     EdgeSrc = 20,
     EdgeDst = 21,
     EdgeKind = 22,
@@ -288,13 +310,14 @@ pub enum SectionId {
     SeveredReason = 72,
     Manifest = 80,
     AttrConflict = 90,
+    Host = 91,
 }
 
 impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 40] = [
+    pub(crate) const ALL: [SectionId; 42] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -311,6 +334,7 @@ impl SectionId {
         SectionId::NodeUsername,
         SectionId::NodeLocalAddr,
         SectionId::NodeRemoteAddr,
+        SectionId::NodeHost,
         SectionId::EdgeSrc,
         SectionId::EdgeDst,
         SectionId::EdgeKind,
@@ -335,6 +359,7 @@ impl SectionId {
         SectionId::SeveredReason,
         SectionId::Manifest,
         SectionId::AttrConflict,
+        SectionId::Host,
     ];
 
     /// The element width each section is cast to when it is read. The
@@ -359,6 +384,7 @@ impl SectionId {
             | SectionId::NodeUsername
             | SectionId::NodeLocalAddr
             | SectionId::NodeRemoteAddr
+            | SectionId::NodeHost
             | SectionId::EdgeSrc
             | SectionId::EdgeDst
             | SectionId::EdgeOffsetStart
@@ -382,6 +408,7 @@ impl SectionId {
             SectionId::Report => std::mem::size_of::<ReportBlock>() as u16,
             SectionId::Manifest => std::mem::size_of::<ManifestEntry>() as u16,
             SectionId::AttrConflict => std::mem::size_of::<AttrConflictEntry>() as u16,
+            SectionId::Host => std::mem::size_of::<HostEntry>() as u16,
         }
     }
 
@@ -414,7 +441,8 @@ impl SectionId {
             | SectionId::NodeExe
             | SectionId::NodeUsername
             | SectionId::NodeLocalAddr
-            | SectionId::NodeRemoteAddr => node_count,
+            | SectionId::NodeRemoteAddr
+            | SectionId::NodeHost => node_count,
             SectionId::EdgeSrc
             | SectionId::EdgeDst
             | SectionId::EdgeKind
@@ -448,6 +476,9 @@ impl SectionId {
             // a property of the data rather than of the header, as for the
             // manifest and the severance table. `open` bounds it instead.
             SectionId::AttrConflict => return None,
+            // One row per host, which the header does not count. `open` checks
+            // the rows against the node count instead.
+            SectionId::Host => return None,
             SectionId::StringBlob
             | SectionId::StringOffsets
             | SectionId::PathIndexKey

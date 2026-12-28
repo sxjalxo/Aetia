@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use aetia_model::{EdgeId, EdgeKind, EntityId, IngestReport, NodeId, NodeKind, Timestamp};
 
 use crate::builder::{SEVERED_IN, SEVERED_OUT};
-use crate::snapshot::format::{SectionId, SnapshotError};
+use crate::snapshot::format::{HostEntry, SectionId, SnapshotError};
 use crate::StringId;
 
 /// The absent-value sentinel for the `u32` node attribute columns: pid,
@@ -61,6 +61,7 @@ pub(crate) struct Columns {
     pub(crate) node_username: Vec<u32>,
     pub(crate) node_local_addr: Vec<u32>,
     pub(crate) node_remote_addr: Vec<u32>,
+    pub(crate) node_host: Vec<u32>,
 
     pub(crate) edge_src: Vec<u32>,
     pub(crate) edge_dst: Vec<u32>,
@@ -87,6 +88,7 @@ pub(crate) struct Columns {
     pub(crate) pid_index_node: Vec<u32>,
     pub(crate) entity_index_key: Vec<u128>,
     pub(crate) entity_index_node: Vec<u32>,
+    pub(crate) host_rows: Vec<HostEntry>,
 }
 
 /// A snapshot mapped into the address space, plus its parsed section table.
@@ -247,6 +249,7 @@ col!(
     NodeRemoteAddr,
     node_remote_addr
 );
+col!(node_host_col, u32s, u32, NodeHost, node_host);
 col!(edge_src_col, u32s, u32, EdgeSrc, edge_src);
 col!(edge_dst_col, u32s, u32, EdgeDst, edge_dst);
 col!(edge_kind_col, u8s, u8, EdgeKind, edge_kind);
@@ -288,6 +291,15 @@ col!(
     EntityIndexNode,
     entity_index_node
 );
+
+impl Graph {
+    pub(crate) fn host_rows(&self) -> &[HostEntry] {
+        match &self.store {
+            Store::Owned(c) => &c.host_rows,
+            Store::Mapped(_) => bytemuck::cast_slice(self.raw(SectionId::Host)),
+        }
+    }
+}
 
 impl Graph {
     /// Structural out-degree: every edge leaving this node, with no
@@ -783,6 +795,24 @@ impl<'g> NodeView<'g> {
 
     pub fn username(&self) -> Option<&'g str> {
         self.s(self.graph.node_username_col())
+    }
+
+    /// The machine this entity was recorded on. `None` when the log does not say.
+    ///
+    /// Also `None`, noted for `check_reads`, for a name the report does not
+    /// list: `--host` goes by that list and would pass the node over.
+    pub fn host(&self) -> Option<&'g str> {
+        let name = self.s(self.graph.node_host_col())?;
+        // By bytes, as `open` requires and `freeze` produces.
+        let hosts = &self.graph.report().hosts;
+        if hosts
+            .binary_search_by(|h| h.name.as_str().cmp(name))
+            .is_err()
+        {
+            self.graph.note_inconsistent(SectionId::NodeHost);
+            return None;
+        }
+        Some(name)
     }
 
     pub fn local_addr(&self) -> Option<&'g str> {

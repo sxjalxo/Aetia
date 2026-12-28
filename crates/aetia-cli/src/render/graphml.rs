@@ -19,7 +19,7 @@ use crate::time::format_rfc3339;
 /// This document's own version. Independent of the snapshot format and of the
 /// query, inspect, bench, eval and label-file versions, and moved only for a
 /// reason specific to this document.
-pub const EXPORT_SCHEMA_VERSION: u32 = 4;
+pub const EXPORT_SCHEMA_VERSION: u32 = 5;
 
 /// `(key id suffix, attr.name, attr.type)`, declared in this order. GraphML
 /// requires every `<key>` before the first `<graph>`, and every key id to be
@@ -30,6 +30,8 @@ const GRAPH_KEYS: &[(&str, &str, &str)] = &[
     ("query_kind", "query_kind", "string"),
     ("selector", "selector", "string"),
     ("to_selector", "to_selector", "string"),
+    // Only when one was given.
+    ("host_filter", "host_filter", "string"),
     ("target_node", "target_node", "string"),
     ("target_entity", "target_entity", "string"),
     ("at", "at", "string"),
@@ -75,6 +77,7 @@ const NODE_KEYS: &[(&str, &str, &str)] = &[
     ("username", "username", "string"),
     ("local_addr", "local_addr", "string"),
     ("remote_addr", "remote_addr", "string"),
+    ("host", "host", "string"),
     ("is_target", "is_target", "boolean"),
     ("is_root", "is_root", "boolean"),
     ("is_truncated_frontier", "is_truncated_frontier", "boolean"),
@@ -219,6 +222,7 @@ fn flag(b: bool) -> &'static str {
 struct Head<'a> {
     kind: &'a str,
     selector: &'a str,
+    host: Option<&'a str>,
     target: Option<NodeId>,
     at: Option<Timestamp>,
     complete: bool,
@@ -257,6 +261,7 @@ fn graph_open(g: &Graph, index: usize, h: &Head, replaced: &mut Replaced) -> Str
     if let Some((to, ..)) = h.path {
         datum(&mut out, ind, "to_selector", to, replaced);
     }
+    opt_datum(&mut out, ind, "host_filter", h.host, replaced);
     if let Some(t) = h.target {
         // A node reference in GraphML is an element id, as an edge's `source`
         // and `target` are, so this is built exactly as `node_element` builds
@@ -399,6 +404,7 @@ fn node_element(
     opt_datum(out, ind, "username", n.username(), replaced);
     opt_datum(out, ind, "local_addr", n.local_addr(), replaced);
     opt_datum(out, ind, "remote_addr", n.remote_addr(), replaced);
+    opt_datum(out, ind, "host", n.host(), replaced);
     // Independent booleans, so no role masks another: a target can also be
     // a root, or a severed frontier.
     datum(out, ind, "is_target", flag(roles.target), replaced);
@@ -473,12 +479,14 @@ pub fn graphml_subgraph(
     sg: &Subgraph,
     kind: QueryKind,
     selector: &str,
+    host: Option<&str>,
     index: usize,
     replaced: &mut Replaced,
 ) -> String {
     let head = Head {
         kind: kind.name(),
         selector,
+        host,
         target: Some(sg.target),
         at: Some(sg.at),
         complete: sg.complete,
@@ -533,6 +541,7 @@ pub fn graphml_path(
     let head = Head {
         kind: "path",
         selector: q.from,
+        host: q.host,
         target,
         at: None,
         complete: a.complete,
@@ -611,7 +620,7 @@ pub fn render_graphml_subgraph(
     selector: &str,
 ) -> String {
     let mut replaced = Replaced::default();
-    let graph = graphml_subgraph(g, sg, kind, selector, 0, &mut replaced);
+    let graph = graphml_subgraph(g, sg, kind, selector, None, 0, &mut replaced);
     wrap_graphml_graphs(vec![graph], replaced.total())
 }
 
@@ -809,7 +818,7 @@ mod tests {
         let target = g.nodes_by_path("/tmp/vUgefal")[0];
         let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
         let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "/tmp/vUgefal");
-        assert!(out.contains(r#"<data key="d_export_schema_version">4</data>"#));
+        assert!(out.contains(r#"<data key="d_export_schema_version">5</data>"#));
         // The snapshot's own version is reported, and is a different number.
         assert!(out.contains(&format!(
             r#"<data key="d_snapshot_format_version">{}</data>"#,
@@ -872,6 +881,7 @@ mod tests {
                 &sg,
                 QueryKind::Why,
                 "x",
+                None,
                 i,
                 &mut replaced,
             ));
@@ -1080,8 +1090,8 @@ mod tests {
         let target = g.nodes_by_path("/tmp/vUgefal")[0];
         let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
         let mut replaced = Replaced::default();
-        let a = graphml_subgraph(&g, &sg, QueryKind::Why, "a", 0, &mut replaced);
-        let b = graphml_subgraph(&g, &sg, QueryKind::Why, "b", 1, &mut replaced);
+        let a = graphml_subgraph(&g, &sg, QueryKind::Why, "a", None, 0, &mut replaced);
+        let b = graphml_subgraph(&g, &sg, QueryKind::Why, "b", None, 1, &mut replaced);
         let out = wrap_graphml_graphs(vec![a, b], replaced.total());
         assert_eq!(out.matches("<graphml").count(), 1, "one document, not two");
         assert!(out.contains(r#"<graph id="g0""#));
@@ -1268,6 +1278,7 @@ mod tests {
     fn net_to_dropped<'a>(after: Timestamp) -> PathQuery<'a> {
         PathQuery {
             from: "addr:81.49.200.166",
+            host: None,
             to: "/tmp/vUgefal",
             after,
             from_matches: 1,
@@ -1354,6 +1365,7 @@ mod tests {
         assert_eq!(answer.severed_at.len(), 1);
         let q = PathQuery {
             from: "pid:100",
+            host: None,
             to: "/tmp/island",
             after: Timestamp(0),
             from_matches: 1,
@@ -1380,6 +1392,7 @@ mod tests {
         assert!(answer.route.is_some() && !answer.complete);
         let q = PathQuery {
             from: "pid:100",
+            host: None,
             to: "pid:101",
             after: Timestamp(0),
             from_matches: 1,
@@ -1421,6 +1434,7 @@ mod tests {
         assert!(answer.route.is_some());
         let q = PathQuery {
             from: "pid:1",
+            host: None,
             to: "sel\u{2}",
             after: Timestamp(i64::MIN),
             from_matches: 1,
@@ -1493,6 +1507,7 @@ mod tests {
         );
         let q = PathQuery {
             from: "pid:10",
+            host: None,
             to: "pid:11",
             after: Timestamp(0),
             from_matches: 1,

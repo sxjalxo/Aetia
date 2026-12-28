@@ -217,6 +217,13 @@ No graph library, no database, no async runtime.
 | `Group` | gid (auditd only) | gid |
 | `UnixSocket` | socket name, hashed over bytes; pathname and abstract sockets key in separate domains (auditd only) | path (the name, escaped for display; an abstract socket is shown and selected as `abstract:<name>`, so it cannot be read as a filesystem path) |
 
+Every kind also has `host`, the machine the entity was recorded on. Under CDM20 it
+comes from the record's envelope and has the name the trace's `Host` record gives;
+under CDM18 every node gets it when the input names exactly one host. It is absent
+where the log does not say. A host has the log's id for it when no name can be used:
+none is given, it is empty or longer than 255 bytes, it holds a control character,
+another host has it too, ignoring case, or it is another host's id.
+
 The enum is closed deliberately. Source record types that do not map are
 **dropped and counted**, never silently absorbed. `IngestReport` carries
 per-kind `seen` / `mapped` / `dropped` / `malformed` counts. Unexplained gaps
@@ -661,13 +668,20 @@ Sections (each 64-byte aligned):
   node_severed, severed_node, severed_reason   (the severance sections)
   manifest                 (one ManifestEntry per input, section id 80)
   attr_conflict            (one AttrConflictEntry per sampled attribute conflict, 12-byte rows, section id 90)
+  node_host                (one string id per node, section id 17)
+  host                     (one HostEntry per host, its name and number of nodes, 16-byte rows, section id 91)
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` is **9**, and a mismatch is a hard error. No migrations in
-  v0.1. Each bump is forward-only: version 9 reads no version 8 file, and a
-  binary built for an older version refuses a version 9 file by the
+- `format_version` is **11**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 11 reads no version 10 file, and a
+  binary built for an older version refuses a version 11 file by the
   magic-and-version check rather than misreading a shorter report block.
+  Version 11 broke for the host a node is from: a string column (id 17) and a list of
+  the hosts with their node counts (id 91), and the per-attribute conflict count grew
+  to 14 slots, taking the report block from 448 to 456 bytes. `open` refuses a host
+  list that is out of order, names an empty host or counts more nodes than there are.
+  Version 10 broke for the `UnixSocket` node kind and the `ConnectUnix` edge kind.
   Version 9 broke for the attribute-conflict histogram and the located sample:
   the report block grew from 328 to 432 bytes for a 13-slot per-attribute
   count, and a new section (id 90, 12-byte rows) carries the sample, capped at
@@ -697,12 +711,13 @@ Sections (each 64-byte aligned):
   from there, so an answer cannot claim a check that did not happen.
 - What `open` does not check is checked at use. An accessor that meets a value
   no sound snapshot holds (an index out of range, an unknown kind, an adjacency
-  entry filed under a node the edge does not touch) drops it and notes the
-  section, and `Graph::check_reads` reports the first one. Every query command
-  and `eval` asks it last and refuses with exit 1, because an answer missing the
-  dropped entry would read as a whole one. An edge whose kind does not permit
-  its endpoints' stored kinds is NOT such a value: an entity id reused under a
-  second kind keeps the first, so a sound graph can hold one.
+  entry filed under a node the edge does not touch, a node on a host the host
+  list lacks) drops it and notes the section, and `Graph::check_reads` reports
+  the first one. Every query command and `eval` asks it last and refuses with
+  exit 1, because an answer missing the dropped entry would read as a whole one.
+  An edge whose kind does not permit its endpoints' stored kinds is NOT such a
+  value: an entity id reused under a second kind keeps the first, so a sound
+  graph can hold one.
 - Two of those checks look at more than one value. The starts in the edge-offset
   index must never decrease, because two runs that are each in range can still
   overlap, and nothing in either shows it. That is one linear pass, made on the
@@ -811,7 +826,8 @@ paragraph above names it. Like the earlier bumps it is forward-only with no
 migration: a version 4 binary refuses a version 3 snapshot, and rebuilding
 from the original input is the upgrade path.
 
-The report contains **no wall-clock build time and no host identity**. Either
+The report contains **no wall-clock build time and nothing that identifies the
+machine that ran the build**; the hosts it lists are the ones in the log. Either
 would make the snapshot differ between two runs over identical input and break
 the byte-identical guarantee. Build timing belongs to `aetia-bench` output, not
 to the artifact.
@@ -1321,11 +1337,11 @@ a different set, which is exactly what the gap used to hide.
 ```
 aetia build       <input>...|- [--source cadets|auditd|sysmon] -o trace.aetia [--strict] [--limit N] [--schema FILE] [--no-dedupe] [--dedupe: accepted, ignored] [--follow [--follow-idle MS]]
 aetia inspect     trace.aetia [--verify] [--format text|json]
-aetia why         trace.aetia <selector> [--at TS]    [budgets] [--verify] [--format ...]
-aetia ancestors   trace.aetia <selector> [--at TS]    [budgets] [--verify] [--format ...]
-aetia descendants trace.aetia <selector> [--after TS] [budgets] [--verify] [--format ...]
-aetia impact      trace.aetia <selector> [--after TS] [budgets] [--verify] [--format ...]
-aetia path        trace.aetia <from-selector> <to-selector> --after TS [--verify] [--format ...]
+aetia why         trace.aetia <selector> [--host H] [--at TS]    [budgets] [--verify] [--format ...]
+aetia ancestors   trace.aetia <selector> [--host H] [--at TS]    [budgets] [--verify] [--format ...]
+aetia descendants trace.aetia <selector> [--host H] [--after TS] [budgets] [--verify] [--format ...]
+aetia impact      trace.aetia <selector> [--host H] [--after TS] [budgets] [--verify] [--format ...]
+aetia path        trace.aetia <from-selector> <to-selector> --after TS [--host H] [--verify] [--format ...]
 aetia bench       <build|all> --out results.json [--scale N] [--seed N] [--iterations N] [--quick]
 aetia eval        --snapshot <path> --labels <path> [--out <path>] [--format text|json]
 ```
@@ -1471,6 +1487,18 @@ activity, preceded by a line stating how many matched. `--node <NodeId>`
 selects one, and **must belong to the selector's resolution set**; a `--node`
 outside that set is rejected rather than silently overriding the selector.
 
+`--host <name>` keeps the matches on one host, compared ignoring ASCII case, before
+`--node` picks among them. On `path` it applies to both ends. When it leaves nothing
+the query exits 2 and says where to look:
+
+```
+no host named "gamma" in this snapshot; it has: alpha, beta
+no entity matches path:/tmp/x on host beta; it matches on: alpha
+```
+
+It chooses where a query starts and does not fence in the walk. An answer that
+crossed to another host would show it.
+
 ### Output formats
 
 `--format text|json|dot|graphml` is the canonical option on every query command, and on
@@ -1502,6 +1530,13 @@ marked `[n]` leaves the nearest node above it marked `[n]`; the answer ends with
 note saying so. Without a stop the output grows with the square of the depth. The
 tree is drawn on an explicit stack, because its depth is the length of a causal
 chain and the telemetry decides that.
+
+When the snapshot holds two or more hosts the header names the target's, as in
+`(3 matches: 77ae…, on ta1-cadets-1, at …)`, and `path` names one for each end on its
+`resolved:` line. A node on another host than the answer's, or on none that is known,
+ends in ` on <host>` or ` on unknown host`. With fewer hosts none of this is printed,
+since it would say the same on every line. DOT puts the host on a second line of each
+label that has one.
 
 The `verified:` line is printed by every answer. Under `--verify` it reads
 `verified: every section checksum matches`. DOT carries the same sentence as a
@@ -1540,8 +1575,8 @@ which is how they are shown here:
   },
   "results": [
     {
-      "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 10, "node_count": 0, "edge_count": 0 },
+      "query":  { "kind": "why", "selector": "...", "host": null, "target": 0, "entity": "...", "at": "..." },
+      "graph":  { "source": "...", "format_version": 11, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1551,7 +1586,7 @@ which is how they are shown here:
       "severed": []
     }
   ],
-  "schema_version": 6
+  "schema_version": 7
 }
 ```
 
@@ -1576,6 +1611,9 @@ which Appendix A §5 requires of a recorded result. It is stated once, beside
 `identity`, because it describes the snapshot rather than any one answer, and a
 selector may match several entities. `inputs` is empty when the snapshot
 recorded no manifest, which is a different statement from the key being absent.
+
+**`query.host` is the `--host` given**, or `null`, and `nodes[].host` is each node's
+own, or `null` where the log does not say.
 
 **It is not the same fact as `results[].result.complete`.** That describes the
 walk: whether this answer stopped somewhere it should not. `provenance` describes
@@ -1605,17 +1643,19 @@ The count is not pluralised, so a one-record input reads `(1 records)`. A
 snapshot with no manifest, which an auditd build is, prints no `inputs:` line.
 
 `inspect --format json` is a **separate document with its own
-`schema_version`**, currently **8**. It is six top-level groups beside that
-version — `fidelity`, `graph`, `inputs`, `read`, `report` and `severance` — plus
-`verified`, a bare boolean. Keys are emitted
+`schema_version`**, currently **9**. It is seven top-level groups beside that
+version — `fidelity`, `graph`, `hosts`, `inputs`, `read`, `report` and `severance` —
+plus `nodes_without_host`, a count, and `verified`, a bare boolean. Keys are emitted
 in sorted order, which is how they are shown here:
 
 ```json
 {
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
-  "graph":     { "edge_count": 0, "format_version": 10, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 11, "node_count": 0 },
+  "hosts":     [ { "name": "", "nodes": 0 } ],
   "inputs":    [ { "name": "", "records": 0 } ],
+  "nodes_without_host": 0,
   "read":      { "truncated": false },
   "report":    { "adapter_version": "",
                  "attr_conflict_samples": [ { "discarded": "", "field": "",
@@ -1627,7 +1667,7 @@ in sorted order, which is how they are shown here:
                  "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
                  "limit_applied": null, "source_name": "",
                  "unattributable_drops": 0 },
-  "schema_version": 8,
+  "schema_version": 9,
   "severance": { "drops_naming_nothing": null, "inbound": 0, "nodes": 0,
                  "outbound": 0 },
   "verified": false
@@ -1661,8 +1701,15 @@ from 3 to 4 when `report` gained `deduped`, and from 4 to 5 when `fidelity`
 was added, carrying the three counters of what the build qualified,
 and from 5 to 6 when `report` gained `attr_conflicts_by_field` and
 `attr_conflict_samples`, which say which attributes disagreed and show where,
-since this object is a documented contract and each was a new key, and from 6
-to 7 when `severance` gained `drops_naming_nothing`.
+since this object is a documented contract and each was a new key, from 6
+to 7 when `severance` gained `drops_naming_nothing`, from 7 to 8 when `verified` was
+added, and from 8 to 9 when `hosts` and `nodes_without_host` were.
+
+`hosts` lists every host with a node, by name, and is never cut short. The text form
+is one line after `edges:`, `hosts: 2 (alpha: 3 nodes, beta: 2 nodes)`. It names ten
+at most and says how many more there are, adds `no host: N nodes` when some have
+none, and is left out when no host is known. Both read counts made at freeze, so
+`inspect` still scans no node.
 
 **`severance.drops_naming_nothing` is always `null`, and that is the point.**
 The three figures beside it count only the drops that named what was severed, and
@@ -1677,12 +1724,12 @@ adapter’s reticence as the input’s completeness, and on real data the gap is
 wide: over 20,000 CADETS records, 9,423 of 9,549 unsupported events named
 nothing, so 35 severed nodes spoke for 126 drops. The
 other JSON documents version independently: the query document above, now at
-`schema_version` 6 (2 when it gained its own `provenance` block, 3 when
+`schema_version` 7 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
 list of every record behind the edge, 4 when `provenance` gained `deduped`, 5
 when `provenance` gained `drops_naming_nothing` and `nodes[]` gained `gid` —
 two changes that each move this version, taken together so it moves once, 6
-when `provenance` gained `verified`),
+when `provenance` gained `verified`, 7 when `query` and `nodes[]` gained `host`),
 `aetia bench --out`, now at **3** (2 → 3 when the benchmark could measure
 telemetry already on disk), and `aetia eval --out`, now at **3** (1 → 2
 when a scenario gained the two coverage statuses and the aggregate the two
@@ -3008,8 +3055,11 @@ baseline fails the run, and `UPDATE_BASELINE` is refused outright when `CI` is
 set, because blessing there would overwrite the gate instead of running it. `results.json` is uploaded as an artifact so the
 machine-dependent figures are inspectable without gating anything.
 
-Platform status: **not currently observed.** `bench/baselines/quick.json` was
-re-blessed for snapshot format 8, which added the group identity node, the last
+Platform status: **not currently observed.** `bench/baselines/quick.json` was last
+re-blessed for snapshot format 11, which moved three sizes: `section_bytes.60` from
+448 to 456, a new `section_bytes."17"` of 800 bytes, the `NodeHost` column, and a new
+`section_bytes."91"` of zero, because the synthetic workload has no hosts. Before that
+it was re-blessed for snapshot format 8, which added the group identity node, the last
 step landing at commit `30b8381`. Three metrics moved: `section_bytes.60` from
 312 to 328, because both per-kind arrays in `ReportBlock` grew one slot; a new
 `section_bytes."16"` of 800 bytes, the `NodeGid` column, which is 200 nodes of
@@ -3766,21 +3816,22 @@ every `(from, to)` pair, as the other formats do.
 
 ### 13.3 Versioning, and the seventh document
 
-The document carries `export_schema_version`, currently **4**, in every
+The document carries `export_schema_version`, currently **5**, in every
 `<graph>`. It is independent of the other six versions, which takes the project
 from six independently versioned documents to **seven**: the snapshot format
-(10), and the query (6), inspect (8), bench (3), eval (3) and label-file (2)
+(11), and the query (7), inspect (9), bench (3), eval (3) and label-file (2)
 documents, and this one. Adding it moved none of the other six, and the golden
 files for the text, JSON and DOT renderers did not change.
 
-**What moved it to 2, to 3, and then to 4.** For the first two, the
+**What moved it to 2, to 3, to 4, and then to 5.** For the first two, the
 `unrepresentable_keys` key of 13.5, declared first for `node` and `edge`, then for `graph` as well once the graph’s
 own data proved able to carry an alteration that no element owned. A reader of
 an earlier version meets keys it does not know and a datum it will not find,
 which is what a version is for. The three GraphML golden documents moved with
 each bump, by the declarations, the version number and the `<desc>`; the text,
 JSON and DOT goldens moved with neither, because none of the other six
-documents did. Version 4 added the `verified` graph key. The query document
+documents did. Version 5 added the `host` node key and the `host_filter` graph key.
+Version 4 added the `verified` graph key. The query document
 moved for the same fact in the same change, and for its own reason: each has
 readers who never see the other.
 
@@ -3849,6 +3900,7 @@ an empty string or a sentinel.
 | `query_kind` | string | always | `QueryKind::name()`, or `path` |
 | `selector` | string | always | as typed; for `path`, the **from** selector |
 | `to_selector` | string | `path` only | the **to** selector |
+| `host_filter` | string | only when `--host` was given | as typed |
 | `target_node` | string | when there is a target | the target's element id, `g{i}_n{id}` |
 | `target_entity` | string | when there is a target | 32-hex `EntityId`: the id that survives a rebuild |
 | `at` | string | closure queries | RFC 3339 observation time |
@@ -3911,10 +3963,10 @@ Notes on the table:
 One key per attribute `NodeView` exposes, declared in this order: `kind`,
 `entity`, `first_ts`, `last_ts`, `pid`, `ppid`, `uid`, `gid`, `local_port`,
 `remote_port`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
-`remote_addr`; then the role keys of 13.4.5, then `unrepresentable_keys`
+`remote_addr`, `host`; then the role keys of 13.4.5, then `unrepresentable_keys`
 (`d_unrepresentable_keys`). Types: `kind`, `entity`, `first_ts`,
-`last_ts`, `path`, `cmdline`, `exe_path`, `username`, `local_addr` and
-`remote_addr` are `string`; `pid`, `ppid`, `uid` and `gid` are `long`, because a
+`last_ts`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
+`remote_addr` and `host` are `string`; `pid`, `ppid`, `uid` and `gid` are `long`, because a
 `u32` id above `i32::MAX` is storable and real (only `u32::MAX` is the absent
 sentinel); `local_port` and `remote_port` are `int`; the four role keys and
 `on_route` are `boolean`; `severance_reason` and `severed_direction` are `string`.
@@ -4635,6 +4687,14 @@ defines keeps its UUID as its id. One that several define gets an id made from
 both, on every one of those hosts, so that looking up the shared UUID finds
 nothing and not whichever host came first. A CDM18 envelope names no host, and its
 UUIDs are used as they are.
+
+**Every node says its host.** The name is the one the first usable `Host` record gives,
+wherever in the input that record is. A host with no usable name goes by its UUID
+(the reasons are listed where `host` is described above); a name that could be either
+of two hosts is worse than none. The ends of pipes and sockets that no record names take the
+host of the object they belong to. In CDM18 some records name a host and some do not,
+so nodes have one only when the input names exactly one, and then all of them do.
+`Host` records are still counted as unsupported: they give no node.
 
 #### Reading the drop breakdown
 

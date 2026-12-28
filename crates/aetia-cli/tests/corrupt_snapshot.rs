@@ -29,7 +29,7 @@ fn closure_verifying(
         max_depth: None,
     };
     run_closure_query(
-        p, kind, selector, None, None, budgets, format, false, verify, false,
+        p, kind, selector, None, None, None, budgets, format, false, verify, false,
     )
     .map(|r| r.0)
 }
@@ -46,7 +46,7 @@ fn every_query(p: &Path, last: u32) {
     let _ = closure(p, QueryKind::Descendants, &a, Format::Graphml);
     let _ = closure(p, QueryKind::Why, "path:/tmp/vUgefal", Format::Text);
     let _ = closure(p, QueryKind::Why, "addr:81.49.200.166", Format::Text);
-    let _ = run_path_query(p, &a, &b, "0", Format::Json, false, false);
+    let _ = run_path_query(p, &a, &b, None, "0", Format::Json, false, false);
 }
 
 /// Every offset of `sound` at which `bad` holds for a copy with that one byte
@@ -155,7 +155,8 @@ fn a_verified_query_refuses_a_flip_anywhere_in_a_section() {
     let answered = flips_where(&sound, "verify", |off, p| {
         bodies.iter().any(|b| b.contains(&off))
             && (closure_verifying(p, QueryKind::Why, "node:0", Format::Json, true).is_ok()
-                || run_path_query(p, "node:0", "node:1", "0", Format::Json, false, true).is_ok())
+                || run_path_query(p, "node:0", "node:1", None, "0", Format::Json, false, true)
+                    .is_ok())
     });
     assert!(answered.is_empty(), "answered over a flip at {answered:?}");
 
@@ -176,7 +177,7 @@ fn every_answer_says_whether_its_snapshot_was_verified() {
     let ask = |format, verify| {
         [
             closure_verifying(&p, QueryKind::Why, "node:0", format, verify).unwrap(),
-            run_path_query(&p, "node:0", "node:1", "0", format, false, verify)
+            run_path_query(&p, "node:0", "node:1", None, "0", format, false, verify)
                 .unwrap()
                 .0,
         ]

@@ -61,7 +61,7 @@ fn uuids_parse_dashed_or_undashed() {
 #[test]
 fn a_path_resolves_to_every_node_that_carried_it() {
     let g = aetia_fixtures::recreated_path();
-    let hits = resolve(&g, &Selector::Path("/tmp/vUgefal".into()), None).unwrap();
+    let hits = resolve(&g, &Selector::Path("/tmp/vUgefal".into()), None, None).unwrap();
     assert_eq!(hits.len(), 2, "a re-created path is two entities, not one");
 }
 
@@ -69,15 +69,15 @@ fn a_path_resolves_to_every_node_that_carried_it() {
 fn a_selector_matching_nothing_is_an_error_not_an_empty_answer() {
     let g = aetia_fixtures::wget_drop();
     assert!(matches!(
-        resolve(&g, &Selector::Path("/nonexistent".into()), None),
+        resolve(&g, &Selector::Path("/nonexistent".into()), None, None),
         Err(ResolveError::NoMatch(_))
     ));
     assert!(matches!(
-        resolve(&g, &Selector::Pid(1), None),
+        resolve(&g, &Selector::Pid(1), None, None),
         Err(ResolveError::NoMatch(_))
     ));
     assert!(matches!(
-        resolve(&g, &Selector::Uuid(0xdead), None),
+        resolve(&g, &Selector::Uuid(0xdead), None, None),
         Err(ResolveError::NoMatch(_))
     ));
 }
@@ -87,7 +87,7 @@ fn an_out_of_range_node_id_is_rejected_rather_than_panicking() {
     let g = aetia_fixtures::wget_drop();
     let over = g.counts().nodes as u32;
     assert!(matches!(
-        resolve(&g, &Selector::Node(over), None),
+        resolve(&g, &Selector::Node(over), None, None),
         Err(ResolveError::NodeOutOfRange { .. })
     ));
 }
@@ -95,17 +95,23 @@ fn an_out_of_range_node_id_is_rejected_rather_than_panicking() {
 #[test]
 fn node_override_must_belong_to_the_selectors_own_resolution() {
     let g = aetia_fixtures::recreated_path();
-    let both = resolve(&g, &Selector::Path("/tmp/vUgefal".into()), None).unwrap();
+    let both = resolve(&g, &Selector::Path("/tmp/vUgefal".into()), None, None).unwrap();
     let chosen = both[1].0;
     assert_eq!(
-        resolve(&g, &Selector::Path("/tmp/vUgefal".into()), Some(chosen)).unwrap(),
+        resolve(
+            &g,
+            &Selector::Path("/tmp/vUgefal".into()),
+            None,
+            Some(chosen)
+        )
+        .unwrap(),
         vec![both[1]]
     );
 
     let wget = g.nodes_by_pid(4991)[0].0;
     assert!(
         matches!(
-            resolve(&g, &Selector::Path("/tmp/vUgefal".into()), Some(wget)),
+            resolve(&g, &Selector::Path("/tmp/vUgefal".into()), None, Some(wget)),
             Err(ResolveError::NodeNotInSelection { .. })
         ),
         "--node must narrow the selector, never silently replace it"
@@ -115,7 +121,7 @@ fn node_override_must_belong_to_the_selectors_own_resolution() {
 #[test]
 fn resolution_is_sorted_by_node_id() {
     let g = aetia_fixtures::recreated_path();
-    let hits = resolve(&g, &Selector::Path("/tmp/vUgefal".into()), None).unwrap();
+    let hits = resolve(&g, &Selector::Path("/tmp/vUgefal".into()), None, None).unwrap();
     let mut sorted = hits.clone();
     sorted.sort_unstable();
     assert_eq!(hits, sorted);
@@ -124,7 +130,7 @@ fn resolution_is_sorted_by_node_id() {
 #[test]
 fn an_entity_selector_finds_exactly_one_node() {
     let g = aetia_fixtures::wget_drop();
-    let hits = resolve(&g, &Selector::Uuid(aetia_fixtures::WGET), None).unwrap();
+    let hits = resolve(&g, &Selector::Uuid(aetia_fixtures::WGET), None, None).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(g.node(hits[0]).entity(), EntityId(aetia_fixtures::WGET));
 }
@@ -231,6 +237,7 @@ fn an_addr_matches_a_remote_address_and_a_local_one() {
             port: None,
         },
         None,
+        None,
     )
     .unwrap();
     assert_eq!(remote.len(), 1, "one endpoint has that remote address");
@@ -241,6 +248,7 @@ fn an_addr_matches_a_remote_address_and_a_local_one() {
             ip: "10.0.0.1".into(),
             port: None,
         },
+        None,
         None,
     )
     .unwrap();
@@ -264,6 +272,7 @@ fn an_addr_pairs_each_address_with_its_own_port() {
                 ip: ip.into(),
                 port: Some(port),
             },
+            None,
             None,
         )
         .map(|h| h.len())
@@ -294,6 +303,7 @@ fn an_addr_matching_nothing_is_an_error_like_every_other_selector() {
             port: None,
         },
         None,
+        None,
     );
     assert!(matches!(hits, Err(ResolveError::NoMatch(_))));
 }
@@ -317,7 +327,7 @@ fn the_cli_and_eval_resolvers_agree_on_every_addr_case() {
         "addr:9.9.9.9:1234",
         "addr:203.0.113.1",
     ] {
-        let mine = resolve(&g, &Selector::parse(raw).unwrap(), None)
+        let mine = resolve(&g, &Selector::parse(raw).unwrap(), None, None)
             .map(|h| h.into_iter().map(|n| n.0).collect::<Vec<_>>())
             .unwrap_or_default();
         let theirs = aetia_eval::resolve_selector(&g, raw)
@@ -325,4 +335,89 @@ fn the_cli_and_eval_resolvers_agree_on_every_addr_case() {
             .unwrap_or_default();
         assert_eq!(mine, theirs, "the two resolvers disagree on {raw:?}");
     }
+}
+
+fn on_host(sel: &str, host: &str, node: Option<u32>) -> Result<Vec<u128>, ResolveError> {
+    let g = aetia_fixtures::two_hosts();
+    let hits = resolve(&g, &Selector::parse(sel).unwrap(), Some(host), node)?;
+    Ok(hits.iter().map(|n| g.node(*n).entity().0).collect())
+}
+
+#[test]
+fn a_host_narrows_what_a_selector_matched() {
+    assert_eq!(on_host("/etc/passwd", "alpha", None).unwrap(), [0x21]);
+    assert_eq!(on_host("/etc/passwd", "BETA", None).unwrap(), [0x24]);
+    assert_eq!(on_host("pid:100", "beta", None).unwrap(), [0x25]);
+}
+
+#[test]
+fn a_node_must_be_among_those_the_host_leaves() {
+    let g = aetia_fixtures::two_hosts();
+    let node = g.node_by_entity(EntityId(0x21)).unwrap().0;
+    assert_eq!(on_host("/etc/passwd", "alpha", Some(node)).unwrap(), [0x21]);
+    let refused = on_host("/etc/passwd", "beta", Some(node)).unwrap_err();
+    assert!(!refused.found_nothing());
+    // The selector does match the node, on another host.
+    assert_eq!(
+        refused.to_string(),
+        format!("--node {node} is not among the nodes this selector matches on host beta")
+    );
+    let unnarrowed = resolve(
+        &g,
+        &Selector::parse("/tmp/alpha-only").unwrap(),
+        None,
+        Some(node),
+    );
+    assert_eq!(
+        unnarrowed.unwrap_err().to_string(),
+        format!("--node {node} is not among the nodes this selector matches")
+    );
+}
+
+#[test]
+fn a_host_that_leaves_nothing_says_where_to_look() {
+    let said = |sel, host| {
+        let e = on_host(sel, host, None).unwrap_err();
+        assert!(e.found_nothing(), "{e}");
+        e.to_string()
+    };
+    assert_eq!(
+        said("/etc/passwd", "gamma"),
+        "no host named \"gamma\" in this snapshot; it has: alpha, beta"
+    );
+    assert_eq!(
+        said("/tmp/alpha-only", "Beta"),
+        "no entity matches path:/tmp/alpha-only on host beta; it matches on: alpha"
+    );
+    // Nothing to do with the host, so the message says nothing about one.
+    assert_eq!(said("/nowhere", "gamma"), "no entity matches path:/nowhere");
+
+    let g = aetia_fixtures::wget_drop();
+    let sel = Selector::parse("/tmp/vUgefal").unwrap();
+    let e = resolve(&g, &sel, Some("alpha"), None).unwrap_err();
+    assert!(e.found_nothing(), "{e}");
+    assert_eq!(e.to_string(), "this snapshot names no hosts");
+}
+
+#[test]
+fn a_long_list_of_hosts_is_cut_short_and_says_so() {
+    use aetia_model::{EdgeKind, EntityRef, Event, Fidelity, NodeKind, Timestamp};
+    let mut b = aetia_graph::GraphBuilder::new("test", "0.1.0");
+    for n in 0..12u32 {
+        let host = format!("h{n:02}");
+        let mut f = EntityRef::new(EntityId(100 + u128::from(n)), NodeKind::File);
+        f.attrs.path = Some("/x".into());
+        f.attrs.host = Some(host.as_str().into());
+        b.push(Event {
+            ts: Timestamp(1),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(1), NodeKind::Process),
+            dst: f,
+            source_offset: u64::from(n),
+        });
+    }
+    let g = b.freeze(Fidelity::unqualified());
+    let e = resolve(&g, &Selector::parse("/x").unwrap(), Some("z"), None).unwrap_err();
+    let e = e.to_string();
+    assert!(e.ends_with("h08, h09 and 2 more"), "{e}");
 }

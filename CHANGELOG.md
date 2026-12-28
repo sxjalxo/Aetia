@@ -10,6 +10,43 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+**An answer says which host each node is on, and every snapshot must be rebuilt.** A
+CADETS E5 trace holds three machines, and `path:/etc/passwd` gave three answers without
+saying which was which.
+
+- **`--host <name>`** on `why`, `ancestors`, `descendants`, `impact` and `path` keeps the
+  matches on one host. A name the snapshot does not have exits 2 and lists the ones it
+  does.
+- **`aetia inspect` lists the hosts** with the number of nodes on each.
+- **Every format says the host.** Text does so only when the snapshot holds two or more,
+  so an answer from a trace of one machine prints as before.
+- **CADETS only.** auditd and Sysmon nodes have no host yet.
+
+What a consumer must act on:
+
+- **A snapshot from 0.8.0 or earlier is refused.** Build it again from the log.
+- **Query JSON 7** has `query.host`, the `--host` given or `null`, and `host` on every
+  node, `null` where the log does not say.
+- **Inspect JSON 9** has `hosts`, a list of `name` and `nodes`, and `nodes_without_host`.
+- **GraphML export 5** has the node key `host` and the graph key `host_filter`.
+- **A library caller** passes a host, or `None`, to `resolve`, `run_closure_query` and
+  `run_path_query`. `NodeAttrs` has a new field, `host`, and `AttrField` and
+  `ResolveError` have new variants.
+
+| Schema | 0.8.0 | Unreleased | |
+|---|---|---|---|
+| Snapshot format | 10 | 11 | hosts |
+| Query JSON | 6 | 7 | `host` |
+| Inspect JSON | 8 | 9 | `hosts`, `nodes_without_host` |
+| Bench results JSON | 3 | 3 | unchanged |
+| Eval report JSON | 3 | 3 | unchanged |
+| Label file | 2 | 2 | unchanged |
+| GraphML export | 4 | 5 | `host`, `host_filter` |
+
+On E3 the nodes, edges and evaluation are the same, and the snapshot is 1.2% larger.
+
 ## 0.8.0 — 2026-12-28
 
 **Upgrade if you read CADETS data, and rebuild its snapshots.** 0.7.0 and earlier can

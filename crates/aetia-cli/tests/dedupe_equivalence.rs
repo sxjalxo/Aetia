@@ -58,6 +58,7 @@ fn query_json(snapshot: &Path, kind: QueryKind, selector: &str) -> serde_json::V
         selector,
         None,
         None,
+        None,
         BudgetArgs {
             max_nodes: None,
             max_edges: None,
@@ -77,6 +78,7 @@ fn query_text(snapshot: &Path, kind: QueryKind, selector: &str, format: Format) 
         snapshot,
         kind,
         selector,
+        None,
         None,
         None,
         BudgetArgs {
@@ -579,6 +581,7 @@ fn dedupe_collapses_a_mixed_graph_without_moving_an_answer() {
             snap,
             "pid:4721",
             "/tmp/vUgefal",
+            None,
             "0",
             Format::Text,
             false,

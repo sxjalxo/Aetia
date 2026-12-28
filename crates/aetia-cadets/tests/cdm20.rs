@@ -1173,3 +1173,142 @@ fn a_message_whose_sender_or_receiver_is_never_defined_is_not_linked() {
     assert!(marks.contains(&(*unknown, Severed::Inbound)), "{marks:?}");
     assert!(marks.contains(&(20, Severed::Outbound)), "{marks:?}");
 }
+
+const HOST: u32 = 0;
+const HOST_101: &str = "00000000-0000-0000-0000-000000000065";
+const HOST_102: &str = "00000000-0000-0000-0000-000000000066";
+
+/// The record naming a host, as the host itself writes it.
+fn host_record(n: u8, name: &str) -> Value {
+    let fields = vec![("uuid", cdm_uuid(n)), ("hostName", text(name))];
+    fixtures::cdm20_on_host(n, fixtures::cdm20_envelope(HOST, fields))
+}
+
+/// The host of each edge's two ends.
+fn hosts(src: &mut CadetsSource) -> Vec<(Option<String>, Option<String>)> {
+    let name = |e: &aetia_model::EntityRef| e.attrs.host.as_deref().map(str::to_string);
+    src.events()
+        .filter_map(|e| e.ok())
+        .map(|e| (name(&e.src), name(&e.dst)))
+        .collect()
+}
+
+/// A process writing to a file on each of hosts 101 and 102, then `named`.
+fn two_machines(name: &str, named: &[(u8, &str)]) -> Vec<(Option<String>, Option<String>)> {
+    let on = fixtures::cdm20_on_host;
+    let mut records = Vec::new();
+    for host in [101, 102] {
+        records.push(on(host, process(10)));
+        records.push(on(host, object(FILE_OBJECT, 5)));
+        records.push(on(host, event(1_000, "EVENT_WRITE", 10, 5, None)));
+    }
+    records.extend(named.iter().map(|(n, name)| host_record(*n, name)));
+    hosts(&mut source(name, &records))
+}
+
+fn both(host: &str) -> (Option<String>, Option<String>) {
+    (Some(host.to_string()), Some(host.to_string()))
+}
+
+#[test]
+fn a_node_has_the_name_of_its_host_wherever_the_log_gives_it() {
+    // The names come last here. In the first E5 file one comes 10,631 records in.
+    let got = two_machines("host-names", &[(101, "alpha"), (102, "beta")]);
+    assert_eq!(got, [both("alpha"), both("beta")]);
+}
+
+/// A case, the hosts it names, and what hosts 101 and 102 then go by.
+type Naming<'a> = (&'a str, &'a [(u8, &'a str)], &'a str, &'a str);
+
+#[test]
+fn a_host_without_a_usable_name_goes_by_its_id() {
+    let long = "x".repeat(256);
+    let cases: [Naming; 6] = [
+        ("unnamed", &[], HOST_101, HOST_102),
+        ("one-named", &[(102, "beta")], HOST_101, "beta"),
+        ("empty", &[(101, ""), (102, "beta")], HOST_101, "beta"),
+        ("long", &[(101, &long), (102, "beta")], HOST_101, "beta"),
+        // Neither may stand for the other.
+        (
+            "same",
+            &[(101, "Alpha"), (102, "alpha")],
+            HOST_101,
+            HOST_102,
+        ),
+        ("id", &[(102, HOST_101)], HOST_101, HOST_102),
+    ];
+    for (name, named, one, two) in cases {
+        let got = two_machines(&format!("host-{name}"), named);
+        assert_eq!(got, [both(one), both(two)], "{name}");
+    }
+}
+
+/// A name is printed as it stands, so one holding a newline or an escape could
+/// forge a line of output or drive a terminal.
+#[test]
+fn a_name_with_a_control_character_is_not_used() {
+    for (case, bad) in [("newline", "al\nnode#9"), ("escape", "al\u{1b}[2J")] {
+        let got = two_machines(&format!("host-{case}"), &[(101, bad), (102, "beta")]);
+        assert_eq!(got, [both(HOST_101), both("beta")], "{case}");
+        let later = [(101, bad), (101, "alpha"), (102, "beta")];
+        let got = two_machines(&format!("host-{case}-later"), &later);
+        assert_eq!(got, [both("alpha"), both("beta")], "{case}");
+    }
+}
+
+#[test]
+fn a_host_named_twice_keeps_its_first_usable_name() {
+    let got = two_machines("host-twice", &[(101, ""), (101, "alpha"), (101, "other")]);
+    assert_eq!(got, [both("alpha"), both(HOST_102)]);
+}
+
+#[test]
+fn a_record_that_names_no_host_gives_none() {
+    let records = [
+        process(10),
+        object(FILE_OBJECT, 5),
+        event(1_000, "EVENT_WRITE", 10, 5, None),
+        host_record(101, "alpha"),
+    ];
+    assert_eq!(hosts(&mut source("host-none", &records)), [(None, None)]);
+}
+
+#[test]
+fn an_end_no_record_defines_is_on_the_host_of_its_channel() {
+    let on = fixtures::cdm20_on_host;
+    let records = [
+        on(101, process(10)),
+        on(101, channel(20, "IPC_OBJECT_PIPE_UNNAMED", 21, 22)),
+        on(101, event(1_000, "EVENT_WRITE", 10, 21, None)),
+        on(101, unix_socket(30)),
+        on(101, event(2_000, "EVENT_SENDTO", 10, 30, None)),
+        on(101, event(3_000, "EVENT_RECVFROM", 10, 30, None)),
+        host_record(101, "alpha"),
+    ];
+    let got = hosts(&mut source("host-ends", &records));
+    assert_eq!(got, vec![both("alpha"); 3]);
+}
+
+#[test]
+fn a_host_record_is_still_counted_as_unsupported() {
+    // It names a host and is still not an entity this adapter maps.
+    let on = fixtures::cdm20_on_host;
+    let records = [
+        on(101, process(10)),
+        on(101, object(FILE_OBJECT, 5)),
+        on(101, event(1_000, "EVENT_WRITE", 10, 5, None)),
+        host_record(101, "alpha"),
+    ];
+    let mut src = source("cdm20-host-counted", &records);
+    let events = src.events().count() as u64;
+    let c = src.index_counts();
+
+    assert_eq!((c.records, c.entities, c.unsupported, events), (4, 2, 1, 1));
+    assert_eq!((c.duplicates, c.malformed), (0, 0));
+    assert_eq!(
+        c.entities + c.duplicates + c.unsupported + c.malformed + events,
+        c.records
+    );
+    let reasons = src.index_unsupported_reasons();
+    assert_eq!((reasons.len(), reasons.get("Host")), (1, Some(&1)));
+}

@@ -261,3 +261,154 @@ fn output_that_cannot_be_written_exits_one_and_says_why() {
         "{stderr}"
     );
 }
+
+/// A changed host column must not read as the query finding nothing.
+#[test]
+fn a_node_on_an_unlisted_host_is_a_corrupt_snapshot_and_not_no_match() {
+    let mut bytes = std::fs::read(snapshot("two-hosts")).expect("the fixture");
+    let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    // The header is 40 bytes and holds the section count at 32. A table entry
+    // is 40: the id, then the offset at 8 and the length at 16.
+    let section = |b: &[u8], id: u16| {
+        let e = (0..word(b, 32) as usize)
+            .map(|i| 40 + 40 * i)
+            .find(|&e| u16::from_le_bytes(b[e..e + 2].try_into().unwrap()) == id)
+            .expect("the section");
+        let at = word(b, e + 8) as usize;
+        at..at + word(b, e + 16) as usize
+    };
+    // Every node of alpha, the first host listed, is given string 0 instead.
+    let alpha = word(&bytes, section(&bytes, 91).start);
+    let mut changed = 0;
+    for at in section(&bytes, 17).step_by(4) {
+        if word(&bytes, at) == alpha {
+            bytes[at..at + 4].fill(0);
+            changed += 1;
+        }
+    }
+    assert!(changed > 0, "the premise");
+    let path = std::env::temp_dir().join(format!("aetia-unlisted-host-{}", std::process::id()));
+    std::fs::write(&path, &bytes).unwrap();
+
+    let route = ["path", "/etc/passwd", "pid:100", "--after", "0"];
+    for args in [&["why", "/etc/passwd"][..], &route] {
+        let mut c = aetia();
+        c.arg(args[0]).arg(&path).args(&args[1..]);
+        let out = c.args(["--host", "alpha"]).output().expect("runs");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
+        assert!(
+            said.contains("corrupt: a value read from section 17"),
+            "{args:?}: {said}"
+        );
+    }
+    std::fs::remove_file(&path).ok();
+}
+
+/// The two-hosts snapshot with its host list, alpha then beta, cut to the rows
+/// `kept` and every checksum made right again.
+fn with_host_rows(name: &str, kept: std::ops::Range<usize>) -> std::path::PathBuf {
+    let mut bytes = std::fs::read(snapshot("two-hosts")).expect("the fixture");
+    let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    // As above, with the element count at 24 and the body's checksum at 32. The
+    // header holds the table's checksum at 36.
+    let entries = word(&bytes, 32) as usize;
+    let e = (0..entries)
+        .map(|i| 40 + 40 * i)
+        .find(|&e| u16::from_le_bytes(bytes[e..e + 2].try_into().unwrap()) == 91)
+        .expect("the section");
+    let at = word(&bytes, e + 8) as usize;
+    assert_eq!(word(&bytes, e + 16), 32, "the premise: two rows");
+    let len = 16 * kept.len();
+    bytes.copy_within(at + 16 * kept.start..at + 16 * kept.end, at);
+    bytes[e + 16..e + 24].copy_from_slice(&(len as u64).to_le_bytes());
+    bytes[e + 24..e + 32].copy_from_slice(&(kept.len() as u64).to_le_bytes());
+    let crc = crc32fast::hash(&bytes[at..at + len]);
+    bytes[e + 32..e + 36].copy_from_slice(&crc.to_le_bytes());
+    let table = crc32fast::hash(&bytes[40..40 + 40 * entries]);
+    bytes[36..40].copy_from_slice(&table.to_le_bytes());
+    let path = std::env::temp_dir().join(format!("aetia-{name}-{}", std::process::id()));
+    std::fs::write(&path, &bytes).unwrap();
+    path
+}
+
+/// Runs a query that has to be refused for reading a host the list lacks.
+fn assert_refused_for_its_hosts(path: &std::path::Path, args: &[&str]) {
+    let mut c = aetia();
+    c.arg(args[0]).arg(path).args(&args[1..]);
+    let out = c.output().expect("runs");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
+    assert!(
+        said.contains("corrupt: a value read from section 17"),
+        "{args:?}: {said}"
+    );
+}
+
+/// When the list is what is damaged, `--host` must not answer from it that there
+/// is no such host, or that the snapshot names none.
+#[test]
+fn a_damaged_host_list_is_a_corrupt_snapshot_and_not_no_such_host() {
+    for (name, kept) in [("cut-hosts", 0..1), ("emptied-hosts", 0..0)] {
+        let path = with_host_rows(name, kept);
+        assert_refused_for_its_hosts(&path, &["why", "/etc/passwd", "--host", "beta"]);
+        let route = [
+            "path",
+            "/etc/passwd",
+            "pid:100",
+            "--after",
+            "0",
+            "--host",
+            "beta",
+        ];
+        assert_refused_for_its_hosts(&path, &route);
+        std::fs::remove_file(&path).ok();
+    }
+}
+
+/// With one host listed the text names none, and must still have read them.
+#[test]
+fn a_text_route_over_a_host_the_list_lacks_is_refused() {
+    // beta is the row kept, and the route found is alpha's.
+    let path = with_host_rows("beta-only-hosts", 1..2);
+    assert_refused_for_its_hosts(&path, &["path", "/etc/passwd", "pid:100", "--after", "0"]);
+
+    // Naming a node's host reads it, however few hosts are listed.
+    let g = aetia_graph::Graph::open(&path).expect("open");
+    let alpha = aetia_model::NodeId(0);
+    assert_eq!(aetia_cli::render::on_host(&g, alpha), "");
+    assert!(g.check_reads().is_err());
+    drop(g);
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn every_query_takes_a_host_and_exits_two_when_it_leaves_nothing() {
+    let run = |args: &[&str], host: &str| {
+        let mut c = aetia();
+        c.arg(args[0]).arg(snapshot("two-hosts")).args(&args[1..]);
+        let out = c.args(["--host", host]).output().expect("runs");
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    };
+    let route = ["path", "/etc/passwd", "pid:100", "--after", "0"];
+    for args in [
+        &["why", "/etc/passwd"][..],
+        &["ancestors", "/etc/passwd"],
+        &["descendants", "/etc/passwd"],
+        &["impact", "/etc/passwd"],
+        &route,
+    ] {
+        assert_eq!(run(args, "beta"), (Some(0), String::new()), "{args:?}");
+        let (code, said) = run(args, "gamma");
+        assert_eq!(code, Some(2), "{args:?}: {said}");
+        assert!(said.contains("it has: alpha, beta"), "{said}");
+    }
+    // Each end of `path` on its own, the other end being one `beta` has.
+    let from_alpha = ["path", "/tmp/alpha-only", "pid:100", "--after", "0"];
+    let to_alpha = ["path", "/etc/passwd", "/tmp/alpha-only", "--after", "0"];
+    for args in [&["why", "/tmp/alpha-only"][..], &from_alpha, &to_alpha] {
+        let (code, said) = run(args, "beta");
+        assert_eq!(code, Some(2), "{args:?}: {said}");
+        assert!(said.contains("it matches on: alpha"), "{said}");
+    }
+}

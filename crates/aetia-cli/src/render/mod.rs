@@ -19,6 +19,8 @@ use aetia_query::{PathAnswer, Subgraph};
 pub struct PathQuery<'a> {
     pub from: &'a str,
     pub to: &'a str,
+    /// The --host given, if any. Both selectors were narrowed by it.
+    pub host: Option<&'a str>,
     /// The `--after` anchor, resolved. Always echoed: an answer about a
     /// recorded past means nothing without the instant it describes.
     pub after: Timestamp,
@@ -32,6 +34,13 @@ impl PathQuery<'_> {
         format!("{n} match{}", if n == 1 { "" } else { "es" })
     }
 
+    /// ` on host alpha` when `--host` narrowed the question, else nothing. An
+    /// answer of no route holds for that host only.
+    fn narrowed(&self) -> String {
+        self.host
+            .map_or_else(String::new, |h| format!(" on host {h}"))
+    }
+
     fn counts(&self) -> String {
         format!(
             "from: {}   to: {}",
@@ -39,6 +48,27 @@ impl PathQuery<'_> {
             Self::matches_phrase(self.to_matches)
         )
     }
+}
+
+/// ` on <host>`, or nothing for a snapshot of fewer than two hosts, where it
+/// would say the same on every line.
+pub fn on_host(g: &Graph, id: NodeId) -> String {
+    // Read even when nothing is printed: a list cut short is noted this way.
+    let host = g.node(id).host();
+    if g.report().hosts.len() < 2 {
+        return String::new();
+    }
+    format!(" on {}", host.unwrap_or("unknown host"))
+}
+
+/// The same, but nothing for a node known to be on the host of `answer`, the node
+/// the head of the answer names. An unknown host is never known to be the same.
+pub fn on_other_host(g: &Graph, id: NodeId, answer: NodeId) -> String {
+    let host = g.node(id).host();
+    if host.is_some() && host == g.node(answer).host() {
+        return String::new();
+    }
+    on_host(g, id)
 }
 
 /// One rendered line standing for every edge sharing `(src, dst, kind)`.
@@ -434,7 +464,7 @@ mod tests {
     #[test]
     fn json_carries_the_severed_frontier_and_its_reason() {
         let (g, sg) = severed_scenario();
-        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Why, "x");
+        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Why, "x", None);
         assert_eq!(v["result"]["complete"], serde_json::json!(false));
         assert_eq!(v["severed_at"].as_array().expect("array").len(), 1);
         let s = &v["severed"][0];
@@ -473,7 +503,7 @@ mod tests {
         let g = b.freeze(Fidelity::unqualified());
         let start = g.node_by_entity(EntityId(1)).expect("node 1");
         let sg = aetia_query::impact(&g, start, Timestamp(0), aetia_query::Budgets::default());
-        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Impact, "x");
+        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Impact, "x", None);
         let direction_of = |entity: u128| {
             let id = g.node_by_entity(EntityId(entity)).expect("node").0;
             v["severed"]

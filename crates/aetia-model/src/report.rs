@@ -16,6 +16,13 @@ pub struct InputRecord {
     pub records: u64,
 }
 
+/// One host the graph has nodes of, and how many.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostRecord {
+    pub name: String,
+    pub nodes: u64,
+}
+
 /// One located attribute conflict: which node, which attribute, and the value
 /// the merge threw away. The value that was KEPT is readable on the node
 /// itself, since first-seen wins — this is the one that exists nowhere else.
@@ -31,9 +38,10 @@ pub struct AttrConflictSample {
 /// cannot explain its own construction has no standing to explain anything
 /// else.
 ///
-/// Deliberately carries no wall-clock time and no host identity — either would
-/// make two builds over identical input differ, breaking the byte-identical
-/// snapshot guarantee.
+/// Deliberately carries no wall-clock time and nothing that identifies the
+/// machine that ran the build — either would make two builds over identical
+/// input differ, breaking the byte-identical snapshot guarantee. The hosts
+/// listed are the ones in the log.
 ///
 /// # Accounting identity
 ///
@@ -74,7 +82,7 @@ pub struct IngestReport {
     /// Always complete: it counts every conflict, including ones the sample
     /// below declined to keep.
     pub conflicts_by_attr: [u64; AttrField::COUNT],
-    /// Up to four located conflicts per attribute, so at most 52 rows whatever
+    /// Up to four located conflicts per attribute, so at most 56 rows whatever
     /// the trace. Bounded on purpose: E3 records 583,836 conflicts, and a row
     /// per conflict would be storage nobody reads. A short sample is not a
     /// count — read `conflicts_by_attr` for how many there were.
@@ -155,6 +163,10 @@ pub struct IngestReport {
     /// The inputs the build was given, in order, with the record count taken
     /// from each. Empty when none was recorded.
     pub inputs: Vec<InputRecord>,
+    /// Every host the graph has a node of, ascending by name. Counted at freeze
+    /// and stored, so that neither `inspect` nor a query has to scan the nodes.
+    /// Nodes with no known host are in none of them.
+    pub hosts: Vec<HostRecord>,
 }
 
 impl IngestReport {

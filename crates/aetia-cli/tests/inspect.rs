@@ -18,7 +18,7 @@ fn snapshot(name: &str) -> std::path::PathBuf {
 #[test]
 fn text_output_reports_shape_and_provenance_of_the_graph() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
-    assert!(out.contains("format version: 10"), "{out}");
+    assert!(out.contains("format version: 11"), "{out}");
     assert!(out.contains("nodes: 5"), "{out}");
     assert!(out.contains("edges: 4"), "{out}");
     assert!(out.contains("source: fixture"), "{out}");
@@ -93,7 +93,7 @@ fn json_output_is_stable_and_parses() {
     assert_eq!(a, b, "machine output must be byte-stable across runs");
 
     let v: serde_json::Value = serde_json::from_str(&a).unwrap();
-    assert_eq!(v["schema_version"], 8);
+    assert_eq!(v["schema_version"], 9);
     assert_eq!(v["graph"]["node_count"], 5);
     assert_eq!(v["graph"]["edge_count"], 4);
     assert_eq!(v["report"]["source_name"], "fixture");
@@ -141,7 +141,7 @@ fn a_complete_snapshot_says_so_in_json() {
     let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();
     let v: serde_json::Value = serde_json::from_str(&out).expect("json");
     assert_eq!(v["read"]["truncated"], serde_json::json!(false));
-    assert_eq!(v["schema_version"], serde_json::json!(8));
+    assert_eq!(v["schema_version"], serde_json::json!(9));
 }
 
 /// A deduplicated snapshot and its plain twin, written once per process for
@@ -272,8 +272,8 @@ fn both_documents_say_whether_the_checksums_were_checked() {
     assert_eq!(cv["verified"], serde_json::Value::Bool(true));
     // A false means nothing was checked, never that a check failed: a failed
     // check exits non-zero and prints no document at all.
-    assert_eq!(uv["schema_version"], 8);
-    assert_eq!(cv["schema_version"], 8);
+    assert_eq!(uv["schema_version"], 9);
+    assert_eq!(cv["schema_version"], 9);
 }
 
 /// An unchecked read of a corrupt snapshot succeeds, which is why the line
@@ -319,5 +319,34 @@ fn a_corrupt_snapshot_reads_clean_without_verify_and_fails_with_it() {
     assert!(
         out.contains("verified: no (section checksums were NOT checked"),
         "byte {off} was corrupt and the read said nothing about it: {out}"
+    );
+}
+
+#[test]
+fn inspect_lists_each_host_and_its_nodes() {
+    let out = inspect(&snapshot("two-hosts"), false, InspectFormat::Text).unwrap();
+    assert!(
+        out.contains("edges: 3\nhosts: 2 (alpha: 3 nodes, beta: 2 nodes)\nsource: "),
+        "{out}"
+    );
+    let out = inspect(&snapshot("two-hosts"), false, InspectFormat::Json).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["schema_version"], 9);
+    assert_eq!(
+        v["hosts"],
+        serde_json::json!([{"name": "alpha", "nodes": 3}, {"name": "beta", "nodes": 2}])
+    );
+    assert_eq!(v["nodes_without_host"], 0);
+}
+
+#[test]
+fn inspect_says_nothing_of_hosts_when_there_are_none() {
+    let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Text).unwrap();
+    assert!(!out.contains("host"), "{out}");
+    let out = inspect(&snapshot("wget-drop"), false, InspectFormat::Json).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (&v["hosts"], &v["nodes_without_host"]),
+        (&serde_json::json!([]), &5.into())
     );
 }

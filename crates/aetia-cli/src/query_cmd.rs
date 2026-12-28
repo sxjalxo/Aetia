@@ -72,6 +72,7 @@ pub fn run_closure_query(
     kind: QueryKind,
     selector: &str,
     node: Option<u32>,
+    host: Option<&str>,
     at: Option<&str>,
     budgets: BudgetArgs,
     format: Format,
@@ -85,6 +86,7 @@ pub fn run_closure_query(
         kind,
         selector,
         node,
+        host,
         at,
         budgets,
         format,
@@ -103,6 +105,7 @@ fn closure_answer(
     kind: QueryKind,
     selector: &str,
     node: Option<u32>,
+    host: Option<&str>,
     at: Option<&str>,
     budgets: BudgetArgs,
     format: Format,
@@ -110,7 +113,7 @@ fn closure_answer(
     stats: bool,
 ) -> Result<(String, ExitCode), CliError> {
     let sel = Selector::parse(selector)?;
-    let targets = resolve(g, &sel, node)?;
+    let targets = resolve(g, &sel, host, node)?;
     let matched = targets.len();
 
     let mut rendered = String::new();
@@ -140,7 +143,7 @@ fn closure_answer(
             Format::Text => {
                 rendered.push_str(&render_text_subgraph(g, &sg, kind, selector, matched))
             }
-            Format::Json => json_results.push(subgraph_json(g, &sg, kind, selector)),
+            Format::Json => json_results.push(subgraph_json(g, &sg, kind, selector, host)),
             Format::Dot => rendered.push_str(&render_dot_subgraph(g, &sg)),
             Format::Graphml => {
                 let index = graphml_graphs.len();
@@ -149,6 +152,7 @@ fn closure_answer(
                     &sg,
                     kind,
                     selector,
+                    host,
                     index,
                     &mut graphml_replaced,
                 ))
@@ -192,17 +196,19 @@ fn closure_answer(
 /// `path` needs an explicit start: it has two endpoints and no natural
 /// observation time, and inferring `now()` over a recorded trace would mean
 /// nothing.
+#[allow(clippy::too_many_arguments)] // signature fixed by the CLI contract: one parameter per flag
 pub fn run_path_query(
     snapshot: &FsPath,
     from: &str,
     to: &str,
+    host: Option<&str>,
     after: &str,
     format: Format,
     fail_on_truncated: bool,
     verify: bool,
 ) -> Result<(String, ExitCode), CliError> {
     let g = open(snapshot, verify)?;
-    let answer = path_answer(&g, from, to, after, format, fail_on_truncated);
+    let answer = path_answer(&g, from, to, host, after, format, fail_on_truncated);
     // As in `run_closure_query`: a corrupt read outranks whatever it produced.
     g.check_reads()?;
     answer
@@ -212,14 +218,15 @@ fn path_answer(
     g: &Graph,
     from: &str,
     to: &str,
+    host: Option<&str>,
     after: &str,
     format: Format,
     fail_on_truncated: bool,
 ) -> Result<(String, ExitCode), CliError> {
     let start_at: Timestamp = parse_time(after)?;
 
-    let from_nodes = resolve(g, &Selector::parse(from)?, None)?;
-    let to_nodes = resolve(g, &Selector::parse(to)?, None)?;
+    let from_nodes = resolve(g, &Selector::parse(from)?, host, None)?;
+    let to_nodes = resolve(g, &Selector::parse(to)?, host, None)?;
 
     // A selector may name several entities, and this query answers for ONE
     // pair. Reporting the counts is what keeps that honest: `node:<id>`
@@ -228,6 +235,7 @@ fn path_answer(
     let q = PathQuery {
         from,
         to,
+        host,
         after: start_at,
         from_matches: from_nodes.len(),
         to_matches: to_nodes.len(),

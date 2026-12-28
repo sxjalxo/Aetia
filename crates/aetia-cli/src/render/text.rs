@@ -6,7 +6,8 @@ use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
 use crate::render::{
-    collapse, completeness_statement, verification_statement, CollapsedEdge, Labelled, PathQuery,
+    collapse, completeness_statement, on_host, on_other_host, verification_statement,
+    CollapsedEdge, Labelled, PathQuery,
 };
 use crate::time::{format_rfc3339, format_time_of_day};
 
@@ -105,8 +106,14 @@ pub fn render_text_subgraph(
 ) -> String {
     let mut out = String::new();
     let noun = if matched == 1 { "match" } else { "matches" };
+    let host = on_host(g, sg.target);
+    let host = if host.is_empty() {
+        host
+    } else {
+        format!(",{host}")
+    };
     out.push_str(&format!(
-        "{} {}   ({} {}: {:032x}, at {})\n\n",
+        "{} {}   ({} {}: {:032x}{host}, at {})\n\n",
         kind.name(),
         selector,
         matched,
@@ -287,8 +294,9 @@ impl Tree<'_> {
             }
             let pad = margin(level, LEVELS_PER_STEP);
             out.push_str(&format!(
-                "{pad}{}{}\n",
+                "{pad}{}{}{}\n",
                 describe_node(self.g, node),
+                on_other_host(self.g, node, self.target),
                 label(self.g, self.target, self.labelled, node)
             ));
             if !self.seen.insert(node) {
@@ -357,12 +365,15 @@ fn completeness_block(g: &Graph, a: &PathAnswer, proven: &str, unproven: &str) -
     let mut out = completeness_statement(a, proven, unproven);
     out.push('\n');
     for n in &a.severed_at {
-        match g.node(*n).severance_reason() {
-            Some(reason) => {
-                out.push_str(&format!("  severed: {} ({reason})\n", describe_node(g, *n)))
-            }
-            None => out.push_str(&format!("  severed: {}\n", describe_node(g, *n))),
-        }
+        let reason = g
+            .node(*n)
+            .severance_reason()
+            .map_or_else(String::new, |r| format!(" ({r})"));
+        out.push_str(&format!(
+            "  severed: {}{}{reason}\n",
+            describe_node(g, *n),
+            on_host(g, *n)
+        ));
     }
     // Beside the claim it bounds: "this absence is proven" is about the ingest,
     // and says nothing of whether the bytes still say what they said.
@@ -377,9 +388,10 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         // "no route from either of the two files you named" is a different
         // statement from "no route from the one file you named".
         return format!(
-            "no path from {} to {} at or after {}\n{}\n{}",
+            "no path from {} to {}{} at or after {}\n{}\n{}",
             q.from,
             q.to,
+            q.narrowed(),
             format_rfc3339(q.after),
             q.counts(),
             completeness_block(g, a, "this absence is proven", "this absence is unproven")
@@ -398,7 +410,13 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         q.counts()
     ));
     if let (Some(first), Some(last)) = (p.nodes.first(), p.nodes.last()) {
-        out.push_str(&format!("resolved: node#{} -> node#{}\n", first.0, last.0));
+        out.push_str(&format!(
+            "resolved: node#{}{} -> node#{}{}\n",
+            first.0,
+            on_host(g, *first),
+            last.0,
+            on_host(g, *last)
+        ));
     }
     // Before the route, not after it: a reader who stops at the first screenful
     // must still see that the route below may not be the shortest.
@@ -410,7 +428,12 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
     ));
     out.push('\n');
     for (i, node) in p.nodes.iter().enumerate() {
-        out.push_str(&format!("{}{}\n", margin(i, 1), describe_node(g, *node)));
+        out.push_str(&format!(
+            "{}{}{}\n",
+            margin(i, 1),
+            describe_node(g, *node),
+            on_other_host(g, *node, p.nodes[0])
+        ));
         if let Some(edge) = p.edges.get(i) {
             let e = g.edge(*edge);
             let extra = match e.source_offsets().len() {

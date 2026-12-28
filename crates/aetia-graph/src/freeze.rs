@@ -1,7 +1,8 @@
-use aetia_model::{Fidelity, IngestReport};
+use aetia_model::{Fidelity, HostRecord, IngestReport};
 
 use crate::builder::{BuilderEdge, GraphBuilder, SEVERED_IN, SEVERED_OUT};
 use crate::graph::{Columns, Graph, Store, NONE_U32};
+use crate::snapshot::format::HostEntry;
 use crate::StringInterner;
 
 /// Deterministic ordering of edge indices. The trailing index makes the key
@@ -70,6 +71,8 @@ impl GraphBuilder {
         // Counted here, where the nodes are walked anyway, so `inspect` can
         // report how much was lost without scanning the severance column.
         let mut severance = (0u64, 0u64, 0u64);
+        // By name, so the rows come out sorted: the string id and the count.
+        let mut hosts: std::collections::BTreeMap<&str, (u32, u64)> = Default::default();
         for n in nodes {
             severance.0 += u64::from(n.severed != 0);
             severance.1 += u64::from(n.severed & SEVERED_IN != 0);
@@ -99,7 +102,21 @@ impl GraphBuilder {
                 .push(strings.intern_opt(n.attrs.local_addr.as_deref()).0);
             cols.node_remote_addr
                 .push(strings.intern_opt(n.attrs.remote_addr.as_deref()).0);
+            let host = n.attrs.host.as_deref();
+            let id = strings.intern_opt(host).0;
+            cols.node_host.push(id);
+            if let Some(name) = host {
+                hosts.entry(name).or_insert((id, 0)).1 += 1;
+            }
         }
+        cols.host_rows = hosts
+            .values()
+            .map(|&(name, nodes)| HostEntry {
+                name,
+                _pad: 0,
+                nodes,
+            })
+            .collect();
 
         // Sorted by node id because it is built in node order (a node's index
         // here is its NodeId), which is what lets the accessor binary-search it.
@@ -196,6 +213,13 @@ impl GraphBuilder {
             report.severed_inbound,
             report.severed_outbound,
         ) = severance;
+        report.hosts = hosts
+            .iter()
+            .map(|(name, (_, nodes))| HostRecord {
+                name: name.to_string(),
+                nodes: *nodes,
+            })
+            .collect();
 
         Graph {
             store: Store::Owned(Box::new(cols)),
