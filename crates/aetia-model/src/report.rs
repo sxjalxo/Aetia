@@ -38,9 +38,10 @@ pub struct AttrConflictSample {
 /// cannot explain its own construction has no standing to explain anything
 /// else.
 ///
-/// Deliberately carries no wall-clock time and no host identity — either would
-/// make two builds over identical input differ, breaking the byte-identical
-/// snapshot guarantee.
+/// Deliberately carries no wall-clock time and nothing that identifies the
+/// machine that ran the build — either would make two builds over identical
+/// input differ, breaking the byte-identical snapshot guarantee. The hosts
+/// listed are the ones in the log.
 ///
 /// # Accounting identity
 ///

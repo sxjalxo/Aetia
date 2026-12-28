@@ -221,7 +221,8 @@ Every kind also has `host`, the machine the entity was recorded on. Under CDM20 
 comes from the record's envelope and has the name the trace's `Host` record gives;
 under CDM18 every node gets it when the input names exactly one host. It is absent
 where the log does not say. A host has the log's id for it when no name can be used:
-none is given, it is empty or longer than 255 bytes, or another host has it too.
+none is given, it is empty or longer than 255 bytes, it holds a control character,
+another host has it too, ignoring case, or it is another host's id.
 
 The enum is closed deliberately. Source record types that do not map are
 **dropped and counted**, never silently absorbed. `IngestReport` carries
@@ -824,7 +825,8 @@ paragraph above names it. Like the earlier bumps it is forward-only with no
 migration: a version 4 binary refuses a version 3 snapshot, and rebuilding
 from the original input is the upgrade path.
 
-The report contains **no wall-clock build time and no host identity**. Either
+The report contains **no wall-clock build time and nothing that identifies the
+machine that ran the build**; the hosts it lists are the ones in the log. Either
 would make the snapshot differ between two runs over identical input and break
 the byte-identical guarantee. Build timing belongs to `aetia-bench` output, not
 to the artifact.
@@ -4686,9 +4688,9 @@ nothing and not whichever host came first. A CDM18 envelope names no host, and i
 UUIDs are used as they are.
 
 **Every node says its host.** The name is the one the first usable `Host` record gives,
-wherever in the input that record is. A host that no record names, or whose name
-another host has too, ignoring case, goes by its UUID, because a name that could be
-either is worse than none. The ends of pipes and sockets that no record names take the
+wherever in the input that record is. A host with no usable name goes by its UUID
+(the reasons are listed where `host` is described above); a name that could be either
+of two hosts is worse than none. The ends of pipes and sockets that no record names take the
 host of the object they belong to. In CDM18 some records name a host and some do not,
 so nodes have one only when the input names exactly one, and then all of them do.
 `Host` records are still counted as unsupported: they give no node.
