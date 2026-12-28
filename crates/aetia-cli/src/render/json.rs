@@ -45,6 +45,7 @@ fn node_json(g: &Graph, id: aetia_model::NodeId) -> serde_json::Value {
         "id": id.0,
         "entity": format!("{:032x}", n.entity().0),
         "kind": n.kind().name(),
+        "host": n.host(),
         "first_ts": format_rfc3339(n.first_ts()),
         "last_ts": format_rfc3339(n.last_ts()),
         "pid": n.pid(),
@@ -86,12 +87,14 @@ pub fn subgraph_json(
     sg: &Subgraph,
     kind: QueryKind,
     selector: &str,
+    host: Option<&str>,
 ) -> serde_json::Value {
     let c = g.counts();
     serde_json::json!({
         "query": {
             "kind": kind.name(),
             "selector": selector,
+            "host": host,
             "target": sg.target.0,
             // The id renumbers on every rebuild — a different --limit, a
             // changed record order, a new adapter revision. A consumer that
@@ -153,7 +156,7 @@ pub fn subgraph_json(
 pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 6,
+        "schema_version": 7,
         "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
         "provenance": {
             // Whether `--verify` checked every section checksum before this
@@ -192,7 +195,7 @@ pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
 }
 
 pub fn render_json_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind, selector: &str) -> String {
-    wrap_json_results(g, vec![subgraph_json(g, sg, kind, selector)])
+    wrap_json_results(g, vec![subgraph_json(g, sg, kind, selector, None)])
 }
 
 /// `path` emits the same document as every other query: one
@@ -267,6 +270,7 @@ pub fn render_json_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
             "kind": "path",
             "from": q.from,
             "to": q.to,
+            "host": q.host,
             "after": format_rfc3339(q.after),
             "from_matches": q.from_matches,
             "to_matches": q.to_matches,

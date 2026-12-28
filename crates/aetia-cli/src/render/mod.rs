@@ -19,6 +19,8 @@ use aetia_query::{PathAnswer, Subgraph};
 pub struct PathQuery<'a> {
     pub from: &'a str,
     pub to: &'a str,
+    /// The --host given, if any. Both selectors were narrowed by it.
+    pub host: Option<&'a str>,
     /// The `--after` anchor, resolved. Always echoed: an answer about a
     /// recorded past means nothing without the instant it describes.
     pub after: Timestamp,
@@ -39,6 +41,24 @@ impl PathQuery<'_> {
             Self::matches_phrase(self.to_matches)
         )
     }
+}
+
+/// ` on <host>`, or nothing for a snapshot of fewer than two hosts, where it
+/// would say the same on every line.
+pub fn on_host(g: &Graph, id: NodeId) -> String {
+    if g.report().hosts.len() < 2 {
+        return String::new();
+    }
+    format!(" on {}", g.node(id).host().unwrap_or("unknown host"))
+}
+
+/// The same, only where it differs from the host of `answer`, the node the head
+/// of the answer names.
+pub fn on_other_host(g: &Graph, id: NodeId, answer: NodeId) -> String {
+    if g.node(id).host() == g.node(answer).host() {
+        return String::new();
+    }
+    on_host(g, id)
 }
 
 /// One rendered line standing for every edge sharing `(src, dst, kind)`.
@@ -434,7 +454,7 @@ mod tests {
     #[test]
     fn json_carries_the_severed_frontier_and_its_reason() {
         let (g, sg) = severed_scenario();
-        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Why, "x");
+        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Why, "x", None);
         assert_eq!(v["result"]["complete"], serde_json::json!(false));
         assert_eq!(v["severed_at"].as_array().expect("array").len(), 1);
         let s = &v["severed"][0];
@@ -473,7 +493,7 @@ mod tests {
         let g = b.freeze(Fidelity::unqualified());
         let start = g.node_by_entity(EntityId(1)).expect("node 1");
         let sg = aetia_query::impact(&g, start, Timestamp(0), aetia_query::Budgets::default());
-        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Impact, "x");
+        let v = json::subgraph_json(&g, &sg, crate::query_cmd::QueryKind::Impact, "x", None);
         let direction_of = |entity: u128| {
             let id = g.node_by_entity(EntityId(entity)).expect("node").0;
             v["severed"]

@@ -991,3 +991,110 @@ fn a_group_node_is_described_by_its_gid_and_an_absent_gid_is_unknown_not_zero() 
     assert_eq!(label(2), "Group 0", "root's group is a value, not absence");
     assert_eq!(label(3), "Group (unknown)");
 }
+
+fn two_hosts(selector: &str, host: Option<&str>, format: Format) -> String {
+    let b = BudgetArgs {
+        max_nodes: None,
+        max_edges: None,
+        max_depth: None,
+    };
+    let path = snapshot("two-hosts");
+    let kind = QueryKind::Impact;
+    run_closure_query(
+        &path, kind, selector, None, host, None, b, format, false, false, false,
+    )
+    .expect("answers")
+    .0
+}
+
+#[test]
+fn an_answer_says_its_host_when_the_snapshot_holds_several() {
+    let out = two_hosts("/etc/passwd", None, Format::Text);
+    let heads: Vec<&str> = out.lines().filter(|l| l.starts_with("impact")).collect();
+    let head = |e: &str, host: &str, at: &str| {
+        format!(
+            "impact /etc/passwd   (2 matches: {e:0>32}, on {host}, at 1970-01-01T00:00:00.{at}Z)"
+        )
+    };
+    assert_eq!(
+        heads,
+        [
+            head("21", "alpha", "000001000"),
+            head("24", "beta", "000003000")
+        ]
+    );
+    assert_eq!(
+        out.matches("alpha").count(),
+        2,
+        "the head and the file's own name:\n{out}"
+    );
+
+    let out = two_hosts("/etc/passwd", Some("beta"), Format::Text);
+    assert!(out.contains("(1 match: "), "{out}");
+    assert!(!out.contains("alpha"), "{out}");
+}
+
+#[test]
+fn a_node_on_another_host_than_the_answer_says_so() {
+    use aetia_model::{EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeKind, Timestamp};
+    // No log seen so far joins two hosts. The renderer does not assume that.
+    let mut b = aetia_fixtures::two_hosts_builder();
+    let end = |id| EntityRef::new(EntityId(id), NodeKind::Process);
+    for (n, src, dst) in [(1, 0x23, end(0x25)), (2, 0x23, end(0x30))] {
+        b.push(Event {
+            ts: Timestamp(4_000 + n),
+            kind: EdgeKind::Read,
+            src: EntityRef::new(EntityId(src), NodeKind::File),
+            dst,
+            source_offset: 10,
+        });
+    }
+    let g = b.freeze(Fidelity::unqualified());
+    let from = g.node_by_entity(EntityId(0x23)).unwrap();
+    let budgets = aetia_query::Budgets {
+        max_nodes: None,
+        max_edges: None,
+        max_depth: None,
+    };
+    let sg = aetia_query::descendants(&g, from, Timestamp(0), budgets);
+    let kind = QueryKind::Descendants;
+    let out = aetia_cli::render::text::render_text_subgraph(&g, &sg, kind, "/tmp/alpha-only", 1);
+    assert!(out.contains("Process 100 cat /etc/passwd on beta"), "{out}");
+    assert!(out.contains("Process ? (unknown) on unknown host"), "{out}");
+}
+
+#[test]
+fn a_route_says_the_host_of_both_its_ends() {
+    let run = |host| {
+        let path = snapshot("two-hosts");
+        let (from, to) = ("/etc/passwd", "/tmp/alpha-only");
+        run_path_query(&path, from, to, host, "0", Format::Text, false, false)
+            .unwrap()
+            .0
+    };
+    for host in [None, Some("alpha")] {
+        let out = run(host);
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("resolved:"))
+            .expect("a route");
+        assert_eq!(
+            line, "resolved: node#0 on alpha -> node#2 on alpha",
+            "{out}"
+        );
+        assert!(!out.contains("beta"), "{out}");
+    }
+}
+
+#[test]
+fn a_picture_says_the_host_of_each_node() {
+    let out = two_hosts("/etc/passwd", Some("beta"), Format::Dot);
+    assert!(
+        out.contains(r#"[label="File /etc/passwd\non beta""#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"[label="Process 100 cat /etc/passwd\non beta""#),
+        "{out}"
+    );
+}

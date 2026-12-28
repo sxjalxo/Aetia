@@ -143,7 +143,7 @@ fn closure_answer(
             Format::Text => {
                 rendered.push_str(&render_text_subgraph(g, &sg, kind, selector, matched))
             }
-            Format::Json => json_results.push(subgraph_json(g, &sg, kind, selector)),
+            Format::Json => json_results.push(subgraph_json(g, &sg, kind, selector, host)),
             Format::Dot => rendered.push_str(&render_dot_subgraph(g, &sg)),
             Format::Graphml => {
                 let index = graphml_graphs.len();
@@ -152,6 +152,7 @@ fn closure_answer(
                     &sg,
                     kind,
                     selector,
+                    host,
                     index,
                     &mut graphml_replaced,
                 ))
@@ -234,6 +235,7 @@ fn path_answer(
     let q = PathQuery {
         from,
         to,
+        host,
         after: start_at,
         from_matches: from_nodes.len(),
         to_matches: to_nodes.len(),

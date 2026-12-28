@@ -15,6 +15,15 @@ fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// A node's label: what it is, and on a second line the host it is on, if known.
+fn node_label(g: &Graph, id: NodeId) -> String {
+    let what = escape(&describe_node(g, id));
+    match g.node(id).host() {
+        Some(host) => format!("{what}\\non {}", escape(host)),
+        None => what,
+    }
+}
+
 /// A comment and not part of the label: it is a fact about the file this was
 /// drawn from, for whoever opens the source, and not about the picture.
 fn verification_comment(g: &Graph) -> String {
@@ -81,7 +90,7 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
         out.push_str(&format!(
             "  n{} [label=\"{}\"{}];\n",
             n.0,
-            escape(&describe_node(g, *n)),
+            node_label(g, *n),
             role
         ));
     }
@@ -164,7 +173,7 @@ pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         out.push_str(&format!(
             "  n{} [label=\"{}\"{}];\n",
             n.0,
-            escape(&describe_node(g, *n)),
+            node_label(g, *n),
             role
         ));
     }

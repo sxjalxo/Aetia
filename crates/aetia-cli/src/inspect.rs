@@ -1,9 +1,10 @@
 use std::path::Path;
 
 use aetia_graph::{Counts, Graph, FORMAT_VERSION};
-use aetia_model::{AttrConflictSample, AttrField, IngestReport};
+use aetia_model::{AttrConflictSample, AttrField, HostRecord, IngestReport};
 
 use crate::cli::{CliError, InspectFormat};
+use crate::selector::listed;
 
 /// Report a snapshot's shape and the record of how it was built.
 pub fn inspect(path: &Path, verify: bool, format: InspectFormat) -> Result<String, CliError> {
@@ -24,6 +25,7 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(&format!("format version: {FORMAT_VERSION}\n"));
     out.push_str(&format!("nodes: {}\n", c.nodes));
     out.push_str(&format!("edges: {}\n", c.edges));
+    out.push_str(&host_line(c.nodes, &r.hosts));
     out.push_str(&format!("source: {}\n", r.source_name));
     out.push_str(&format!("adapter version: {}\n", r.adapter_version));
     out.push_str(&format!("events seen: {}\n", r.events_seen));
@@ -94,6 +96,27 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(crate::render::verification_statement(verified));
     out.push('\n');
     out
+}
+
+/// Each host and how many nodes are on it, or nothing when none is known.
+fn host_line(nodes: u64, hosts: &[HostRecord]) -> String {
+    if hosts.is_empty() {
+        return String::new();
+    }
+    let each: Vec<String> = hosts
+        .iter()
+        .map(|h| format!("{}: {} nodes", h.name, h.nodes))
+        .collect();
+    let none = match without_host(nodes, hosts) {
+        0 => String::new(),
+        n => format!(", no host: {n} nodes"),
+    };
+    format!("hosts: {} ({}{none})\n", hosts.len(), listed(&each))
+}
+
+/// `open` has checked that the counts sum to no more than `nodes`.
+fn without_host(nodes: u64, hosts: &[HostRecord]) -> u64 {
+    nodes.saturating_sub(hosts.iter().map(|h| h.nodes).sum())
 }
 
 /// The conflict line, then every sample row, then every elision note. Rows
@@ -218,7 +241,7 @@ fn fidelity_line(r: &IngestReport) -> String {
 
 fn json_value(c: Counts, r: &IngestReport, verified: bool) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": 8,
+        "schema_version": 9,
         // Whether `--verify` checked every section checksum on THIS read. The
         // document carried no such key, so `--format json` and
         // `--verify --format json` were byte-identical and a machine consumer
@@ -288,6 +311,11 @@ fn json_value(c: Counts, r: &IngestReport, verified: bool) -> serde_json::Value 
             "assumed_records": r.assumed_records,
             "weakly_keyed_entities": r.weakly_keyed_entities,
         },
+        "hosts": r.hosts.iter().map(|h| serde_json::json!({
+            "name": h.name,
+            "nodes": h.nodes,
+        })).collect::<Vec<_>>(),
+        "nodes_without_host": without_host(c.nodes, &r.hosts),
         "inputs": r.inputs.iter().map(|i| serde_json::json!({
             "name": i.name,
             "records": i.records,
@@ -379,7 +407,7 @@ mod tests {
     #[test]
     fn the_json_carries_the_three_counters_and_its_schema_version() {
         let v = render_json(&report_with(7, 3, 1));
-        assert_eq!(v["schema_version"], 8);
+        assert_eq!(v["schema_version"], 9);
         assert_eq!(v["fidelity"]["values_dropped"], 7);
         assert_eq!(v["fidelity"]["assumed_records"], 3);
         assert_eq!(v["fidelity"]["weakly_keyed_entities"], 1);
@@ -513,7 +541,7 @@ mod tests {
             ..IngestReport::default()
         };
         let v = render_json(&r);
-        assert_eq!(v["schema_version"], 8);
+        assert_eq!(v["schema_version"], 9);
         assert_eq!(
             v["report"]["attr_conflicts"], 2,
             "the published figure is unchanged"
@@ -526,5 +554,22 @@ mod tests {
         );
         assert_eq!(v["report"]["attr_conflict_samples"][0]["field"], "exe_path");
         assert_eq!(v["report"]["attr_conflict_samples"][0]["node"], 7);
+    }
+
+    #[test]
+    fn a_long_list_of_hosts_is_cut_short_and_counts_what_has_none() {
+        let hosts: Vec<HostRecord> = (0..12)
+            .map(|n| HostRecord {
+                name: format!("h{n:02}"),
+                nodes: 2,
+            })
+            .collect();
+        let line = host_line(30, &hosts);
+        assert!(line.starts_with("hosts: 12 (h00: 2 nodes, "), "{line}");
+        assert!(
+            line.ends_with("h09: 2 nodes and 2 more, no host: 6 nodes)\n"),
+            "{line}"
+        );
+        assert_eq!(host_line(30, &[]), "");
     }
 }

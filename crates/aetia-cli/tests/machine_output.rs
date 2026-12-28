@@ -41,7 +41,7 @@ fn why_json(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Valu
 #[test]
 fn json_carries_its_own_schema_version_and_the_query_that_produced_it() {
     let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 6);
+    assert_eq!(v["schema_version"], 7);
     assert_eq!(v["query"]["kind"], "why");
     assert_eq!(v["query"]["selector"], "/tmp/vUgefal");
     assert!(v["query"]["at"].is_string());
@@ -220,7 +220,7 @@ fn path_doc(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Val
 #[test]
 fn path_json_reports_hops_and_both_endpoints() {
     let v = path_json("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(v["schema_version"], 6);
+    assert_eq!(v["schema_version"], 7);
     assert_eq!(v["query"]["kind"], "path");
     assert_eq!(v["result"]["hops"], 3);
     assert_eq!(v["nodes"].as_array().unwrap().len(), 4);
@@ -229,7 +229,7 @@ fn path_json_reports_hops_and_both_endpoints() {
 #[test]
 fn an_ambiguous_selector_yields_one_document_with_one_result_per_match() {
     let v = why_doc("recreated-path", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 6);
+    assert_eq!(v["schema_version"], 7);
     assert_eq!(v["results"].as_array().unwrap().len(), 2);
 }
 
@@ -270,7 +270,7 @@ fn dot_labels_an_incomplete_result_at_graph_level() {
 #[test]
 fn path_json_is_one_results_array_like_every_other_query() {
     let doc = path_doc("wget-drop", "pid:4721", "/tmp/vUgefal", "0");
-    assert_eq!(doc["schema_version"], 6);
+    assert_eq!(doc["schema_version"], 7);
     let results = doc["results"].as_array().expect("a results array");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["query"]["kind"], "path");
@@ -294,7 +294,7 @@ fn a_route_that_does_not_exist_is_still_a_json_document() {
     )
     .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&out).expect("valid json");
-    assert_eq!(doc["schema_version"], 6);
+    assert_eq!(doc["schema_version"], 7);
     assert_eq!(
         doc["results"].as_array().unwrap().len(),
         1,
@@ -541,7 +541,7 @@ fn a_path_negative_emits_one_result_element_carrying_completeness() {
     assert_eq!(
         doc,
         serde_json::json!({
-            "schema_version": 6,
+            "schema_version": 7,
             "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
             "provenance": {
                 "read": { "truncated": false },
@@ -553,7 +553,7 @@ fn a_path_negative_emits_one_result_element_carrying_completeness() {
             },
             "results": [{
                 "query": {
-                    "kind": "path", "from": "pid:100", "to": "path:/tmp/island",
+                    "kind": "path", "from": "pid:100", "to": "path:/tmp/island", "host": null,
                     "after": ANCHOR, "from_matches": 1, "to_matches": 1,
                 },
                 "result": {
@@ -586,7 +586,7 @@ fn a_complete_path_negative_says_so_in_json() {
         doc["results"],
         serde_json::json!([{
             "query": {
-                "kind": "path", "from": "path:/etc/shadow", "to": "path:/tmp/vUgefal",
+                "kind": "path", "from": "path:/etc/shadow", "to": "path:/tmp/vUgefal", "host": null,
                 "after": ANCHOR, "from_matches": 1, "to_matches": 1,
             },
             "result": {
@@ -1013,7 +1013,7 @@ fn a_snapshot_with_no_manifest_still_states_its_provenance() {
 #[test]
 fn an_edge_lists_every_record_behind_it() {
     let v = why_json("wget-drop", "/tmp/vUgefal", no_budgets());
-    assert_eq!(v["schema_version"], 6);
+    assert_eq!(v["schema_version"], 7);
 
     let edges = v["edges"].as_array().expect("edges");
     assert!(!edges.is_empty());
@@ -1626,4 +1626,74 @@ fn a_group_nodes_gid_reaches_the_query_document_and_zero_is_not_absence() {
         1,
         "the group with no gid renders null, and only that one: {out}"
     );
+}
+
+fn two_hosts(kind: &str, host: Option<&str>, format: Format) -> String {
+    let (path, b) = (snapshot("two-hosts"), no_budgets());
+    let sel = "/etc/passwd";
+    let out = match kind {
+        "path" => run_path_query(&path, sel, "pid:100", host, "0", format, false, false),
+        _ => run_closure_query(
+            &path,
+            QueryKind::Impact,
+            sel,
+            None,
+            host,
+            None,
+            b,
+            format,
+            false,
+            false,
+            false,
+        ),
+    };
+    out.expect("answers").0
+}
+
+#[test]
+fn json_says_the_host_of_each_node_and_the_one_asked_for() {
+    for kind in ["impact", "path"] {
+        for host in [None, Some("Beta")] {
+            let out = two_hosts(kind, host, Format::Json);
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["schema_version"], 7);
+            let first = &v["results"][0];
+            assert_eq!(first["query"]["host"], serde_json::json!(host), "{kind}");
+            let want = if host.is_some() { "beta" } else { "alpha" };
+            assert_eq!(first["nodes"][0]["host"], want, "{kind}");
+        }
+    }
+    let v = why_doc("wget-drop", "/tmp/vUgefal", no_budgets());
+    let node = v["results"][0]["nodes"][0].as_object().unwrap();
+    assert_eq!(
+        node.get("host"),
+        Some(&serde_json::Value::Null),
+        "present, and null"
+    );
+}
+
+#[test]
+fn graphml_says_the_host_of_each_node_and_the_one_asked_for() {
+    for kind in ["impact", "path"] {
+        let out = two_hosts(kind, Some("beta"), Format::Graphml);
+        assert!(
+            out.contains(r#"<data key="d_export_schema_version">5</data>"#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"<data key="d_host_filter">beta</data>"#),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches(r#"<data key="d_host">beta</data>"#).count(),
+            2,
+            "{out}"
+        );
+        let out = two_hosts(kind, None, Format::Graphml);
+        assert!(!out.contains(r#"<data key="d_host_filter">"#), "{out}");
+        assert!(
+            out.contains(r#"<key id="d_host_filter" for="graph""#),
+            "{out}"
+        );
+    }
 }
