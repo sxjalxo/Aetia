@@ -1421,10 +1421,14 @@ and not applied. Accepting a flag that cannot mean what it says is the same
 class of dishonesty as reporting an unmeasured number as zero, and silently
 giving it a different meaning per adapter is worse. The same holds for more than
 one input: `--source auditd` reads one log and **refuses several**, saying so.
-An empty input list is an error under every adapter. Under `--source auditd`,
-`--strict` has exactly one live effect, an event the graph rejects: that adapter
-reports no kind conflict and no malformed record, and its truncated reads are
-not held against `--strict`. Under `--follow` the read is always truncated, by
+An empty input list is an error under every adapter. **`--source auditd` refuses an
+input that has lines and no audit record in them,** strict or not, and one that runs for
+`MAX_UNFRAMED` bytes down a pipe or under `--follow` without a line end. Such an input is not
+an audit log, and an empty graph would take the place of a sound snapshot. An input
+of no lines is a log with nothing in it yet, and gives an empty graph. Under
+`--strict` that adapter also refuses any line that is not a record, an event the graph
+rejects and a record read under a fallback assumption. It reports no kind conflict, and
+its truncated reads are not held against `--strict`. Under `--follow` the read is always truncated, by
 the operator's own request rather than by damage, and that alone does not
 violate `--strict`; nor does a `--limit` that cuts a file, or a stream that
 stops short of `eof`.
@@ -4471,8 +4475,8 @@ breakdowns under it, and every
 The reason lines say what the unsupported counts are made of; see "Known
 limits" for which are expected.
 
-`--strict` fails the build, and writes no snapshot, on exactly seven
-conditions: a malformed record, a kind conflict, a truncated read, inputs given
+`--strict` fails the build, and writes no snapshot, on exactly eight
+conditions: a malformed record, a line of an auditd log that is not a record, a kind conflict, a truncated read, inputs given
 out of order, an event the graph rejects, a record read under a fallback
 assumption, and several `.evtx` inputs to `--source sysmon`. The assumption is
 the only one every adapter shares, because it is

@@ -150,7 +150,7 @@ fn ingest_and_write<S: Source>(
     strict: bool,
     limit: Option<u64>,
     truncated: bool,
-    post_truncated: impl Fn(&S) -> bool,
+    judge: impl Fn(&S) -> Result<bool, CliError>,
     dedupe: bool,
     inputs: Vec<InputRecord>,
 ) -> Result<Ingested, CliError> {
@@ -180,12 +180,13 @@ fn ingest_and_write<S: Source>(
     builder.set_inputs(inputs);
 
     let (reasons, malformed) = ingest(source.events(), &mut builder, strict)?;
-    // Decided AFTER the pass, for an input whose stop reason is not knowable
-    // before it. Sound because the borrow `source.events()` took ends with
+    // Whether the read was cut short, or is refused, where only the pass can
+    // tell. A refusal here is before the write, so an existing snapshot stays.
+    // Sound because the borrow `source.events()` took ends with
     // the statement above -- `source.fidelity()` below relies on the same
     // thing. A pre-pass flag cannot express "complete unless the stream
     // ended badly", which is what a pushed stream needs.
-    if post_truncated(source) {
+    if judge(source)? {
         builder.mark_truncated();
     }
 
@@ -712,7 +713,7 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         strict,
         limit,
         index.truncated,
-        |_| false,
+        |_| Ok(false),
         dedupe,
         inputs_recorded,
     )?;
@@ -797,6 +798,34 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
     Ok(s)
 }
 
+/// Refuses a read that found no audit record in what it was given, and under
+/// `strict` one with any line that is not a record. An input of no lines at all
+/// is a log with nothing in it yet, and is not refused.
+fn refuse_unreadable(a: &AuditdCounts, strict: bool) -> Result<(), CliError> {
+    let unframed = a.stream_end == Some(StreamEnd::Unframed)
+        || a.follow_end == Some(aetia_auditd::FollowEnd::Unframed);
+    let why = if a.grouped_lines == 0 && a.lines > 0 {
+        format!(
+            "none of the {} lines read is an audit record, which starts with `type=`, or with \
+             `node=` and the name of a machine. If a syslog header comes first, remove it",
+            a.lines
+        )
+    } else if a.lines == 0 && unframed {
+        format!(
+            "no line end in the first {} bytes: this is not an audit log",
+            aetia_auditd::MAX_UNFRAMED
+        )
+    } else if strict && a.unparseable_lines > 0 {
+        format!(
+            "strict: unparseable = {} while reading the input",
+            a.unparseable_lines
+        )
+    } else {
+        return Ok(());
+    };
+    Err(CliError::Ingest(why))
+}
+
 /// The auditd arm: one input, read one of three ways. A finished log is read
 /// once, a log still being written is followed (`follow`), or a stream pushed
 /// down a pipe is read from stdin (`-`).
@@ -804,11 +833,14 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
 /// Several inputs and `schema` are refused. `limit` caps framed LINES on all
 /// three, and one audit event spans several. No input manifest is recorded.
 ///
-/// There is no pre-flight check here, so `strict` acts only in `ingest`, where
-/// on all three it aborts on an event the graph rejects. None of the readers
-/// yields a malformed record in the one pass made here: an unparseable line is
-/// only counted, and a damaged group is an unsupported record, so neither
-/// aborts. Nor does a truncated read of any of the three.
+/// An input with lines and no audit record in them is refused, and nothing is
+/// written.
+///
+/// There is no pre-flight check here, so `strict` acts in and after the one
+/// pass, where on all three it aborts on an event the graph rejects, a line that
+/// is not a record and a `SYSCALL` read without an `arch=`. A damaged group is an
+/// unsupported record and does not abort. Nor does a truncated read of any of
+/// the three.
 ///
 /// The snapshot is marked a truncated read, under `strict` as without it:
 ///
@@ -896,7 +928,11 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         // partial, unlike a file (`cut_short`): the reader cannot tell a cap
         // that cut it from one it ended on without blocking for a record that
         // may never arrive.
-        |s: &AuditdSource| piped && !matches!(s.counts().stream_end, Some(StreamEnd::Eof)),
+        |s: &AuditdSource| {
+            let a = s.counts();
+            refuse_unreadable(&a, strict)?;
+            Ok(piped && a.stream_end != Some(StreamEnd::Eof))
+        },
         dedupe,
         Vec::new(),
     )?;
@@ -1010,7 +1046,7 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         strict,
         None,
         false,
-        |_| false,
+        |_| Ok(false),
         dedupe,
         inputs_recorded,
     )?;
@@ -1431,7 +1467,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             true,
             None,
             false,
-            |_| false,
+            |_| Ok(false),
             false,
             Vec::new(),
         )
@@ -1450,7 +1486,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             false,
             None,
             false,
-            |_| false,
+            |_| Ok(false),
             false,
             Vec::new(),
         )
@@ -1505,7 +1541,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             true,
             None,
             false,
-            |_| false,
+            |_| Ok(false),
             false,
             Vec::new(),
         )
@@ -1524,7 +1560,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             false,
             None,
             false,
-            |_| false,
+            |_| Ok(false),
             false,
             Vec::new(),
         )

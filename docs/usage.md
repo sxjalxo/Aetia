@@ -107,6 +107,13 @@ The build reads until the stream ends, then writes one snapshot. A clean end
 prints a `stream: stopped (eof)` line and `read: complete`, which means the pipe
 closed, not that the producer succeeded: check its exit status separately.
 
+Syslog puts a header before each line it relays, and Aetia does not read such lines: a
+log of nothing else is refused. Remove the header on the way in:
+
+```bash
+sed -E 's/^[^=]* (node=|type=)/\1/' relayed.log | aetia build - --source auditd -o audit.aetia
+```
+
 A producer that never closes, such as `tail -f`, keeps the build waiting.
 Interrupting the pipeline does not produce a snapshot. Bound it with `--limit N`,
 which counts **lines, not events** (one audit event spans several lines):
