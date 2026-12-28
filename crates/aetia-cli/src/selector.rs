@@ -94,6 +94,11 @@ fn on_host(
     host: &str,
     hits: Vec<NodeId>,
 ) -> Result<Vec<NodeId>, ResolveError> {
+    // Read ahead of the refusals below, which go by the list alone. A host the
+    // list lacks is noted on reading, and that refusal outranks "no such host".
+    for &n in &hits {
+        g.node(n).host();
+    }
     let hosts = &g.report().hosts;
     if hosts.is_empty() {
         return Err(ResolveError::NoHosts);

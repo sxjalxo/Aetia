@@ -53,10 +53,12 @@ impl PathQuery<'_> {
 /// ` on <host>`, or nothing for a snapshot of fewer than two hosts, where it
 /// would say the same on every line.
 pub fn on_host(g: &Graph, id: NodeId) -> String {
+    // Read even when nothing is printed: a list cut short is noted this way.
+    let host = g.node(id).host();
     if g.report().hosts.len() < 2 {
         return String::new();
     }
-    format!(" on {}", g.node(id).host().unwrap_or("unknown host"))
+    format!(" on {}", host.unwrap_or("unknown host"))
 }
 
 /// The same, but nothing for a node known to be on the host of `answer`, the node
