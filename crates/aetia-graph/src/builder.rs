@@ -186,11 +186,11 @@ impl GraphBuilder {
         // which counts an attribution whose entity never became a node: there
         // the adapter said what was severed and the graph could not place it,
         // here the adapter said nothing at all. Both leave the severance
-        // figures unmoved, and only the second is visible in them, so a
-        // snapshot whose every drop is of this kind reports `severed nodes: 0`
-        // as a fact about the ADAPTER and not about what the input lost. The
-        // Sysmon adapter reports no attributions at all, which the `Source`
-        // contract permits, so that is every drop it makes.
+        // figures unmoved, and only the second is visible in them. Where every
+        // drop is of this kind, `severed nodes` counts only entities with a
+        // side the log never gives and says nothing of what the input lost.
+        // The Sysmon adapter attributes none of its drops, which the `Source`
+        // contract permits, so that is so of every snapshot it builds.
         if touched.is_empty() {
             self.drops_without_attribution += 1;
         }

@@ -334,23 +334,21 @@ fn render_graph_report(graph: &Graph, drops_without_attribution: u64) -> String 
         r.severed_outbound,
         r.unattributable_drops,
     );
-    // Without this, a zero on the two lines above reads as "nothing was lost".
-    // It can instead mean the adapter never said what a drop severed: the
-    // `Source` contract permits an attribution-free drop, and the Sysmon
-    // adapter takes that option for every drop it makes, so every Sysmon
-    // snapshot reports `severed nodes: 0` whatever the input lost. Printed
-    // only when it happened, and silent at zero, where the severance figures
-    // mean what they appear to mean and a denial would be noise.
+    // Without this, the two lines above read as covering every drop. They say
+    // nothing of one that named nothing: the `Source` contract permits an
+    // attribution-free drop, and the Sysmon adapter takes that option for every
+    // drop it makes. `severed nodes` also counts entities with a side the log
+    // never gives, which no drop put there. Printed only when it happened, and
+    // silent at zero, where a denial would be noise.
     if drops_without_attribution > 0 {
         let _ = writeln!(
             s,
             "drops naming nothing: {drops_without_attribution} (of the {} dropped and {} \
              unsupported above, not of the line before this one). The adapter reported no \
-             attribution for these, so the severance figures describe the remaining drops \
-             only and cannot speak for these however much the input lost. Where every drop is \
-             of this kind the severance figures are a fact about the adapter and not about \
-             the input. Distinct from `unattributable drops`, where an attribution WAS given \
-             and could not be placed.",
+             attribution for these, so the severance figures say nothing of them, however much \
+             the input lost. Those figures count drops that named what was severed, and \
+             entities with a side the log never gives. Distinct from `unattributable drops`, \
+             where an attribution WAS given and could not be placed.",
             r.events_dropped, r.events_unsupported
         );
     }
