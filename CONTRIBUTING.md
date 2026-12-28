@@ -39,9 +39,10 @@ reviewed decision, not a mechanical step. Machine-dependent figures such as wall
 time are written to `results.json` and not asserted.
 
 Two notes on running the tests. `cargo test` stops after the first failing test
-binary, so use `--no-fail-fast` when you want the whole picture. And about one
-Windows workspace run in five fails in a memory-mapping test with OS error 1224;
-that is a known environment flake, so re-run before investigating.
+binary, so use `--no-fail-fast` when you want the whole picture. And
+`damaged_input.rs` runs a few hundred damaged files; after a change to a reader,
+run more, with `AETIA_DAMAGED_CASES=20000` or by starting the `ci` workflow by hand,
+which does so on Linux under a memory limit.
 
 ## House rules
 
