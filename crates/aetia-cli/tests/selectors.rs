@@ -355,9 +355,22 @@ fn a_node_must_be_among_those_the_host_leaves() {
     let g = aetia_fixtures::two_hosts();
     let node = g.node_by_entity(EntityId(0x21)).unwrap().0;
     assert_eq!(on_host("/etc/passwd", "alpha", Some(node)).unwrap(), [0x21]);
+    let refused = on_host("/etc/passwd", "beta", Some(node)).unwrap_err();
+    assert!(!refused.found_nothing());
+    // The selector does match the node, on another host.
     assert_eq!(
-        on_host("/etc/passwd", "beta", Some(node)),
-        Err(ResolveError::NodeNotInSelection { id: node })
+        refused.to_string(),
+        format!("--node {node} is not among the nodes this selector matches on host beta")
+    );
+    let unnarrowed = resolve(
+        &g,
+        &Selector::parse("/tmp/alpha-only").unwrap(),
+        None,
+        Some(node),
+    );
+    assert_eq!(
+        unnarrowed.unwrap_err().to_string(),
+        format!("--node {node} is not among the nodes this selector matches")
     );
 }
 

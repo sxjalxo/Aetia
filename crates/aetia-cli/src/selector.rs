@@ -45,8 +45,11 @@ pub enum ResolveError {
     NoMatch(String),
     #[error("node id {id} is out of range; this graph has {nodes} nodes")]
     NodeOutOfRange { id: u32, nodes: u64 },
-    #[error("--node {id} is not among the nodes this selector matches")]
-    NodeNotInSelection { id: u32 },
+    #[error(
+        "--node {id} is not among the nodes this selector matches{}",
+        .host.as_ref().map_or_else(String::new, |h| format!(" on host {h}"))
+    )]
+    NodeNotInSelection { id: u32, host: Option<String> },
     #[error("no host named {host:?} in this snapshot; it has: {known}")]
     NoSuchHost { host: String, known: String },
     #[error("no entity matches {selector} on host {host}; it matches on: {others}")]
@@ -296,7 +299,12 @@ pub fn resolve(
     // `--node` narrows a selector; it never replaces it. Allowing it to point
     // somewhere else would let a typo silently answer about another entity.
     if !hits.contains(&NodeId(chosen)) {
-        return Err(ResolveError::NodeNotInSelection { id: chosen });
+        // Narrowed by --host, the selector may well match the node elsewhere.
+        let host = host.and_then(|_| g.node(hits[0]).host());
+        return Err(ResolveError::NodeNotInSelection {
+            id: chosen,
+            host: host.map(str::to_string),
+        });
     }
     Ok(vec![NodeId(chosen)])
 }

@@ -200,6 +200,36 @@ fn path_renders_the_route_between_two_selectors() {
     assert_eq!(code.code(), 0);
 }
 
+/// An absence found under `--host` is an absence on that host only.
+#[test]
+fn no_route_says_which_host_was_searched() {
+    let run = |host, format| {
+        run_path_query(
+            &snapshot("two-hosts"),
+            "/tmp/alpha-only",
+            "/etc/passwd",
+            host,
+            "0",
+            format,
+            false,
+            false,
+        )
+        .unwrap()
+        .0
+    };
+    let said = "no path from /tmp/alpha-only to /etc/passwd on host alpha at or after ";
+    let text = run(Some("alpha"), Format::Text);
+    assert!(text.starts_with(said), "{text}");
+    let dot = run(Some("alpha"), Format::Dot);
+    assert!(dot.contains(&format!("label=\"{said}")), "{dot}");
+
+    let plain = "no path from /tmp/alpha-only to /etc/passwd at or after ";
+    let text = run(None, Format::Text);
+    assert!(text.starts_with(plain), "{text}");
+    let dot = run(None, Format::Dot);
+    assert!(dot.contains(&format!("label=\"{plain}")), "{dot}");
+}
+
 #[test]
 fn an_unreachable_path_says_so_and_is_not_an_error() {
     let (out, code) = run_path_query(

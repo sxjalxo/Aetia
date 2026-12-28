@@ -34,6 +34,13 @@ impl PathQuery<'_> {
         format!("{n} match{}", if n == 1 { "" } else { "es" })
     }
 
+    /// ` on host alpha` when `--host` narrowed the question, else nothing. An
+    /// answer of no route holds for that host only.
+    fn narrowed(&self) -> String {
+        self.host
+            .map_or_else(String::new, |h| format!(" on host {h}"))
+    }
+
     fn counts(&self) -> String {
         format!(
             "from: {}   to: {}",

@@ -388,9 +388,10 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         // "no route from either of the two files you named" is a different
         // statement from "no route from the one file you named".
         return format!(
-            "no path from {} to {} at or after {}\n{}\n{}",
+            "no path from {} to {}{} at or after {}\n{}\n{}",
             q.from,
             q.to,
+            q.narrowed(),
             format_rfc3339(q.after),
             q.counts(),
             completeness_block(g, a, "this absence is proven", "this absence is unproven")

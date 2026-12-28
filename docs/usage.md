@@ -152,8 +152,9 @@ aetia inspect cadets-e5.aetia          # hosts: 3 (ta1-cadets-1: 96136 nodes, ..
 aetia impact cadets-e5.aetia path:/etc/passwd --host ta1-cadets-1
 ```
 
-On `path` it applies to both ends. Without it, a snapshot of two or more hosts says
-which host each answer is about.
+On `path` it applies to both ends, and an answer of no route then names the host it
+holds for. Without it, a snapshot of two or more hosts says which host each answer
+is about; a `path` with no route has no nodes to say it of, and covers every host.
 
 `addr:` matches a node whose local **or** remote address is the IP. With a port,
 an address is paired with *its own* port, so `addr:<local>:<remote-port>` names

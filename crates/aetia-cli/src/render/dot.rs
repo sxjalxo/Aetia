@@ -138,9 +138,10 @@ pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         // graphviz gets a drawing that says there is no route, not a parse
         // error that says the tool broke.
         None => format!(
-            "no path from {} to {} at or after {}   {}{}",
+            "no path from {} to {}{} at or after {}   {}{}",
             q.from,
             q.to,
+            q.narrowed(),
             format_rfc3339(q.after),
             q.counts(),
             completeness_note(a, "this absence is proven", "this absence is unproven")
