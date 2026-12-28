@@ -1,5 +1,6 @@
-use std::io::Write;
-use std::path::Path;
+use std::fs::{File, Metadata, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 
 use bytemuck::{bytes_of, cast_slice, Pod};
 
@@ -21,6 +22,80 @@ fn section<T: Pod>(id: SectionId, data: &[T]) -> Pending {
         bytes: cast_slice(data).to_vec(),
     }
 }
+
+/// Put `bytes` at `path` without ever changing the file already there: they go
+/// to a new file beside it, which then takes its name.
+///
+/// A query reads a snapshot through a memory map. Emptying the file would take
+/// the pages from under one that is running, which on Linux kills it with a
+/// bus error and on Windows is refused. This way it keeps the snapshot it
+/// opened, and a write that fails leaves the old one whole.
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let fill = |mut file: File| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    };
+    // Through a link, to the file it names.
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // Opened for the refusal: taking a file's name asks nothing about the file.
+    let old = match OpenOptions::new().write(true).open(&target) {
+        Ok(file) => Some(file.metadata()?),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if old.as_ref().is_some_and(|m| !m.is_file()) {
+        return fill(File::create(path)?);
+    }
+
+    let (file, beside) = create_beside(&target)?;
+    let done = match &old {
+        Some(old) => {
+            own_like(&file, old);
+            file.set_permissions(old.permissions())
+        }
+        None => Ok(()),
+    };
+    let done = done
+        .and_then(|()| fill(file))
+        .and_then(|()| std::fs::rename(&beside, &target));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    done
+}
+
+/// A new, empty file in the directory of `target`, where a rename can reach it.
+fn create_beside(target: &Path) -> std::io::Result<(File, PathBuf)> {
+    let mut n = 0u32;
+    loop {
+        // One left by a build that was killed may have the same process id.
+        let name = format!(".aetia-{}-{n}.tmp", std::process::id());
+        let beside = target.with_file_name(name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&beside)
+        {
+            Ok(file) => return Ok((file, beside)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Give `file` the owner and group of the file it is to replace, where this
+/// user may: a build run as root should not take a snapshot from its owner.
+#[cfg(unix)]
+fn own_like(file: &File, old: &Metadata) {
+    use std::os::unix::fs::{fchown, MetadataExt};
+    // Apart, because a user may often give a file to a group and never to
+    // another user, and the two at once would then be refused together.
+    let _ = fchown(file, None, Some(old.gid()));
+    let _ = fchown(file, Some(old.uid()), None);
+}
+
+#[cfg(not(unix))]
+fn own_like(_file: &File, _old: &Metadata) {}
 
 impl Graph {
     /// Serialize into the Aetia snapshot format. Deterministic: identical
@@ -133,12 +208,7 @@ impl Graph {
             out.extend_from_slice(&s.bytes);
         }
 
-        let mut file = std::fs::File::create(path).map_err(|e| SnapshotError::Io(e.to_string()))?;
-        file.write_all(&out)
-            .map_err(|e| SnapshotError::Io(e.to_string()))?;
-        file.sync_all()
-            .map_err(|e| SnapshotError::Io(e.to_string()))?;
-        Ok(())
+        replace(path, &out).map_err(|e| SnapshotError::Io(e.to_string()))
     }
 
     /// The id of an already-interned string, or `u32::MAX` if absent.

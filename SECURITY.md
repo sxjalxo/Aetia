@@ -43,7 +43,9 @@ following are in scope:
   a severed frontier or an incomplete result. Aetia's whole claim is that it
   does not do this, so a case where it does is a serious bug in its own right,
   whether or not an attacker can reach it.
-- Anything that writes outside the output path given on the command line.
+- Anything that writes outside the output path given on the command line. A
+  snapshot is written to `.aetia-<process id>-<n>.tmp` in the same directory and
+  then renamed, which is intended.
 
 Out of scope:
 

@@ -6,6 +6,11 @@ on:
   pull_request:
   # Lets the workflow be run by hand from the Actions tab, on any branch.
   workflow_dispatch:
+    inputs:
+      damaged_cases:
+        description: Damaged files to try per kind of input (0 skips the long run)
+        type: number
+        default: 20000
 
 env:
   CARGO_TERM_COLOR: always
@@ -123,4 +128,37 @@ jobs:
         with:
           name: bench-results
           path: bench/results.json
+          if-no-files-found: ignore
+
+  # crates/aetia-cli/tests/damaged_input.rs runs in the job above with as many
+  # cases as an ordinary test run can afford. This is the same test over far
+  # more of them, started by hand: before a release, or after a change to a
+  # reader. Its address space is limited, so that a file which makes a reader
+  # ask for gigabytes ends in a failed allocation and not in a slow success.
+  damaged-input:
+    if: github.event_name == 'workflow_dispatch' && inputs.damaged_cases > 0
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Build
+        run: cargo test --release -p aetia-cli --test damaged_input --no-run
+
+      - name: Try damaged inputs
+        env:
+          AETIA_DAMAGED_CASES: ${{ inputs.damaged_cases }}
+        run: |
+          ulimit -v 4194304
+          cargo test --release -p aetia-cli --test damaged_input -- --nocapture
+
+      - name: Keep the files that failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: damaged-inputs
+          path: /tmp/aetia-damaged-*
           if-no-files-found: ignore

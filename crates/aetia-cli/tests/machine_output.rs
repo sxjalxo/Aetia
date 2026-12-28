@@ -391,8 +391,7 @@ fn json_says_which_identity_survives_a_rebuild() {
 
 /// Write a prebuilt graph beside the shared fixtures. The `path_severed_*`
 /// fixtures are not in `aetia_fixtures::all()`, so `snapshot(name)` cannot
-/// reach them. Each test passes its own name: tests run concurrently, and
-/// rewriting a snapshot truncates a file another test may be mmapping.
+/// reach them. Each test passes its own name, because tests run concurrently.
 fn write_fixture(name: &str, graph: aetia_graph::Graph) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("aetia-cli-machine-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

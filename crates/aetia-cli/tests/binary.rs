@@ -94,9 +94,7 @@ fn help_exits_zero_and_prints_usage_to_stdout() {
 /// passed directly.
 ///
 /// `path_severed_frontier` is not in `aetia_fixtures::all()`, so `snapshot`
-/// cannot reach it: it is written here, under its own name, because tests run
-/// concurrently and rewriting a snapshot truncates a file another test may be
-/// mmapping.
+/// cannot reach it: it is written here, once, under its own name.
 fn severed_path() -> Command {
     static FIXTURE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     let snap = FIXTURE.get_or_init(|| {
