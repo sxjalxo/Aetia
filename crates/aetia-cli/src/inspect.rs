@@ -277,7 +277,7 @@ fn json_value(c: Counts, r: &IngestReport, verified: bool) -> serde_json::Value 
                 .map(|s| serde_json::json!({
                     "node": s.node,
                     "field": s.field.name(),
-                    "discarded": s.discarded,
+                    "discarded": &*s.discarded,
                 }))
                 .collect::<Vec<_>>(),
             "kind_collisions": r.kind_collisions,
@@ -317,7 +317,7 @@ fn json_value(c: Counts, r: &IngestReport, verified: bool) -> serde_json::Value 
         })).collect::<Vec<_>>(),
         "nodes_without_host": without_host(c.nodes, &r.hosts),
         "inputs": r.inputs.iter().map(|i| serde_json::json!({
-            "name": i.name,
+            "name": &*i.name,
             "records": i.records,
         })).collect::<Vec<_>>(),
     })
@@ -447,7 +447,7 @@ mod tests {
             .map(|i| AttrConflictSample {
                 node: i as u32,
                 field: f,
-                discarded: format!("v{i}"),
+                discarded: format!("v{i}").into(),
             })
             .collect()
     }
@@ -459,7 +459,7 @@ mod tests {
         let sample = |node, field, v: &str| AttrConflictSample {
             node,
             field,
-            discarded: v.to_string(),
+            discarded: v.into(),
         };
         let r = IngestReport {
             attr_conflicts: 7,
@@ -536,7 +536,7 @@ mod tests {
             attr_conflict_samples: vec![aetia_model::AttrConflictSample {
                 node: 7,
                 field: AttrField::ExePath,
-                discarded: "/old".to_string(),
+                discarded: "/old".into(),
             }],
             ..IngestReport::default()
         };

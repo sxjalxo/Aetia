@@ -114,7 +114,7 @@ pub fn run_bench(
                         .inputs
                         .iter()
                         .map(|i| InputMeasured {
-                            name: i.name.clone(),
+                            name: i.name.to_string(),
                             records: i.records,
                         })
                         .collect(),

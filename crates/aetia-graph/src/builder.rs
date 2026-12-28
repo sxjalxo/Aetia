@@ -394,7 +394,7 @@ impl GraphBuilder {
                     self.report.attr_conflict_samples.push(AttrConflictSample {
                         node: id.0,
                         field,
-                        discarded,
+                        discarded: discarded.into(),
                     });
                 }
             }
@@ -509,7 +509,7 @@ mod tests {
         assert_eq!(r.attr_conflict_samples.len(), 1);
         let s = &r.attr_conflict_samples[0];
         assert_eq!(s.field, AttrField::Pid);
-        assert_eq!(s.discarded, "2", "the DISCARDED value, not the kept one");
+        assert_eq!(&*s.discarded, "2", "the DISCARDED value, not the kept one");
     }
 
     #[test]
@@ -533,7 +533,7 @@ mod tests {
         let kept: Vec<&str> = r
             .attr_conflict_samples
             .iter()
-            .map(|s| s.discarded.as_str())
+            .map(|s| &*s.discarded)
             .collect();
         assert_eq!(kept, ["2", "3", "4", "5"]);
     }
