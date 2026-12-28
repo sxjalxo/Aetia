@@ -158,7 +158,9 @@ fn event_time(r: &Value, data: &Value, ids: &mut Identities) -> Option<Timestamp
 }
 
 /// The machine that recorded this, which in a forwarded log is not the one that
-/// holds it. Read only once the record is known to be used.
+/// holds it. Read once the required fields and the time are accepted, so that a
+/// record refused for them counts nothing. A mapped record can still be refused
+/// by the text budget in `source.rs`, after its name was read.
 fn computer(r: &Value, ids: &mut Identities) -> Option<Arc<str>> {
     let name = r
         .pointer("/Event/System/Computer")
@@ -227,12 +229,12 @@ fn map_create(
     let pid = counted_number::<u32>(data, "ProcessId", ids);
     let ppid = counted_number::<u32>(data, "ParentProcessId", ids);
 
-    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process);
+    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process, pid);
     let mut child = process_ref(&host, id, pid, Some(image));
     child.attrs.cmdline = text(data, "CommandLine").map(str::to_owned);
     child.attrs.ppid = ppid;
     child.attrs.start_ts = Some(ts);
-    let id = ids.process_at(parent_guid, host.as_deref(), ts, offset, Role::Parent);
+    let id = ids.process_at(parent_guid, host.as_deref(), ts, offset, Role::Parent, ppid);
     let parent = process_ref(&host, id, ppid, text(data, "ParentImage"));
     let mut file = EntityRef::new(Identities::file(host.as_deref(), image), NodeKind::File);
     file.attrs.path = Some(image.to_owned());
@@ -279,7 +281,7 @@ fn map_connect(
     let pid = counted_number::<u32>(data, "ProcessId", ids);
     let port = counted_number::<u16>(data, port_field, ids);
 
-    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process);
+    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process, pid);
     let proc = process_ref(&host, id, pid, text(data, "Image"));
     let mut ep = EntityRef::new(
         ids.endpoint(host.as_deref(), addr, port),
@@ -318,7 +320,7 @@ fn map_file_create(
     let host = computer(r, ids);
     let pid = counted_number::<u32>(data, "ProcessId", ids);
 
-    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process);
+    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process, pid);
     let proc = process_ref(&host, id, pid, text(data, "Image"));
     let mut file = EntityRef::new(Identities::file(host.as_deref(), target), NodeKind::File);
     file.attrs.path = Some(target.to_owned());
@@ -970,6 +972,38 @@ mod tests {
         let elsewhere = pair(&on("PC2", started(NIL, NIL, 900)), ids);
         assert_ne!(first.0.id, elsewhere.0.id);
         assert_ne!(first.1.id, elsewhere.1.id);
+    }
+
+    #[test]
+    fn unknown_processes_without_a_record_number_are_told_apart_by_pid() {
+        let ids = &mut Identities::new();
+        let mut none = started(GUID, NIL, 0);
+        none["Event"]["EventData"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ParentProcessId");
+        let mut got = Vec::new();
+        for r in [
+            started(GUID, NIL, 836),
+            started(GUID, NIL, 1216),
+            started(GUID, NIL, 0),
+            none,
+        ] {
+            assert_eq!(record_id(&r), 0, "no record number");
+            let id = pair(&r, ids).0.id;
+            assert_eq!(pair(&r, ids).0.id, id, "the same record again");
+            assert!(!got.contains(&id), "{r}");
+            got.push(id);
+        }
+    }
+
+    #[test]
+    fn a_guid_with_no_digit_identifies_nobody() {
+        let ids = &mut Identities::new();
+        for nil in ["-", "{}", "{--}"] {
+            let (parent, _) = pair(&started(GUID, nil, 900), ids);
+            assert_ne!(parent.id, Identities::process(nil), "{nil}");
+        }
     }
 
     #[test]

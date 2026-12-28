@@ -43,7 +43,9 @@ fn hash128(domain: &str, parts: &[&[u8]]) -> u128 {
 const LONGEST_NAME: usize = 255;
 
 /// A key within a machine, under a domain of its own: one without a machine is
-/// never the same as one with. Case is folded in the name as Windows does.
+/// never the same as one with. The name is folded to lower case in the key, in
+/// ASCII only, so two spellings that differ in the case of a letter outside
+/// ASCII are two machines.
 fn within(domain: &str, host: Option<&str>, parts: &[&[u8]]) -> EntityId {
     let Some(host) = host else {
         return EntityId(hash128(domain, parts));
@@ -65,10 +67,9 @@ pub(crate) enum Role {
 }
 
 /// Whether a GUID is the one Sysmon writes for a process it cannot identify:
-/// only zeros, once braces and hyphens are set aside.
+/// nothing but zeros, braces and hyphens.
 fn identifies_nobody(guid: &str) -> bool {
-    let mut digits = guid.chars().filter(|c| !matches!(c, '{' | '}' | '-'));
-    digits.next() == Some('0') && digits.all(|c| c == '0')
+    guid.chars().all(|c| matches!(c, '0' | '{' | '}' | '-'))
 }
 
 /// Identity issuing and the fidelity accounting that goes with it.
@@ -76,7 +77,8 @@ fn identifies_nobody(guid: &str) -> bool {
 pub struct Identities {
     /// Weakly keyed ids already ISSUED, so a second reference adds nothing.
     /// Only an endpoint whose port was unusable lands here; a process never
-    /// does, because its key is its GUID.
+    /// does: it is keyed by its GUID, or without one on its own, so it merges
+    /// with no other.
     weak: HashSet<EntityId>,
     /// Ids issued to processes whose GUID the log does not give.
     unidentified: HashSet<EntityId>,
@@ -104,7 +106,9 @@ impl Identities {
 
     /// The process a record names. One without a GUID gets an identity of its
     /// own from where it is mentioned, so that it merges with no other, and
-    /// reading the same record again gives the same one.
+    /// reading the same record again gives the same one. What remains: records
+    /// alike in machine, time, record number, role and pid are one process. A
+    /// record with no usable number counts as number 0.
     pub(crate) fn process_at(
         &mut self,
         guid: &str,
@@ -112,14 +116,22 @@ impl Identities {
         ts: Timestamp,
         record: u64,
         role: Role,
+        pid: Option<u32>,
     ) -> EntityId {
         if !identifies_nobody(guid) {
             return Self::process(guid);
         }
+        // No pid is no bytes, which no pid's four are.
+        let pid = pid.map(u32::to_be_bytes);
         let id = within(
             "process-unknown",
             host,
-            &[&ts.0.to_be_bytes(), &record.to_be_bytes(), &[role as u8]],
+            &[
+                &ts.0.to_be_bytes(),
+                &record.to_be_bytes(),
+                &[role as u8],
+                pid.as_ref().map_or(&[], |p| p.as_slice()),
+            ],
         );
         self.unidentified.insert(id);
         id
