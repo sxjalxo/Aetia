@@ -559,7 +559,8 @@ Stated here rather than discovered later.
   report's `timestamp range` can run backwards in such a log because one machine sends
   later than another, and not only because files were joined in the wrong order.
 - **An auditd line with a syslog header before it is not read.** It counts as
-  unparseable, and a log of nothing else gives an empty graph.
+  unparseable, and a log of nothing else is refused. [Using Aetia](usage.md) shows how
+  to remove the header.
 - **A Windows machine renamed partway through a log counts as two.** Its files, users and
   endpoints split at the rename, so a dependency that crosses it is missing. Merging two
   machines would give a false one instead. Only ASCII letters are folded, so two

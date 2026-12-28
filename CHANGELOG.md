@@ -24,13 +24,19 @@ snapshots must be rebuilt rather than converted.
 - **Damaged input is tested on Linux.** All three adapters, stdin, `--follow` and
   snapshots are run over randomly damaged files with every test run, and a longer run can be
   started by hand. 102,000 cases found no crash in a reader.
-
 - **An auditd log that names its machines is read.** With `name_format` set, auditd starts
   each line with `node=NAME`, and every such line was unparseable: the build gave an empty
   graph and exited 0. The name is now each node's host, for `--host`, `inspect` and every
   output format. Machines that send to one log are kept apart, though their process ids,
   inodes, user ids and event serials repeat and their lines alternate. A log without names
   gives the same graph as before. The adapter version is `auditd-0.2`.
+- **A file that is not an audit log is refused by `--source auditd`.** The build wrote an
+  empty graph, over a sound snapshot if there was one, and exited 0, with `--strict` too. It
+  now exits 1 and writes nothing. An audit log relayed by syslog, with a header before each
+  line, is such a file, and [Using Aetia](docs/usage.md) shows how to remove the header. An
+  empty log still gives an empty graph.
+- **`--strict` refuses an auditd log with any line that is not a record,** as it already did
+  for a damaged CADETS or Sysmon record. Such a build used to succeed.
 
 No schema version moved. Only a snapshot of an auditd log with `node=` lines needs
 rebuilding.

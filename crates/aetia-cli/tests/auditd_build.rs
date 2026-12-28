@@ -526,7 +526,9 @@ fn a_piped_build_ending_under_the_limit_says_it_was_not_reached() {
 #[test]
 fn a_piped_build_stopped_before_eof_is_a_partial_snapshot() {
     let d = dir("pipe-partial");
-    let unframed = vec![b'a'; aetia_auditd::MAX_UNFRAMED + 1];
+    // After a record: an input of nothing else is refused.
+    let mut unframed = RECORD.as_bytes().to_vec();
+    unframed.resize(RECORD.len() + aetia_auditd::MAX_UNFRAMED + 1, b'a');
     let cases: [(&str, &[u8], &[&str]); 2] = [
         ("limit", TWO_LINES, &["--limit", "1"]),
         ("unframed", &unframed, &[]),
@@ -684,5 +686,95 @@ fn a_log_two_machines_share_builds_two_graphs_in_one_however_it_is_read() {
         let hosts = g.report().hosts.iter().map(|h| (h.name.as_str(), h.nodes));
         let each = one.nodes;
         assert!(hosts.eq([("web1", each), ("web2", each)]), "{p}");
+    }
+}
+
+/// Builds `bytes` from a file, down a pipe and by following a file, each time
+/// over a sound snapshot. Gives what was printed on refusal, or `None` for a
+/// build that succeeded, once all three agree and a refusal is seen to have
+/// left the old snapshot alone.
+fn build_every_way(name: &str, bytes: &[u8], strict: bool) -> Option<String> {
+    let d = dir(name);
+    let (log, out) = (d.join("audit.log"), d.join("g.aetia"));
+    let sound = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    std::fs::write(&log, bytes).expect("write");
+    let args = |input: &Path, more: &[&str]| {
+        let paths = [input, &out].map(|p| p.to_str().expect("utf-8"));
+        let strict = if strict { &["--strict"][..] } else { &[] };
+        aetia(
+            &[
+                &["build", "--source", "auditd", paths[0], "-o", paths[1]],
+                more,
+                strict,
+            ]
+            .concat(),
+        )
+    };
+    let mut answers = [0, 1, 2].map(|way| {
+        stdout_of_success(&args(&sound, &[]));
+        let before = std::fs::read(&out).expect("a sound snapshot");
+        let o = match way {
+            0 => args(&log, &[]),
+            1 => build_from_pipe(bytes, &out, if strict { &["--strict"] } else { &[] }),
+            _ => args(&log, &["--follow", "--follow-idle", "50"]),
+        };
+        let after = std::fs::read(&out).expect("a snapshot");
+        if o.status.success() {
+            assert_ne!(after, before, "way {way} wrote nothing");
+            return None;
+        }
+        assert_eq!(o.status.code(), Some(1), "way {way}");
+        assert!(after == before, "way {way} was refused and wrote");
+        Some(String::from_utf8(o.stderr).expect("utf-8"))
+    });
+    assert!(answers.iter().all(|a| *a == answers[0]), "{answers:?}");
+    answers[0].take()
+}
+
+const RECORD: &str = "type=SYSCALL msg=audit(1.000:2): arch=c000003e syscall=59\n";
+
+/// Such a build wrote an empty graph and exited 0.
+#[test]
+fn a_file_that_is_no_audit_log_is_refused_and_the_old_snapshot_kept() {
+    let relayed = format!("Dec 28 10:00:00 web1 audispd: {RECORD}").repeat(3);
+    for strict in [false, true] {
+        let why = build_every_way("no_log", relayed.as_bytes(), strict).expect("refused");
+        assert!(why.contains("none of the 3 lines read"), "{why}");
+        assert!(why.contains("`type=`") && why.contains("`node="), "{why}");
+        assert!(why.contains("syslog"), "{why}");
+    }
+}
+
+#[test]
+fn a_log_with_one_bad_line_is_refused_under_strict_alone() {
+    let log = format!("{RECORD}not a record\n");
+    assert_eq!(build_every_way("one_bad", log.as_bytes(), false), None);
+    let why = build_every_way("one_bad", log.as_bytes(), true).expect("refused");
+    assert!(why.contains("strict: unparseable = 1 while"), "{why}");
+    assert_eq!(build_every_way("no_bad", RECORD.as_bytes(), true), None);
+}
+
+/// Nothing in it is wrong: a log that has just been rotated is empty.
+#[test]
+fn an_empty_log_is_an_empty_graph() {
+    for strict in [false, true] {
+        assert_eq!(build_every_way("empty", b"", strict), None);
+    }
+}
+
+/// It is read as one line that never ends, which is no line read.
+#[test]
+fn a_binary_file_down_a_pipe_or_followed_is_refused() {
+    let d = dir("binary_input");
+    let (input, out) = (d.join("input"), d.join("g.aetia"));
+    let bytes = vec![0u8; aetia_auditd::MAX_UNFRAMED + 2];
+    std::fs::write(&input, &bytes).expect("write");
+    let [i, o] = [&input, &out].map(|p| p.to_str().expect("utf-8"));
+    let follow = ["build", "--source", "auditd", i, "-o", o, "--follow"];
+    for answer in [build_from_pipe(&bytes, &out, &[]), aetia(&follow)] {
+        let why = String::from_utf8_lossy(&answer.stderr);
+        assert_eq!(answer.status.code(), Some(1), "{why}");
+        assert!(why.contains("no line end"), "{why}");
+        assert!(!out.exists());
     }
 }
