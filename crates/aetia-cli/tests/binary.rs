@@ -261,3 +261,29 @@ fn output_that_cannot_be_written_exits_one_and_says_why() {
         "{stderr}"
     );
 }
+
+#[test]
+fn every_query_takes_a_host_and_exits_two_when_it_leaves_nothing() {
+    let run = |args: &[&str], host: &str| {
+        let mut c = aetia();
+        c.arg(args[0]).arg(snapshot("two-hosts")).args(&args[1..]);
+        let out = c.args(["--host", host]).output().expect("runs");
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    };
+    let route = ["path", "/etc/passwd", "pid:100", "--after", "0"];
+    for args in [
+        &["why", "/etc/passwd"][..],
+        &["ancestors", "/etc/passwd"],
+        &["descendants", "/etc/passwd"],
+        &["impact", "/etc/passwd"],
+        &route,
+    ] {
+        assert_eq!(run(args, "beta"), (Some(0), String::new()), "{args:?}");
+        let (code, said) = run(args, "gamma");
+        assert_eq!(code, Some(2), "{args:?}: {said}");
+        assert!(said.contains("it has: alpha, beta"), "{said}");
+    }
+    let (code, said) = run(&["why", "/tmp/alpha-only"], "beta");
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("it matches on: alpha"), "{said}");
+}

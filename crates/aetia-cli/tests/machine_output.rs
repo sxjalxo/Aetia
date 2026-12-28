@@ -18,6 +18,7 @@ fn why_doc(name: &str, selector: &str, budgets: BudgetArgs) -> serde_json::Value
         selector,
         None,
         None,
+        None,
         budgets,
         Format::Json,
         false,
@@ -69,6 +70,7 @@ fn json_never_carries_timings() {
         &snapshot("wget-drop"),
         QueryKind::Why,
         "/tmp/vUgefal",
+        None,
         None,
         None,
         no_budgets(),
@@ -125,6 +127,7 @@ fn dot_output_is_parseable_shaped_and_labels_the_target() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         no_budgets(),
         Format::Dot,
         false,
@@ -151,6 +154,7 @@ fn fail_on_truncated_turns_an_incomplete_answer_into_exit_three() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         budgets,
         Format::Text,
         true,
@@ -172,6 +176,7 @@ fn without_the_flag_a_truncated_answer_still_exits_zero() {
         &snapshot("wget-drop"),
         QueryKind::Why,
         "/tmp/vUgefal",
+        None,
         None,
         None,
         budgets,
@@ -202,6 +207,7 @@ fn path_doc(fixture: &str, from: &str, to: &str, after: &str) -> serde_json::Val
         &snapshot(fixture),
         from,
         to,
+        None,
         after,
         Format::Json,
         false,
@@ -246,6 +252,7 @@ fn dot_labels_an_incomplete_result_at_graph_level() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         budgets,
         Format::Dot,
         false,
@@ -279,6 +286,7 @@ fn a_route_that_does_not_exist_is_still_a_json_document() {
         &snapshot("wget-drop"),
         "/tmp/vUgefal",
         "pid:4721",
+        None,
         "0",
         Format::Json,
         false,
@@ -303,6 +311,7 @@ fn a_route_that_does_not_exist_is_still_a_digraph() {
         &snapshot("wget-drop"),
         "/tmp/vUgefal",
         "pid:4721",
+        None,
         "0",
         Format::Dot,
         false,
@@ -339,6 +348,7 @@ fn a_missing_route_still_echoes_the_anchor_in_dot() {
         &snapshot("recreated-path"),
         "/tmp/vUgefal",
         "pid:4991",
+        None,
         "0",
         Format::Dot,
         false,
@@ -393,7 +403,7 @@ fn write_fixture(name: &str, graph: aetia_graph::Graph) -> std::path::PathBuf {
 
 fn path_out(name: &str, g: aetia_graph::Graph, from: &str, to: &str, format: Format) -> String {
     let p = write_fixture(name, g);
-    let (out, code) = run_path_query(&p, from, to, "0", format, false, false).expect("query");
+    let (out, code) = run_path_query(&p, from, to, None, "0", format, false, false).expect("query");
     assert_eq!(code.code(), 0);
     out
 }
@@ -728,8 +738,17 @@ fn severed_at_is_the_sorted_deduplicated_union_across_pairs() {
         "outbound edges missing",
     );
     let p = write_fixture("json-union", b.freeze(Fidelity::unqualified()));
-    let (out, _) = run_path_query(&p, "path:/tmp/s", "pid:99", "0", Format::Json, false, false)
-        .expect("query");
+    let (out, _) = run_path_query(
+        &p,
+        "path:/tmp/s",
+        "pid:99",
+        None,
+        "0",
+        Format::Json,
+        false,
+        false,
+    )
+    .expect("query");
     let v: serde_json::Value = serde_json::from_str(&out).expect("json");
     let r = &v["results"][0];
     assert_eq!(r["query"]["from_matches"], 2, "two pairs were searched");
@@ -879,8 +898,17 @@ fn path_and_why_report_the_same_direction_for_the_same_node() {
     let mid = g.nodes_by_pid(102)[0];
     let p = write_fixture("json-direction-parity", g);
 
-    let (path_out, _) =
-        run_path_query(&p, "pid:100", "pid:101", "0", Format::Json, false, false).expect("path");
+    let (path_out, _) = run_path_query(
+        &p,
+        "pid:100",
+        "pid:101",
+        None,
+        "0",
+        Format::Json,
+        false,
+        false,
+    )
+    .expect("path");
     let path_doc: serde_json::Value = serde_json::from_str(&path_out).expect("json");
     let from_path = path_doc["results"][0]["severed"]
         .as_array()
@@ -893,6 +921,7 @@ fn path_and_why_report_the_same_direction_for_the_same_node() {
         &p,
         QueryKind::Why,
         "pid:102",
+        None,
         None,
         Some("0"),
         no_budgets(),
@@ -1014,6 +1043,7 @@ fn graphml_for_a_multi_match_selector_is_one_document() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         no_budgets(),
         Format::Graphml,
         false,
@@ -1077,6 +1107,7 @@ fn graphml_counts_replacements_across_every_graph_at_the_dispatch_site() {
         &path,
         QueryKind::Why,
         "pid:7",
+        None,
         None,
         None,
         no_budgets(),
@@ -1286,6 +1317,7 @@ fn graphml_and_json_agree_on_every_source_offset() {
             "pid:4721",
             None,
             None,
+            None,
             no_budgets(),
             format,
             false,
@@ -1319,6 +1351,7 @@ fn graphml_and_json_agree_on_offsets_across_several_graphs() {
             &snap,
             QueryKind::Why,
             "path:/tmp/vUgefal",
+            None,
             None,
             None,
             no_budgets(),
@@ -1369,9 +1402,18 @@ fn graphml_and_json_agree_on_offsets_across_several_graphs() {
 fn graphml_and_json_agree_on_a_path_answer_s_offsets() {
     let snap = snapshot("wget-drop");
     let run = |format| {
-        run_path_query(&snap, "pid:4721", "/tmp/vUgefal", "0", format, false, false)
-            .unwrap()
-            .0
+        run_path_query(
+            &snap,
+            "pid:4721",
+            "/tmp/vUgefal",
+            None,
+            "0",
+            format,
+            false,
+            false,
+        )
+        .unwrap()
+        .0
     };
     assert_offsets_agree(
         json_closure_offsets(&run(Format::Json)),
@@ -1434,6 +1476,7 @@ fn graphml_and_json_agree_when_one_edge_carries_several_offsets() {
             &path,
             QueryKind::Why,
             "path:/tmp/collapsed",
+            None,
             None,
             None,
             no_budgets(),
@@ -1551,6 +1594,7 @@ fn a_group_nodes_gid_reaches_the_query_document_and_zero_is_not_absence() {
         &path,
         QueryKind::Why,
         "pid:7",
+        None,
         None,
         None,
         no_budgets(),

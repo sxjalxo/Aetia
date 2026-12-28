@@ -27,6 +27,7 @@ fn run(fixture: &str, kind: QueryKind, selector: &str, format: Format) -> String
         selector,
         None,
         None,
+        None,
         BudgetArgs {
             max_nodes: None,
             max_edges: None,
@@ -413,6 +414,7 @@ fn path_graphml(fixture: &str, from: &str, to: &str) -> String {
         &snapshot(fixture),
         from,
         to,
+        None,
         "0",
         Format::Graphml,
         false,
@@ -708,6 +710,7 @@ fn every_graphml_node_declaration_agrees_with_the_model() {
             &path,
             QueryKind::Why,
             "path:/tmp/out",
+            None,
             None,
             None,
             BudgetArgs {

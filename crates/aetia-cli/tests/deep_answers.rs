@@ -46,6 +46,7 @@ fn closure(p: &std::path::Path, kind: QueryKind, selector: &str) -> String {
         selector,
         None,
         None,
+        None,
         budgets,
         Format::Text,
         false,
@@ -73,7 +74,8 @@ fn a_long_chain_renders_in_text_and_its_size_follows_its_length() {
             let last = format!("pid:{}", n + 1);
             let why = closure(&p, QueryKind::Why, &last);
             let (path, _) =
-                run_path_query(&p, "pid:1", &last, "0", Format::Text, false, false).expect("path");
+                run_path_query(&p, "pid:1", &last, None, "0", Format::Text, false, false)
+                    .expect("path");
             let _ = std::fs::remove_file(&p);
             for out in [&why, &path] {
                 assert!(out.contains(&format!("[{n}] Process {}", n + 1)));

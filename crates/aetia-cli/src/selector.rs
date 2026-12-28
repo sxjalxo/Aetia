@@ -47,6 +47,78 @@ pub enum ResolveError {
     NodeOutOfRange { id: u32, nodes: u64 },
     #[error("--node {id} is not among the nodes this selector matches")]
     NodeNotInSelection { id: u32 },
+    #[error("no host named {host:?} in this snapshot; it has: {known}")]
+    NoSuchHost { host: String, known: String },
+    #[error("no entity matches {selector} on host {host}; it matches on: {others}")]
+    NotOnHost {
+        selector: String,
+        host: String,
+        others: String,
+    },
+    #[error("this snapshot names no hosts")]
+    NoHosts,
+}
+
+impl ResolveError {
+    /// Whether the query worked and found nothing, which is exit 2 and not 1.
+    pub fn found_nothing(&self) -> bool {
+        match self {
+            ResolveError::NoMatch(_)
+            | ResolveError::NoSuchHost { .. }
+            | ResolveError::NotOnHost { .. }
+            | ResolveError::NoHosts => true,
+            ResolveError::NodeOutOfRange { .. } | ResolveError::NodeNotInSelection { .. } => false,
+        }
+    }
+}
+
+/// The most hosts a line of text lists. A forwarded log can hold hundreds.
+const LISTED: usize = 10;
+
+/// `items` in one line, cut short with how many were left out.
+pub(crate) fn listed(items: &[String]) -> String {
+    let shown = items[..items.len().min(LISTED)].join(", ");
+    match items.len().saturating_sub(LISTED) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+/// Which of `hits` are on `host`, compared as host names are: ignoring case.
+fn on_host(
+    g: &Graph,
+    sel: &Selector,
+    host: &str,
+    hits: Vec<NodeId>,
+) -> Result<Vec<NodeId>, ResolveError> {
+    let hosts = &g.report().hosts;
+    if hosts.is_empty() {
+        return Err(ResolveError::NoHosts);
+    }
+    let Some(host) = hosts.iter().find(|h| h.name.eq_ignore_ascii_case(host)) else {
+        let known: Vec<String> = hosts.iter().map(|h| h.name.clone()).collect();
+        return Err(ResolveError::NoSuchHost {
+            host: host.to_string(),
+            known: listed(&known),
+        });
+    };
+    let host_of = |n: &NodeId| g.node(*n).host();
+    let (on, off): (Vec<_>, Vec<_>) = hits
+        .into_iter()
+        .partition(|n| host_of(n).is_some_and(|h| h.eq_ignore_ascii_case(&host.name)));
+    if on.is_empty() {
+        let others: std::collections::BTreeSet<&str> = off
+            .iter()
+            .map(|n| host_of(n).unwrap_or("an unknown host"))
+            .collect();
+        let others: Vec<String> = others.into_iter().map(str::to_string).collect();
+        return Err(ResolveError::NotOnHost {
+            selector: sel.describe(),
+            host: host.name.clone(),
+            others: listed(&others),
+        });
+    }
+    Ok(on)
 }
 
 /// Accepts a dashed or undashed 32-hex-digit UUID.
@@ -152,6 +224,7 @@ impl Selector {
 pub fn resolve(
     g: &Graph,
     sel: &Selector,
+    host: Option<&str>,
     node_override: Option<u32>,
 ) -> Result<Vec<NodeId>, ResolveError> {
     let mut hits: Vec<NodeId> = match sel {
@@ -209,6 +282,9 @@ pub fn resolve(
 
     if hits.is_empty() {
         return Err(ResolveError::NoMatch(sel.describe()));
+    }
+    if let Some(host) = host {
+        hits = on_host(g, sel, host, hits)?;
     }
 
     let Some(chosen) = node_override else {

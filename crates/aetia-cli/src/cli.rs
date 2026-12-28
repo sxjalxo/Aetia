@@ -80,7 +80,7 @@ impl CliError {
         match self {
             // "the query worked and found nothing" is a different answer from
             // "the query failed", and scripts need to tell them apart.
-            CliError::Resolve(ResolveError::NoMatch(_)) => ExitCode::NoMatch,
+            CliError::Resolve(e) if e.found_nothing() => ExitCode::NoMatch,
             _ => ExitCode::Error,
         }
     }
@@ -128,6 +128,9 @@ pub enum Command {
         /// Narrow a selector that matches several nodes. Must name one of them.
         #[arg(long)]
         node: Option<u32>,
+        /// Only what is on this host, by the name `aetia inspect` lists.
+        #[arg(long)]
+        host: Option<String>,
         /// Observation time; defaults to the target's last observed activity.
         #[arg(long)]
         at: Option<String>,
@@ -156,6 +159,9 @@ pub enum Command {
         selector: String,
         #[arg(long)]
         node: Option<u32>,
+        /// Only what is on this host, by the name `aetia inspect` lists.
+        #[arg(long)]
+        host: Option<String>,
         #[arg(long)]
         at: Option<String>,
         #[command(flatten)]
@@ -182,6 +188,9 @@ pub enum Command {
         selector: String,
         #[arg(long)]
         node: Option<u32>,
+        /// Only what is on this host, by the name `aetia inspect` lists.
+        #[arg(long)]
+        host: Option<String>,
         /// Observation time; defaults to the source's first observed activity.
         #[arg(long)]
         after: Option<String>,
@@ -209,6 +218,9 @@ pub enum Command {
         selector: String,
         #[arg(long)]
         node: Option<u32>,
+        /// Only what is on this host, by the name `aetia inspect` lists.
+        #[arg(long)]
+        host: Option<String>,
         #[arg(long)]
         after: Option<String>,
         #[command(flatten)]
@@ -234,6 +246,9 @@ pub enum Command {
         snapshot: PathBuf,
         from: String,
         to: String,
+        /// Only what is on this host, by the name `aetia inspect` lists. Both ends must be.
+        #[arg(long)]
+        host: Option<String>,
         /// Required: a path has two endpoints and no natural observation time.
         #[arg(long)]
         after: String,

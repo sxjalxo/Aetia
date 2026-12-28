@@ -1326,6 +1326,7 @@ fn why_doc_of(snapshot: &std::path::Path, selector: &str) -> serde_json::Value {
         selector,
         None,
         None,
+        None,
         aetia_cli::cli::BudgetArgs {
             max_nodes: None,
             max_edges: None,
@@ -1471,6 +1472,7 @@ fn a_query_against_an_empty_graph_is_no_match_not_a_crash() {
             &out,
             aetia_cli::QueryKind::Why,
             selector,
+            None,
             None,
             None,
             aetia_cli::cli::BudgetArgs {

@@ -20,6 +20,7 @@ fn why_renders_the_chain_with_evidence_on_every_edge() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         no_budgets(),
         Format::Text,
         false,
@@ -49,6 +50,7 @@ fn the_observation_time_is_echoed_in_the_header() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         no_budgets(),
         Format::Text,
         false,
@@ -69,6 +71,7 @@ fn a_recreated_path_reports_both_matches_separately() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         no_budgets(),
         Format::Text,
         false,
@@ -85,6 +88,7 @@ fn parallel_edges_collapse_in_display_while_the_count_stays_honest() {
         &snapshot("read-storm"),
         QueryKind::Why,
         "pid:700",
+        None,
         None,
         None,
         no_budgets(),
@@ -118,6 +122,7 @@ fn a_truncated_frontier_is_labelled_as_such_not_as_a_root() {
         "/tmp/vUgefal",
         None,
         None,
+        None,
         budgets,
         Format::Text,
         false,
@@ -143,6 +148,7 @@ fn an_explicit_observation_time_excludes_the_false_dependency() {
         QueryKind::Why,
         "/tmp/vUgefal",
         None,
+        None,
         Some("4000"),
         no_budgets(),
         Format::Text,
@@ -164,6 +170,7 @@ fn impact_renders_forward_from_the_entry_point() {
         QueryKind::Impact,
         "pid:4721",
         None,
+        None,
         Some("0"),
         no_budgets(),
         Format::Text,
@@ -181,6 +188,7 @@ fn path_renders_the_route_between_two_selectors() {
         &snapshot("wget-drop"),
         "pid:4721",
         "/tmp/vUgefal",
+        None,
         "0",
         Format::Text,
         false,
@@ -198,6 +206,7 @@ fn an_unreachable_path_says_so_and_is_not_an_error() {
         &snapshot("wget-drop"),
         "/tmp/vUgefal",
         "pid:4721",
+        None,
         "0",
         Format::Text,
         false,
@@ -214,6 +223,7 @@ fn a_selector_matching_nothing_exits_with_code_two() {
         &snapshot("wget-drop"),
         QueryKind::Why,
         "/nonexistent",
+        None,
         None,
         None,
         no_budgets(),
@@ -237,6 +247,7 @@ fn ancestors_renders_the_whole_chain_not_just_the_target() {
         &snapshot("wget-drop"),
         QueryKind::Ancestors,
         "/tmp/vUgefal",
+        None,
         None,
         None,
         no_budgets(),
@@ -265,6 +276,7 @@ fn impact_renders_every_node_it_influenced_not_only_the_sink() {
         &snapshot("wget-drop"),
         QueryKind::Impact,
         "pid:4721",
+        None,
         None,
         Some("0"),
         no_budgets(),
@@ -364,6 +376,7 @@ fn a_cycle_upstream_of_the_target_is_not_silently_dropped() {
         "pid:30",
         None,
         None,
+        None,
         no_budgets(),
         Format::Text,
         false,
@@ -389,6 +402,7 @@ fn the_tree_nests_each_hop_deeper_than_its_parent() {
         &snapshot("wget-drop"),
         QueryKind::Why,
         "/tmp/vUgefal",
+        None,
         None,
         None,
         no_budgets(),
@@ -429,6 +443,7 @@ fn an_explicit_at_that_differs_from_the_default_changes_the_result() {
             QueryKind::Why,
             "pid:4991",
             None,
+            None,
             at,
             no_budgets(),
             Format::Text,
@@ -465,6 +480,7 @@ fn an_explicit_at_that_differs_from_the_default_changes_impact_too() {
         QueryKind::Impact,
         "pid:4721",
         None,
+        None,
         Some("2500"),
         no_budgets(),
         Format::Text,
@@ -486,6 +502,7 @@ fn node_narrows_an_ambiguous_selector_to_one_target() {
             QueryKind::Why,
             "/tmp/vUgefal",
             Some(node),
+            None,
             None,
             no_budgets(),
             Format::Text,
@@ -528,6 +545,7 @@ fn path_picks_the_fewest_hops_across_every_resolved_pair() {
         &snap,
         "pid:77",
         "/tmp/target",
+        None,
         "0",
         Format::Text,
         false,
@@ -547,6 +565,7 @@ fn path_over_a_recreated_path_echoes_the_endpoints_it_chose() {
             &snapshot("recreated-path"),
             "pid:4991",
             "/tmp/vUgefal",
+            None,
             after,
             Format::Text,
             false,
@@ -573,6 +592,7 @@ fn path_text_reports_how_many_entities_each_selector_matched() {
         &snapshot("recreated-path"),
         "pid:4991",
         "/tmp/vUgefal",
+        None,
         "0",
         Format::Text,
         false,
@@ -595,6 +615,7 @@ fn a_missing_route_still_reports_the_match_counts() {
         &snapshot("recreated-path"),
         "/tmp/vUgefal",
         "pid:4991",
+        None,
         "0",
         Format::Text,
         false,
@@ -630,6 +651,7 @@ fn an_incomplete_path_exits_three_only_when_asked() {
         &g,
         "pid:100",
         "path:/tmp/island",
+        None,
         "0",
         Format::Text,
         false,
@@ -642,6 +664,7 @@ fn an_incomplete_path_exits_three_only_when_asked() {
         &g,
         "pid:100",
         "path:/tmp/island",
+        None,
         "0",
         Format::Text,
         true,
@@ -662,6 +685,7 @@ fn a_complete_path_exits_zero_even_with_the_flag() {
         &g,
         "path:/etc/shadow",
         "path:/tmp/vUgefal",
+        None,
         "0",
         Format::Text,
         true,
@@ -701,8 +725,17 @@ fn one_incomplete_pair_makes_the_aggregate_incomplete() {
             "outbound edges of the first /tmp/s were dropped",
         );
     });
-    let (out, code) =
-        run_path_query(&g, "path:/tmp/s", "pid:9", "0", Format::Text, true, false).expect("query");
+    let (out, code) = run_path_query(
+        &g,
+        "path:/tmp/s",
+        "pid:9",
+        None,
+        "0",
+        Format::Text,
+        true,
+        false,
+    )
+    .expect("query");
     assert!(
         out.contains("hops: 1"),
         "the later pair found a route: {out}"
@@ -718,8 +751,17 @@ fn an_incomplete_path_says_so_in_text() {
         "path-severed-shallow",
         aetia_fixtures::path_severed_shallow(),
     );
-    let (out, _) =
-        run_path_query(&g, "pid:100", "pid:101", "0", Format::Text, false, false).expect("query");
+    let (out, _) = run_path_query(
+        &g,
+        "pid:100",
+        "pid:101",
+        None,
+        "0",
+        Format::Text,
+        false,
+        false,
+    )
+    .expect("query");
     assert!(out.contains("complete: false"), "{out}");
 }
 
@@ -731,7 +773,8 @@ fn an_incomplete_path_says_so_in_text() {
 
 fn path_text(name: &str, g: aetia_graph::Graph, from: &str, to: &str) -> String {
     let p = write_fixture(name, g);
-    let (out, code) = run_path_query(&p, from, to, "0", Format::Text, false, false).expect("query");
+    let (out, code) =
+        run_path_query(&p, from, to, None, "0", Format::Text, false, false).expect("query");
     assert_eq!(code, ExitCode::Ok);
     out
 }

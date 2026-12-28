@@ -340,6 +340,7 @@ fn assert_severed_frontier(
         "/tmp/payload",
         None,
         None,
+        None,
         aetia_cli::BudgetArgs {
             max_nodes: None,
             max_edges: None,
