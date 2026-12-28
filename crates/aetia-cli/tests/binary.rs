@@ -297,7 +297,10 @@ fn a_node_on_an_unlisted_host_is_a_corrupt_snapshot_and_not_no_match() {
         let out = c.args(["--host", "alpha"]).output().expect("runs");
         let said = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
-        assert!(said.contains("corrupt: a value read from section 17"), "{args:?}: {said}");
+        assert!(
+            said.contains("corrupt: a value read from section 17"),
+            "{args:?}: {said}"
+        );
     }
     std::fs::remove_file(&path).ok();
 }

@@ -805,7 +805,10 @@ impl<'g> NodeView<'g> {
         let name = self.s(self.graph.node_host_col())?;
         // By bytes, as `open` requires and `freeze` produces.
         let hosts = &self.graph.report().hosts;
-        if hosts.binary_search_by(|h| h.name.as_str().cmp(name)).is_err() {
+        if hosts
+            .binary_search_by(|h| h.name.as_str().cmp(name))
+            .is_err()
+        {
             self.graph.note_inconsistent(SectionId::NodeHost);
             return None;
         }
