@@ -18,13 +18,13 @@ is and when I expect to have a fix.
 
 ## Supported versions
 
-Only the latest release and `main` are supported. Aetia is in development, so
+Only the latest release and `main` are supported. Aetia is still at `0.x`, so
 there are no backports to older tags.
 
 | Version | Supported |
 |---|---|
-| 0.6.x | yes |
-| < 0.6 | no |
+| 0.7.x | yes |
+| < 0.7 | no |
 
 ## What counts as a vulnerability here
 

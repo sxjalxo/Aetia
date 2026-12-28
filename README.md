@@ -15,7 +15,7 @@ Aetia is **not** an attack detector. It is the layer underneath one — a
 dependable, reusable way to construct and query security provenance, so that
 tools built on top can argue about detection instead of about plumbing.
 
-**Status: 0.6.0, in development.** The model, the graph, the query engine, three
+**Status: 0.7.0 is the latest release.** The model, the graph, the query engine, three
 adapters — a DARPA Transparent Computing CDM18 and CDM20 reader, a Linux auditd
 reader and a Windows Sysmon reader over `.evtx` files — and the CLI all exist and
 are tested. CDM20 has been run over 24 of the 122 files of E5 CADETS, which hold both
@@ -40,8 +40,8 @@ files, 3.17 GB, read as one logical trace.
 |---|---|
 | Records ingested | 13,911,713 |
 | Graph | 503,726 nodes, 1,761,817 edges |
-| Snapshot | 161,611,888 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--no-dedupe` | 6,336,441 edges, 294,275,952 bytes, identical answers |
+| Snapshot | 161,626,384 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,336,441 edges, 294,290,448 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
 | Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |

@@ -206,7 +206,8 @@ sizes elsewhere on this page are from before it.
 **Processes then gained names,** on 2026-12-28. Until then no process here had one,
 because CADETS puts the command line on the event that runs a program. Of the
 74,131 processes, 68,709 now have a command line, 5,230 the bare name their events
-give, 3 a program path alone, and 189 nothing. The snapshot is 161,626,384 bytes.
+give, 3 a program path alone, and 189 nothing. The snapshot is 161,626,384 bytes,
+and 294,290,448 with `--no-dedupe`.
 Attribute conflicts rise by 3,553 to 582,384: 1,784 `exe_path` and 1,769 `cmdline`,
 from processes that ran more than one program. The `path` conflicts are still
 578,831, and node by node and edge by edge nothing else moved.
