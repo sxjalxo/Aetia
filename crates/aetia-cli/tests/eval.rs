@@ -75,7 +75,7 @@ fn write_labels(
     scenarios: Vec<serde_json::Value>,
 ) -> std::path::PathBuf {
     let doc = serde_json::json!({
-        "schema_version": 2,
+        "schema_version": 3,
         "dataset": { "name": "in-test", "source": "tests/eval.rs", "sections": [] },
         "scenarios": scenarios,
     });
@@ -556,7 +556,7 @@ fn the_json_format_and_the_out_file_are_the_same_document() {
     let written: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&doc).unwrap()).unwrap();
     assert_eq!(printed, written);
-    assert_eq!(printed["schema_version"], 3);
+    assert_eq!(printed["schema_version"], 4);
     assert_eq!(printed["aggregate"]["present_found"], 2);
     // The list and its count are one concept and must not differ only by word
     // order: the per-scenario key carries `_selectors`, the aggregate's count
@@ -651,5 +651,64 @@ fn the_document_states_the_budget_every_closure_ran_under() {
     assert!(
         v["scenarios"][0]["anchors"][0]["targets"][0]["observed_at_ns"].is_i64(),
         "{v}"
+    );
+}
+
+/// Both outputs say which host a label is on, and the document says so when
+/// it is on none in particular.
+#[test]
+fn a_host_is_named_beside_each_anchor_and_label() {
+    let dir = scratch("hosts");
+    let eval = |host: &str| {
+        let mut sc = scenario("s", "path:/etc/passwd", &[("path:/etc/passwd", "present")]);
+        sc["anchors"][0]["host"] = "alpha".into();
+        let mut there = sc["entities"][0].clone();
+        sc["entities"][0]["host"] = "alpha".into();
+        there["host"] = host.into();
+        sc["entities"].as_array_mut().unwrap().push(there);
+        let mut gone = sc["entities"][0].clone();
+        gone["selector"] = "pid:7".into();
+        gone.as_object_mut().unwrap().remove("host");
+        sc["entities"].as_array_mut().unwrap().push(gone);
+        let labels = write_labels(&dir, "labels.json", vec![sc]);
+        let of = |format: &str| {
+            let mut c = aetia();
+            c.args(["eval", "--format", format, "--snapshot"]);
+            c.arg(snapshot("two-hosts")).arg("--labels").arg(&labels);
+            c.output().expect("run")
+        };
+        (of("text"), of("json"))
+    };
+
+    let (text, json) = eval("beta");
+    assert_eq!(text.status.code(), Some(0), "{text:?}");
+    let text = stdout(&text);
+    assert!(
+        text.contains("  anchor: why:path:/etc/passwd on alpha\n"),
+        "{text}"
+    );
+    assert!(text.contains("recall: 1 of 2"), "{text}");
+    assert!(text.contains("    path:/etc/passwd on beta\n"), "{text}");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&json)).expect("json");
+    let sc = &v["scenarios"][0];
+    assert_eq!(sc["anchors"][0]["host"], "alpha");
+    let named = |selector: &str, host: serde_json::Value| serde_json::json!([{ "selector": selector, "host": host }]);
+    assert_eq!(
+        sc["outcome"]["misses"],
+        named("path:/etc/passwd", "beta".into())
+    );
+    assert_eq!(
+        sc["outcome"]["present_unresolved_selectors"],
+        named("pid:7", serde_json::Value::Null)
+    );
+
+    let (text, json) = eval("gamma");
+    assert_eq!(text.status.code(), Some(1));
+    assert_eq!(json.status.code(), Some(1));
+    let text = stdout(&text);
+    assert!(text.contains("scenario s: NOT EVALUATED"), "{text}");
+    assert!(
+        text.contains("gamma") && text.contains("alpha, beta"),
+        "{text}"
     );
 }

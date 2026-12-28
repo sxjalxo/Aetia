@@ -38,7 +38,22 @@ snapshots must be rebuilt rather than converted.
 - **`--strict` refuses an auditd log with any line that is not a record,** as it already did
   for a damaged CADETS or Sysmon record. Such a build used to succeed.
 
-No schema version moved. Only a snapshot of an auditd log with `node=` lines needs
+- **An evaluation label can name its host.** An anchor or an entity takes `"host": "NAME"`
+  and is then looked for on that machine alone, as with `--host`. One selector on two hosts
+  is two labels. A host the snapshot does not have leaves the scenario unevaluated, and
+  `aetia eval` exits 1.
+- **The E5 labels name hosts.** The first attack is answered in 8 nodes where it took
+  267,569, with the same 4 of 4. `/etc/passwd` is a label for each host that lost it, so
+  the two attacks are 13 of 13 where they were 12 of 12.
+- **The label file version goes from 2 to 3, and an older file is refused.** Changing its
+  `schema_version` is enough: a file that names no host is scored as before.
+- **The evaluation report version goes from 3 to 4.** Each anchor has a `host`, and
+  `present_unresolved_selectors`, `malformed`, `misses` and `false_presences` hold objects
+  with `selector` and `host` where they held strings. `host` is `null` where the label file
+  names none. A library caller finds the same in `Anchor`, `Entity`, `AnchorRecord` and
+  `Counts`, and `LoadError` and `SelectorError` have new variants.
+
+No other schema version moved. Only a snapshot of an auditd log with `node=` lines needs
 rebuilding.
 
 ## 0.9.0 — 2026-12-28

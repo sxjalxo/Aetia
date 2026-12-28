@@ -23,7 +23,7 @@ use aetia_query::{
 };
 use serde::Serialize;
 
-use crate::labels::{Anchor, AnchorKind, Coverage, Labels, Outcome};
+use crate::labels::{on_host, Anchor, AnchorKind, Coverage, Entity, Labels, Outcome, Scenario};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SelectorError {
@@ -37,6 +37,10 @@ pub enum SelectorError {
         "selector {selector:?} is malformed: expected path:<p>, pid:<n>, addr:<ip>[:<port>] or uuid:<32 hex digits>"
     )]
     Malformed { selector: String },
+    #[error("no host is named {host:?} in this snapshot; it has {known}")]
+    NoSuchHost { host: String, known: String },
+    #[error("the label file names the host {host:?}, and this snapshot names no host")]
+    NoHosts { host: String },
 }
 
 /// Nodes carrying an address, keyed both ways a selector can ask for one.
@@ -134,6 +138,56 @@ impl<'g> Resolver<'g> {
         })
     }
 
+    /// The snapshot's own spelling of `host`, compared ignoring ASCII case, as
+    /// `--host` compares it. An unknown host is an error and never an empty
+    /// match: an empty match confirms an absence.
+    fn known_host(&self, host: &str) -> Result<&'g str, SelectorError> {
+        let hosts = &self.g.report().hosts;
+        if let Some(h) = hosts.iter().find(|h| h.name.eq_ignore_ascii_case(host)) {
+            return Ok(&h.name);
+        }
+        let host = host.to_string();
+        if hosts.is_empty() {
+            return Err(SelectorError::NoHosts { host });
+        }
+        // A forwarded log can hold hundreds.
+        const LISTED: usize = 10;
+        let shown: Vec<&str> = hosts.iter().take(LISTED).map(|h| h.name.as_str()).collect();
+        let mut known = shown.join(", ");
+        if hosts.len() > LISTED {
+            known.push_str(&format!(" and {} more", hosts.len() - LISTED));
+        }
+        Err(SelectorError::NoSuchHost { host, known })
+    }
+
+    /// `resolve`, keeping what is on `host` where one is named. A node whose
+    /// host is unknown is on none.
+    fn resolve_on(&self, selector: &str, host: Option<&str>) -> Result<Vec<NodeId>, SelectorError> {
+        let host = host.map(|h| self.known_host(h)).transpose()?;
+        let mut nodes = self.resolve(selector)?;
+        if let Some(host) = host {
+            nodes.retain(|&n| {
+                let on = self.g.try_node(n).and_then(|n| n.host());
+                on.is_some_and(|h| h.eq_ignore_ascii_case(host))
+            });
+        }
+        Ok(nodes)
+    }
+
+    fn anchor(&self, a: &Anchor) -> Result<Vec<NodeId>, SelectorError> {
+        self.resolve_on(&a.selector, a.host.as_deref())
+    }
+
+    fn entity(&self, e: &Entity) -> Result<Vec<NodeId>, SelectorError> {
+        self.resolve_on(&e.selector, e.host.as_deref())
+    }
+
+    /// The first host the scenario's labels name that this snapshot lacks.
+    fn check_label_hosts(&self, sc: &Scenario) -> Result<(), SelectorError> {
+        let mut named = sc.entities.iter().filter_map(|e| e.host.as_deref());
+        named.try_for_each(|h| self.known_host(h).map(drop))
+    }
+
     pub(crate) fn resolve(&self, selector: &str) -> Result<Vec<NodeId>, SelectorError> {
         let g = self.g;
         let malformed = || SelectorError::Malformed {
@@ -197,6 +251,8 @@ pub fn resolve_selector(g: &Graph, selector: &str) -> Result<Vec<NodeId>, Select
 pub struct AnchorRecord {
     pub kind: AnchorKind,
     pub selector: String,
+    /// The host the label file confined it to, and `null` for every host.
+    pub host: Option<String>,
     /// One entry per node the selector resolved to, in resolution order.
     ///
     /// Empty unless the scenario was evaluated. The document records the
@@ -213,6 +269,7 @@ impl AnchorRecord {
         AnchorRecord {
             kind: a.kind,
             selector: a.selector.clone(),
+            host: a.host.clone(),
             targets: Vec::new(),
         }
     }
@@ -222,7 +279,8 @@ impl AnchorRecord {
     /// closure was taken in: `why:path:/x` and `descendants:path:/x` measure
     /// two different sets.
     pub fn one_line(&self) -> String {
-        format!("{}:{}", self.kind, self.selector)
+        let selector = on_host(&self.selector, self.host.as_deref());
+        format!("{}:{selector}", self.kind)
     }
 }
 
@@ -258,7 +316,8 @@ pub struct ScenarioScore {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ScoreOutcome {
     Evaluated(Counts),
-    /// An anchor did not resolve. The scenario was not evaluated at all.
+    /// An anchor did not resolve, or an anchor or a label names a host the
+    /// snapshot lacks. The scenario was not evaluated at all.
     AnchorFailed {
         error: String,
     },
@@ -299,6 +358,30 @@ impl ScenarioScore {
     }
 }
 
+/// A label as the lists below name it. One selector can be labelled on several
+/// hosts, so the selector alone would not say which label is meant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LabelRef {
+    pub selector: String,
+    /// `null` where the label names no host.
+    pub host: Option<String>,
+}
+
+impl From<&Entity> for LabelRef {
+    fn from(e: &Entity) -> Self {
+        LabelRef {
+            selector: e.selector.clone(),
+            host: e.host.clone(),
+        }
+    }
+}
+
+impl std::fmt::Display for LabelRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&on_host(&self.selector, self.host.as_deref()))
+    }
+}
+
 // The four selector lists are published on purpose: the spec (section 4)
 // requires unresolved selectors reported by name and false presences never
 // ignored. They carry label-file selectors, not host filesystem paths.
@@ -322,15 +405,15 @@ pub struct Counts {
     /// Named for the aggregate's `present_unresolved`, which is the **count**
     /// of what this list holds. The `_selectors` suffix is the whole point: a
     /// list and a count of one concept must not differ only by word order.
-    pub present_unresolved_selectors: Vec<String>,
+    pub present_unresolved_selectors: Vec<LabelRef>,
     /// Selectors, `present` or `absent`, that could not be parsed. A
     /// label-file defect. (A well-formed `absent` selector matching nothing
     /// is not here: it is confirmed absent.)
-    pub malformed: Vec<String>,
+    pub malformed: Vec<LabelRef>,
     /// Present, resolved, absent from the closure.
-    pub misses: Vec<String>,
+    pub misses: Vec<LabelRef>,
     /// Expected absent, yet present.
-    pub false_presences: Vec<String>,
+    pub false_presences: Vec<LabelRef>,
 }
 
 /// The nodes one anchor reaches, and the observation time the walk ran under.
@@ -404,7 +487,7 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
                 // is a closure to take.
                 let mut resolved_anchor = None;
                 for a in &sc.anchors {
-                    match resolver.resolve(&a.selector) {
+                    match resolver.anchor(a) {
                         Err(e) => return failed(e.to_string()),
                         Ok(targets) if targets.is_empty() => {}
                         Ok(_) => {
@@ -426,6 +509,12 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
                 };
             }
 
+            // Before anything is counted: a misspelt host matches nothing, and
+            // that would confirm an `absent` label nobody checked.
+            if let Err(e) = resolver.check_label_hosts(sc) {
+                return failed(e.to_string());
+            }
+
             // Closure: the union over every anchor. Unlimited budgets, because
             // a budgeted anchor would truncate the closure and silently
             // depress recall.
@@ -433,12 +522,12 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
             let mut anchors: Vec<AnchorRecord> = Vec::new();
             for a in &sc.anchors {
                 let mut record = AnchorRecord::bare(a);
-                match resolver.resolve(&a.selector) {
+                match resolver.anchor(a) {
                     Err(e) => return failed(e.to_string()),
                     Ok(targets) if targets.is_empty() => {
                         return failed(format!(
                             "anchor {:?} matches no node in this graph",
-                            a.selector
+                            on_host(&a.selector, a.host.as_deref())
                         ))
                     }
                     Ok(targets) => {
@@ -469,21 +558,21 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
             // absence from the trace is not what this expresses and is
             // deferred (design.md section 11).
             for e in &sc.entities {
-                let resolved = resolver.resolve(&e.selector);
+                let resolved = resolver.entity(e);
                 match e.outcome {
                     Outcome::Present => {
                         c.present_total += 1;
                         match resolved {
-                            Err(_) => c.malformed.push(e.selector.clone()),
+                            Err(_) => c.malformed.push(e.into()),
                             Ok(nodes) if nodes.is_empty() => {
-                                c.present_unresolved_selectors.push(e.selector.clone())
+                                c.present_unresolved_selectors.push(e.into())
                             }
                             Ok(nodes) => {
                                 c.present_resolved += 1;
                                 if nodes.iter().any(|n| closure.contains(n)) {
                                     c.present_found += 1;
                                 } else {
-                                    c.misses.push(e.selector.clone());
+                                    c.misses.push(e.into());
                                 }
                             }
                         }
@@ -492,11 +581,11 @@ fn score_with(resolver: &Resolver<'_>, labels: &Labels) -> Vec<ScenarioScore> {
                         c.absent_total += 1;
                         match resolved {
                             // A selector that cannot be read cannot assert an absence.
-                            Err(_) => c.malformed.push(e.selector.clone()),
+                            Err(_) => c.malformed.push(e.into()),
                             // No node: confirmed absent.
                             Ok(nodes) if nodes.is_empty() => c.absent_confirmed += 1,
                             Ok(nodes) if nodes.iter().any(|n| closure.contains(n)) => {
-                                c.false_presences.push(e.selector.clone())
+                                c.false_presences.push(e.into())
                             }
                             Ok(_) => c.absent_confirmed += 1,
                         }
@@ -533,6 +622,7 @@ mod tests {
                 anchors: vec![Anchor {
                     kind: AnchorKind::Why,
                     selector: "path:/tmp/vUgefal".into(),
+                    host: None,
                 }],
                 coverage: Coverage::Expected,
                 coverage_note: None,
@@ -551,6 +641,7 @@ mod tests {
     fn entity(selector: &str, outcome: Outcome) -> Entity {
         Entity {
             selector: selector.into(),
+            host: None,
             as_written: selector.into(),
             role: Role::Artifact,
             outcome,
@@ -565,6 +656,7 @@ mod tests {
             .map(|a| Anchor {
                 kind: AnchorKind::Why,
                 selector: (*a).into(),
+                host: None,
             })
             .collect();
         labels
@@ -624,7 +716,7 @@ mod tests {
         ]);
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
-        assert_eq!(c.false_presences, vec!["path:/tmp/vUgefal".to_string()]);
+        assert_eq!(shown(&c.false_presences), ["path:/tmp/vUgefal"]);
         assert_eq!(c.absent_confirmed, 0);
         assert_eq!(c.present_found, 1, "the present pid is in the closure");
         assert!(c.misses.is_empty());
@@ -642,8 +734,8 @@ mod tests {
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
         assert_eq!(
-            c.present_unresolved_selectors,
-            vec!["path:/tmp/not-in-this-graph".to_string()]
+            shown(&c.present_unresolved_selectors),
+            ["path:/tmp/not-in-this-graph"]
         );
         assert_eq!(c.present_total, 2, "all labels stay visible");
         assert_eq!(
@@ -674,12 +766,8 @@ mod tests {
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
         assert_eq!(
-            c.malformed,
-            vec![
-                "pid:not-a-number".to_string(),
-                "node:3".to_string(),
-                "pid:also-bad".to_string()
-            ],
+            shown(&c.malformed),
+            ["pid:not-a-number", "node:3", "pid:also-bad"],
             "present and absent alike"
         );
         assert!(
@@ -706,7 +794,7 @@ mod tests {
         );
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
-        assert_eq!(c.misses, vec!["path:/tmp/vUgefal".to_string()]);
+        assert_eq!(shown(&c.misses), ["path:/tmp/vUgefal"]);
         assert!(c.present_unresolved_selectors.is_empty());
         assert_eq!(c.present_resolved, 1, "a miss is in the denominator");
         assert_eq!(c.present_found, 0);
@@ -807,7 +895,7 @@ mod tests {
         );
         let scores = score(&g, &labels);
         let c = counts(&scores[0]);
-        assert_eq!(c.false_presences, vec!["path:/tmp/vUgefal".to_string()]);
+        assert_eq!(shown(&c.false_presences), ["path:/tmp/vUgefal"]);
         assert_eq!(c.absent_confirmed, 0);
     }
 
@@ -846,10 +934,12 @@ mod tests {
             Anchor {
                 kind: AnchorKind::Descendants,
                 selector: "path:/tmp/vUgefal".into(),
+                host: None,
             },
             Anchor {
                 kind: AnchorKind::Why,
                 selector: "path:/tmp/vUgefal".into(),
+                host: None,
             },
         ];
         let scores = score(&g, &l);
@@ -891,6 +981,7 @@ mod tests {
             l.scenarios[0].anchors = vec![Anchor {
                 kind,
                 selector: "pid:4991".into(),
+                host: None,
             }];
             let scores = score(&g, &l);
             let targets = &scores[0].anchors[0].targets;
@@ -1206,6 +1297,7 @@ mod tests {
         l.scenarios[0].anchors = vec![Anchor {
             kind,
             selector: anchor.into(),
+            host: None,
         }];
         l
     }
@@ -1393,5 +1485,97 @@ mod tests {
         );
         let _ = score_with(&resolver, &l);
         assert_eq!(resolver.addr_builds(), 0);
+    }
+
+    /// The two-host fixture, walked forward from `/etc/passwd`.
+    fn on_two_hosts(anchor: Option<&str>, entities: Vec<Entity>) -> ScenarioScore {
+        let mut l = labels_of(entities);
+        l.scenarios[0].anchors = vec![Anchor {
+            kind: AnchorKind::Descendants,
+            selector: "path:/etc/passwd".into(),
+            host: anchor.map(str::to_string),
+        }];
+        score(&aetia_fixtures::two_hosts(), &l).remove(0)
+    }
+
+    fn on(host: &str, selector: &str, outcome: Outcome) -> Entity {
+        Entity {
+            host: Some(host.into()),
+            ..entity(selector, outcome)
+        }
+    }
+
+    #[test]
+    fn an_anchor_on_a_host_starts_from_that_host_alone() {
+        let everywhere = on_two_hosts(None, vec![]);
+        assert_eq!(everywhere.anchors[0].targets.len(), 2);
+        assert_eq!(counts(&everywhere).result_size, 5);
+        for name in ["alpha", "ALPHA"] {
+            let one = on_two_hosts(Some(name), vec![]);
+            assert_eq!(one.anchors[0].targets.len(), 1);
+            assert_eq!(counts(&one).result_size, 3);
+            assert_eq!(
+                one.anchor_line(),
+                format!("descendants:path:/etc/passwd on {name}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_label_on_a_host_is_met_by_that_host_alone() {
+        let (passwd, copy) = ("path:/etc/passwd", "path:/tmp/alpha-only");
+        let s = on_two_hosts(
+            Some("alpha"),
+            vec![
+                on("Alpha", passwd, Outcome::Present),
+                on("beta", passwd, Outcome::Present),
+                on("beta", "pid:7", Outcome::Present),
+                on("alpha", copy, Outcome::Absent),
+                on("beta", copy, Outcome::Absent),
+            ],
+        );
+        let c = counts(&s);
+        assert_eq!((c.present_total, c.present_resolved), (3, 2));
+        assert_eq!((c.present_found, c.absent_confirmed), (1, 1));
+        assert_eq!(shown(&c.misses), ["path:/etc/passwd on beta"]);
+        assert_eq!(shown(&c.present_unresolved_selectors), ["pid:7 on beta"]);
+        assert_eq!(shown(&c.false_presences), ["path:/tmp/alpha-only on alpha"]);
+    }
+
+    /// A misspelt host matches nothing, which would confirm any absence.
+    #[test]
+    fn a_host_the_snapshot_lacks_leaves_the_scenario_unscored() {
+        let passwd = "path:/etc/passwd";
+        let refused = [
+            on_two_hosts(Some("alhpa"), vec![]),
+            on_two_hosts(None, vec![on("alhpa", passwd, Outcome::Present)]),
+            on_two_hosts(None, vec![on("alhpa", passwd, Outcome::Absent)]),
+        ];
+        for s in &refused {
+            let ScoreOutcome::AnchorFailed { error } = &s.outcome else {
+                panic!("scored: {s:?}");
+            };
+            assert!(error.contains("\"alhpa\""), "{error}");
+            assert!(error.contains("alpha, beta"), "{error}");
+        }
+
+        // Declared uncovered, it would confirm the declaration.
+        let mut l = declared_uncovered(labels_of(vec![]), "a note");
+        l.scenarios[0].anchors[0].host = Some("alhpa".into());
+        let s = score(&aetia_fixtures::two_hosts(), &l).remove(0);
+        assert!(s.failed(), "{s:?}");
+
+        // And a snapshot that names no host has none of them.
+        l.scenarios[0].coverage = Coverage::Expected;
+        let s = score(&aetia_fixtures::wget_drop(), &l).remove(0);
+        let ScoreOutcome::AnchorFailed { error } = &s.outcome else {
+            panic!("scored: {s:?}");
+        };
+        assert!(error.contains("names no host"), "{error}");
+    }
+
+    /// Selectors with their hosts, as the text output prints them.
+    fn shown(list: &[LabelRef]) -> Vec<String> {
+        list.iter().map(LabelRef::to_string).collect()
     }
 }

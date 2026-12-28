@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const LABEL_SCHEMA_VERSION: u32 = 2;
+pub const LABEL_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +46,9 @@ pub struct Scenario {
 #[serde(deny_unknown_fields)]
 pub struct Entity {
     pub selector: String,
+    /// The one host the selector is looked for on. Without it, every host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     pub as_written: String,
     pub role: Role,
     pub outcome: Outcome,
@@ -100,6 +103,17 @@ pub enum Coverage {
 pub struct Anchor {
     pub kind: AnchorKind,
     pub selector: String,
+    /// The one host the selector is looked for on. Without it, every host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// A selector as a reader sees it, with the host it is confined to.
+pub(crate) fn on_host(selector: &str, host: Option<&str>) -> String {
+    match host {
+        Some(host) => format!("{selector} on {host}"),
+        None => selector.to_string(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +186,14 @@ pub enum LoadError {
         "label file {path}: scenario {scenario:?} labels the selector {selector:?} as both present and absent; an entity cannot be both present and absent"
     )]
     ContradictorySelector {
+        path: String,
+        scenario: String,
+        selector: String,
+    },
+    #[error(
+        "label file {path}: scenario {scenario:?} lists the selector {selector:?} both with a host and without one; without one it matches on every host, so the label would be counted twice"
+    )]
+    OverlappingHosts {
         path: String,
         scenario: String,
         selector: String,
@@ -260,25 +282,37 @@ pub fn load(path: &Path) -> Result<Labels, LoadError> {
     // Scoring cannot tell a typo from intent, so a label set that cannot mean
     // one thing is refused here rather than double-counted there.
     for sc in &labels.scenarios {
-        let mut seen: std::collections::HashMap<&str, Outcome> = std::collections::HashMap::new();
+        let mut seen: std::collections::HashMap<&str, Vec<&Entity>> =
+            std::collections::HashMap::new();
         for e in &sc.entities {
-            match seen.insert(e.selector.as_str(), e.outcome) {
-                None => {}
-                Some(prev) if prev != e.outcome => {
-                    return Err(LoadError::ContradictorySelector {
-                        path: shown,
-                        scenario: sc.id.clone(),
-                        selector: e.selector.clone(),
-                    })
-                }
-                Some(_) => {
-                    return Err(LoadError::DuplicateSelector {
-                        path: shown,
-                        scenario: sc.id.clone(),
-                        selector: e.selector.clone(),
-                    })
-                }
+            let earlier = seen.entry(e.selector.as_str()).or_default();
+            let (path, scenario) = (shown.clone(), sc.id.clone());
+            if earlier.iter().any(|p| p.host.is_some() != e.host.is_some()) {
+                return Err(LoadError::OverlappingHosts {
+                    path,
+                    scenario,
+                    selector: e.selector.clone(),
+                });
             }
+            // Host names are compared as `--host` compares them.
+            let host = |e: &Entity| e.host.as_deref().map(str::to_ascii_lowercase);
+            if let Some(prev) = earlier.iter().find(|p| host(p) == host(e)) {
+                let selector = on_host(&e.selector, e.host.as_deref());
+                return Err(if prev.outcome == e.outcome {
+                    LoadError::DuplicateSelector {
+                        path,
+                        scenario,
+                        selector,
+                    }
+                } else {
+                    LoadError::ContradictorySelector {
+                        path,
+                        scenario,
+                        selector,
+                    }
+                });
+            }
+            earlier.push(e);
         }
     }
     // A coverage declaration is an assertion about the dataset, so it is held
@@ -366,20 +400,20 @@ mod tests {
 
     #[test]
     fn a_future_file_of_a_different_shape_is_still_a_version_error() {
-        // Version must be judged before structure: a v3 file whose layout
+        // Version must be judged before structure: a v4 file whose layout
         // this build cannot parse is a version refusal, not "malformed".
         let p = write(
             &tmp("version-shape"),
             "labels.json",
-            r#"{"schema_version":3,"datasets":[{"id":1}],"scenarios":"restructured"}"#,
+            r#"{"schema_version":4,"datasets":[{"id":1}],"scenarios":"restructured"}"#,
         );
         let err = load(&p).expect_err("must fail");
         assert!(
             matches!(
                 err,
                 LoadError::Version {
-                    found: 3,
-                    expected: 2,
+                    found: 4,
+                    expected: 3,
                     ..
                 }
             ),
@@ -390,7 +424,7 @@ mod tests {
     #[test]
     fn a_version_1_file_is_refused_rather_than_migrated_forward() {
         // This project does not migrate schemas forward. Version 1 knew no
-        // `coverage`, so a v1 file read as v2 would silently mean `expected`
+        // `coverage`, so a v1 file read as v3 would silently mean `expected`
         // on every scenario — which is what it did mean, and exactly why the
         // refusal must be the loader's own strict `!=` rather than a default.
         let p = write(
@@ -407,7 +441,7 @@ mod tests {
                 err,
                 LoadError::Version {
                     found: 1,
-                    expected: 2,
+                    expected: 3,
                     ..
                 }
             ),
@@ -427,7 +461,7 @@ mod tests {
         let p = write(
             &tmp("empty"),
             "labels.json",
-            r#"{"schema_version":2,"dataset":{"name":"d","source":"s","sections":[]},"scenarios":[]}"#,
+            r#"{"schema_version":3,"dataset":{"name":"d","source":"s","sections":[]},"scenarios":[]}"#,
         );
         let err = load(&p).expect_err("an empty label set would score 0 of 0 and read as success");
         assert!(matches!(err, LoadError::Empty { .. }), "{err:?}");
@@ -439,7 +473,7 @@ mod tests {
         let p = write(
             &tmp("anchorless"),
             "labels.json",
-            r#"{"schema_version":2,"dataset":{"name":"d","source":"s","sections":["3.1"]},
+            r#"{"schema_version":3,"dataset":{"name":"d","source":"s","sections":["3.1"]},
                 "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n","entities":[],"anchors":[]}]}"#,
         );
         let err = load(&p).expect_err("must fail");
@@ -485,6 +519,11 @@ mod tests {
                 scenario: "s".into(),
                 selector: "path:/x".into(),
             },
+            LoadError::OverlappingHosts {
+                path: "p".into(),
+                scenario: "s".into(),
+                selector: "path:/x".into(),
+            },
             LoadError::CoverageNoteMissing {
                 path: "p".into(),
                 scenario: "s".into(),
@@ -505,6 +544,7 @@ mod tests {
                 LoadError::Version { .. } => "version",
                 LoadError::Empty { .. } => "empty",
                 LoadError::NoAnchor { .. } => "no_anchor",
+                LoadError::OverlappingHosts { .. } => "overlapping_hosts",
                 LoadError::NoEntities { .. } => "no_entities",
                 LoadError::DuplicateSelector { .. } => "duplicate",
                 LoadError::ContradictorySelector { .. } => "contradictory",
@@ -513,7 +553,7 @@ mod tests {
                 LoadError::AllScenariosUncovered { .. } => "all_uncovered",
             });
         }
-        assert_eq!(seen.len(), 11, "every variant, once each: {seen:?}");
+        assert_eq!(seen.len(), 12, "every variant, once each: {seen:?}");
         for e in every {
             let msg = e.to_string();
             assert!(
@@ -532,7 +572,7 @@ mod tests {
         let p = write(
             &tmp("no_entities"),
             "labels.json",
-            r#"{"schema_version":2,"dataset":{"name":"d","source":"s","sections":["3.1"]},
+            r#"{"schema_version":3,"dataset":{"name":"d","source":"s","sections":["3.1"]},
                 "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n","entities":[],
                               "anchors":[{"kind":"why","selector":"path:/tmp/x"}]}]}"#,
         );
@@ -543,7 +583,7 @@ mod tests {
 
     fn one_scenario(entities: &str) -> String {
         format!(
-            r#"{{"schema_version":2,"dataset":{{"name":"d","source":"s","sections":[]}},"scenarios":[{{"id":"sc1","date":"d","name":"n","entities":[{entities}],"anchors":[{{"kind":"why","selector":"path:/a"}}]}}]}}"#
+            r#"{{"schema_version":3,"dataset":{{"name":"d","source":"s","sections":[]}},"scenarios":[{{"id":"sc1","date":"d","name":"n","entities":[{entities}],"anchors":[{{"kind":"why","selector":"path:/a"}}]}}]}}"#
         )
     }
 
@@ -592,7 +632,7 @@ mod tests {
         let p = write(
             &tmp("unknown_field"),
             "labels.json",
-            r#"{"schema_version":2,"dataset":{"name":"d","source":"s","sections":["3.1"]},
+            r#"{"schema_version":3,"dataset":{"name":"d","source":"s","sections":["3.1"]},
                 "scenarios":[{"id":"3.1","date":"2018-04-06","name":"n",
                   "entities":[{"selector":"pid:1","as_written":"w","role":"entry","outcome":"present","from_figur":true}],
                   "anchors":[{"kind":"why","selector":"pid:1"}]}]}"#,
@@ -674,7 +714,7 @@ mod tests {
     fn with_second(second: &str) -> String {
         let e = r#"{"selector":"path:/a","as_written":"w","role":"artifact","outcome":"present"}"#;
         format!(
-            r#"{{"schema_version":2,"dataset":{{"name":"d","source":"s","sections":[]}},
+            r#"{{"schema_version":3,"dataset":{{"name":"d","source":"s","sections":[]}},
                 "scenarios":[{{"id":"3.1","date":"d","name":"n","entities":[{e}],
                                "anchors":[{{"kind":"why","selector":"path:/a"}}]}},{second}]}}"#
         )
@@ -753,7 +793,7 @@ mod tests {
         // document over no measurement. This refusal is what makes that
         // unreachable.
         let body = format!(
-            r#"{{"schema_version":2,"dataset":{{"name":"d","source":"s","sections":[]}},
+            r#"{{"schema_version":3,"dataset":{{"name":"d","source":"s","sections":[]}},
                 "scenarios":[{},{}]}}"#,
             scenario_with("3.8", "", DECLARED),
             scenario_with("3.13", "", DECLARED)
@@ -777,7 +817,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         let body = format!(
-            r#"{{"schema_version":2,"dataset":{{"name":"d","source":"s","sections":[]}},
+            r#"{{"schema_version":3,"dataset":{{"name":"d","source":"s","sections":[]}},
                 "scenarios":[{},{}]}}"#,
             scenario_with("3.1", "", ""),
             scenario_with("3.8", &seven, DECLARED)
@@ -911,6 +951,62 @@ mod tests {
                 note.contains("zero times at full path"),
                 "scenario {id}'s note must carry the count that evidences it: {note:?}"
             );
+        }
+    }
+
+    /// `ent`, on a host.
+    fn ent_on(selector: &str, outcome: &str, host: &str) -> String {
+        let e = ent(selector, outcome);
+        format!(r#"{},"host":"{host}"}}"#, &e[..e.len() - 1])
+    }
+
+    fn load_entities(name: &str, entities: [String; 2]) -> Result<Labels, LoadError> {
+        let body = one_scenario(&entities.join(","));
+        load(&write(&tmp(name), "labels.json", &body))
+    }
+
+    #[test]
+    fn a_selector_on_two_hosts_is_two_labels() {
+        let (x, a) = ("path:/x", "present");
+        let l = load_entities("two-hosts", [ent_on(x, a, "h1"), ent_on(x, "absent", "h2")]);
+        let hosts: Vec<_> = l.expect("loads").scenarios[0]
+            .entities
+            .iter()
+            .map(|e| e.host.clone().expect("a host"))
+            .collect();
+        assert_eq!(hosts, ["h1", "h2"]);
+    }
+
+    #[test]
+    fn a_selector_twice_on_one_host_is_refused_whatever_its_case() {
+        let (x, a) = ("path:/x", "present");
+        let err = load_entities("same-host", [ent_on(x, a, "web1"), ent_on(x, a, "WEB1")]);
+        let err = err.expect_err("must fail");
+        assert!(matches!(err, LoadError::DuplicateSelector { .. }), "{err}");
+        assert!(err.to_string().contains("path:/x on WEB1"), "{err}");
+        let err = load_entities("contrary", [ent_on(x, a, "h"), ent_on(x, "absent", "h")]);
+        let err = err.expect_err("must fail");
+        assert!(
+            matches!(err, LoadError::ContradictorySelector { .. }),
+            "{err}"
+        );
+    }
+
+    /// Without a host it matches on every one, that one included.
+    #[test]
+    fn a_selector_with_and_without_a_host_is_refused() {
+        let (x, a) = ("path:/x", "present");
+        for (i, pair) in [
+            [ent(x, a), ent_on(x, a, "h")],
+            [ent_on(x, a, "h"), ent(x, "absent")],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let err = load_entities(&format!("overlap-{i}"), pair).expect_err("must fail");
+            assert!(matches!(err, LoadError::OverlappingHosts { .. }), "{err}");
+            let msg = err.to_string();
+            assert!(msg.contains("path:/x") && msg.contains("sc1"), "{msg}");
         }
     }
 }

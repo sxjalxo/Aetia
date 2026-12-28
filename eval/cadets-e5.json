@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "dataset": {
     "name": "darpa-tc-e5-cadets",
     "source": "TA51_Final_report_E5.pdf",
@@ -46,11 +46,13 @@
       "anchors": [
         {
           "kind": "why",
-          "selector": "addr:4.21.51.250:80"
+          "selector": "addr:4.21.51.250:80",
+          "host": "ta1-cadets-1"
         },
         {
           "kind": "descendants",
-          "selector": "addr:4.21.51.250:80"
+          "selector": "addr:4.21.51.250:80",
+          "host": "ta1-cadets-1"
         }
       ]
     },
@@ -89,6 +91,15 @@
         },
         {
           "selector": "path:/etc/passwd",
+          "host": "ta1-cadets-1",
+          "as_written": "exfil'ing /etc/password from both hosts",
+          "role": "target",
+          "outcome": "present",
+          "note": "The narrative writes `password`. The commands are `cd etc` and `cat passwd`, and the output is the file."
+        },
+        {
+          "selector": "path:/etc/passwd",
+          "host": "ta1-cadets-2",
           "as_written": "exfil'ing /etc/password from both hosts",
           "role": "target",
           "outcome": "present",

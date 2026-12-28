@@ -574,8 +574,6 @@ Stated here rather than discovered later.
   when it cannot tell which process it means. The process may be in the log under its real
   GUID, so an answer that stops at it says it is incomplete. `descendants` of it goes on
   to what that one record says it did, and does not say that there may be more.
-- **A label file cannot name a host.** An anchor or an expected entity that exists on
-  several matches all of them.
 - **A UUID that several hosts define cannot be looked up.** Each host's file gets
   an identity of its own, so `uuid:` with the shared value finds nothing rather
   than one of them. Every other UUID is the one in the log. Whether a UUID is
@@ -693,10 +691,8 @@ Stated here rather than discovered later.
   and none of the other `IpcObject` subtypes, no thread, and no
   `UnknownProvenanceNode`, so those are still read from fixtures and unit tests
   only.
-- **An anchor cannot say when or where.** A label file selects by path, address,
-  pid or UUID, and every match is scored. On E5 the first attack's address was
-  used again that night on a third host, so that scenario's result is 266,783
-  nodes where the attack itself is 8.
+- **An anchor cannot say when.** A label file selects by path, address, pid or UUID,
+  on one host or on all, and every match is scored whatever its time.
 - **A process shows the first program it started, whatever the time asked about.**
   A CDM process that ran `sh -c atrun` and then became `atrun` is shown as the
   first, in an answer about either. Each later value is counted as an attribute

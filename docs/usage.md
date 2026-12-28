@@ -70,8 +70,13 @@ not a verdict on Aetia's retrieval on E3. See [Limitations](limitations.md) and
 `design.md` §9 and §10.
 
 A second label file, `../eval/cadets-e5.json`, covers both CADETS attacks in the E5
-trace: 12 of 12 in 2 of 2 scenarios, over 24 of its 122 files. [The E5
+trace: 13 of 13 in 2 of 2 scenarios, over 24 of its 122 files. [The E5
 run](e5-run.md#the-attacks) has the result sizes and what bounds them.
+
+In a trace of several machines, an anchor or an entity can carry `"host": "NAME"`, which
+confines it to that machine as `--host` does a query. Without it, every machine is
+searched. A host the snapshot does not have leaves the scenario unevaluated, and the run
+exits 1.
 
 Having a measurement mechanism is not the same as having measured, so the two
 are tabulated apart:
@@ -86,7 +91,7 @@ are tabulated apart:
 | Dataset coverage of the four transcribed scenarios | one; the other three days' attack paths are absent from the published trace |
 | Figure-derived labels | none; the report's 21 figures were never read |
 | Total-absence semantics | deferred, needs its own design pass |
-| Scenario self-declared outside a dataset's coverage | in the label schema (version 2), checked rather than trusted; `../eval/cadets-e3.json` declares §3.8, §3.13 and §3.14, each with its evidence, so a re-run reports **1 of 4 scenarios** evaluated, three `NOT COVERED`, the same **7 of 7**, and exit 0 |
+| Scenario self-declared outside a dataset's coverage | in the label schema since version 2, checked rather than trusted; `../eval/cadets-e3.json` declares §3.8, §3.13 and §3.14, each with its evidence, so a re-run reports **1 of 4 scenarios** evaluated, three `NOT COVERED`, the same **7 of 7**, and exit 0 |
 
 Everything above the gate row describes committed artifacts and is reproducible
 from this repository. The gate row is *executed*, which is not *passed*: it ran
