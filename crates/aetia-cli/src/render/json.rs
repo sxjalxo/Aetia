@@ -185,7 +185,7 @@ pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
             // different statement from the key being absent: one says nothing
             // was recorded, the other says nothing about anything.
             "inputs": r.inputs.iter().map(|i| serde_json::json!({
-                "name": i.name,
+                "name": &*i.name,
                 "records": i.records,
             })).collect::<Vec<_>>(),
         },

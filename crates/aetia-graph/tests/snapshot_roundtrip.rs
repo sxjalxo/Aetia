@@ -1294,9 +1294,9 @@ fn the_input_manifest_travels_inside_the_snapshot() {
     let g = Graph::open(&path).expect("open");
     let m = &g.report().inputs;
     assert_eq!(m.len(), 2);
-    assert_eq!(m[0].name, "part-a.bin");
+    assert_eq!(&*m[0].name, "part-a.bin");
     assert_eq!(m[0].records, 5_000_000);
-    assert_eq!(m[1].name, "part-b.bin");
+    assert_eq!(&*m[1].name, "part-b.bin");
     assert_eq!(m[1].records, 4_200_000);
 }
 
@@ -1993,4 +1993,215 @@ fn a_host_list_that_cannot_be_true_is_refused() {
         Graph::open(&path).map(|g| hosts_of(&g)),
         Err(SnapshotError::CorruptSection { id: SECTION_HOST })
     );
+}
+
+/// Counts what each thread holds from the heap, so that a test can say how much
+/// `open` needed while other tests run beside it.
+struct Counting;
+
+thread_local! {
+    /// Bytes held now, and the most held since the last reset.
+    static HELD: std::cell::Cell<(isize, isize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn count(change: isize) {
+    let _ = HELD.try_with(|h| {
+        let (now, peak) = h.get();
+        h.set((now + change, peak.max(now + change)));
+    });
+}
+
+// SAFETY: every call goes to the system allocator unchanged. The counter is a
+// `Cell` with no destructor, so counting never allocates.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        count(layout.size() as isize);
+        std::alloc::System.alloc(layout)
+    }
+    unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
+        count(-(layout.size() as isize));
+        std::alloc::System.dealloc(at, layout)
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// Open the file and say how many bytes `open` held at its peak.
+fn open_and_measure(path: &std::path::Path) -> (Result<Graph, SnapshotError>, usize) {
+    let before = HELD.with(|h| {
+        let (now, _) = h.get();
+        h.set((now, now));
+        now
+    });
+    let g = Graph::open(path);
+    let peak = HELD.with(|h| h.get().1);
+    (g, (peak - before) as usize)
+}
+
+/// `SectionId::StringOffsets`, `Manifest` and `AttrConflict`.
+const SECTION_STRING_OFFSETS: u16 = 41;
+const SECTION_MANIFEST: u16 = 80;
+const SECTION_ATTR_CONFLICT: u16 = 90;
+
+/// Point section `id` at a new body of u32 words, put at the end of the file,
+/// and make every checksum right again.
+fn replace_section(bytes: &mut Vec<u8>, id: u16, words: &[u32]) {
+    let e = entry_of(bytes, id);
+    let body: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let width = u16_at(bytes, e + 2) as usize;
+    assert_eq!(body.len() % width, 0, "whole rows");
+    bytes.resize(bytes.len().next_multiple_of(64), 0);
+    let off = bytes.len();
+    bytes.extend_from_slice(&body);
+    for (at, v) in [(8, off), (16, body.len()), (24, body.len() / width)] {
+        bytes[e + at..e + at + 8].copy_from_slice(&(v as u64).to_le_bytes());
+    }
+    bytes[e + 32..e + 36].copy_from_slice(&crc32fast::hash(&body).to_le_bytes());
+    let sections = u32_at(bytes, 32) as usize;
+    reseal(bytes, sections);
+}
+
+/// The number of rows, and the length of the one string they all name.
+const ROWS: u32 = 1_000;
+const LONG: usize = 100_000;
+
+/// One process seen under three command lines. The last two are `lost`, so the
+/// sample holds that value twice.
+fn builder_losing(lost: &str) -> GraphBuilder {
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    for (n, cmdline) in [(0u64, "kept"), (1, lost), (2, lost)] {
+        let mut p = EntityRef::new(EntityId(1), NodeKind::Process);
+        p.attrs.cmdline = Some(cmdline.into());
+        b.push(Event {
+            ts: Timestamp(n as i64),
+            kind: EdgeKind::Write,
+            src: p,
+            dst: EntityRef::new(EntityId(2), NodeKind::File),
+            source_offset: n,
+        });
+    }
+    b
+}
+
+/// A sound file: one input may be given many times. With a copy for each row it
+/// took 100 MB to open.
+#[test]
+fn opening_many_inputs_of_one_name_holds_the_name_once() {
+    let path = tmp("rt-one-name-many-inputs.aetia");
+    let name: std::sync::Arc<str> = "n".repeat(LONG).into();
+    let inputs: Vec<InputRecord> = (0..ROWS)
+        .map(|n| InputRecord {
+            name: name.clone(),
+            records: n.into(),
+        })
+        .collect();
+    let mut b = builder_with_one_write();
+    b.set_inputs(inputs.clone());
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("write");
+
+    let (g, held) = open_and_measure(&path);
+    let g = g.expect("a sound file opens");
+    assert_eq!(g.verify_all(), Ok(()));
+    assert!(g.report().inputs == inputs, "every row reads back");
+    let file = std::fs::metadata(&path).unwrap().len() as usize;
+    assert!(held < 4 * file, "{held} bytes held for a file of {file}");
+}
+
+/// No build samples this many conflicts, so this file is written by hand.
+#[test]
+fn opening_many_conflicts_over_one_value_holds_the_value_once() {
+    let path = tmp("rt-one-value-many-conflicts.aetia");
+    let lost = "v".repeat(LONG);
+    let built = builder_losing(&lost).freeze(Fidelity::unqualified());
+    built.write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let row = u64_at(&bytes, entry_of(&bytes, SECTION_ATTR_CONFLICT) + 8) as usize;
+    let row = [0, 4, 8].map(|i| u32_at(&bytes, row + i));
+    replace_section(
+        &mut bytes,
+        SECTION_ATTR_CONFLICT,
+        &row.repeat(ROWS as usize),
+    );
+    std::fs::write(&path, &bytes).unwrap();
+
+    let (g, held) = open_and_measure(&path);
+    let g = g.expect("the rows are readable");
+    assert_eq!(g.verify_all(), Ok(()));
+    let samples = &g.report().attr_conflict_samples;
+    assert_eq!(samples.len(), ROWS as usize);
+    let first = &built.report().attr_conflict_samples[0];
+    assert!(samples.iter().all(|s| s == first), "every row reads back");
+    let file = bytes.len();
+    assert!(held < 4 * file, "{held} bytes held for a file of {file}");
+}
+
+/// Offsets may overlap, so rows can each name a different string and still have
+/// the same bytes copied for every one. No build writes strings that overlap.
+#[test]
+fn rows_naming_overlapping_strings_are_refused() {
+    let path = tmp("rt-overlapping-names.aetia");
+    let built = builder_losing(&"v".repeat(LONG)).freeze(Fidelity::unqualified());
+    built.write_snapshot(&path).expect("write");
+    let good = std::fs::read(&path).unwrap();
+    let e = entry_of(&good, SECTION_STRING_OFFSETS);
+    let (off, strings) = (u64_at(&good, e + 8) as usize, u64_at(&good, e + 24) as u32);
+    let mut offsets: Vec<u32> = (0..strings as usize)
+        .map(|i| u32_at(&good, off + 4 * i))
+        .collect();
+    let end = *offsets.last().unwrap();
+    // The text from byte 0, from byte 1, and so on, each to the end.
+    offsets.extend((0..ROWS).flat_map(|start| [start, end]));
+    let names = (0..ROWS).map(|n| strings + 2 * n);
+
+    for (section, rows) in [
+        (
+            SECTION_MANIFEST,
+            names.clone().flat_map(|n| [n, 0, 1, 0]).collect::<Vec<_>>(),
+        ),
+        (
+            SECTION_ATTR_CONFLICT,
+            names.flat_map(|n| [0, 0, n]).collect(),
+        ),
+    ] {
+        let mut bytes = good.clone();
+        replace_section(&mut bytes, SECTION_STRING_OFFSETS, &offsets);
+        replace_section(&mut bytes, section, &rows);
+        std::fs::write(&path, &bytes).unwrap();
+        let (g, held) = open_and_measure(&path);
+        assert_eq!(
+            g.map(|_| "opened"),
+            Err(SnapshotError::CorruptSection { id: section })
+        );
+        let file = bytes.len();
+        assert!(held < 4 * file, "{held} bytes held for a file of {file}");
+    }
+}
+
+/// The rows may add up to more than the whole text of a sound file, because the
+/// manifest, the sample and the report itself can all name one string.
+#[test]
+fn a_sound_snapshot_that_repeats_its_names_still_opens() {
+    let path = tmp("rt-repeated-names.aetia");
+    let name = "audit.log".repeat(100);
+    let mut b = builder_losing(&name);
+    b.set_inputs(
+        [3, 0, 5]
+            .map(|records| InputRecord {
+                name: name.as_str().into(),
+                records,
+            })
+            .to_vec(),
+    );
+    let built = b.freeze(Fidelity::unqualified());
+    built.write_snapshot(&path).expect("write");
+    let opened = Graph::open(&path).expect("a sound file opens");
+    assert_eq!(opened.report(), built.report());
+    assert_eq!(opened.report().attr_conflict_samples.len(), 2);
+
+    let bytes = std::fs::read(&path).unwrap();
+    let text = u64_at(&bytes, entry_of(&bytes, SECTION_STRING_BLOB) + 16) as usize;
+    assert!(5 * name.len() > text, "the rows name more than the text");
 }

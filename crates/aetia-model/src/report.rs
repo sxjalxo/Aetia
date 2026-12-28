@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::event::AttrField;
 use crate::{EdgeKind, NodeKind};
 
@@ -12,7 +14,9 @@ use crate::{EdgeKind, NodeKind};
 /// that was never reached all record `0`. The manifest cannot tell them apart.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InputRecord {
-    pub name: String,
+    /// Shared, because any number of inputs may have one name and a snapshot
+    /// stores it once.
+    pub name: Arc<str>,
     pub records: u64,
 }
 
@@ -31,7 +35,8 @@ pub struct AttrConflictSample {
     /// Node index within the graph, as the severance columns also use.
     pub node: u32,
     pub field: AttrField,
-    pub discarded: String,
+    /// Shared for the reason `InputRecord::name` is.
+    pub discarded: Arc<str>,
 }
 
 /// How a graph was constructed. Travels inside the snapshot: a graph that
@@ -185,7 +190,7 @@ impl IngestReport {
         for input in &self.inputs {
             let end = base.saturating_add(input.records);
             if offset < end {
-                return Some((input.name.as_str(), offset - base));
+                return Some((&input.name, offset - base));
             }
             base = end;
         }

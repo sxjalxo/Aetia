@@ -36,6 +36,10 @@ where unrelated activity was joined and an answer could give a false explanation
   an answer that stops at one says `complete: false`, with the reason `a process whose GUID
   the log does not give`.
 
+**A small crafted snapshot can no longer take a lot of memory to open.** Many inputs, or
+many sampled conflicts, could name one long string, and it was copied for each. A 200 KB
+file took 578 MiB and now takes 6 MiB. Every sound snapshot opens with the same content.
+
 What a consumer must act on:
 
 - **Sysmon entity ids change once,** except those of processes with a GUID and of the
@@ -48,7 +52,8 @@ What a consumer must act on:
 - **GraphML export 5** has the node key `host` and the graph key `host_filter`.
 - **A library caller** passes a host, or `None`, to `resolve`, `run_closure_query` and
   `run_path_query`. `NodeAttrs` has a new field, `host`, and `AttrField` and
-  `ResolveError` have new variants.
+  `ResolveError` have new variants. `InputRecord::name` and
+  `AttrConflictSample::discarded` are `Arc<str>` where they were `String`.
 
 | Schema | 0.8.0 | Unreleased | |
 |---|---|---|---|

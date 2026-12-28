@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use aetia_model::{
     AttrConflictSample, AttrField, EdgeKind, HostRecord, IngestReport, InputRecord, NodeKind,
@@ -262,19 +263,40 @@ impl Graph {
             weakly_keyed_entities: b.weakly_keyed_entities,
             ..IngestReport::default()
         };
+        // Any number of rows may name one string, in a sound file too, so each
+        // string is copied once and its rows share the copy. Different strings
+        // may overlap in a file no build wrote, so the copies also share a
+        // budget of the text's own length. Interned strings are distinct and
+        // apart, and a sound file never reaches it.
+        let mut copies: HashMap<u32, Arc<str>> = HashMap::new();
+        let mut left = self.text().len();
+        let mut share = |sid: u32, section: SectionId| -> Result<Arc<str>, SnapshotError> {
+            if let Some(copy) = copies.get(&sid) {
+                return Ok(copy.clone());
+            }
+            let corrupt = |id: SectionId| SnapshotError::CorruptSection { id: id as u16 };
+            let text = match self.string(crate::StringId(sid)) {
+                Some(s) => s,
+                // A discarded value may be absent, and reads as empty. A
+                // manifest row always names its input, so there an absent id is
+                // as corrupt as one that does not resolve.
+                None if section == SectionId::Manifest => return Err(corrupt(section)),
+                None if crate::StringId(sid).is_none() => "",
+                None => return Err(corrupt(SectionId::StringBlob)),
+            };
+            left = left
+                .checked_sub(text.len())
+                .ok_or_else(|| corrupt(section))?;
+            let copy: Arc<str> = text.into();
+            copies.insert(sid, copy.clone());
+            Ok(copy)
+        };
         let rows = self.raw(SectionId::Manifest);
         let step = std::mem::size_of::<ManifestEntry>();
         for at in (0..rows.len()).step_by(step) {
             let e: ManifestEntry = read_pod(rows, at).ok_or(SnapshotError::Truncated)?;
-            // A manifest row always names its input, so an absent id is as
-            // corrupt as one that does not resolve.
-            let name =
-                self.string(crate::StringId(e.name))
-                    .ok_or(SnapshotError::CorruptSection {
-                        id: SectionId::Manifest as u16,
-                    })?;
             report.inputs.push(InputRecord {
-                name: name.to_string(),
+                name: share(e.name, SectionId::Manifest)?,
                 records: e.records,
             });
         }
@@ -315,7 +337,7 @@ impl Graph {
             report.attr_conflict_samples.push(AttrConflictSample {
                 node: e.node,
                 field,
-                discarded: name(e.discarded)?,
+                discarded: share(e.discarded, SectionId::AttrConflict)?,
             });
         }
         report.conflicts_by_attr = b.conflicts_by_attr;

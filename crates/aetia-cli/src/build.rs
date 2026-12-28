@@ -695,7 +695,7 @@ fn build_cadets(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         .map(|(p, &records)| InputRecord {
             // The file name, not the full path: a manifest is evidence about
             // the trace, not about one machine's directory layout.
-            name: display_name(p),
+            name: display_name(p).into(),
             records,
         })
         .collect();
@@ -992,7 +992,7 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         .iter()
         .zip(&counts)
         .map(|(p, c)| InputRecord {
-            name: display_name(p),
+            name: display_name(p).into(),
             // What the parser could read. Unreadable records are counted
             // beside it below, never folded into it.
             records: c.records,

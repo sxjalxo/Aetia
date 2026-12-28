@@ -976,7 +976,16 @@ Stated here rather than discovered later.
   What is left is size. A string is stored once and may be shared by every node,
   and an answer writes it out for each: a 258 KB snapshot with one 100,000-byte
   path on 1,000 files gives a 101 MB JSON document. A sound snapshot can do the
-  same, so it is not refused. `--max-nodes` bounds it.
+  same, so it is not refused. `--max-nodes` bounds it. The list of inputs works
+  the same way: many may have one name, and both `inspect` and JSON output write
+  it for each. `--max-nodes` does not bound that.
+
+  Opening a file no longer has this cost. Up to 0.8.0 the name of every input and
+  the value of every sampled conflict was copied for each row, so a 200 KB file
+  with 6,000 rows of one 100,000-byte string took 578 MiB to open. Rows now share
+  one copy, and the same file takes 6 MiB. Rows that name overlapping strings,
+  which no build writes, are refused. What is left is proportional to the file: a
+  20 MB file of a million rows, each with its own empty string, takes 147 MiB.
 - **A small input file can still need a lot of memory.** All three adapters were
   given input built to break them, and what is left is inputs that expand. The
   cost is proportional to the file, so it is bounded, but the factor is large:
