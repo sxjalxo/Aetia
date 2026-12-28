@@ -80,10 +80,14 @@ fn the_severance_figures_carry_their_scope_in_the_text_output() {
         .find("unattributable drops:")
         .expect("the unattributable line");
     let at_note = out
-        .find("count only drops that named what was severed")
+        .find("count drops that named what was severed")
         .expect("the qualification");
     assert!(at_note > at_drops, "the note follows both figures: {out}");
     assert!(out.contains("not stored in a snapshot"), "{out}");
+    assert!(
+        out.contains("entities with a side the log never gives"),
+        "{out}"
+    );
 }
 
 #[test]

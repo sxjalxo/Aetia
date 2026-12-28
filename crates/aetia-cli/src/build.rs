@@ -334,23 +334,21 @@ fn render_graph_report(graph: &Graph, drops_without_attribution: u64) -> String 
         r.severed_outbound,
         r.unattributable_drops,
     );
-    // Without this, a zero on the two lines above reads as "nothing was lost".
-    // It can instead mean the adapter never said what a drop severed: the
-    // `Source` contract permits an attribution-free drop, and the Sysmon
-    // adapter takes that option for every drop it makes, so every Sysmon
-    // snapshot reports `severed nodes: 0` whatever the input lost. Printed
-    // only when it happened, and silent at zero, where the severance figures
-    // mean what they appear to mean and a denial would be noise.
+    // Without this, the two lines above read as covering every drop. They say
+    // nothing of one that named nothing: the `Source` contract permits an
+    // attribution-free drop, and the Sysmon adapter takes that option for every
+    // drop it makes. `severed nodes` also counts entities with a side the log
+    // never gives, which no drop put there. Printed only when it happened, and
+    // silent at zero, where a denial would be noise.
     if drops_without_attribution > 0 {
         let _ = writeln!(
             s,
             "drops naming nothing: {drops_without_attribution} (of the {} dropped and {} \
              unsupported above, not of the line before this one). The adapter reported no \
-             attribution for these, so the severance figures describe the remaining drops \
-             only and cannot speak for these however much the input lost. Where every drop is \
-             of this kind the severance figures are a fact about the adapter and not about \
-             the input. Distinct from `unattributable drops`, where an attribution WAS given \
-             and could not be placed.",
+             attribution for these, so the severance figures say nothing of them, however much \
+             the input lost. Those figures count drops that named what was severed, and \
+             entities with a side the log never gives. Distinct from `unattributable drops`, \
+             where an attribution WAS given and could not be placed.",
             r.events_dropped, r.events_unsupported
         );
     }
@@ -1924,6 +1922,45 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     }
 
     #[test]
+    fn a_sysmon_build_keeps_two_unknown_parents_apart_and_says_what_is_missing() {
+        use aetia_fixtures::sysmon::{write_evtx, Field, Record};
+        use aetia_query::{default_observation_time, descendants, why, Budgets};
+        let start = |child: u8, pid: u32, ppid: u32| Record {
+            event_id: 1,
+            system_time: 1_767_225_600,
+            computer: None,
+            data: vec![
+                ("UtcTime", Field::Text("2026-01-01 00:00:00.000")),
+                ("ProcessGuid", Field::Guid([child; 16])),
+                ("ProcessId", Field::U32(pid)),
+                ("Image", Field::Text("C:\\x.exe")),
+                ("User", Field::Text("CORP\\a")),
+                ("ParentProcessGuid", Field::Guid([0; 16])),
+                ("ParentProcessId", Field::U32(ppid)),
+            ],
+        };
+        let d = tmp("sysmon_unknown_parents");
+        let log = d.join("in.evtx");
+        write_evtx(&log, &[start(1, 2000, 836), start(2, 3000, 1216)]).expect("fixture");
+        let out = d.join("out.aetia");
+        build(&[log], &out, SourceKind::Sysmon, BuildOptions::default()).expect("builds");
+        let g = aetia_graph::Graph::open(&out).expect("open");
+        let one = |pid| {
+            let found = g.nodes_by_pid(pid);
+            assert_eq!(found.len(), 1, "pid {pid}");
+            found[0]
+        };
+        let (parent, child, other) = (one(836), one(2000), one(3000));
+        one(1216);
+
+        let at = default_observation_time(&g, child);
+        let below = descendants(&g, parent, at, Budgets::unlimited());
+        assert!(below.contains_node(child));
+        assert!(!below.contains_node(other), "started by the other parent");
+        assert!(!why(&g, child, at, Budgets::unlimited()).complete);
+    }
+
+    #[test]
     fn a_sysmon_build_reports_what_a_record_lacked() {
         use aetia_fixtures::sysmon::{write_evtx, Field, Record};
         let time = ("UtcTime", Field::Text("2026-01-01 00:00:00.000"));
@@ -1931,6 +1968,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         let record = |data: Vec<(&'static str, Field<'static>)>| Record {
             event_id: 11,
             system_time: 1_767_225_600,
+            computer: None,
             data,
         };
         let target = ("TargetFilename", Field::Text("C:\\x"));

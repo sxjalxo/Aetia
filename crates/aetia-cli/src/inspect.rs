@@ -193,8 +193,9 @@ fn json(g: &Graph, verified: bool) -> String {
 /// it as a score.
 /// What the two severance figures above it do and do not cover.
 ///
-/// They count only the drops that arrived with an attribution. How many
-/// arrived with none is read from the builder before the freeze and is NOT
+/// They count the drops that arrived with an attribution, and `severed nodes`
+/// also the entities with a side the log never gives. How many drops arrived
+/// with none is read from the builder before the freeze and is NOT
 /// persisted, so this command cannot give it at any value, zero included.
 ///
 /// Said rather than left out, for the reason the fidelity line is printed at
@@ -207,9 +208,10 @@ fn json(g: &Graph, verified: bool) -> String {
 /// A free function, as `fidelity_line` and `conflict_line` are, so a test
 /// reaches the wording without building a `Graph`.
 fn severance_note() -> &'static str {
-    "  the two figures above count only drops that named what was severed. How many \
-named nothing is not stored in a snapshot, so a build report is the only place it is \
-said, and neither figure above is evidence of how much the input lost.\n"
+    "  the two figures above count drops that named what was severed, and the first also \
+counts entities with a side the log never gives. How many drops named nothing is not \
+stored in a snapshot, so a build report is the only place it is said, and neither figure \
+above is evidence of how much the input lost.\n"
 }
 
 fn fidelity_line(r: &IngestReport) -> String {
@@ -340,8 +342,9 @@ mod tests {
         json_value(Counts { nodes: 0, edges: 0 }, r, false)
     }
 
-    /// `severed nodes` and `unattributable drops` count only the drops that
-    /// named what was severed. The count of drops that named nothing is read
+    /// `severed nodes` and `unattributable drops` count the drops that named
+    /// what was severed, and the first also entities with a side the log never
+    /// gives. The count of drops that named nothing is read
     /// from the builder before the freeze and is not persisted, so `inspect`
     /// cannot give it at any value, 0 included.
     ///
@@ -355,7 +358,11 @@ mod tests {
     fn inspect_says_the_severance_figures_cannot_measure_what_was_lost() {
         let note = severance_note();
         assert!(
-            note.contains("count only drops that named what was severed"),
+            note.contains("count drops that named what was severed"),
+            "{note}"
+        );
+        assert!(
+            note.contains("the first also counts entities with a side the log never gives"),
             "{note}"
         );
         assert!(

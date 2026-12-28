@@ -550,9 +550,22 @@ Stated here rather than discovered later.
   the first file, so a build from later files alone shows each host by its id. In E3 the
   one `Host` record is in the first file, and without that file no node has a host.
   `--host` takes whichever of the two `aetia inspect` lists.
-- **auditd and Sysmon nodes have no host.** An auditd line that starts with `node=`, as
+- **auditd nodes have no host.** An auditd line that starts with `node=`, as
   one forwarded from another machine can, is not read: the build counts it as
   unparseable.
+- **A Windows machine renamed partway through a log counts as two.** Its files, users and
+  endpoints split at the rename, so a dependency that crosses it is missing. Merging two
+  machines would give a false one instead. Only ASCII letters are folded, so two
+  spellings of a name that differ in the case of a letter outside ASCII also count as
+  two machines.
+- **A Sysmon log forwarded from several machines has not been tested on a real one.** The
+  machines are kept apart on records built for the purpose. Whether the record numbers in
+  such a log repeat between machines is not known, so a `source_offset` may need the host
+  beside it.
+- **A Sysmon process with an all-zero GUID is linked to nothing else.** Sysmon writes one
+  when it cannot tell which process it means. The process may be in the log under its real
+  GUID, so an answer that stops at it says it is incomplete. `descendants` of it goes on
+  to what that one record says it did, and does not say that there may be more.
 - **A label file cannot name a host.** An anchor or an expected entity that exists on
   several matches all of them.
 - **A UUID that several hosts define cannot be looked up.** Each host's file gets
@@ -1061,27 +1074,16 @@ Stated here rather than discovered later.
   inbound listening port. That is a modelling choice and not a dropped value,
   since `values_dropped` counts values the adapter read and could not convert and
   the local side is never read.
-- **The Sysmon attribute-conflict count rose from 1 to 2 and the cause is
-  unresolved.** The rise coincided with file-create events producing File nodes
-  and re-asserting `Image` on processes. It was not a File-node merge: File nodes
-  went 5 to 10 over exactly five event-11 records, one new node each, where a
-  merge would have given 9. Process stayed at 10, so those processes were
-  already known from event 1; event 11 re-asserts their `exe_path`, and a casing
-  difference there would conflict, which the path case fold does not touch. Event 11
-  also re-asserts `pid`, and attribute merging covers `pid`, `ppid`, `cmdline`
-  and `start_ts` too, so the conflicting attribute need not be `exe_path`. That
-  is a candidate and not a finding. The report and `inspect` can now name the
-  attribute and show the discarded value, but this run was built at format 8 and
-  has not been rebuilt since, so its cause is unresolved; rebuilding it at the
-  current format and reading the named attribute would settle it. Naming a
-  number here is what went stale twice before — the format was 9 when this
-  sentence was written and is 10 now, and neither rebuild happened. A later rise should
-  be investigated, not dismissed, and that is now cheap.
-- **Sysmon severance figures are always zero, and the build report now says
-  so.** The adapter reports no attributions (the `Source` contract permits
-  this), so `severed nodes` and `unattributable drops` read 0 on every Sysmon
-  snapshot and are not evidence that no edge was lost. In the one real run 37
-  of 50 records were unsupported.
+- **A Sysmon path spelled in two cases is counted as an attribute conflict.** The key
+  folds case and the attribute does not. The one real run has one: event 1 and event 11
+  spell one program `C:\` and `c:\`. It had a second conflict, a pid, whose cause was not
+  known until the file was built again: two unidentified parents had been merged into one
+  process, which no longer happens.
+- **Sysmon severance figures say nothing of what was dropped, and the build report
+  says so.** The adapter attributes no drop to an entity (the `Source` contract permits
+  this), so `unattributable drops` reads 0 on every Sysmon snapshot, and `severed nodes`
+  counts only processes with an all-zero GUID. Neither is evidence that no edge was lost.
+  In the one real run 37 of 50 records were unsupported.
 
   A `drops naming nothing:` line now counts the drops that arrived with no
   attribution at all, so a zero above it cannot be read as "nothing was lost".
@@ -1109,7 +1111,8 @@ Stated here rather than discovered later.
   unattributable drops and `drops naming nothing: 9423` of 9,549 unsupported
   events — so the severance figures spoke for 126 drops — while `inspect` on
   that same snapshot printed only the 35 and the 54. It now states under them
-  that they count drops which named what was severed, that how many named
+  that they count drops which named what was severed, and the first also entities
+  with a side the log never gives, that how many drops named
   nothing is not stored in a snapshot, and that neither figure is evidence of
   how much the input lost. The JSON carries
   `severance.drops_naming_nothing: null`, which says "not stored" where a 0
