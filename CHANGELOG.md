@@ -10,10 +10,59 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.7.0 — 2026-12-28
 
-No document version moves. Rebuild a snapshot made from CDM20 to get the fixes
-below; one made from CDM18 gains process names and a few file names.
+**Upgrade if you read CDM20.** 0.6.0 had been tried on made-up CDM20 only, and on
+the real thing it treats files on different hosts as one, loses unnamed pipes and
+socket pairs, and leaves most files without a name. Rebuild any snapshot it made
+from CDM20.
+
+**Upgrade if you build from input you did not make.** A small compressed CDM file
+or a crafted `.evtx` can take gigabytes of memory in 0.6.0. Both are bounded here.
+
+Three things a consumer must act on:
+
+- **Answers over CADETS data name their processes.** Text that read
+  `Process 1141 (unknown)` now reads `Process 1141 nginx`, and the JSON, DOT and
+  GraphML carry the program and command line. A CDM18 snapshot has to be rebuilt to
+  show them. Nothing else in the E3 graph moved except 81 files that gained a name.
+- **An input that expands too far is refused.** A CDM file past the limit fails the
+  build, and an `.evtx` record past it is counted malformed. The 27 E3 and E5 files
+  read so far are all accepted.
+- **A command whose reader has gone exits with its own code,** not 101. One that
+  cannot write its output for any other reason exits 1.
+
+No document version moves. A snapshot 0.6.0 wrote opens here, and one written here
+opens in 0.6.0.
+
+### Schema versions
+
+| Schema | 0.6.0 | 0.7.0 | |
+|---|---|---|---|
+| Snapshot format | 10 | 10 | unchanged |
+| Query JSON | 6 | 6 | unchanged |
+| Inspect JSON | 8 | 8 | unchanged |
+| Bench results JSON | 3 | 3 | unchanged |
+| Eval report JSON | 3 | 3 | unchanged |
+| Label file | 2 | 2 | unchanged |
+| GraphML export | 4 | 4 | unchanged |
+
+For library callers, opening a CADETS input now sets the allocation limit of
+`apache-avro` to 64 MB for the whole process, unless the program set or used it
+first.
+
+### Known
+
+A small file can still need many times its size in memory: about 140 times for a
+compressed CDM file and 30 for an `.evtx`, where 0.6.0 had no such bound. A query
+without `--verify` still answers from a flipped byte that holds a legal value. On
+CADETS, a unix socket that the trace records as a file has no link between its two
+sides, and an answer does not show which host a node is from. The retrieval figures
+are 7 of 7 labelled entities in one E3 scenario of four, and 12 of 12 in both E5
+scenarios, over 24 of the 122 E5 files. [Limitations](docs/limitations.md) has the
+rest.
+
+### What changed
 
 - **Real CDM20 data has been read,** the first file of DARPA E5 CADETS, 10,000,000
   records with none malformed. It showed three faults that no fixture had, all
