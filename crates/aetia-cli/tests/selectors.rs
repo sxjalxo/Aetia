@@ -363,7 +363,11 @@ fn a_node_must_be_among_those_the_host_leaves() {
 
 #[test]
 fn a_host_that_leaves_nothing_says_where_to_look() {
-    let said = |sel, host| on_host(sel, host, None).unwrap_err().to_string();
+    let said = |sel, host| {
+        let e = on_host(sel, host, None).unwrap_err();
+        assert!(e.found_nothing(), "{e}");
+        e.to_string()
+    };
     assert_eq!(
         said("/etc/passwd", "gamma"),
         "no host named \"gamma\" in this snapshot; it has: alpha, beta"
@@ -378,6 +382,7 @@ fn a_host_that_leaves_nothing_says_where_to_look() {
     let g = aetia_fixtures::wget_drop();
     let sel = Selector::parse("/tmp/vUgefal").unwrap();
     let e = resolve(&g, &sel, Some("alpha"), None).unwrap_err();
+    assert!(e.found_nothing(), "{e}");
     assert_eq!(e.to_string(), "this snapshot names no hosts");
 }
 

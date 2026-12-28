@@ -283,7 +283,12 @@ fn every_query_takes_a_host_and_exits_two_when_it_leaves_nothing() {
         assert_eq!(code, Some(2), "{args:?}: {said}");
         assert!(said.contains("it has: alpha, beta"), "{said}");
     }
-    let (code, said) = run(&["why", "/tmp/alpha-only"], "beta");
-    assert_eq!(code, Some(2), "{said}");
-    assert!(said.contains("it matches on: alpha"), "{said}");
+    // Each end of `path` on its own, the other end being one `beta` has.
+    let from_alpha = ["path", "/tmp/alpha-only", "pid:100", "--after", "0"];
+    let to_alpha = ["path", "/etc/passwd", "/tmp/alpha-only", "--after", "0"];
+    for args in [&["why", "/tmp/alpha-only"][..], &from_alpha, &to_alpha] {
+        let (code, said) = run(args, "beta");
+        assert_eq!(code, Some(2), "{args:?}: {said}");
+        assert!(said.contains("it matches on: alpha"), "{said}");
+    }
 }

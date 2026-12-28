@@ -221,6 +221,9 @@ impl Selector {
 /// A filesystem path may legitimately name several nodes: node identity is the
 /// telemetry source's object id, and a deleted-then-recreated path gets a new
 /// one. All of them are returned, and the caller explains all of them.
+///
+/// `host` narrows what the selector matched, and `node_override` then picks
+/// from what is left.
 pub fn resolve(
     g: &Graph,
     sel: &Selector,
