@@ -137,7 +137,13 @@ alone, built on 2026-12-28 at `19788b2`, give the 306,172 nodes and 2,359,718 ed
 
 `impact path:/etc/passwd` gives three answers, and each now names its host. With `--host
 ta1-cadets-2` it gives one. The snapshot is 199,735,920 bytes against 198,510,992. The
-names come from the first file. The 24-file trace has not been built again at this format.
+names come from the first file.
+
+**All 24 files were built again at format 11,** on 2026-12-28 at `462a237`: the same
+3,303,535 nodes and 22,493,246 edges, the same events mapped and unsupported, and the
+same recall over 267,569 and 193,007 nodes. The hosts hold 1,064,717, 1,063,256 and
+1,175,562 nodes. The snapshot is 1,886,326,128 bytes, 0.7% more. The build took 34
+minutes with other work on the machine and peaked at 10,302 MiB.
 
 The figures below are from the first build of all 24 files.
 
@@ -145,9 +151,10 @@ The figures below are from the first build of all 24 files.
   addr:4.21.51.250:80` gives the POST, the implant's server, the nginx worker and
   its callback, with nothing severed. The 266,783 above is not that attack.
   ta1-cadets-3 contacted the same address at 02:14 UTC that night, and the address
-  selects both. The report does not describe that activity. It does say the implant
-  was tested on that host, on the evening before the first attack. From the first file,
-  100 and 116 alone the scenario is 8 nodes, with the same 4 of 4.
+  selects both; `--host ta1-cadets-1` leaves the attack alone. The report does not
+  describe the other contact. It does say the implant was tested on that host, on the
+  evening before the first attack. From the first file, 100 and 116 alone the scenario
+  is 8 nodes, with the same 4 of 4.
 - **The second attack is found inside a large answer.** Its two callbacks have
   68,872 and 123,749 nodes behind them, 2.1% and 3.8% of the graph. Each holds that
   host's own read of `/etc/passwd`, at 14:32:40 and 15:31:27 UTC. nginx had been

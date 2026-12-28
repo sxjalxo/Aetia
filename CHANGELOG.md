@@ -10,52 +10,43 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.9.0 — 2026-12-28
 
-**An answer says which host each node is on, and every snapshot must be rebuilt.** A
-CADETS E5 trace holds three machines, and `path:/etc/passwd` gave three answers without
-saying which was which.
-
-- **`--host <name>`** on `why`, `ancestors`, `descendants`, `impact` and `path` keeps the
-  matches on one host. A name the snapshot does not have exits 2 and lists the ones it
-  does.
-- **`aetia inspect` lists the hosts** with the number of nodes on each.
-- **Every format says the host.** Text does so only when the snapshot holds two or more,
-  so an answer from a trace of one machine prints as before.
-- **CADETS and Sysmon.** auditd nodes have no host yet.
-
-**Build Sysmon logs again and distrust what 0.8.0 and earlier said of them** in two cases,
-where unrelated activity was joined and an answer could give a false explanation:
+**Upgrade if you read Sysmon logs, and distrust what 0.8.0 and earlier said of them** in
+two cases. Unrelated activity was joined, so an answer could give a false explanation:
 
 - **A log forwarded from several machines.** A file, an account and a peer address were one
-  node for all of them. Each now belongs to the machine that recorded it. This was tested
-  on built records, since no real forwarded log was available.
+  node for all of them.
 - **A process Sysmon could not identify.** It writes an all-zero GUID for one, most often a
   parent, and all of them were one process. On the one real file read, two parents were
-  merged and each was given what the other had started. Each is now a node of its own, and
-  an answer that stops at one says `complete: false`, with the reason `a process whose GUID
-  the log does not give`.
+  merged and each was given what the other had started.
 
-**A small crafted snapshot can no longer take a lot of memory to open.** Many inputs, or
-many sampled conflicts, could name one long string, and it was copied for each. A 200 KB
-file took 578 MiB and now takes 6 MiB. Every sound snapshot opens with the same content.
+**Every snapshot must be built again from its log,** whichever adapter made it. One from
+0.8.0 or earlier is refused.
 
-What a consumer must act on:
+What else a consumer must act on:
 
+- **Three documents have new fields.** Query JSON has `query.host`, the `--host` given or
+  `null`, and `host` on every node, `null` where the log does not say. Inspect JSON has
+  `hosts`, a list of `name` and `nodes`, and `nodes_without_host`. GraphML has the node key
+  `host` and the graph key `host_filter`.
 - **Sysmon entity ids change once,** except those of processes with a GUID and of the
   files, users and endpoints of a record with no usable `Computer`. The adapter version
   is `sysmon-0.2`.
-- **A snapshot from 0.8.0 or earlier is refused.** Build it again from the log.
-- **Query JSON 7** has `query.host`, the `--host` given or `null`, and `host` on every
-  node, `null` where the log does not say.
-- **Inspect JSON 9** has `hosts`, a list of `name` and `nodes`, and `nodes_without_host`.
-- **GraphML export 5** has the node key `host` and the graph key `host_filter`.
+- **A Sysmon answer that was `complete: true` can now be `complete: false`.** It stops at a
+  process Sysmon could not identify, with the reason `a process whose GUID the log does not
+  give`. A script that uses `--fail-on-truncated` sees exit 3.
 - **A library caller** passes a host, or `None`, to `resolve`, `run_closure_query` and
   `run_path_query`. `NodeAttrs` has a new field, `host`, and `AttrField` and
   `ResolveError` have new variants. `InputRecord::name` and
   `AttrConflictSample::discarded` are `Arc<str>` where they were `String`.
 
-| Schema | 0.8.0 | Unreleased | |
+What is read from CADETS and auditd logs does not change. E3 gives the same nodes, edges
+and evaluation in a snapshot 1.2% larger, and so do the 24 E5 files, 0.7% larger.
+
+### Schema versions
+
+| Schema | 0.8.0 | 0.9.0 | |
 |---|---|---|---|
 | Snapshot format | 10 | 11 | hosts |
 | Query JSON | 6 | 7 | `host` |
@@ -65,7 +56,35 @@ What a consumer must act on:
 | Label file | 2 | 2 | unchanged |
 | GraphML export | 4 | 5 | `host`, `host_filter` |
 
-On E3 the nodes, edges and evaluation are the same, and the snapshot is 1.2% larger.
+### Known
+
+No real Sysmon log forwarded from several machines was available, so that they are kept
+apart was tested on built records. A machine renamed partway through a log counts as two,
+and auditd nodes have no host. What 0.8.0 left open in CADETS is still open: a unix socket
+connection made with `connect` and `accept` is not linked, so an answer stops there and
+says so. The 24 E5 files, 240,000,000 records, peaked at 10,302 MiB. The retrieval figures
+are 7 of 7 labelled entities in one E3 scenario of four, and 12 of 12 in both E5 scenarios,
+over 24 of the 122 E5 files. [Limitations](docs/limitations.md) has the rest.
+
+### What changed
+
+- **An answer says which host each node is on.** A CADETS E5 trace holds three machines, and
+  `path:/etc/passwd` gave three answers without saying which was which. Every format says
+  it now. Text does so only when the snapshot holds two or more, so an answer from a trace
+  of one machine prints as before.
+- **`--host <name>`** on `why`, `ancestors`, `descendants`, `impact` and `path` keeps the
+  matches on one host. A name the snapshot does not have exits 2 and lists the ones it
+  does.
+- **`aetia inspect` lists the hosts** with the number of nodes on each.
+- **A Sysmon file, account or peer address belongs to the machine that recorded it,** and a
+  process with an all-zero GUID is a node of its own.
+- **The build report and `inspect` say what `severed nodes` counts.** Both said drops only,
+  and it also counts entities with a side the log never gives.
+- **A small crafted snapshot can no longer take a lot of memory to open.** Many inputs, or
+  many sampled conflicts, could name one long string, and it was copied for each. A 200 KB
+  file took 578 MiB and now takes 6 MiB. Every sound snapshot opens with the same content.
+- **The quick start works from a fresh clone.** It named a folder the benchmark does not
+  write to.
 
 ## 0.8.0 — 2026-12-28
 

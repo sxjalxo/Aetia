@@ -197,7 +197,7 @@ something to build without obtaining anything:
 ```bash
 cargo build --release
 ./target/release/aetia bench all --quick -o /tmp/results.json
-./target/release/aetia build bench/bench-work/synthetic-5000-42.bin -o /tmp/sample.aetia
+./target/release/aetia build /tmp/bench-work/synthetic-5000-42.bin -o /tmp/sample.aetia
 ```
 
 To measure telemetry you already have rather than a generated trace, point the
@@ -253,9 +253,10 @@ question:
 `why` returns the backward closure over a time-respecting walk, with every
 terminal classified: a genuine `[root]`, a `[truncated frontier]` where a budget
 stopped the walk, or a `[severed frontier]` where something that would have
-continued it is missing: a record the adapter could not use, or the other side of a
-CADETS unix socket, where the log does not name it. `complete: false` means this answer stops somewhere
-it should not — never merely that the input had drops.
+continued it is missing: a record the adapter could not use, the other side of a
+CADETS unix socket, where the log does not name it, or a process Sysmon could not
+identify. `complete: false` means this answer stops somewhere it should not — never
+merely that the input had drops.
 
 A drop leaves a `[severed frontier]` only where it **named** the entity it
 severed. A drop that named nothing marks no node, so `complete: true` and an
