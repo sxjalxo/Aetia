@@ -62,7 +62,7 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
     // under "provenance of construction", with nothing to catch it.
     assert_eq!(g.report().source_name, "auditd");
     assert_eq!(g.report().adapter_version, aetia_auditd::ADAPTER_VERSION);
-    assert_eq!(g.report().adapter_version, "auditd-0.1");
+    assert_eq!(g.report().adapter_version, "auditd-0.2");
     assert!(!g.report().truncated, "auditd has no truncation concept");
 }
 
@@ -648,4 +648,41 @@ fn the_report_says_whether_the_cap_cut_a_group_or_fell_on_a_boundary() {
         line(&whole, "groups:"),
         "groups: 7   mapped: 7   gaps: 0   damaged: 0   reopened serials: 0",
     );
+}
+
+/// The same log as a file, down a pipe and followed.
+#[test]
+fn a_log_two_machines_share_builds_two_graphs_in_one_however_it_is_read() {
+    let d = dir("machines");
+    let plain = aetia_fixtures::auditd_clean_trace(&d).expect("trace");
+    let both = aetia_fixtures::auditd_on_machines(&plain, &["web1", "web2"]).expect("trace");
+    let path = |name: &str| d.join(name).to_str().expect("utf-8").to_string();
+    let (alone, read) = (path("alone.aetia"), path("read.aetia"));
+    let (piped, followed) = (path("piped.aetia"), path("followed.aetia"));
+    let args = ["build", "--source", "auditd", "-o"];
+    let run = |out: &str, input: &Path, more: &[&str]| {
+        let input = [input.to_str().expect("utf-8")];
+        stdout_of_success(&aetia(&[&args[..], &[out], &input, more].concat()))
+    };
+    run(&alone, &plain, &[]);
+    let summary = run(&read, &both, &[]);
+    run(&followed, &both, &["--follow", "--follow-idle", "50"]);
+    let bytes = std::fs::read(&both).expect("read");
+    stdout_of_success(&build_from_pipe(&bytes, Path::new(&piped), &[]));
+
+    assert_eq!(
+        line(&summary, "groups:"),
+        "groups: 14   mapped: 14   gaps: 0   damaged: 0   reopened serials: 0"
+    );
+    let open = |p: &str| aetia_graph::Graph::open(Path::new(p)).expect("open");
+    let one = open(&alone).counts();
+    assert!(open(&alone).report().hosts.is_empty());
+    for p in [&read, &piped, &followed] {
+        let g = open(p);
+        assert_eq!(g.counts().nodes, 2 * one.nodes, "{p}");
+        assert_eq!(g.counts().edges, 2 * one.edges, "{p}");
+        let hosts = g.report().hosts.iter().map(|h| (h.name.as_str(), h.nodes));
+        let each = one.nodes;
+        assert!(hosts.eq([("web1", each), ("web2", each)]), "{p}");
+    }
 }

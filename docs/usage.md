@@ -152,6 +152,9 @@ aetia inspect cadets-e5.aetia          # hosts: 3 (ta1-cadets-1: 96136 nodes, ..
 aetia impact cadets-e5.aetia path:/etc/passwd --host ta1-cadets-1
 ```
 
+An auditd log says which machine a line is from only when `name_format` is set in
+`auditd.conf`, or for forwarded lines in the configuration of the sender.
+
 On `path` it applies to both ends, and an answer of no route then names the host it
 holds for. Without it, a snapshot of two or more hosts says which host each answer
 is about; a `path` with no route has no nodes to say it of, and covers every host.
@@ -333,7 +336,7 @@ rather than misread, and must be rebuilt.
 | `aetia-graph` | Construction and storage: the builder, the frozen CSR graph, the mmap snapshot format |
 | `aetia-query` | Traversal: `why`, `impact`, `ancestors`, `descendants`, `path`, with budgets |
 | `aetia-cadets` | The DARPA TC CDM18 and CDM20 adapter, in two passes over the input |
-| `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs, grouped by audit serial, with every entity id synthesised |
+| `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs of one machine or several, grouped by audit serial, with every entity id synthesised |
 | `aetia-sysmon` | The Windows Sysmon adapter over native `.evtx` files (event IDs 1, 3 and 11); the only crate that depends on the `evtx` parser |
 | `aetia-json` | Key-sorted JSON rendering for query and inspect output and the bench baseline, so key order does not depend on `serde_json` feature unification |
 | `aetia-fixtures` | Scenario, CDM, auditd and `.evtx` fixtures, including a seeded synthetic generator |

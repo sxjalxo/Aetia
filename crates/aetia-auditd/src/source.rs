@@ -7,14 +7,17 @@
 
 use crate::follow::{FollowBounds, FollowEnd, FollowReader};
 use crate::group::{Group, Grouper, Push};
-use crate::identity::Identities;
+use crate::identity::{on_machine, Identities};
 use crate::map::{group_ts, map_group, Mapped};
+use crate::parse::parse_line;
 use crate::stream::{StreamEnd, StreamReader};
-use aetia_model::{Attribution, Event, Fidelity, FidelityError, Source, SourceError, Timestamp};
-use std::collections::{BTreeMap, VecDeque};
+use aetia_model::{
+    Attribution, Counted, Event, Fidelity, FidelityError, Source, SourceError, Timestamp,
+};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 
-pub const ADAPTER_VERSION: &str = "auditd-0.1";
+pub const ADAPTER_VERSION: &str = "auditd-0.2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuditdCounts {
@@ -74,11 +77,12 @@ pub struct AuditdCounts {
     /// input never reached, and false for a follow or a stream, which report
     /// their own stop through `follow_end` or `stream_end` instead.
     pub read_capped: bool,
-    /// Whether that cap CUTS a group: the line at the cap and the line
-    /// after it share a serial, so lines of the same audit event fell on both
-    /// sides. Decided at open, beside `read_capped` and for the same reason,
-    /// and exact: a read file is resident, so the line after the cap is right
-    /// there to compare. Nothing is read past the cap into the graph.
+    /// Whether that cap CUTS a group: some machine's last line before the cap
+    /// and its first after it share a serial, so lines of the same audit event
+    /// fell on both sides. Decided at open, beside `read_capped` and for the
+    /// same reason, and exact: a read file is resident, so the lines after the
+    /// cap are right there to compare. Nothing is read past the cap into the
+    /// graph.
     ///
     /// It is NOT "a group was open at the stop". The grouper closes a group
     /// only when a different serial arrives, so the last group of a bounded
@@ -89,12 +93,11 @@ pub struct AuditdCounts {
     /// can be thinner than the log supports -- a `SYSCALL` whose `PATH` line
     /// fell past the cap maps without the name it would have had, and lands on
     /// the `damaged` tally with everything the log really did truncate. At
-    /// most one group is cut, so a bounded run's `damaged` count is comparable
-    /// with an unbounded one's to within that single group.
+    /// most one group of each machine is cut, so a bounded run's `damaged`
+    /// count is comparable with an unbounded one's to within that many.
     ///
-    /// False where either line carries no parseable serial, since then there
-    /// is no serial to compare and no claim to make. False for a cap the input
-    /// never reached, and for a follow or a stream: a stream cannot answer
+    /// An unparseable line is in no group and is passed over. False for a cap
+    /// the input never reached, and for a follow or a stream: a stream cannot answer
     /// this without blocking for a line that may never arrive, which is the
     /// same reason `--limit` does not round up to a group boundary.
     pub capped_mid_group: bool,
@@ -119,7 +122,8 @@ pub struct AuditdCounts {
 #[derive(Default)]
 struct State {
     grouper: Grouper,
-    ids: Identities,
+    /// For each machine, by the number the grouper gave it.
+    ids: Vec<Identities>,
     lines: u64,
     /// Lines that belong to a completed group, so the line-level conservation
     /// `lines == unparseable + grouped` is checkable.
@@ -140,6 +144,41 @@ struct State {
     // limits it. What `map.rs` bounds is the length of each interpolated
     // value, which is where an arbitrary-length token enters a reason.
     reasons: BTreeMap<String, u64>,
+}
+
+impl State {
+    /// Records read under an assumption on any machine, and whether that is a
+    /// number to trust.
+    fn assumed(&self) -> Counted {
+        let mut all = Counted::default();
+        for one in self.ids.iter().map(Identities::assumed_accounting) {
+            all.add(one.value);
+            all.overflowed |= one.overflowed;
+        }
+        all
+    }
+}
+
+/// Whether a group has lines on both sides of the first `n` lines of `text`:
+/// a machine's next line after them has the serial of its last line in them.
+fn cuts_a_group(text: &str, n: u64) -> bool {
+    let mut open = HashMap::new();
+    for (i, line) in text.lines().enumerate() {
+        let read = (i as u64) < n;
+        if !read && open.is_empty() {
+            return false;
+        }
+        let Some(l) = parse_line(line) else {
+            continue;
+        };
+        let machine = l.node.map(str::to_ascii_lowercase);
+        if read {
+            open.insert(machine, l.serial);
+        } else if open.remove(&machine) == Some(l.serial) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Where the adapter's bytes come from.
@@ -173,9 +212,8 @@ pub struct AuditdSource {
     /// BEFORE the pass runs and a flag only the stop could set would
     /// arrive after the freeze.
     read_capped: bool,
-    /// Whether that cap cuts a group: the line at the cap and the one after
-    /// it share a serial. Settled at open for the same reason as the flag
-    /// above, and from the same resident text.
+    /// Whether that cap cuts a group. Settled at open for the same reason as
+    /// the flag above, and from the same resident text.
     capped_mid_group: bool,
     /// Passes begun. A followed file or a stream cannot be re-read, so the
     /// second pass reports an error instead of silently accounting for
@@ -220,21 +258,8 @@ impl AuditdSource {
         // the stop cannot answer in time: whether the cap CUT the read, or
         // the input simply ended on it. Only the first is a partial read.
         let read_capped = limit.is_some_and(|n| text.lines().count() as u64 > n);
-        // Exact, and free: the text is resident and the count above already
-        // walked it. Only a cap the input actually reaches can cut anything.
-        let capped_mid_group = read_capped
-            && limit.is_some_and(|n| {
-                if n == 0 {
-                    return false;
-                }
-                let mut it = text.lines().skip(n as usize - 1);
-                let at_cap = it.next().and_then(crate::parse::parse_line);
-                let past_cap = it.next().and_then(crate::parse::parse_line);
-                match (at_cap, past_cap) {
-                    (Some(a), Some(b)) => a.serial == b.serial,
-                    _ => false,
-                }
-            });
+        // Only a cap the input actually reaches can cut anything.
+        let capped_mid_group = read_capped && limit.is_some_and(|n| cuts_a_group(&text, n));
         Ok(Self {
             input: Input::Memory(text),
             limit,
@@ -326,9 +351,9 @@ impl AuditdSource {
             reopened_serials: s.grouper.reopened_groups(),
             closed_serials: s.grouper.closed_serials(),
             drop_reasons: s.reasons.len() as u64,
-            weakly_keyed_entities: s.ids.weakly_keyed_entities(),
-            assumed_records: s.ids.assumed_records(),
-            pid_generations: s.ids.pid_generations(),
+            weakly_keyed_entities: s.ids.iter().map(Identities::weakly_keyed_entities).sum(),
+            assumed_records: s.assumed().value,
+            pid_generations: s.ids.iter().map(Identities::pid_generations).sum(),
             first_ts: s.first_ts,
             last_ts: s.last_ts,
             drained: s.drained,
@@ -429,9 +454,19 @@ impl AuditdEvents<'_> {
         // Both drop classes travel as `UnsupportedRecord`: it is the only
         // variant carrying attributions. A gap has none by type, so its
         // `touched` is empty and it marks nothing severed.
-        let (reason, touched) = match map_group(&g, &mut st.ids) {
-            Mapped::Events(v) => {
+        if st.ids.len() <= g.machine {
+            st.ids.resize_with(g.machine + 1, Identities::new);
+        }
+        let host = st.grouper.machine(g.machine);
+        let (reason, mut touched) = match map_group(&g, &mut st.ids[g.machine]) {
+            Mapped::Events(mut v) => {
                 st.mapped += 1;
+                if let Some(host) = host {
+                    for e in v.iter_mut().flat_map(|e| [&mut e.src, &mut e.dst]) {
+                        e.id = on_machine(host, e.id);
+                        e.attrs.host = Some(host.clone());
+                    }
+                }
                 self.pending.extend(v.into_iter().map(Ok));
                 return;
             }
@@ -444,6 +479,11 @@ impl AuditdEvents<'_> {
                 (reason, touched)
             }
         };
+        if let Some(host) = host {
+            for t in &mut touched {
+                t.entity = on_machine(host, t.entity);
+            }
+        }
         *st.reasons.entry(reason.clone()).or_insert(0) += 1;
         self.pending.push_back(Err(SourceError::UnsupportedRecord {
             kind: reason,
@@ -478,6 +518,7 @@ impl Iterator for AuditdEvents<'_> {
             // `self`. The block ends both borrows, and `Push::Completed`
             // owns its group, so it moves out to where `self` is free
             // again.
+            let mut last = Vec::new();
             let completed: Option<Group> = {
                 let Self {
                     lines,
@@ -495,11 +536,12 @@ impl Iterator for AuditdEvents<'_> {
                     }
                     None => {
                         *finished = true;
-                        state.grouper.finish()
+                        last = state.grouper.finish();
+                        None
                     }
                 }
             };
-            if let Some(g) = completed {
+            for g in completed.into_iter().chain(last) {
                 self.handle(g);
             }
         }
@@ -585,10 +627,12 @@ impl Source for AuditdSource {
         // Taken from the accounting rather than from `counts()`, because the
         // assumed count is accumulated and so carries an overflow flag that
         // the printed counts do not: `checked_from` refuses a flagged one and
-        // the build writes nothing. The weakly keyed count is a set's `len`
-        // and cannot overflow a `u64`.
-        let ids = &self.state.ids;
-        Fidelity::checked_from(0, ids.assumed_accounting(), ids.weakly_keyed_entities())
+        // the build writes nothing. The weakly keyed count adds up the `len` of
+        // sets held in memory at once and cannot overflow a `u64`.
+        let weak: u64 = (self.state.ids.iter())
+            .map(Identities::weakly_keyed_entities)
+            .sum();
+        Fidelity::checked_from(0, self.state.assumed(), weak)
     }
 }
 
@@ -941,7 +985,7 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
     /// The exact string lands in every graph snapshot's provenance header.
     #[test]
     fn the_adapter_version_is_the_exact_string() {
-        assert_eq!(ADAPTER_VERSION, "auditd-0.1");
+        assert_eq!(ADAPTER_VERSION, "auditd-0.2");
     }
 
     /// `ts_secs` is parsed straight out of the line header, so the nanosecond
@@ -1409,5 +1453,21 @@ type=PATH msg=audit(10.100:1): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
         let c = s.counts();
         assert_eq!(c.lines, 3, "the limit reached the reader");
         assert_eq!(c.stream_end, Some(StreamEnd::Limit));
+    }
+
+    #[test]
+    fn a_limit_cuts_a_group_when_its_machine_goes_on_with_it_later() {
+        let body = "\
+node=a type=SYSCALL msg=audit(1.0:1): syscall=257 success=no pid=5
+node=b type=SYSCALL msg=audit(1.0:1): syscall=257 success=no pid=5
+node=b type=PATH msg=audit(1.0:1): item=0 name=\"/b\"
+node=a type=PATH msg=audit(1.0:1): item=0 name=\"/a\"
+node=b type=SYSCALL msg=audit(2.0:2): syscall=257 success=no pid=5
+";
+        let p = write("limit-machines.log", body);
+        for (limit, cut) in [(1, true), (2, true), (3, true), (4, false)] {
+            let s = AuditdSource::open_limited(&p, Some(limit)).expect("open");
+            assert_eq!(s.counts().capped_mid_group, cut, "limit {limit}");
+        }
     }
 }

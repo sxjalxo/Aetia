@@ -438,9 +438,9 @@ fn render_read_limit(a: &AuditdCounts, limit: Option<u64>) -> String {
             "The cap landed INSIDE a group. That group was accounted for from the lines it got, \
              so an event there can be thinner than the log supports: a SYSCALL whose PATH line \
              fell past the cap maps without the name it would have had, and is counted `damaged` \
-             with everything the log really did truncate. At most one group is open at a time, so \
-             exactly one group is affected and the `damaged` count is comparable with an \
-             unbounded run's to within that one."
+             with everything the log really did truncate. At most one group is open at a time for \
+             each machine the lines name, or in all if they name none, so the `damaged` count is \
+             comparable with an unbounded run's to within that many."
         } else {
             "The cap landed on a group boundary, so no group was cut and every group counted here \
              got all the lines the log gave it. The `damaged` count is comparable with an \

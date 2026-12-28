@@ -29,10 +29,22 @@ fn hash128(domain: &str, parts: &[&[u8]]) -> u128 {
     (u128::from(h[0]) << 64) | u128::from(h[1])
 }
 
+/// What `id` is on the machine called `name`. Nothing auditd records is unique
+/// beyond the machine that wrote it: a pid, an inode, a uid and a loopback
+/// address all come again on the next.
+///
+/// What a line with no name refers to keeps the identity it always had.
+pub fn on_machine(name: &str, id: EntityId) -> EntityId {
+    let name = name.to_ascii_lowercase();
+    EntityId(hash128("host", &[name.as_bytes(), &id.0.to_be_bytes()]))
+}
+
 /// Process identity is `(pid, generation)`. Generations are a mitigation for
 /// pid reuse, not a cure: a reused pid whose creation was never observed stays
 /// collapsed, and `exe` cannot detect it because a process legitimately changes
 /// `exe` at every `execve`. That residual is a stated limitation.
+///
+/// One of these serves one machine.
 #[derive(Default)]
 pub struct Identities {
     generation: HashMap<u32, u32>,
@@ -425,5 +437,13 @@ mod tests {
             Identities::unix_abstract(&[0xff, 0x01]),
             Identities::unix_abstract(&[0xff, 0x01])
         );
+    }
+
+    #[test]
+    fn an_entity_is_its_own_on_each_machine_whatever_the_case_of_the_name() {
+        let id = Identities::user(0);
+        assert_eq!(on_machine("Web1", id), on_machine("web1", id));
+        assert_ne!(on_machine("web1", id), on_machine("web2", id));
+        assert_ne!(on_machine("web1", id), id);
     }
 }
