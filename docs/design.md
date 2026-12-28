@@ -359,8 +359,15 @@ pub trait Source {
     type Events<'a>: Iterator<Item = Result<Event, SourceError>> where Self: 'a;
     fn name(&self) -> &'static str;
     fn events(&mut self) -> Self::Events<'_>;
+    fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)>;
+    fn fidelity(&self) -> Result<Fidelity, FidelityError>;
 }
 ```
+
+`severed` names the entities with a side the log never records, each with a
+reason. Nothing was dropped there, so no drop could name them. It and `fidelity`
+have no default body, because an adapter that never considered either would answer
+that nothing is missing.
 
 A generic associated type keeps dispatch static and avoids `Box<dyn Iterator>`
 inside the model crate. The CLI selects the concrete adapter from `--source`.
@@ -586,7 +593,9 @@ Today the right column is the bare command and the left one needs
 | `duplicate_edges` | 5,104,753 | 5,104,753 |
 | `why path:/tmp/vUgefal`: nodes / roots / severed frontiers | 7,296 / 1,105 / 11 | 7,296 / 1,105 / 11 |
 | ^ as of 2026-12-25 | 7,296 / 1,116 / 0 (inferred, not measured) | 7,296 / 1,116 / 0 |
+| ^ after 0.7.0, both measured | 7,296 / 274 / 3,112 | 7,296 / 274 / 3,112 |
 | `why path:/tmp/vUgefal`: edges in the closure | 280,584 | 104,110 |
+| ^ after 0.7.0 | 274,216 | 100,204 |
 | `why path:/tmp/vUgefal`: offsets across those edges | 280,584 | 280,584 |
 
 The removed edges are 72.2% of the total, exactly the exact-duplicate share
@@ -883,7 +892,8 @@ with the inequality reversed.
 3. Emit both, labeled distinctly, with `complete: bool`.
 
 A third terminal category, `severed_at`, holds nodes the walk stopped on whose
-edges in the direction of travel were dropped at ingest. It is disjoint from
+edges in the direction of travel were dropped at ingest, or were never in the log:
+CADETS does not say what is on the other side of a unix socket (Appendix A). It is disjoint from
 `roots` and `truncated_at` by construction, and a node in it is never reported
 as a root: the explanation stops there because data is missing, not because
 nothing came before.
@@ -992,10 +1002,10 @@ v0.1:        no path count, no k-path enumeration
 time, and inferring `now()` would be meaningless over a recorded trace.
 
 **What `complete` means for `path`.** `path` walks forward in time, so the
-severance that matters is `severed_outbound`: edges leaving a node that were
-dropped at ingest. A node is **expanded** when the search enumerated its
+severance that matters is `severed_outbound`: edges leaving a node that are
+missing from the graph. A node is **expanded** when the search enumerated its
 outgoing time-valid edges. The rule is one sentence: `complete` is false if and
-only if some expanded node had its outbound edges dropped at ingest. It covers
+only if some expanded node had outbound edges missing. It covers
 both outcomes:
 
 | outcome | `complete` | what it asserts |
@@ -1087,8 +1097,8 @@ the closure renderer's footer prints `complete: {bool}` either way.
   the cause and the consequence, worded for existence on a negative ("so this
   absence is proven" / "unproven") and for minimality on a route ("so no shorter
   route is hidden" / "so a shorter route may exist that this graph cannot show").
-  **The complete arm carries a bound and the incomplete arms do not**: a severance
-  mark exists only where a drop named the entity it severed, so a drop that named
+  **The complete arm carries a bound and the incomplete arms do not**: a drop
+  leaves a severance mark only where it named the entity it severed, so one that named
   nothing marks no node and the premise is satisfied partly by the adapter’s
   silence. The statement says so (`a drop that named nothing marks no node and is
   not counted here`) as its own clause, because the consequence differs by query
@@ -1653,7 +1663,8 @@ since this object is a documented contract and each was a new key, and from 6
 to 7 when `severance` gained `drops_naming_nothing`.
 
 **`severance.drops_naming_nothing` is always `null`, and that is the point.**
-The three figures beside it count only the drops that named what was severed.
+The three figures beside it count only the drops that named what was severed, and
+the unix sockets whose other side CADETS does not name.
 How many named nothing is read from the builder before the freeze and is not
 persisted (the entry in `limitations.md` weighs that against a format bump), so
 no snapshot can answer it and this command will not invent a 0. `null` states
@@ -4495,9 +4506,10 @@ deleted and recreated is several objects in CDM, and Aetia explains all of
 them rather than collapsing them.
 
 A node marked `[severed frontier]` is where an explanation stops because
-records the adapter could not use would have continued it. The reason beside it
-is the drop reason, so "Reading the drop breakdown" says whether it is an
-expected gap or damage. `--fail-on-truncated` exits 3 for this as well as for a
+something that would have continued it is missing. The reason beside it is the drop
+reason, so "Reading the drop breakdown" says whether it is an expected gap or
+damage. The exception is `a unix socket whose other side the log does not name`,
+where nothing was dropped and there is nothing to investigate. `--fail-on-truncated` exits 3 for this as well as for a
 budget cap.
 
 ### 5. Record the result
@@ -4758,6 +4770,28 @@ it is undefined or defined as a file, which is how CADETS reports a descriptor
 before it knows what it is, and left alone otherwise. An event that names the
 channel itself does not say which way the data went, so it is a gap. `fd1` and
 `fd2` are not read.
+
+#### How a unix socket recorded as a file maps
+
+Both releases report one side of a unix socket connection as a `FileObject` of type
+`FILE_OBJECT_UNIX_SOCKET`, and it is a `File` node. The other side is another
+object, and no record says which. What is read from a socket was written to the
+other side, so where it came from is not in the graph:
+
+- **A socket that is read from is two nodes.** The one with the log's UUID stands
+  for what can be read from it. It has no inbound edge and is marked severed
+  inbound. What is written to the socket, and its creation, lead to a second `File`
+  node, marked severed outbound. That node's identity is derived from the socket's
+  and is in no record, though every edge into it still names the record it came
+  from.
+- **A socket that is only written to is one node,** under its own UUID, severed
+  outbound. One that carries no data is not marked.
+
+One node for both directions would explain a reply by the request, because the
+walk would find the reader's own write there, go on, and report the answer as
+complete. The node count of a CADETS graph is therefore higher than the
+number of objects in the log: by 7,528 in 511,254 on E3. An end that a CDM20
+channel record names is a `Pipe` instead, as above, and its other end is known.
 
 ---
 

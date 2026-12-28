@@ -960,3 +960,124 @@ fn a_path_repeated_by_many_events_is_counted_once() {
     assert!(size * 16 < 400 * 2_000, "counting each would refuse it");
     assert!(CadetsSource::open(&[p], None).is_ok());
 }
+
+fn file_object(n: u8, ty: &str) -> Value {
+    datum(
+        "FileObject",
+        vec![("uuid", uuid(n)), ("type", Value::String(ty.into()))],
+    )
+}
+
+const SOCKET: &str = "FILE_OBJECT_UNIX_SOCKET";
+
+/// The edges of a trace as their ends, and what the source says is cut off.
+#[allow(clippy::type_complexity)]
+fn edges_and_severed(
+    name: &str,
+    records: &[Value],
+) -> (Vec<(EdgeKind, u128, u128)>, Vec<(u128, Severed)>) {
+    let path = write(name, records);
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+    let edges = src
+        .events()
+        .filter_map(Result::ok)
+        .map(|e| {
+            e.validate().expect("an edge the graph accepts");
+            (e.kind, e.src.id.0, e.dst.id.0)
+        })
+        .collect();
+    let mut severed: Vec<_> = src
+        .severed()
+        .map(|(a, reason)| {
+            assert!(reason.contains("unix socket"), "{reason}");
+            (a.entity.0, a.severed)
+        })
+        .collect();
+    severed.sort_unstable_by_key(|s| s.0);
+    (edges, severed)
+}
+
+/// What is read from a socket came from its other side, which no record names.
+/// What its reader opened or wrote is on its way out, so leading it into the
+/// same node would explain the read by the reader.
+#[test]
+fn what_is_read_from_a_unix_socket_is_not_explained_by_what_was_written_to_it() {
+    use EdgeKind::{Create, Read, Write};
+    let (edges, severed) = edges_and_severed(
+        "socket_both_ways.bin",
+        &[
+            process(1, 100),
+            // Before the socket is defined, which a trace is free to do.
+            event("EVENT_CREATE_OBJECT", 1, 2, 1000, None),
+            file_object(2, SOCKET),
+            event("EVENT_WRITE", 1, 2, 2000, None),
+            event("EVENT_READ", 1, 2, 3000, None),
+        ],
+    );
+    let out = edges[0].2;
+    assert_ne!(out, 2, "what goes in is not what comes out");
+    assert_eq!(edges, [(Create, 1, out), (Write, 1, out), (Read, 2, 1)]);
+    let mut want = vec![(2, Severed::Inbound), (out, Severed::Outbound)];
+    want.sort_unstable_by_key(|s| s.0);
+    assert_eq!(severed, want);
+}
+
+/// One used a single way is a single node, under the UUID the log gives it.
+#[test]
+fn a_unix_socket_used_one_way_is_cut_off_on_the_side_it_was_used() {
+    use EdgeKind::{Create, Read, Write};
+    let (edges, severed) = edges_and_severed(
+        "socket_one_way.bin",
+        &[
+            process(1, 100),
+            file_object(2, SOCKET),
+            file_object(3, SOCKET),
+            // Opened and never used: nothing went missing.
+            file_object(4, SOCKET),
+            event("EVENT_READ", 1, 2, 1000, None),
+            event("EVENT_CREATE_OBJECT", 1, 3, 2000, None),
+            event("EVENT_WRITE", 1, 3, 3000, None),
+            event("EVENT_CREATE_OBJECT", 1, 4, 4000, None),
+            // Not a time, so it is no edge and no use of the socket either.
+            event("EVENT_READ", 1, 4, 0, None),
+        ],
+    );
+    assert_eq!(
+        edges,
+        [(Read, 2, 1), (Create, 1, 3), (Write, 1, 3), (Create, 1, 4)]
+    );
+    assert_eq!(severed, [(2, Severed::Inbound), (3, Severed::Outbound)]);
+}
+
+/// What is written to any other file is what is read from it.
+#[test]
+fn a_file_that_is_not_a_unix_socket_is_never_cut_off() {
+    use EdgeKind::{Read, Write};
+    let (edges, severed) = edges_and_severed(
+        "not_a_socket.bin",
+        &[
+            process(1, 100),
+            file_object(2, "FILE_OBJECT_FILE"),
+            file_object(3, "FILE_OBJECT_NAMED_PIPE"),
+            datum("FileObject", vec![("uuid", uuid(4))]),
+            // The first record for a UUID is the one that counts.
+            file_object(2, SOCKET),
+            event("EVENT_WRITE", 1, 2, 1000, None),
+            event("EVENT_READ", 1, 2, 2000, None),
+            event("EVENT_WRITE", 1, 3, 3000, None),
+            event("EVENT_READ", 1, 3, 4000, None),
+            event("EVENT_READ", 1, 4, 5000, None),
+        ],
+    );
+    assert_eq!(
+        edges,
+        [
+            (Write, 1, 2),
+            (Read, 2, 1),
+            (Write, 1, 3),
+            (Read, 3, 1),
+            (Read, 4, 1)
+        ]
+    );
+    assert_eq!(severed, []);
+}

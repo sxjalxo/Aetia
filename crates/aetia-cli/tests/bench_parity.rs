@@ -200,6 +200,7 @@ fn the_bench_loop_and_build_agree_on_inputs_with_drops() {
     let inputs = [
         aetia_fixtures::malformed_trace(&d).expect("malformed"),
         aetia_fixtures::severed_frontier_trace(&d).expect("severed"),
+        aetia_fixtures::unix_socket_trace(&d).expect("sockets"),
     ];
     for (i, input) in inputs.iter().enumerate() {
         let via_build = d.join(format!("build{i}.aetia"));

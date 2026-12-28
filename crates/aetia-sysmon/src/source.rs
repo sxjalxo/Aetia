@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use aetia_model::{Event, Fidelity, FidelityError, Source, SourceError};
+use aetia_model::{Attribution, Event, Fidelity, FidelityError, Source, SourceError};
 
 use crate::entity::Identities;
 use crate::events::{map_record, record_id, Mapped};
@@ -206,6 +206,11 @@ impl Source for SysmonSource {
             ids: &mut self.ids,
             pending: VecDeque::new(),
         }
+    }
+
+    /// None: every edge here is one record, which names both its ends.
+    fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)> {
+        std::iter::empty()
     }
 
     fn fidelity(&self) -> Result<Fidelity, FidelityError> {

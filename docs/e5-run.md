@@ -62,9 +62,10 @@ result is the same, 7 of 7 in 1 of 4 scenarios.
 ## What is still not read
 
 - **Unix sockets.** CADETS reports a connected unix socket as a file of type
-  `FILE_OBJECT_UNIX_SOCKET`, and nothing in the log links its two sides. 170,387
-  sends, receives, connects and accepts on files are counted as unsupported and
-  mark the process severed.
+  `FILE_OBJECT_UNIX_SOCKET`, and its two sides are not linked. 170,387 sends,
+  receives, connects and accepts on files are counted as unsupported and mark the
+  process severed. Reads and writes are edges, and after 0.7.0 an answer that stops
+  at a socket says it is incomplete.
 - **`EVENT_FLOWS_TO`,** 246,646 of them, each naming the same object twice.
 - **The rest of the unsupported events** are mostly opens, closes, seeks and
   process changes, which describe access and not influence.

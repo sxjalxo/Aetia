@@ -905,3 +905,81 @@ fn a_command_line_on_the_process_itself_comes_before_an_events() {
         ]
     );
 }
+
+fn unix_socket(n: u8) -> Value {
+    let fields = vec![
+        ("uuid", cdm_uuid(n)),
+        ("type", text("FILE_OBJECT_UNIX_SOCKET")),
+    ];
+    fixtures::cdm20_envelope(FILE_OBJECT, fields)
+}
+
+fn severed(src: &CadetsSource) -> Vec<(u128, Severed)> {
+    let mut all: Vec<_> = src
+        .severed()
+        .map(|(a, _)| (a.entity.0, a.severed))
+        .collect();
+    all.sort_unstable_by_key(|s| s.0);
+    all
+}
+
+#[test]
+fn a_socket_whose_other_end_is_known_is_not_cut_off() {
+    // CADETS reports an end as a file until the channel that has it is reported.
+    let mut src = source(
+        "socket-known-end",
+        &[
+            process(10),
+            process(11),
+            unix_socket(21),
+            unix_socket(22),
+            unix_socket(23),
+            event(1_000, "EVENT_WRITE", 10, 21, None),
+            event(2_000, "EVENT_READ", 11, 22, None),
+            channel(20, "IPC_OBJECT_SOCKET_PAIR", 21, 22),
+            event(3_000, "EVENT_READ", 11, 23, None),
+        ],
+    );
+    use EdgeKind::{PipeRead, PipeWrite, Read};
+    assert_eq!(
+        outcomes(&mut src),
+        [
+            Ok((PipeWrite, 10, 22)),
+            Ok((PipeRead, 22, 11)),
+            Ok((Read, 23, 11)),
+        ]
+    );
+    assert_eq!(severed(&src), [(23, Severed::Inbound)]);
+}
+
+#[test]
+fn a_socket_two_hosts_define_is_cut_off_on_each() {
+    let on = fixtures::cdm20_on_host;
+    let mut src = source(
+        "one-socket-two-hosts",
+        &[
+            on(101, process(10)),
+            on(102, process(11)),
+            on(101, unix_socket(5)),
+            on(102, unix_socket(5)),
+            on(101, event(1_000, "EVENT_WRITE", 10, 5, None)),
+            on(101, event(2_000, "EVENT_READ", 10, 5, None)),
+            on(102, event(3_000, "EVENT_WRITE", 11, 5, None)),
+            on(102, event(4_000, "EVENT_READ", 11, 5, None)),
+        ],
+    );
+    let got = outcomes(&mut src);
+    let [Ok((_, 10, out1)), Ok((_, in1, 10)), Ok((_, 11, out2)), Ok((_, in2, 11))] = got[..] else {
+        panic!("{got:?}")
+    };
+    let mut want = vec![
+        (in1, Severed::Inbound),
+        (out1, Severed::Outbound),
+        (in2, Severed::Inbound),
+        (out2, Severed::Outbound),
+    ];
+    want.sort_unstable_by_key(|s| s.0);
+    assert_eq!(severed(&src), want);
+    want.dedup_by_key(|s| s.0);
+    assert_eq!(want.len(), 4, "four halves, none shared: {got:?}");
+}

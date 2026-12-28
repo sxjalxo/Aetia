@@ -169,8 +169,8 @@ pub(crate) fn completeness_statement(a: &PathAnswer, proven: &str, unproven: &st
         // The trailing clause is the bound, and it is not a hedge. It stands
         // as its own clause rather than qualifying `proven`, because the
         // consequence differs by query ("this absence is proven", "no shorter
-        // route is hidden") and no appended phrase parses after both. A severance mark exists only where a drop named the
-        // entity it severed; a drop that named nothing marks no node, so the
+        // route is hidden") and no appended phrase parses after both. A drop leaves a
+        // severance mark only where it named the entity it severed; a drop that named nothing marks no node, so the
         // premise above is satisfied in part by the adapter's silence and not
         // only by the input's completeness. Measured on 20,000 CADETS records,
         // where the build reported `drops naming nothing: 9423` of 9,549
@@ -182,7 +182,7 @@ pub(crate) fn completeness_statement(a: &PathAnswer, proven: &str, unproven: &st
         // left a reader to infer "no warning, therefore proven". Stating an
         // unscoped proof is the same inference with the renderer's name on it.
         return format!(
-            "complete: true   no expanded node had outbound edges dropped at ingest, so {proven}; \
+            "complete: true   no expanded node had outbound edges missing from this graph, so {proven}; \
 a drop that named nothing marks no node and is not counted here"
         );
     }
@@ -193,7 +193,7 @@ a drop that named nothing marks no node and is not counted here"
     }
     let n = a.severed_at.len();
     format!(
-        "complete: false   {n} expanded node{} had outbound edges dropped at ingest, so {unproven}",
+        "complete: false   {n} expanded node{} had outbound edges missing from this graph, so {unproven}",
         if n == 1 { "" } else { "s" }
     )
 }
@@ -256,16 +256,16 @@ mod tests {
     fn completeness_is_stated_either_way_with_the_count_in_agreement() {
         assert_eq!(
             completeness_statement(&answer(true, Vec::new()), "it is proven", "it is not"),
-            "complete: true   no expanded node had outbound edges dropped at ingest, so it is \
+            "complete: true   no expanded node had outbound edges missing from this graph, so it is \
              proven; a drop that named nothing marks no node and is not counted here"
         );
         assert_eq!(
             completeness_statement(&answer(false, vec![NodeId(0)]), "p", "u"),
-            "complete: false   1 expanded node had outbound edges dropped at ingest, so u"
+            "complete: false   1 expanded node had outbound edges missing from this graph, so u"
         );
         assert_eq!(
             completeness_statement(&answer(false, vec![NodeId(0), NodeId(1)]), "p", "u"),
-            "complete: false   2 expanded nodes had outbound edges dropped at ingest, so u"
+            "complete: false   2 expanded nodes had outbound edges missing from this graph, so u"
         );
     }
 

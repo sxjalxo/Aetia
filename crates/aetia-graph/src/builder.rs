@@ -210,6 +210,15 @@ impl GraphBuilder {
         }
     }
 
+    /// Record that the log leaves out one side of an entity, though no record of
+    /// it was dropped. No count of drops moves, and an entity that is no node
+    /// yet is passed over: call this once every event has been pushed.
+    pub fn note_severed(&mut self, side: Attribution, reason: &str) {
+        if let Some(&id) = self.ids.get(&side.entity) {
+            self.mark(id, sides(side.severed), reason);
+        }
+    }
+
     /// OR the severed side into the node; the first reason recorded wins.
     fn mark(&mut self, id: NodeId, severed: u8, reason: &str) {
         let node = &mut self.nodes[id.0 as usize];
@@ -800,6 +809,25 @@ mod tests {
             Some("EVENT_CREATE_OBJECT on Pipe")
         );
         assert_eq!(b.report().unattributable_drops, 0);
+    }
+
+    /// Nothing was dropped, so no figure that counts drops may move, and an
+    /// entity no edge named has no answer to qualify.
+    #[test]
+    fn a_side_the_log_leaves_out_marks_a_node_and_counts_no_drop() {
+        let mut b = GraphBuilder::new("test", "0.1.0");
+        b.push(wget_writes_file(10, 0));
+        for entity in [EntityId(2), EntityId(99)] {
+            let severed = Severed::Outbound;
+            b.note_severed(Attribution { entity, severed }, "the other side");
+        }
+        b.resolve_deferred();
+        assert_eq!(b.report().unattributable_drops, 0);
+        assert_eq!(b.drops_without_attribution(), 0);
+        assert_eq!((b.node_count(), b.edge_count()), (2, 1));
+        let n = &b.nodes[b.ids[&EntityId(2)].0 as usize];
+        assert_eq!(n.severed, SEVERED_OUT);
+        assert_eq!(n.severance_reason.as_deref(), Some("the other side"));
     }
 
     /// `Both` sets both bits from one attribution.
