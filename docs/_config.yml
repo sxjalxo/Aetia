@@ -11,6 +11,13 @@ defaults:
       path: ""
     values:
       layout: default
+      # What a link to any page shows when it is shared.
+      image: /assets/aetia-social-preview.png
+  # Its heading is the logo, so there is no text for the title to come from.
+  - scope:
+      path: "index.md"
+    values:
+      title: Aetia
 
 # Source schemas and the vendored consumer archive are repository artifacts,
 # not pages. Excluding them keeps the built site to documents a reader can

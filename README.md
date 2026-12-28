@@ -1,4 +1,9 @@
-# Aetia
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aetia-lockup-white.svg">
+    <img src="docs/assets/aetia-lockup-black.svg" alt="Aetia" width="320">
+  </picture>
+</h1>
 
 [![CI](https://github.com/sxjalxo/Aetia/actions/workflows/ci.yml/badge.svg)](https://github.com/sxjalxo/Aetia/actions/workflows/ci.yml)
 
