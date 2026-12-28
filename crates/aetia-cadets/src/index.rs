@@ -1,6 +1,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use aetia_model::{Attribution, EntityId, EntityRef, NodeKind, Severed, SourceError};
 use apache_avro::types::Value;
@@ -24,6 +25,10 @@ const MAX_GROWTH: u64 = 16;
 /// What each record counts for besides its text. An event leaves an edge
 /// however little it says, and any record takes time to decode.
 const RECORD: usize = 64;
+
+/// The longest a host's name may be. A domain name is at most 253, and every
+/// node of the host repeats it in the output.
+const LONGEST_NAME: usize = 255;
 
 /// What a `KindIndex::build` pass saw, field by field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,6 +86,13 @@ pub(crate) fn host_of(envelope: &Value, version: CdmVersion) -> Option<u128> {
 /// for distinct hosts, because multiplying by an odd number loses nothing.
 fn on_host(host: u128, uuid: u128) -> u128 {
     uuid.wrapping_add(host.wrapping_mul(0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c835))
+}
+
+/// What a host is called when nothing better is known: its UUID, with dashes.
+fn uuid_text(uuid: u128) -> Arc<str> {
+    let h = format!("{uuid:032x}");
+    let parts = [&h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]];
+    parts.join("-").into()
 }
 
 /// Names the end where what is written to a unix socket comes out, when no record
@@ -160,6 +172,12 @@ pub struct KindIndex {
     first_host: Option<u128>,
     /// Whether a second host was seen, which is when a UUID may be shared.
     many_hosts: bool,
+    /// The UUID of each host an entity was defined on, as text: what the entity
+    /// carries until every name is known. Emptied by `name_hosts`.
+    host_ids: HashMap<u128, Arc<str>>,
+    /// What each `Host` record calls its host, or `None` when no name it gives can
+    /// be used. Emptied by `name_hosts`.
+    host_names: HashMap<u128, Option<String>>,
     channels: HashMap<u128, Channel>,
     /// Each channel that names both its ends, as `(channel, end, end)`: the keys
     /// first, then the ends' own UUIDs. Emptied by `resolve_ends`.
@@ -295,6 +313,7 @@ impl KindIndex {
         index.name_files();
         index.name_processes();
         index.separate_hosts();
+        index.name_hosts();
         Ok(index)
     }
 
@@ -326,9 +345,12 @@ impl KindIndex {
             if ends[0].0 == ends[1].0 || !ends.iter().all(free) {
                 continue;
             }
+            let host = self.entities.get(&channel);
+            let host = host.and_then(|e| e.attrs.host.clone());
             for (key, uuid) in ends {
-                self.entities
-                    .insert(key, EntityRef::new(EntityId(uuid), NodeKind::Pipe));
+                let mut end = EntityRef::new(EntityId(uuid), NodeKind::Pipe);
+                end.attrs.host = host.clone();
+                self.entities.insert(key, end);
             }
             self.peers.insert(ends[0].0, ends[1].0);
             self.peers.insert(ends[1].0, ends[0].0);
@@ -424,8 +446,10 @@ impl KindIndex {
 
     /// Adds an end of the socket at `key` that no record names, and returns its key.
     fn add_end(&mut self, key: u128, name: fn(u128) -> u128) -> u128 {
-        let id = self.entities.get(&key).map_or(key, |e| e.id.0);
-        let end = EntityRef::new(EntityId(name(id)), NodeKind::File);
+        let socket = self.entities.get(&key);
+        let id = socket.map_or(key, |e| e.id.0);
+        let mut end = EntityRef::new(EntityId(name(id)), NodeKind::File);
+        end.attrs.host = socket.and_then(|e| e.attrs.host.clone());
         self.entities.insert(name(key), end);
         name(key)
     }
@@ -493,6 +517,72 @@ impl KindIndex {
                 });
             }
         }
+    }
+
+    /// Gives each entity the name of its host.
+    ///
+    /// Run last: a host's own record can come after thousands of others of it. One
+    /// that no record names, or that shares its name with another, goes by its
+    /// UUID, since a name that could be either is worse than none.
+    ///
+    /// CDM18 says the host on some records and not others, so there a name is given
+    /// only when the input holds exactly one, and then to everything.
+    fn name_hosts(&mut self) {
+        let ids = std::mem::take(&mut self.host_ids);
+        let named = std::mem::take(&mut self.host_names);
+        let mut taken: HashMap<String, u32> = HashMap::new();
+        for name in named.values().flatten() {
+            *taken.entry(name.to_ascii_lowercase()).or_default() += 1;
+        }
+        // Nor may a name be the id another host goes by.
+        for id in ids.values() {
+            *taken.entry(id.to_string()).or_default() += 1;
+        }
+        let label = |uuid: u128| -> Arc<str> {
+            let name = named.get(&uuid).and_then(Option::as_deref);
+            match name.filter(|n| taken[&n.to_ascii_lowercase()] == 1) {
+                Some(name) => name.into(),
+                None => uuid_text(uuid),
+            }
+        };
+        if matches!(self.release, Some((CdmVersion::V18, _))) {
+            let mut hosts = named.keys();
+            if let (Some(&only), None) = (hosts.next(), hosts.next()) {
+                let host = label(only);
+                for e in self.entities.values_mut() {
+                    e.attrs.host = Some(host.clone());
+                }
+            }
+            return;
+        }
+        let labels: HashMap<Arc<str>, Arc<str>> = ids
+            .into_iter()
+            .map(|(uuid, text)| (text, label(uuid)))
+            .collect();
+        for e in self.entities.values_mut() {
+            if let Some(host) = &mut e.attrs.host {
+                if let Some(name) = labels.get(host) {
+                    *host = name.clone();
+                }
+            }
+        }
+    }
+
+    /// Keeps what a `Host` record calls its host: the first name that can be used.
+    /// Returns the bytes kept.
+    fn note_host(&mut self, record: &Value) -> usize {
+        let Some(uuid) = field(record, "uuid").and_then(as_uuid) else {
+            return 0;
+        };
+        let known = self.host_names.entry(uuid).or_default();
+        if known.is_none() {
+            *known = field(record, "hostName")
+                .and_then(as_str)
+                .filter(|n| !n.is_empty() && n.len() <= LONGEST_NAME)
+                .map(str::to_string);
+            return known.as_ref().map_or(0, String::len);
+        }
+        0
     }
 
     /// Hold every input to the first one's release. A snapshot records one
@@ -631,10 +721,20 @@ impl KindIndex {
                 continue;
             }
 
+            // Still no entity, and counted as one this adapter does not map.
+            if name == "Host" {
+                let kept = self.note_host(record);
+                room.take(kept, ordinal)?;
+            }
+
             match entity_from_record(name, record, &mut self.counts.attrs_lost) {
                 // First record for a UUID wins, matching how the graph builder
                 // merges attributes. A later record is dropped and counted.
-                Some(entity) => {
+                Some(mut entity) => {
+                    entity.attrs.host = host.map(|h| {
+                        let id = self.host_ids.entry(h).or_insert_with(|| uuid_text(h));
+                        id.clone()
+                    });
                     let key = self.key(host, entity.id.0);
                     match self.entities.entry(key) {
                         Entry::Vacant(slot) => {
@@ -1404,5 +1504,34 @@ mod tests {
         );
         let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
         assert_eq!(idx.counts().attrs_lost.event_path, 2);
+    }
+
+    #[test]
+    fn a_cdm18_trace_is_on_its_host_when_it_names_exactly_one() {
+        let host = |n: u8, name: &str| {
+            let fields = vec![("uuid", uuid(n)), ("hostName", Value::String(name.into()))];
+            datum("Host", fields)
+        };
+        let cases = [
+            ("none", vec![], None),
+            ("one", vec![host(90, "alpha")], Some("alpha")),
+            (
+                "twice",
+                vec![host(90, "alpha"), host(90, "alpha")],
+                Some("alpha"),
+            ),
+            ("two", vec![host(90, "alpha"), host(91, "beta")], None),
+        ];
+        for (name, mut records, want) in cases {
+            records.push(datum("FileObject", vec![("uuid", uuid(2))]));
+            let path = write(
+                "a_cdm18_trace_is_on_its_host",
+                &format!("{name}.bin"),
+                &records,
+            );
+            let idx = KindIndex::build(std::slice::from_ref(&path), None).expect("index");
+            let file = idx.entity(None, EntityId(2)).expect("indexed");
+            assert_eq!(file.attrs.host.as_deref(), want, "{name}");
+        }
     }
 }
