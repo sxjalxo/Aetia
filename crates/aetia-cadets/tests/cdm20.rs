@@ -1275,3 +1275,27 @@ fn an_end_no_record_defines_is_on_the_host_of_its_channel() {
     let got = hosts(&mut source("host-ends", &records));
     assert_eq!(got, vec![both("alpha"); 3]);
 }
+
+#[test]
+fn a_host_record_is_still_counted_as_unsupported() {
+    // It names a host and is still not an entity this adapter maps.
+    let on = fixtures::cdm20_on_host;
+    let records = [
+        on(101, process(10)),
+        on(101, object(FILE_OBJECT, 5)),
+        on(101, event(1_000, "EVENT_WRITE", 10, 5, None)),
+        host_record(101, "alpha"),
+    ];
+    let mut src = source("cdm20-host-counted", &records);
+    let events = src.events().count() as u64;
+    let c = src.index_counts();
+
+    assert_eq!((c.records, c.entities, c.unsupported, events), (4, 2, 1, 1));
+    assert_eq!((c.duplicates, c.malformed), (0, 0));
+    assert_eq!(
+        c.entities + c.duplicates + c.unsupported + c.malformed + events,
+        c.records
+    );
+    let reasons = src.index_unsupported_reasons();
+    assert_eq!((reasons.len(), reasons.get("Host")), (1, Some(&1)));
+}
