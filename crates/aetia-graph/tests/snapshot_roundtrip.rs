@@ -1887,12 +1887,22 @@ fn a_host_list_that_cannot_be_true_is_refused() {
     on_hosts().write_snapshot(&path).expect("write");
     let good = std::fs::read(&path).unwrap();
     let at = u64_at(&good, entry_of(&good, SECTION_HOST) + 8) as usize;
-    // A name past the string table, more nodes than there are, and two counts
-    // that only fit because they wrap.
-    let cases: [&[(usize, u64)]; 3] = [
+    // Each row is a name word and a count word. In turn: a name past the string
+    // table, more nodes than there are, two counts that only fit because they
+    // wrap, a host with no nodes, one name twice, and the two rows swapped.
+    let [alpha, alphas, beta, betas] = [0, 8, 16, 24].map(|i| u64_at(&good, at + i));
+    let cases: [&[(usize, u64)]; 6] = [
         &[(at, 0x00ff_ffff)],
         &[(at + 8, 5)],
         &[(at + 8, u64::MAX), (at + 24, 2)],
+        &[(at + 8, 0)],
+        &[(at + 16, alpha)],
+        &[
+            (at, beta),
+            (at + 8, betas),
+            (at + 16, alpha),
+            (at + 24, alphas),
+        ],
     ];
     for case in cases {
         let mut bytes = good.clone();

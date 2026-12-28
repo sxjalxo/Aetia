@@ -278,7 +278,9 @@ impl Graph {
                 records: e.records,
             });
         }
-        // Every row names its host, and no node is on two.
+        // Every row names its host, and no node is on two. A row has a node and
+        // a name after the one before it, so the node count bounds the rows and
+        // no name is listed twice.
         let corrupt = || SnapshotError::CorruptSection {
             id: SectionId::Host as u16,
         };
@@ -286,6 +288,10 @@ impl Graph {
         for row in self.host_rows() {
             left = left.checked_sub(row.nodes).ok_or_else(corrupt)?;
             let name = self.string(crate::StringId(row.name)).ok_or_else(corrupt)?;
+            let previous = report.hosts.last().map(|h| h.name.as_str());
+            if row.nodes == 0 || previous.is_some_and(|p| name.as_bytes() <= p.as_bytes()) {
+                return Err(corrupt());
+            }
             report.hosts.push(HostRecord {
                 name: name.to_string(),
                 nodes: row.nodes,
