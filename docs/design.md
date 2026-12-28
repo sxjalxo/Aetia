@@ -1713,7 +1713,8 @@ none, and is left out when no host is known. Both read counts made at freeze, so
 
 **`severance.drops_naming_nothing` is always `null`, and that is the point.**
 The three figures beside it count only the drops that named what was severed, and
-the unix sockets whose other side CADETS does not name.
+entities with a side the log never gives: a unix socket whose other side CADETS
+does not name, and a process Sysmon gives an all-zero GUID.
 How many named nothing is read from the builder before the freeze and is not
 persisted (the entry in `limitations.md` weighs that against a format bump), so
 no snapshot can answer it and this command will not invent a 0. `null` states
@@ -3732,7 +3733,8 @@ was not CADETS-shaped any more, not that it would survive a source that
 strains it.
 
 The identity it strains least is the one §12.3 measured as hardest. The source
-hands the adapter a real unique key for processes (`ProcessGuid`), so process
+hands the adapter a real unique key for processes (`ProcessGuid`, save the
+all-zero one it writes for a process it cannot identify), so process
 identity is the CADETS case again and not the auditd one. Files, users and
 endpoints are synthesised from names, and the only weak key is an endpoint
 with no usable port.
@@ -4497,9 +4499,10 @@ ordinal is resolved against: a `source_offset` of 5,000,000 is the first record
 of the second input. A read that stopped early shows here too: an input the
 read never reached is listed with 0 records.
 
-`inspect` also reports `severed nodes` (how many nodes lost an edge at ingest,
-and in which direction) and `unattributable drops`, so a snapshot can describe
-its own drops long after the build summary has scrolled away.
+`inspect` also reports `severed nodes` (how many nodes lost an edge at ingest
+or have a side the log never gives, and in which direction) and `unattributable
+drops`, so a snapshot can describe its own drops long after the build summary has
+scrolled away.
 
 The same now holds for the read itself. On a line after `limit applied` and
 before `verified:`, `inspect` prints either
@@ -5705,7 +5708,7 @@ it becoming `Malformed`, and not read in a second shape.
 | Kind | Key |
 |---|---|
 | `Process` | `ProcessGuid` |
-| `Process`, all-zero GUID | the machine, the event time, the record number, and whether it is the parent |
+| `Process`, all-zero GUID | the machine, the event time, the record number, whether it is the parent, and the pid |
 | `File` | the machine and the path, both ASCII-lowercased |
 | `User` | the machine and the account name, both ASCII-lowercased |
 | `NetworkEndpoint` | the machine, address and port; without the port if it is absent or unusable |
@@ -5736,7 +5739,8 @@ An endpoint with no usable port is the one weak key. It is recorded as weakly
 keyed instead of being passed off as the full key, because every port of that
 address merges into one node. **The spec's claim that this adapter has zero
 weakly keyed entities does not hold as stated.** It holds for processes only:
-every process is keyed by its GUID. An endpoint can be weakly keyed.
+a process is keyed by its GUID, or on its own where that is all zeros, so none
+merges with another. An endpoint can be weakly keyed.
 
 ### D.4 The mapping
 

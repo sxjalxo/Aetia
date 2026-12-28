@@ -555,7 +555,9 @@ Stated here rather than discovered later.
   unparseable.
 - **A Windows machine renamed partway through a log counts as two.** Its files, users and
   endpoints split at the rename, so a dependency that crosses it is missing. Merging two
-  machines would give a false one instead.
+  machines would give a false one instead. Only ASCII letters are folded, so two
+  spellings of a name that differ in the case of a letter outside ASCII also count as
+  two machines.
 - **A Sysmon log forwarded from several machines has not been tested on a real one.** The
   machines are kept apart on records built for the purpose. Whether the record numbers in
   such a log repeat between machines is not known, so a `source_offset` may need the host
@@ -1100,7 +1102,8 @@ Stated here rather than discovered later.
   unattributable drops and `drops naming nothing: 9423` of 9,549 unsupported
   events — so the severance figures spoke for 126 drops — while `inspect` on
   that same snapshot printed only the 35 and the 54. It now states under them
-  that they count drops which named what was severed, that how many named
+  that they count drops which named what was severed, and the first also entities
+  with a side the log never gives, that how many drops named
   nothing is not stored in a snapshot, and that neither figure is evidence of
   how much the input lost. The JSON carries
   `severance.drops_naming_nothing: null`, which says "not stored" where a 0

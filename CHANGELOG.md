@@ -38,8 +38,9 @@ where unrelated activity was joined and an answer could give a false explanation
 
 What a consumer must act on:
 
-- **Sysmon entity ids change once,** except those of processes with a GUID. The adapter
-  version is `sysmon-0.2`.
+- **Sysmon entity ids change once,** except those of processes with a GUID and of the
+  files, users and endpoints of a record with no usable `Computer`. The adapter version
+  is `sysmon-0.2`.
 - **A snapshot from 0.8.0 or earlier is refused.** Build it again from the log.
 - **Query JSON 7** has `query.host`, the `--host` given or `null`, and `host` on every
   node, `null` where the log does not say.
