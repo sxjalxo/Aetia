@@ -81,7 +81,7 @@ pub fn ingest(inputs: &[PathBuf], snapshot_out: &Path) -> Result<Ingested, Sourc
             .iter()
             .zip(source.input_record_counts())
             .map(|(p, &records)| InputRecord {
-                name: display_name(p),
+                name: display_name(p).into(),
                 records,
             })
             .collect(),
