@@ -736,6 +736,15 @@ Sections (each 64-byte aligned):
   bullet claimed opening was O(1) outright, which the reader has not been
   true to since the blob check landed.
 
+**A snapshot is replaced, never overwritten.** `write_snapshot` writes a new file
+beside the old one, flushes it, and gives it the old one's name. A query that has
+the old file mapped keeps reading it. In 0.9.0 and before the file was emptied and
+refilled, which on Linux killed such a query with a bus error (25 of 60 in one
+measurement) and on Windows made the build fail. Taking a name asks no permission
+of the file that had it, so a file the user may not write is refused first; the
+mode, and where allowed the owner and group, are carried over; a link is followed;
+and what is not a regular file is written to directly.
+
 **`IngestReport` is a typed binary section, not JSON.** Text serialization
 inside the snapshot would put key ordering, escaping, and whitespace on the
 critical path of byte-identical reproducibility. Fields: source name, adapter
@@ -1923,8 +1932,7 @@ The `path_severed_*` fixtures pin the completeness rule of §6, one claim each.
 They are `Graph`s built through the builder like the table above, and are
 deliberately not in `aetia_fixtures::all()`: `all()` is the set written to disk
 for the CLI's shared snapshot directory, and a test that needs one of these
-writes it under its own name, because tests run concurrently and rewriting a
-snapshot truncates a file another test may be mmapping.
+writes it under its own name, because tests run concurrently.
 
 | Fixture | Pins |
 |---|---|
@@ -2094,6 +2102,14 @@ in the test that needs it.
      non-decreasing toward the target;
    - `n ∈ ancestors(m)` if and only if `m ∈ descendants(n)` under mirrored time
      bounds.
+4. **Damaged-input tests** (`crates/aetia-cli/tests/damaged_input.rs`) run the
+   built executable over logs and snapshots damaged at random, in files, on
+   stdin and in a log that changes while it is followed. A run must end in time,
+   by exiting with a documented code and without a panic, must say why when it
+   fails, and must leave either no snapshot or one that passes its checksums. The
+   damage comes from fixed numbers, so a case is the same one every time. CI runs
+   it on Linux with every other test; the job `damaged-input`, started by hand,
+   runs far more cases under a 4 GiB limit.
 
 ## 9. Benchmark and Evaluation Harness (`aetia-bench`, `aetia-eval`)
 

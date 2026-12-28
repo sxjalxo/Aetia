@@ -958,6 +958,16 @@ Stated here rather than discovered later.
   of a fixture. It is off by default because it reads the whole file: about
   45 ms more per query on the E3 snapshot, warm, where a one-node question took
   64 ms. An answer given without it says so.
+- **Another program can still pull a snapshot from under a query.** `aetia build`
+  and `aetia bench` replace a snapshot without disturbing a query that is reading
+  it. A program that empties the file in place, as `cp` over it does, can still kill
+  the query on Linux with a bus error and no message. Copy to a new name and
+  rename it.
+
+  Replacing has costs of its own. The disk holds the old and the new snapshot
+  until the build ends. The directory must be writable, not only the file. A
+  build killed while it writes leaves its file, `.aetia-<process id>-<n>.tmp`, in
+  that directory, and nothing removes it.
 - **`--verify` says a snapshot is undamaged, not that it is honest.** The
   checksums carry no key, so whoever edits a snapshot can recompute them. A file
   edited that way can state any graph that a sound file could, and it will be
@@ -1010,8 +1020,11 @@ Stated here rather than discovered later.
   Build untrusted input under a memory limit.
 
   Besides those, 48,622 randomly damaged copies of small fixtures were built, in
-  all three formats. None panicked and none took over a second. That is a sample,
-  not a proof: the crashes fixed so far came from files built on purpose.
+  all three formats. None panicked and none took over a second. That was on
+  Windows. On Linux, under a 4 GiB limit, 82,000 damaged logs, 22,000 of them on
+  stdin or followed, and 20,000 damaged snapshots gave no crash, no hang and no
+  snapshot that fails its own checksums. That is a sample, not a proof: the crashes
+  fixed so far came from files built on purpose.
 - **A CDM value nested deeper than the Avro decoder allows ends the read.** CDM's
   `Value` can contain an array of `Value`. Decoding one recurses, so without a
   limit a small file overflows the stack. The limit is 32 decoding steps, which

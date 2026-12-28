@@ -25,9 +25,10 @@ impl Graph {
     /// read from a graph that was not verified.
     pub fn open(path: &Path) -> Result<Graph, SnapshotError> {
         let file = std::fs::File::open(path).map_err(|e| SnapshotError::Io(e.to_string()))?;
-        // SAFETY: the file is opened read-only; concurrent truncation by another
-        // process would be observable, which is the documented limitation of
-        // every mmap-based reader.
+        // SAFETY: the file is opened read-only, and `write_snapshot` replaces a
+        // snapshot without changing the file that is mapped. Another program
+        // that truncates it in place would still be observable, which is the
+        // documented limitation of every mmap-based reader.
         let mmap =
             unsafe { memmap2::Mmap::map(&file) }.map_err(|e| SnapshotError::Io(e.to_string()))?;
 

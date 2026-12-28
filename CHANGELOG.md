@@ -10,6 +10,23 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+- **Rebuilding a snapshot no longer kills a query that is reading it.** On Linux,
+  `aetia build` onto an existing snapshot emptied the file under any query that had it
+  open, and the query died with a bus error and no message. On Windows the build failed
+  instead, with OS error 1224. The new snapshot is now written beside the old one and
+  takes its name when it is complete, so the query finishes on the snapshot it opened,
+  and a build that fails leaves the old one whole.
+- **The directory of the output must be writable,** not only the file, and it holds both
+  snapshots until the build ends. A build killed while writing leaves a file named
+  `.aetia-<process id>-<n>.tmp`.
+- **Damaged input is tested on Linux.** All three adapters, stdin, `--follow` and
+  snapshots are run over randomly damaged files with every test run, and a longer run can be
+  started by hand. 102,000 cases found no crash in a reader.
+
+No schema version moved, and no snapshot needs rebuilding.
+
 ## 0.9.0 — 2026-12-28
 
 **Upgrade if you read Sysmon logs, and distrust what 0.8.0 and earlier said of them** in

@@ -1,10 +1,8 @@
 use aetia_cli::{inspect, Cli, InspectFormat};
 use clap::Parser;
 
-/// The snapshot files are shared by every test in this binary, and the tests
-/// run concurrently. Rewriting them per test truncates a file another test is
-/// part-way through mmapping, which surfaces as a spurious `Snapshot(Truncated)`.
-/// Write them exactly once per process instead.
+/// The snapshot files are shared by every test in this binary and none changes
+/// them, so they are written once per process.
 fn snapshot(name: &str) -> std::path::PathBuf {
     static FIXTURES: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     let dir = FIXTURES.get_or_init(|| {
