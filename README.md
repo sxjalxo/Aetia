@@ -39,21 +39,23 @@ files, 3.17 GB, read as one logical trace.
 | | |
 |---|---|
 | Records ingested | 13,911,713 |
-| Graph | 511,254 nodes, 1,761,817 edges |
-| Snapshot | 162,600,208 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--no-dedupe` | 6,336,441 edges, 295,264,272 bytes, identical answers |
+| Graph | 511,350 nodes, 1,790,362 edges |
+| Snapshot | 163,748,368 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,375,613 edges, 296,720,528 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
 | Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |
-| `why` over 7,296 nodes | 113 ms end to end as text on a default build with no depth budget, median of ten, 1.6x faster than with no collapse |
-| Tests | 1,185, debug and release, gated in CI |
+| `why` over 21,327 nodes | 278 ms end to end as text on a default build with no depth budget, median of ten, 1.5x faster than with no collapse |
+| Tests | 1,191, debug and release, gated in CI |
 
-The timings were taken on 2026-12-27, after 0.6.0, on the machine named in
+The build and ingest timings were taken on 2026-12-27, after 0.6.0, and the `why`
+on 2026-12-28, on the machine named in
 [the real-dataset run](docs/e3-run.md#re-measured-on-2026-12-27).
 
 Ground-truth evaluation was first executed on 2026-12-05 at `0bba8b7`:
 labelled-entity recall of **7 of 7 in 1 of 4 scenarios**, over a result of 7,301
-nodes. The current build reproduces it. `7 of 7` is never to be quoted without `1 of 4 scenarios` beside it — the
+nodes. The current build finds the same 7, over a result of 21,332, because it
+follows messages between processes that the earlier one could not. `7 of 7` is never to be quoted without `1 of 4 scenarios` beside it — the
 other three scenarios' attack paths are absent from the published trace, which is
 a property of the dataset rather than of Aetia. The full record, with the commit
 behind every figure, is in [the real-dataset run](docs/e3-run.md), and what bounds

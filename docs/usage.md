@@ -55,10 +55,10 @@ including what the figure cannot be read as.
 
 **It has been run against the real E3 snapshot, and the figure covers 1 of 4
 scenarios.** §3.1 — the one evaluated of the four — reports a labelled-entity
-recall of **7 of 7** over a result of 7,301 nodes, with zero unresolved and zero
+recall of **7 of 7** over a result of 21,332 nodes, with zero unresolved and zero
 malformed selectors. §3.8, §3.13 and §3.14 report `NOT COVERED`, because the
 attack paths they anchor on are absent from the published trace, and the run
-exits 0. The first run, on 2026-12-05, gave the same figure but exited 1: a
+exits 0. The first run, on 2026-12-05, gave the same recall over 7,301 nodes but exited 1: a
 scenario could not yet be declared outside a dataset, so those three were
 `NOT EVALUATED`. Their absence is a
 property of the dataset, not of Aetia: exact-string counts over the three raw
@@ -242,7 +242,7 @@ question:
 terminal classified: a genuine `[root]`, a `[truncated frontier]` where a budget
 stopped the walk, or a `[severed frontier]` where something that would have
 continued it is missing: a record the adapter could not use, or the other side of a
-CADETS unix socket, which the log does not name. `complete: false` means this answer stops somewhere
+CADETS unix socket, where the log does not name it. `complete: false` means this answer stops somewhere
 it should not — never merely that the input had drops.
 
 A drop leaves a `[severed frontier]` only where it **named** the entity it

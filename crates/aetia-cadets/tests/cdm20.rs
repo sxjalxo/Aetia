@@ -983,3 +983,193 @@ fn a_socket_two_hosts_define_is_cut_off_on_each() {
     want.dedup_by_key(|s| s.0);
     assert_eq!(want.len(), 4, "four halves, none shared: {got:?}");
 }
+
+fn message(ts: i64, ty: &str, subject: u8, object: u8, number: &str) -> Value {
+    event_with(ts, ty, (subject, object), None, &[("ret_msgid", number)])
+}
+
+/// The two sides are different objects, and the number is all they share.
+#[test]
+fn a_numbered_message_leads_from_its_sender_to_the_socket_that_received_it() {
+    let mut src = source(
+        "message-linked",
+        &[
+            process(10),
+            process(11),
+            process(12),
+            unix_socket(20),
+            unix_socket(30),
+            // The log can put the receive first. Its time is what counts.
+            message(2_000, "EVENT_RECVFROM", 12, 30, "123456789012345678"),
+            message(1_000, "EVENT_SENDTO", 10, 20, "123456789012345678"),
+            // This sender's own socket is defined by no record.
+            message(3_000, "EVENT_SENDMSG", 11, 21, "7"),
+            message(3_000, "EVENT_RECVMSG", 12, 30, "7"),
+        ],
+    );
+    use EdgeKind::{Read, Write};
+    assert_eq!(
+        outcomes(&mut src),
+        [
+            Ok((Read, 30, 12)),
+            Ok((Write, 10, 30)),
+            Ok((Write, 11, 30)),
+            Ok((Read, 30, 12)),
+        ]
+    );
+    assert_eq!(severed(&src), [], "every message is accounted for");
+}
+
+/// A receiver usually has one socket for everyone. Were the message nobody sent
+/// kept with the rest, finding another sender would look like finding its own.
+#[test]
+fn a_message_from_no_known_sender_is_kept_apart_from_those_that_have_one() {
+    let mut src = source(
+        "message-unknown-sender",
+        &[
+            process(10),
+            process(12),
+            unix_socket(20),
+            unix_socket(30),
+            message(1_000, "EVENT_SENDTO", 10, 20, "1"),
+            message(1_100, "EVENT_RECVFROM", 12, 30, "1"),
+            message(2_000, "EVENT_RECVFROM", 12, 30, "2"),
+            message(3_000, "EVENT_SENDTO", 10, 20, "3"),
+        ],
+    );
+    let got = outcomes(&mut src);
+    use EdgeKind::{Read, Write};
+    let [Ok((Write, 10, 30)), Ok((Read, 30, 12)), Ok((Read, unknown, 12)), Ok((Write, 10, 20))] =
+        got[..]
+    else {
+        panic!("{got:?}")
+    };
+    assert!(![10, 12, 20, 30].contains(&unknown), "{unknown}");
+    let mut want = vec![(20, Severed::Outbound), (unknown, Severed::Inbound)];
+    want.sort_unstable_by_key(|s| s.0);
+    assert_eq!(severed(&src), want);
+}
+
+/// One send, one receive, the receive not earlier, on one host. Anything else has
+/// more than one reading, and a wrong link is a false dependency.
+#[test]
+fn a_message_number_that_leaves_any_doubt_links_nothing() {
+    let on = fixtures::cdm20_on_host;
+    let send = |ts, number| message(ts, "EVENT_SENDTO", 10, 20, number);
+    let receive = |ts, number| message(ts, "EVENT_RECVFROM", 12, 30, number);
+    let doubtful: [(&str, Vec<Value>); 6] = [
+        (
+            "sent-twice",
+            vec![send(1, "1"), send(2, "1"), receive(3, "1")],
+        ),
+        (
+            "received-twice",
+            vec![send(1, "1"), receive(2, "1"), receive(3, "1")],
+        ),
+        ("received-first", vec![send(5, "1"), receive(4, "1")]),
+        ("not-a-number", vec![send(1, "x"), receive(2, "x")]),
+        ("no-number", vec![send(1, ""), receive(2, "")]),
+        (
+            "two-hosts",
+            vec![on(101, send(1, "1")), on(102, receive(2, "1"))],
+        ),
+    ];
+    for (name, events) in doubtful {
+        let mut records = Vec::new();
+        for host in [101, 102] {
+            for r in [process(10), process(12), unix_socket(20), unix_socket(30)] {
+                records.push(if name == "two-hosts" { on(host, r) } else { r });
+            }
+        }
+        records.extend(events);
+        let mut src = source(&format!("doubt-{name}"), &records);
+        let got = outcomes(&mut src);
+        let into: Vec<u128> = got
+            .iter()
+            .filter_map(|o| match o {
+                Ok((EdgeKind::Write, _, to)) => Some(*to),
+                _ => None,
+            })
+            .collect();
+        let read: Vec<u128> = got
+            .iter()
+            .filter_map(|o| match o {
+                Ok((EdgeKind::Read, from, _)) => Some(*from),
+                _ => None,
+            })
+            .collect();
+        assert!(!into.is_empty() && !read.is_empty(), "{name}: {got:?}");
+        assert!(into.iter().all(|to| !read.contains(to)), "{name}: {got:?}");
+        for from in read {
+            assert!(
+                severed(&src).contains(&(from, Severed::Inbound)),
+                "{name}: {got:?}"
+            );
+        }
+    }
+}
+
+/// A network socket's messages carry numbers too, and its address already says
+/// who is at the other side.
+#[test]
+fn a_numbered_message_on_a_network_socket_stays_on_it() {
+    let send = message(1_000, "EVENT_SENDTO", 10, 20, "1");
+    // The log can define an object after the events that use it.
+    for (name, first, then) in [
+        ("defined-first", object(9, 20), send.clone()),
+        ("defined-late", send, object(9, 20)),
+    ] {
+        let mut src = source(
+            &format!("message-network-{name}"),
+            &[
+                process(10),
+                process(12),
+                unix_socket(30),
+                first,
+                then,
+                message(2_000, "EVENT_RECVFROM", 12, 30, "1"),
+            ],
+        );
+        use EdgeKind::{Read, Send};
+        assert_eq!(
+            outcomes(&mut src),
+            [Ok((Send, 10, 20)), Ok((Read, 30, 12))],
+            "{name}"
+        );
+        assert_eq!(severed(&src), [(30, Severed::Inbound)], "{name}");
+    }
+}
+
+/// A process the log never defines gets no edge, so a link to or from it would
+/// leave its message out of an answer that found the socket's other messages.
+#[test]
+fn a_message_whose_sender_or_receiver_is_never_defined_is_not_linked() {
+    let mut src = source(
+        "message-undefined-process",
+        &[
+            process(10),
+            process(12),
+            unix_socket(20),
+            unix_socket(21),
+            unix_socket(30),
+            message(1_000, "EVENT_SENDTO", 10, 20, "1"),
+            message(1_100, "EVENT_RECVFROM", 12, 30, "1"),
+            message(2_000, "EVENT_SENDTO", 77, 21, "2"),
+            message(2_100, "EVENT_RECVFROM", 12, 30, "2"),
+            message(3_000, "EVENT_SENDTO", 10, 20, "3"),
+            message(3_100, "EVENT_RECVFROM", 78, 30, "3"),
+        ],
+    );
+    let got = outcomes(&mut src);
+    use EdgeKind::{Read, Write};
+    let linked = &got[..2];
+    assert_eq!(linked, [Ok((Write, 10, 30)), Ok((Read, 30, 12))]);
+    let (Ok((Read, unknown, 12)), Ok((Write, 10, 20))) = (&got[3], &got[4]) else {
+        panic!("{got:?}")
+    };
+    assert_ne!(*unknown, 30);
+    assert!(got[2].is_err() && got[5].is_err(), "{got:?}");
+    let marks = severed(&src);
+    assert!(marks.contains(&(*unknown, Severed::Inbound)), "{marks:?}");
+    assert!(marks.contains(&(20, Severed::Outbound)), "{marks:?}");
+}

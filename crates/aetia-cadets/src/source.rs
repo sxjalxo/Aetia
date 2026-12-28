@@ -6,7 +6,7 @@ use aetia_model::{
     Source, SourceError, Timestamp,
 };
 
-use crate::events::{edge_for, property};
+use crate::events::{edge_for, message_number, property, takes_data};
 use crate::index::{host_of, IndexCounts, KindIndex};
 use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{
@@ -484,8 +484,9 @@ impl EventIter<'_> {
     /// would let a process that only ever sent on a socket pair look like the
     /// source of what another process sent the same way.
     ///
-    /// A unix socket read from is one end of a channel whose other end no record
-    /// names, and `KindIndex` gives it one for what goes in.
+    /// A unix socket recorded as a file is one end of a channel too. What is sent
+    /// on it goes to the socket that received the message, or to the other of its
+    /// pair, and to an end `KindIndex` made up when no record says where.
     fn map_event(
         &mut self,
         ordinal: u64,
@@ -539,8 +540,13 @@ impl EventIter<'_> {
         let peer = index.peer(host, object_id);
         // What goes in at one end of a channel comes out at the other, so a
         // write is an edge into the end its readers name.
-        if peer.is_some() && sides(ty).1 == Severed::Inbound {
-            object = peer;
+        let received_by = message_number(ty, record).and_then(|n| index.receiver(host, n));
+        if sides(ty).1 == Severed::Inbound {
+            // The call that made a pair is about the socket it names.
+            let made = ty == "EVENT_CREATE_OBJECT" && index.is_paired(host, object_id);
+            object = received_by.or(peer.filter(|_| !made)).or(object);
+        } else if takes_data(ty) && received_by.is_none() {
+            object = index.unknown_sender(host, object_id).or(object);
         }
         let subject_id = subject.map_or(subject_id, |e| e.id);
         let object_ref = object.map_or(object_id, |e| e.id);

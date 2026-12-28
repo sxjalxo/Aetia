@@ -594,8 +594,10 @@ Today the right column is the bare command and the left one needs
 | `why path:/tmp/vUgefal`: nodes / roots / severed frontiers | 7,296 / 1,105 / 11 | 7,296 / 1,105 / 11 |
 | ^ as of 2026-12-25 | 7,296 / 1,116 / 0 (inferred, not measured) | 7,296 / 1,116 / 0 |
 | ^ after 0.7.0, both measured | 7,296 / 274 / 3,112 | 7,296 / 274 / 3,112 |
+| ^ once messages were linked, both measured | 21,327 / 316 / 4,230 | 21,327 / 316 / 4,230 |
 | `why path:/tmp/vUgefal`: edges in the closure | 280,584 | 104,110 |
 | ^ after 0.7.0 | 274,216 | 100,204 |
+| ^ once messages were linked | 652,758 | 245,430 |
 | `why path:/tmp/vUgefal`: offsets across those edges | 280,584 | 280,584 |
 
 The removed edges are 72.2% of the total, exactly the exact-duplicate share
@@ -893,7 +895,7 @@ with the inequality reversed.
 
 A third terminal category, `severed_at`, holds nodes the walk stopped on whose
 edges in the direction of travel were dropped at ingest, or were never in the log:
-CADETS does not say what is on the other side of a unix socket (Appendix A). It is disjoint from
+CADETS often does not say what is on the other side of a unix socket (Appendix A). It is disjoint from
 `roots` and `truncated_at` by construction, and a node in it is never reported
 as a root: the explanation stops there because data is missing, not because
 nothing came before.
@@ -4775,8 +4777,21 @@ channel itself does not say which way the data went, so it is a gap. `fd1` and
 
 Both releases report one side of a unix socket connection as a `FileObject` of type
 `FILE_OBJECT_UNIX_SOCKET`, and it is a `File` node. The other side is another
-object, and no record says which. What is read from a socket was written to the
-other side, so where it came from is not in the graph:
+object. What is read from a socket was written to the other side, so a write has to
+lead there. Two things in the log say where that is:
+
+- **A message number.** The kernel numbers a message, and the send and the receive
+  both carry it as `ret_msgid`. The send is an edge into the socket that received it.
+  This holds only if the number was sent once, received once and not before it was
+  sent, on one host. Both processes have to be defined as well: an edge that cannot
+  be drawn would leave its message out of an answer that found the others.
+- **The call that made a pair.** `aue_socketpair` names both sockets, so what goes
+  into one leads to the other, as with a CDM20 channel. The creation itself stays on
+  the socket it names.
+
+`EVENT_SENDTO` and `EVENT_SENDMSG` are `Write`, and `EVENT_RECVFROM` and
+`EVENT_RECVMSG` are `Read`. For anything else, which includes every connection made
+with `connect` and `accept`, no record says which socket is the other:
 
 - **A socket that is read from is two nodes.** The one with the log's UUID stands
   for what can be read from it. It has no inbound edge and is marked severed
@@ -4786,11 +4801,15 @@ other side, so where it came from is not in the graph:
   from.
 - **A socket that is only written to is one node,** under its own UUID, severed
   outbound. One that carries no data is not marked.
+- **A socket that got some messages from a known sender and some not is three.** What
+  has no known sender is read from a third node, which is the one marked severed
+  inbound. A closure reports a mark only where the walk stops, and finding one sender
+  takes it past the socket, so on one node the others would go unsaid.
 
 One node for both directions would explain a reply by the request, because the
 walk would find the reader's own write there, go on, and report the answer as
 complete. The node count of a CADETS graph is therefore higher than the
-number of objects in the log: by 7,528 in 511,254 on E3. An end that a CDM20
+number of objects in the log: by about 7,500 in 511,350 on E3. An end that a CDM20
 channel record names is a `Pipe` instead, as above, and its other end is known.
 
 ---

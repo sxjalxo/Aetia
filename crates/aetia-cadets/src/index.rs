@@ -6,7 +6,7 @@ use aetia_model::{Attribution, EntityId, EntityRef, NodeKind, Severed, SourceErr
 use apache_avro::types::Value;
 
 use crate::entity::{entity_from_record, UNKNOWN_PATH};
-use crate::events::{edge_for, property};
+use crate::events::{edge_for, is_message, message_number, property, takes_data};
 use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{
     as_enum, as_i64, as_str, as_uuid, attr, branch_disagreement, field, variant, Acct,
@@ -89,6 +89,12 @@ fn far_end(uuid: u128) -> u128 {
     uuid.wrapping_add(0xd1b5_4a32_d192_ed03_8f14_1c2b_7a6e_90f5)
 }
 
+/// Names what a unix socket received from no sender the log identifies, when it
+/// also received from one that it does.
+fn unknown_sender(uuid: u128) -> u128 {
+    uuid.wrapping_add(0x6a09_e667_f3bc_c908_b2fb_1366_ea95_7d3f)
+}
+
 /// A CDM20 channel object, by what an event naming it can mean.
 #[derive(Clone, Copy, Debug)]
 struct Channel {
@@ -109,12 +115,31 @@ struct Program {
     started: bool,
 }
 
-/// What events did with an object that is a unix socket, or that no record had
-/// defined yet.
+/// How often data went through an object that is a unix socket, or that no record
+/// had defined yet, with nothing yet to say where it came from or went.
 #[derive(Clone, Copy, Debug, Default)]
 struct Traffic {
-    read: bool,
-    written: bool,
+    reads: u64,
+    writes: u64,
+    /// Whether a message received here has its sender identified.
+    linked: bool,
+}
+
+/// One side of a message: the process and the socket, by key, and when.
+#[derive(Clone, Copy, Debug)]
+struct Side {
+    process: u128,
+    socket: u128,
+    ts: i64,
+}
+
+/// What the events of one message number say so far.
+#[derive(Clone, Copy, Debug, Default)]
+struct Message {
+    sent: Option<Side>,
+    received: Option<Side>,
+    /// Another event of the same kind had the number, so neither end is certain.
+    reused: bool,
 }
 
 /// What every entity in a trace is, built by reading the file once.
@@ -145,6 +170,15 @@ pub struct KindIndex {
     /// `traffic`.
     sockets: HashSet<u128>,
     traffic: HashMap<u128, Traffic>,
+    /// The sockets each `socketpair` call made, by key. Emptied by
+    /// `open_sockets` too.
+    socket_pairs: Vec<(u128, u128)>,
+    /// By host and message number. Emptied by `link_messages`.
+    messages: HashMap<(Option<u128>, u64), Message>,
+    /// The key of the socket that received each message whose sender is known.
+    receivers: HashMap<(Option<u128>, u64), u128>,
+    /// From a socket to its end for what no sender explains, by key.
+    unknown_senders: HashMap<u128, u128>,
     /// The key of each entity with a side no record names, and which side.
     cut_off: Vec<(u128, Severed)>,
     counts: IndexCounts,
@@ -256,6 +290,7 @@ impl KindIndex {
             }
         }
         index.resolve_ends();
+        index.link_messages();
         index.open_sockets();
         index.name_files();
         index.name_processes();
@@ -303,38 +338,96 @@ impl KindIndex {
         }
     }
 
-    /// Marks the side of each unix socket that no record names.
+    /// Finds the socket that received each message sent on another.
     ///
-    /// CADETS reports one as a file, and each side of a connection as its own,
-    /// with nothing to say which two belong together. What is read from a socket
-    /// was written to the other, so the reader's own writes are not where it came
-    /// from: they, and the socket's creation, go to a far end made here. One that
-    /// is never read from needs none, and keeps its UUID for what goes in.
-    fn open_sockets(&mut self) {
-        let traffic = std::mem::take(&mut self.traffic);
-        for key in std::mem::take(&mut self.sockets) {
-            let used = traffic.get(&key).copied().unwrap_or_default();
-            // The end of a channel is a pipe by now, and its other end is known.
-            let Some(id) = self
-                .entities
-                .get(&key)
-                .filter(|e| e.kind == NodeKind::File)
-                .map(|e| e.id)
-            else {
+    /// The two are different objects and only the message number is on both. One
+    /// sent once, received once and not before it was sent has one reading. Any
+    /// other is left as it was, with neither end known.
+    ///
+    /// So is one whose sender or receiver no record defines. It has no edge there,
+    /// and an answer that found the socket's other messages would not say so.
+    fn link_messages(&mut self) {
+        for (number, message) in std::mem::take(&mut self.messages) {
+            let (Some(sent), Some(received)) = (message.sent, message.received) else {
                 continue;
             };
+            let is = |key, kind| self.entities.get(&key).is_some_and(|e| e.kind == kind);
+            // The sender's own socket is often in no record.
+            let undefined = !self.entities.contains_key(&sent.socket);
+            let known = (undefined || is(sent.socket, NodeKind::File))
+                && is(sent.process, NodeKind::Process)
+                && is(received.process, NodeKind::Process)
+                && is(received.socket, NodeKind::File);
+            if message.reused || received.ts < sent.ts || !known {
+                continue;
+            }
+            self.receivers.insert(number, received.socket);
+            if let Some(t) = self.traffic.get_mut(&sent.socket) {
+                t.writes = t.writes.saturating_sub(1);
+            }
+            if let Some(t) = self.traffic.get_mut(&received.socket) {
+                t.reads = t.reads.saturating_sub(1);
+                t.linked = true;
+            }
+        }
+    }
+
+    /// Gives each unix socket its other side, or marks that no record names it.
+    ///
+    /// CADETS reports one as a file, and each side of a connection as its own.
+    /// What is read from a socket was written to the other side, so its reader's
+    /// own writes are not where it came from. Each node here stands for what can
+    /// be read from it, as an end of a channel does.
+    ///
+    /// The call that makes a pair names both its sockets. For any other, what goes
+    /// in leads to a far end made here if anything is read from the socket, and
+    /// what comes out of it unexplained is kept apart from what a sender explains,
+    /// or an answer that found the sender would seem to have found everything.
+    fn open_sockets(&mut self) {
+        let traffic = std::mem::take(&mut self.traffic);
+        let sockets = std::mem::take(&mut self.sockets);
+        let is_open = |index: &KindIndex, key: &u128| {
+            // The end of a channel is a pipe by now, and its other end is known.
+            sockets.contains(key)
+                && !index.peers.contains_key(key)
+                && (index.entities.get(key)).is_some_and(|e| e.kind == NodeKind::File)
+        };
+        for (a, b) in std::mem::take(&mut self.socket_pairs) {
+            let used = traffic.contains_key(&a) || traffic.contains_key(&b);
+            if used && a != b && is_open(self, &a) && is_open(self, &b) {
+                self.peers.insert(a, b);
+                self.peers.insert(b, a);
+            }
+        }
+        for (&key, used) in &traffic {
+            if !is_open(self, &key) {
+                continue;
+            }
             let mut goes_in = key;
-            if used.read {
-                self.cut_off.push((key, Severed::Inbound));
-                goes_in = far_end(key);
-                let far = EntityRef::new(EntityId(far_end(id.0)), NodeKind::File);
-                self.entities.insert(goes_in, far);
+            if used.reads > 0 {
+                let mut comes_out = key;
+                if used.linked {
+                    comes_out = self.add_end(key, unknown_sender);
+                    self.unknown_senders.insert(key, comes_out);
+                }
+                self.cut_off.push((comes_out, Severed::Inbound));
+            }
+            if used.reads > 0 || used.linked {
+                goes_in = self.add_end(key, far_end);
                 self.peers.insert(key, goes_in);
             }
-            if used.written {
+            if used.writes > 0 {
                 self.cut_off.push((goes_in, Severed::Outbound));
             }
         }
+    }
+
+    /// Adds an end of the socket at `key` that no record names, and returns its key.
+    fn add_end(&mut self, key: u128, name: fn(u128) -> u128) -> u128 {
+        let id = self.entities.get(&key).map_or(key, |e| e.id.0);
+        let end = EntityRef::new(EntityId(name(id)), NodeKind::File);
+        self.entities.insert(name(key), end);
+        name(key)
     }
 
     /// Gives each file no edge will name the first path an event gave it. In a
@@ -513,7 +606,7 @@ impl KindIndex {
                     .and_then(as_i64)
                     .is_some_and(|t| t > 0);
                 if let Some(o) = object.filter(|_| timed) {
-                    self.note_traffic(self.key(host, o), ty);
+                    self.note_traffic(host, self.key(host, o), record);
                 }
                 if let Some(s) = field(record, "subject").and_then(as_uuid) {
                     let process = self.key(host, s);
@@ -549,6 +642,8 @@ impl KindIndex {
                             room.take(entity.attrs.text_len(), ordinal)?;
                             slot.insert(entity);
                             let ty = field(record, "type").and_then(as_enum);
+                            // One used with the socket calls before it was defined
+                            // is among them already.
                             if name == "FileObject" && ty == Some("FILE_OBJECT_UNIX_SOCKET") {
                                 self.sockets.insert(key);
                             }
@@ -585,15 +680,47 @@ impl KindIndex {
     }
 
     /// Keeps which way data went through an object that is a unix socket, or that
-    /// may turn out to be one.
-    fn note_traffic(&mut self, object: u128, event_type: Option<&str>) {
-        let read = event_type == Some("EVENT_READ");
-        let written = event_type == Some("EVENT_WRITE");
-        let other = self.entities.contains_key(&object) && !self.sockets.contains(&object);
-        if (read || written) && !other {
-            let used = self.traffic.entry(object).or_default();
-            used.read |= read;
-            used.written |= written;
+    /// may turn out to be one, and what says where it came from or went.
+    fn note_traffic(&mut self, host: Option<u128>, socket: u128, event: &Value) {
+        let Some(ty) = field(event, "type").and_then(as_enum) else {
+            return;
+        };
+        if (self.entities.get(&socket)).is_some_and(|e| e.kind != NodeKind::File) {
+            return;
+        }
+        if field(event, "name").and_then(as_str) == Some("aue_socketpair") {
+            if let Some(other) = field(event, "predicateObject2").and_then(as_uuid) {
+                self.socket_pairs.push((socket, self.key(host, other)));
+            }
+            return;
+        }
+        if is_message(ty) {
+            self.sockets.insert(socket);
+        }
+        let read = takes_data(ty);
+        let write = matches!(ty, "EVENT_WRITE" | "EVENT_SENDTO" | "EVENT_SENDMSG");
+        let other = self.entities.contains_key(&socket) && !self.sockets.contains(&socket);
+        if !(read || write) || other {
+            return;
+        }
+        let used = self.traffic.entry(socket).or_default();
+        used.reads += u64::from(read);
+        used.writes += u64::from(write);
+        let process = field(event, "subject").and_then(as_uuid);
+        let ts = field(event, "timestampNanos").and_then(as_i64);
+        if let Some((number, (process, ts))) = message_number(ty, event).zip(process.zip(ts)) {
+            let side = Side {
+                process: self.key(host, process),
+                socket,
+                ts,
+            };
+            let message = self.messages.entry((host, number)).or_default();
+            let end = if read {
+                &mut message.received
+            } else {
+                &mut message.sent
+            };
+            message.reused |= end.replace(side).is_some();
         }
     }
 
@@ -660,6 +787,23 @@ impl KindIndex {
     /// end is read from the other.
     pub fn peer(&self, host: Option<u128>, uuid: EntityId) -> Option<&EntityRef> {
         self.entities.get(self.peers.get(&self.key(host, uuid.0))?)
+    }
+
+    /// The socket that received a message, if one is known to have.
+    pub fn receiver(&self, host: Option<u128>, number: u64) -> Option<&EntityRef> {
+        self.entities.get(self.receivers.get(&(host, number))?)
+    }
+
+    /// What stands for the data `uuid` received from no known sender, for a socket
+    /// that also received some from a known one.
+    pub fn unknown_sender(&self, host: Option<u128>, uuid: EntityId) -> Option<&EntityRef> {
+        self.entities
+            .get(self.unknown_senders.get(&self.key(host, uuid.0))?)
+    }
+
+    /// Whether `uuid` is one of two sockets that one call made.
+    pub fn is_paired(&self, host: Option<u128>, uuid: EntityId) -> bool {
+        (self.peers.get(&self.key(host, uuid.0))).is_some_and(|p| self.peers.contains_key(p))
     }
 
     /// Whether `uuid` is a channel whose events name its ends instead.
