@@ -713,10 +713,11 @@ Sections (each 64-byte aligned):
   no sound snapshot holds (an index out of range, an unknown kind, an adjacency
   entry filed under a node the edge does not touch, a node on a host the host
   list lacks) drops it and notes the section, and `Graph::check_reads` reports
-  the first one. Every query command and `eval` asks it last and refuses with exit 1, because an answer missing the
-  dropped entry would read as a whole one. An edge whose kind does not permit
-  its endpoints' stored kinds is NOT such a value: an entity id reused under a
-  second kind keeps the first, so a sound graph can hold one.
+  the first one. Every query command and `eval` asks it last and refuses with
+  exit 1, because an answer missing the dropped entry would read as a whole one.
+  An edge whose kind does not permit its endpoints' stored kinds is NOT such a
+  value: an entity id reused under a second kind keeps the first, so a sound
+  graph can hold one.
 - Two of those checks look at more than one value. The starts in the edge-offset
   index must never decrease, because two runs that are each in range can still
   overlap, and nothing in either shows it. That is one linear pass, made on the
