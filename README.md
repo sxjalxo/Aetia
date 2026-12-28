@@ -40,13 +40,13 @@ files, 3.17 GB, read as one logical trace.
 |---|---|
 | Records ingested | 13,911,713 |
 | Graph | 511,350 nodes, 1,790,362 edges |
-| Snapshot | 163,748,368 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--no-dedupe` | 6,375,613 edges, 296,720,528 bytes, identical answers |
+| Snapshot | 165,794,000 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,375,613 edges, 298,766,160 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
 | Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |
 | `why` over 21,327 nodes | 278 ms end to end as text on a default build with no depth budget, median of ten, 1.5x faster than with no collapse |
-| Tests | 1,191, debug and release, gated in CI |
+| Tests | 1,221, debug and release, gated in CI |
 
 The build and ingest timings were taken on 2026-12-27, after 0.6.0, and the `why`
 on 2026-12-28, on the machine named in
@@ -118,6 +118,9 @@ The `build` command prints the drop-accounting report, which is the thing worth
 reading, and `why` returns the backward closure over a time-respecting walk with
 every terminal classified. [Using Aetia](docs/usage.md) walks through both, and
 explains the one surprising line in that report.
+
+A trace can hold several machines, each with its own `/etc/passwd`. `aetia inspect`
+lists them, an answer says which one each node is on, and `--host` picks one to ask about.
 
 ## Documentation
 

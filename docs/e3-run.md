@@ -20,7 +20,8 @@ and [Limitations](limitations.md) for what bounds it.
 > snapshot existed, that the rebuild had not been run, and that nothing in
 > this document could be *re-verified* until one did. Four exist and open
 > (`e3-v10`, `e3-v10-pipefix`, `e3-v10-gated` and `e3-v10-pathfix`, the last
-> being the current one at `fnv1a64:b64925183f769203`).
+> at `fnv1a64:b64925183f769203`). Format 11 has since stranded those too, and the
+> current snapshot is `e3-v11`, described with the figures below.
 >
 > **The check that note was waiting for has been made.** It expected the
 > CADETS adapter's lack of unix sockets to move no count, and said so as an
@@ -230,6 +231,15 @@ edges, or 6,375,613 with `--no-dedupe`. Severed nodes go from 41,190 to 40,777 (
 inbound, 26,374 outbound). The snapshot is 163,748,368 bytes, and 296,720,528 with
 `--no-dedupe`. `aetia eval` reports **7 of 7** in **1 of 4 scenarios**, now over 21,332
 nodes.
+
+**Each node then gained the host it is from,** in snapshot format 11, built on 2026-12-28
+at `19788b2`. All 511,350 nodes are on `ta1-cadets`, the one host the trace names. The
+nodes and edges are the ones 0.8.0 builds from the same files, compared value by value,
+and `why path:/tmp/vUgefal` prints the same text byte for byte. The snapshot is
+165,794,000 bytes, and 298,766,160 with `--no-dedupe`: 1.2% and 0.7% more. A build took
+103.4 s against 103.9 s for 0.8.0, and peaked at 1,208 MiB against 1,167. `aetia eval`
+reports the same **7 of 7** in **1 of 4 scenarios** over 21,332 nodes. The snapshot is
+`Data/tc-e3-work/e3-v11.aetia`, at `fnv1a64:f88f6a8abef0c2dd`.
 
 Every one of the 6.54M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`

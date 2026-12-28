@@ -546,9 +546,15 @@ Stated here rather than discovered later.
   to a second node with a derived identity, which looking up the socket's UUID does
   not find. So does what it received from no known sender, if it had a known one too. [`design.md` Appendix A](design.md#how-a-unix-socket-recorded-as-a-file-maps)
   says why.
-- **Which host a node is from is not shown.** One CDM20 trace can hold several
-  hosts. The reader keeps them apart, but no attribute carries the host, so
-  `path:/etc/passwd` answers once for each and does not say which is which.
+- **A host has a name only if what was read gives one.** In CADETS E5 the names are in
+  the first file, so a build from later files alone shows each host by its id. In E3 the
+  one `Host` record is in the first file, and without that file no node has a host.
+  `--host` takes whichever of the two `aetia inspect` lists.
+- **auditd and Sysmon nodes have no host.** An auditd line that starts with `node=`, as
+  one forwarded from another machine can, is not read: the build counts it as
+  unparseable.
+- **A label file cannot name a host.** An anchor or an expected entity that exists on
+  several matches all of them.
 - **A UUID that several hosts define cannot be looked up.** Each host's file gets
   an identity of its own, so `uuid:` with the shared value finds nothing rather
   than one of them. Every other UUID is the one in the log. Whether a UUID is
@@ -816,16 +822,14 @@ Stated here rather than discovered later.
   0, and zero uses is zero entities, so every published figure stays as
   measured and was not re-measured. The printed label `path-only files:` is
   unchanged.
-- **The format moved 9 to 10, and every snapshot built before it stays
-  unreadable.** The check is a strict `!=` with no migration path. Each change
+- **The format moved 10 to 11, and every snapshot built before it, by 0.8.0 or
+  earlier, stays unreadable.** The check is a strict `!=` with no migration path. Each change
   replaces this entry rather than leaving a stale one, which is the convention
   the 6 to 7 change set — and which then failed twice: this entry still named
   7 to 8 while the format was 10, so a reader was told the wrong snapshots were
-  stranded. `Data/tc-e3-work/e3-v9.aetia` has now joined `e3-v7.aetia`,
-  `e3-v6.aetia` and `e3-plain.aetia` (stranded at format 5 since before any of
-  them) as a file the current binary refuses. Unlike at 7 to 8, the E3 build
-  **is** kept at the current format on disk: four format 10 snapshots open,
-  and [the E3 run](e3-run.md) re-verifies both halves against one of them.
+  stranded. The E3 build is kept at the current format on disk, as
+  `Data/tc-e3-work/e3-v11.aetia`, and [the E3 run](e3-run.md) re-verifies both
+  halves against it.
   Earlier figures there stand as measured against the snapshots they were
   taken on. `bench-work/bench.aetia` needs no deliberate
   rebuild, because it is scratch that any `aetia bench` run over its work

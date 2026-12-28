@@ -9,11 +9,11 @@ aetia build    <input>... -o snapshot.aetia [--source cadets|auditd|sysmon] [--s
                [--follow [--follow-idle MS]]
 aetia build    - -o snapshot.aetia --source auditd [--strict] [--limit N] [--no-dedupe]
 aetia inspect  snapshot.aetia [--verify] [--format text|json]
-aetia why         snapshot.aetia <selector> [--at T]    [budgets] [--verify] [--format text|json|dot|graphml]
-aetia ancestors   snapshot.aetia <selector> [--at T]    [budgets] [--verify] [--format ...]
-aetia descendants snapshot.aetia <selector> [--after T] [budgets] [--verify] [--format ...]
-aetia impact      snapshot.aetia <selector> [--after T] [budgets] [--verify] [--format ...]
-aetia path        snapshot.aetia <from> <to> --after T  [--verify] [--format ...]
+aetia why         snapshot.aetia <selector> [--host H] [--at T]    [budgets] [--verify] [--format text|json|dot|graphml]
+aetia ancestors   snapshot.aetia <selector> [--host H] [--at T]    [budgets] [--verify] [--format ...]
+aetia descendants snapshot.aetia <selector> [--host H] [--after T] [budgets] [--verify] [--format ...]
+aetia impact      snapshot.aetia <selector> [--host H] [--after T] [budgets] [--verify] [--format ...]
+aetia path        snapshot.aetia <from> <to> --after T  [--host H] [--verify] [--format ...]
 aetia bench    <build|all> -o results.json [--baseline P] [--scale N] [--seed N] [--iterations N] [--quick]
                [--input <path>...] [--target <selector>...]
 aetia eval     --snapshot S --labels L [--out P] [--format text|json]
@@ -143,6 +143,17 @@ A bare argument is a path, so `C:\Windows` works without a prefix. A selector
 may match several nodes — a deleted-and-recreated path is two entities, not one
 — and all of them are explained; `--node` narrows that set but cannot point
 outside it.
+
+A log can hold several machines, and `/etc/passwd` is on each. `--host` keeps the
+matches on one, by the name `aetia inspect` lists, in any case:
+
+```bash
+aetia inspect cadets-e5.aetia          # hosts: 3 (ta1-cadets-1: 96136 nodes, ...)
+aetia impact cadets-e5.aetia path:/etc/passwd --host ta1-cadets-1
+```
+
+On `path` it applies to both ends. Without it, a snapshot of two or more hosts says
+which host each answer is about.
 
 `addr:` matches a node whose local **or** remote address is the IP. With a port,
 an address is paired with *its own* port, so `addr:<local>:<remote-port>` names
@@ -309,7 +320,7 @@ so a parser of the quiet case did not move. A populated build is different: the
 line gains a trailing parenthesis group, so a parser that matches
 `attribute conflicts: <integer>` through to end-of-line **will break** on it.
 That is the one compatibility break in this change. The snapshot format is now
-10 and `inspect --json` `schema_version` is 8; a format 9 snapshot is refused
+11 and `inspect --format json` `schema_version` is 9; a format 10 snapshot is refused
 rather than misread, and must be rebuilt.
 
 ## The crates
