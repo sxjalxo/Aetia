@@ -836,6 +836,58 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_name_is_folded_to_one_case_in_the_key_itself() {
+        // Called directly: through one `Identities` the first spelling is the
+        // one every later record is given.
+        let (upper, lower) = (Some("PC1"), Some("pc1"));
+        assert_eq!(
+            Identities::file(upper, "C:\\x"),
+            Identities::file(lower, "C:\\x")
+        );
+        assert_eq!(
+            Identities::user(upper, "CORP\\a"),
+            Identities::user(lower, "CORP\\a")
+        );
+        let ids = &mut Identities::new();
+        for port in [Some(443), None] {
+            assert_eq!(
+                ids.endpoint(upper, "10.0.0.9", port),
+                ids.endpoint(lower, "10.0.0.9", port),
+                "{port:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_machine_name_of_the_longest_length_is_kept() {
+        let ids = &mut Identities::new();
+        let long = "x".repeat(255);
+        let got = entities([on(&long, create(GUID, 1)), on(&long, connection())], ids);
+        assert!(got.iter().all(|e| e.2.as_deref() == Some(long.as_str())));
+        assert_eq!(ids.values_dropped(), 0);
+    }
+
+    #[test]
+    fn a_record_without_a_usable_time_drops_no_machine_name() {
+        let file = file_create(serde_json::json!("C:\\x"));
+        for mut r in [create(GUID, 1), connection(), file] {
+            // Removed, not spoiled: an unusable `UtcTime` is itself a drop.
+            r["Event"]["EventData"]
+                .as_object_mut()
+                .unwrap()
+                .remove("UtcTime");
+            r["Event"]["System"]
+                .as_object_mut()
+                .unwrap()
+                .remove("TimeCreated_attributes");
+            let r = on(&"x".repeat(256), r);
+            let ids = &mut Identities::new();
+            assert!(matches!(map_record(&r, ids), Mapped::Malformed { .. }));
+            assert_eq!(ids.values_dropped(), 0, "event {:?}", event_id(&r));
+        }
+    }
+
+    #[test]
     fn a_refused_record_drops_no_machine_name() {
         let ids = &mut Identities::new();
         let mut r = on(&"x".repeat(256), create(GUID, 1));

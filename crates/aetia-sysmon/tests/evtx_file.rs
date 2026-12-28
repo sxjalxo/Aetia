@@ -163,6 +163,12 @@ fn a_log_forwarded_from_two_machines_keeps_their_files_apart() {
         (host(&e[0]).as_deref(), host(&e[1]).as_deref()),
         (Some("PC1"), Some("PC2"))
     );
+    // The process too, whose key does not hold the machine.
+    let by = |e: &Event| e.src.attrs.host.as_deref().map(str::to_string);
+    assert_eq!(
+        (by(&e[0]).as_deref(), by(&e[1]).as_deref()),
+        (Some("PC1"), Some("PC2"))
+    );
 }
 
 #[test]
