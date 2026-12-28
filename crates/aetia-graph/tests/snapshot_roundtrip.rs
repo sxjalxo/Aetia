@@ -1874,6 +1874,46 @@ fn each_node_keeps_its_host_and_the_report_counts_them() {
     }
 }
 
+/// `SectionId::NodeHost`.
+const SECTION_NODE_HOST: u16 = 17;
+
+/// A node naming a host the list lacks would be passed over by `--host`
+/// without a word, so reading it is reported.
+#[test]
+fn a_node_on_a_host_the_list_lacks_is_not_believed() {
+    let refused = Err(SnapshotError::Inconsistent {
+        id: SECTION_NODE_HOST,
+    });
+    // The second node's host becomes string 0, the source name, which is
+    // text and no host.
+    let changed = crafted(
+        "rt-unlisted-host.aetia",
+        &on_hosts(),
+        SECTION_NODE_HOST,
+        &[u32::MAX, 0, 2, 3],
+    );
+    assert_eq!(changed.check_reads(), Ok(()), "nothing is read yet");
+    assert_eq!(changed.node(NodeId(1)).host(), None);
+    assert_eq!(changed.check_reads(), refused);
+
+    // The list emptied, with the column as it was.
+    let path = tmp("rt-emptied-hosts.aetia");
+    on_hosts().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let e = entry_of(&bytes, SECTION_HOST);
+    // The length and the element count.
+    bytes[e + 16..e + 32].fill(0);
+    bytes[e + 32..e + 36].copy_from_slice(&crc32fast::hash(&[]).to_le_bytes());
+    let sections = u32_at(&bytes, 32) as usize;
+    reseal(&mut bytes, sections);
+    std::fs::write(&path, &bytes).unwrap();
+    let emptied = Graph::open(&path).expect("open");
+    assert_eq!(emptied.verify_all(), Ok(()));
+    assert_eq!(hosts_of(&emptied), []);
+    assert_eq!(emptied.node(NodeId(1)).host(), None);
+    assert_eq!(emptied.check_reads(), refused);
+}
+
 #[test]
 fn a_graph_with_no_hosts_lists_none() {
     let path = tmp("rt-no-hosts.aetia");
@@ -1916,4 +1956,41 @@ fn a_host_list_that_cannot_be_true_is_refused() {
             "{case:?}"
         );
     }
+
+    // Offsets may overlap, so rows can name ascending suffixes of one long
+    // string and have each of them copied. Two paths here, so that the two
+    // names are not neighbours in the offsets.
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    for (n, path, host) in [(1u128, "p1", "beta"), (2, "p2", "beta"), (3, "p3", "alpha")] {
+        let mut f = EntityRef::new(EntityId(n), NodeKind::File);
+        f.attrs.path = Some(path.into());
+        f.attrs.host = Some(host.into());
+        b.push(Event {
+            ts: Timestamp(n as i64),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(9), NodeKind::Process),
+            dst: f,
+            source_offset: n as u64,
+        });
+    }
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let text = u64_at(&bytes, entry_of(&bytes, 40) + 16) as u32;
+    let offsets = u64_at(&bytes, entry_of(&bytes, 41) + 8) as usize;
+    let rows = u64_at(&bytes, entry_of(&bytes, SECTION_HOST) + 8) as usize;
+    // String 2 becomes the text from byte 4, "0.1.0...", and string 4 the whole
+    // of it, "test0.1.0...", which sorts after.
+    for (id, value) in [(2, 4), (3, text), (4, 0), (5, text)] {
+        bytes[offsets + 4 * id..offsets + 4 * id + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    for (row, name) in [(0, 2u32), (1, 4)] {
+        bytes[rows + 16 * row..rows + 16 * row + 4].copy_from_slice(&name.to_le_bytes());
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(
+        Graph::open(&path).map(|g| hosts_of(&g)),
+        Err(SnapshotError::CorruptSection { id: SECTION_HOST })
+    );
 }

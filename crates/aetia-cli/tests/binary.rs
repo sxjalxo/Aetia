@@ -262,6 +262,46 @@ fn output_that_cannot_be_written_exits_one_and_says_why() {
     );
 }
 
+/// A changed host column must not read as the query finding nothing.
+#[test]
+fn a_node_on_an_unlisted_host_is_a_corrupt_snapshot_and_not_no_match() {
+    let mut bytes = std::fs::read(snapshot("two-hosts")).expect("the fixture");
+    let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    // The header is 40 bytes and holds the section count at 32. A table entry
+    // is 40: the id, then the offset at 8 and the length at 16.
+    let section = |b: &[u8], id: u16| {
+        let e = (0..word(b, 32) as usize)
+            .map(|i| 40 + 40 * i)
+            .find(|&e| u16::from_le_bytes(b[e..e + 2].try_into().unwrap()) == id)
+            .expect("the section");
+        let at = word(b, e + 8) as usize;
+        at..at + word(b, e + 16) as usize
+    };
+    // Every node of alpha, the first host listed, is given string 0 instead.
+    let alpha = word(&bytes, section(&bytes, 91).start);
+    let mut changed = 0;
+    for at in section(&bytes, 17).step_by(4) {
+        if word(&bytes, at) == alpha {
+            bytes[at..at + 4].fill(0);
+            changed += 1;
+        }
+    }
+    assert!(changed > 0, "the premise");
+    let path = std::env::temp_dir().join(format!("aetia-unlisted-host-{}", std::process::id()));
+    std::fs::write(&path, &bytes).unwrap();
+
+    let route = ["path", "/etc/passwd", "pid:100", "--after", "0"];
+    for args in [&["why", "/etc/passwd"][..], &route] {
+        let mut c = aetia();
+        c.arg(args[0]).arg(&path).args(&args[1..]);
+        let out = c.args(["--host", "alpha"]).output().expect("runs");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
+        assert!(said.contains("corrupt: a value read from section 17"), "{args:?}: {said}");
+    }
+    std::fs::remove_file(&path).ok();
+}
+
 #[test]
 fn every_query_takes_a_host_and_exits_two_when_it_leaves_nothing() {
     let run = |args: &[&str], host: &str| {

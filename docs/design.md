@@ -710,9 +710,9 @@ Sections (each 64-byte aligned):
   from there, so an answer cannot claim a check that did not happen.
 - What `open` does not check is checked at use. An accessor that meets a value
   no sound snapshot holds (an index out of range, an unknown kind, an adjacency
-  entry filed under a node the edge does not touch) drops it and notes the
-  section, and `Graph::check_reads` reports the first one. Every query command
-  and `eval` asks it last and refuses with exit 1, because an answer missing the
+  entry filed under a node the edge does not touch, a node on a host the host
+  list lacks) drops it and notes the section, and `Graph::check_reads` reports
+  the first one. Every query command and `eval` asks it last and refuses with exit 1, because an answer missing the
   dropped entry would read as a whole one. An edge whose kind does not permit
   its endpoints' stored kinds is NOT such a value: an entity id reused under a
   second kind keeps the first, so a sound graph can hold one.

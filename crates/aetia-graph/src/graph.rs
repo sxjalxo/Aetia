@@ -798,8 +798,18 @@ impl<'g> NodeView<'g> {
     }
 
     /// The machine this entity was recorded on. `None` when the log does not say.
+    ///
+    /// Also `None`, noted for `check_reads`, for a name the report does not
+    /// list: `--host` goes by that list and would pass the node over.
     pub fn host(&self) -> Option<&'g str> {
-        self.s(self.graph.node_host_col())
+        let name = self.s(self.graph.node_host_col())?;
+        // By bytes, as `open` requires and `freeze` produces.
+        let hosts = &self.graph.report().hosts;
+        if hosts.binary_search_by(|h| h.name.as_str().cmp(name)).is_err() {
+            self.graph.note_inconsistent(SectionId::NodeHost);
+            return None;
+        }
+        Some(name)
     }
 
     pub fn local_addr(&self) -> Option<&'g str> {
