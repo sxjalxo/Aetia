@@ -427,7 +427,7 @@ fn walk<F: Frontier>(
     // A structural terminal: in the result, not truncated, and with nothing
     // left to expand in this direction. `severed_at` and `roots` partition
     // these by whether the data that would have continued the walk was
-    // dropped at ingest.
+    // dropped at ingest or left out of the log.
     //
     // The severance bit is checked FIRST so that a graph with no severance at
     // all pays one byte load per node and never touches the adjacency.

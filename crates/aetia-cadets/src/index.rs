@@ -2,7 +2,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use aetia_model::{EntityId, EntityRef, NodeKind, SourceError};
+use aetia_model::{Attribution, EntityId, EntityRef, NodeKind, Severed, SourceError};
 use apache_avro::types::Value;
 
 use crate::entity::{entity_from_record, UNKNOWN_PATH};
@@ -83,6 +83,12 @@ fn on_host(host: u128, uuid: u128) -> u128 {
     uuid.wrapping_add(host.wrapping_mul(0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c835))
 }
 
+/// Names the end where what is written to a unix socket comes out, when no record
+/// does. Distinct for distinct sockets.
+fn far_end(uuid: u128) -> u128 {
+    uuid.wrapping_add(0xd1b5_4a32_d192_ed03_8f14_1c2b_7a6e_90f5)
+}
+
 /// A CDM20 channel object, by what an event naming it can mean.
 #[derive(Clone, Copy, Debug)]
 struct Channel {
@@ -101,6 +107,14 @@ struct Program {
     exe: Option<String>,
     cmdline: Option<String>,
     started: bool,
+}
+
+/// What events did with an object that is a unix socket, or that no record had
+/// defined yet.
+#[derive(Clone, Copy, Debug, Default)]
+struct Traffic {
+    read: bool,
+    written: bool,
 }
 
 /// What every entity in a trace is, built by reading the file once.
@@ -127,6 +141,12 @@ pub struct KindIndex {
     pairs: Vec<(u128, [(u128, u128); 2])>,
     /// From one end of a channel to the other, by key.
     peers: HashMap<u128, u128>,
+    /// The files that are unix sockets, by key. Emptied by `open_sockets`, like
+    /// `traffic`.
+    sockets: HashSet<u128>,
+    traffic: HashMap<u128, Traffic>,
+    /// The key of each entity with a side no record names, and which side.
+    cut_off: Vec<(u128, Severed)>,
     counts: IndexCounts,
     /// `counts.unsupported`, broken down by CDM record type name. Bounded by
     /// the number of distinct type names, not by the number of records.
@@ -236,6 +256,7 @@ impl KindIndex {
             }
         }
         index.resolve_ends();
+        index.open_sockets();
         index.name_files();
         index.name_processes();
         index.separate_hosts();
@@ -278,6 +299,40 @@ impl KindIndex {
             self.peers.insert(ends[1].0, ends[0].0);
             if let Some(c) = self.channels.get_mut(&channel) {
                 c.split = true;
+            }
+        }
+    }
+
+    /// Marks the side of each unix socket that no record names.
+    ///
+    /// CADETS reports one as a file, and each side of a connection as its own,
+    /// with nothing to say which two belong together. What is read from a socket
+    /// was written to the other, so the reader's own writes are not where it came
+    /// from: they, and the socket's creation, go to a far end made here. One that
+    /// is never read from needs none, and keeps its UUID for what goes in.
+    fn open_sockets(&mut self) {
+        let traffic = std::mem::take(&mut self.traffic);
+        for key in std::mem::take(&mut self.sockets) {
+            let used = traffic.get(&key).copied().unwrap_or_default();
+            // The end of a channel is a pipe by now, and its other end is known.
+            let Some(id) = self
+                .entities
+                .get(&key)
+                .filter(|e| e.kind == NodeKind::File)
+                .map(|e| e.id)
+            else {
+                continue;
+            };
+            let mut goes_in = key;
+            if used.read {
+                self.cut_off.push((key, Severed::Inbound));
+                goes_in = far_end(key);
+                let far = EntityRef::new(EntityId(far_end(id.0)), NodeKind::File);
+                self.entities.insert(goes_in, far);
+                self.peers.insert(key, goes_in);
+            }
+            if used.written {
+                self.cut_off.push((goes_in, Severed::Outbound));
             }
         }
     }
@@ -453,14 +508,19 @@ impl KindIndex {
                 let path = path.filter(|p| *p != UNKNOWN_PATH);
                 let object = field(record, "predicateObject").and_then(as_uuid);
                 let ty = field(record, "type").and_then(as_enum);
+                // Pass two makes no edge of an event without a time.
+                let timed = field(record, "timestampNanos")
+                    .and_then(as_i64)
+                    .is_some_and(|t| t > 0);
+                if let Some(o) = object.filter(|_| timed) {
+                    self.note_traffic(self.key(host, o), ty);
+                }
                 if let Some(s) = field(record, "subject").and_then(as_uuid) {
                     let process = self.key(host, s);
                     let started = ty == Some("EVENT_EXECUTE");
                     let kept = self.note_program(process, record, path, started);
                     room.take(kept, ordinal)?;
-                    // Pass two makes no edge of an event without a time.
-                    let timed = field(record, "timestampNanos").and_then(as_i64);
-                    if let Some(o) = object.filter(|_| started && timed.is_some_and(|t| t > 0)) {
+                    if let Some(o) = object.filter(|_| started && timed) {
                         self.starts.push((process, self.key(host, o)));
                     }
                 }
@@ -488,6 +548,10 @@ impl KindIndex {
                             self.counts.entities += 1;
                             room.take(entity.attrs.text_len(), ordinal)?;
                             slot.insert(entity);
+                            let ty = field(record, "type").and_then(as_enum);
+                            if name == "FileObject" && ty == Some("FILE_OBJECT_UNIX_SOCKET") {
+                                self.sockets.insert(key);
+                            }
                             if name == "IpcObject" {
                                 // Two entities more than the record itself.
                                 room.take(2 * RECORD, ordinal)?;
@@ -518,6 +582,19 @@ impl KindIndex {
         }
 
         Ok(span)
+    }
+
+    /// Keeps which way data went through an object that is a unix socket, or that
+    /// may turn out to be one.
+    fn note_traffic(&mut self, object: u128, event_type: Option<&str>) {
+        let read = event_type == Some("EVENT_READ");
+        let written = event_type == Some("EVENT_WRITE");
+        let other = self.entities.contains_key(&object) && !self.sockets.contains(&object);
+        if (read || written) && !other {
+            let used = self.traffic.entry(object).or_default();
+            used.read |= read;
+            used.written |= written;
+        }
     }
 
     /// Keeps what an event says its process runs, if it says more than is known.
@@ -597,6 +674,14 @@ impl KindIndex {
         self.channels
             .get(&self.key(host, uuid.0))
             .is_some_and(|c| c.inherited)
+    }
+
+    /// Every entity with a side no record names.
+    pub fn cut_off(&self) -> impl Iterator<Item = Attribution> + '_ {
+        self.cut_off.iter().filter_map(|&(key, severed)| {
+            let entity = self.entities.get(&key)?.id;
+            Some(Attribution { entity, severed })
+        })
     }
 
     pub fn counts(&self) -> IndexCounts {

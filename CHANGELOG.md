@@ -10,6 +10,32 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+**An answer over CADETS data no longer says it is complete when it stops at a unix
+socket.** CADETS records each side of a connection as a file of its own, and what is
+read from one was written to the other. Up to and including 0.7.0 such a socket could be reported
+as a root, or explained by what its own reader had written to it, with
+`complete: true`. It is now a severed frontier with `complete: false` and the reason
+`a unix socket whose other side the log does not name`.
+
+- **Rebuild a CADETS snapshot to get this.** The fault is in the graph, so an older
+  one still gives the older answer.
+- **On E3 the worked example changes its verdict.** `why path:/tmp/vUgefal` covers
+  the same 7,296 nodes, and goes from `complete: true` with 1,116 roots to
+  `complete: false` with 274 roots and 3,112 severed. A script that uses
+  `--fail-on-truncated` will see exit 3. Both evaluations are unchanged.
+- **A socket that is read from is two nodes.** What goes in leads to a second
+  one, whose identity is not in the log. E3 grows by 7,528 nodes in 511,254.
+- **`path` says `outbound edges missing from this graph`** where it said `dropped at
+  ingest`, since these were never in the log.
+
+For library callers, `Source` has a new required method, `severed`. A caller that
+feeds a `GraphBuilder` itself has to pass each item to `note_severed` after the last
+event, as `aetia build` does.
+
+No document version moves.
+
 ## 0.7.0 — 2026-12-28
 
 **Upgrade if you read CDM20.** 0.6.0 had been tried on made-up CDM20 only, and on

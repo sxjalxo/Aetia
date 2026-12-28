@@ -78,7 +78,7 @@ pub struct Subgraph {
     /// is disjoint from `roots` by construction.
     pub truncated_at: Vec<NodeId>,
     /// Terminals the walk stopped on whose edges in this direction were
-    /// dropped at ingest. Never reported as roots: the explanation stops here
+    /// dropped at ingest, or were never in the log. Never reported as roots: the explanation stops here
     /// because data is missing, not because nothing came before. Disjoint from
     /// both `roots` and `truncated_at` by construction.
     pub severed_at: Vec<NodeId>,

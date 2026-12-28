@@ -103,6 +103,9 @@ pub fn ingest(inputs: &[PathBuf], snapshot_out: &Path) -> Result<Ingested, Sourc
             Err(_) => builder.record_malformed(),
         }
     }
+    for (side, reason) in source.severed() {
+        builder.note_severed(side, reason);
+    }
     stage("decode_and_push", t);
 
     let t = Instant::now();

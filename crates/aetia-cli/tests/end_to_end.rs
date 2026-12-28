@@ -448,3 +448,45 @@ fn why_reaches_a_pipe_writer_through_the_pipe() {
         "the writer must not be reached before it wrote"
     );
 }
+
+/// The reply came from the server, which no record joins to the client's socket.
+/// An answer that stopped at the socket and called itself whole would be saying
+/// the client is where the file came from.
+#[test]
+fn an_answer_that_ends_at_a_unix_socket_is_not_complete() {
+    let d = fresh("an_answer_that_ends_at_a_unix_socket_is_not_complete");
+    let input = aetia_fixtures::unix_socket_trace(&d).expect("fixture");
+    let out = d.join("socket.aetia");
+    let summary = build(
+        std::slice::from_ref(&input),
+        &out,
+        SourceKind::Cadets,
+        BuildOptions::default(),
+    )
+    .expect("build");
+    let g = Graph::open(&out).expect("open");
+    let r = g.report();
+    assert_eq!((g.counts().edges, r.events_unsupported), (6, 0));
+    assert_eq!(r.unattributable_drops, 0, "nothing was dropped:\n{summary}");
+
+    let node = |n| g.node_by_entity(aetia_model::EntityId(n)).expect("node");
+    let reply = g.nodes_by_path("/tmp/reply")[0];
+    let sg = why(&g, reply, g.node(reply).last_ts(), Budgets::unlimited());
+    assert!(!sg.complete);
+    assert_eq!(sg.severed_at, [node(3)], "the client's own socket");
+    assert!(sg.roots.is_empty(), "{:?}", sg.roots);
+    let mut nodes = sg.nodes.clone();
+    nodes.sort();
+    let mut want = vec![node(1), node(3), reply];
+    want.sort();
+    assert_eq!(nodes, want, "not the request, which explains nothing here");
+    assert_eq!(
+        g.node(node(3)).severance_reason(),
+        Some("a unix socket whose other side the log does not name")
+    );
+
+    // And forward: what the client asked for went somewhere this cannot follow.
+    let sg = aetia_query::impact(&g, node(1), Timestamp(1), Budgets::unlimited());
+    assert!(!sg.complete);
+    assert_eq!(sg.severed_at.len(), 1, "{:?}", sg.severed_at);
+}

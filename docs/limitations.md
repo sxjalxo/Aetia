@@ -528,11 +528,20 @@ Stated here rather than discovered later.
   An unnamed pipe or socket pair is two nodes, one for each direction, and an
   event naming the channel itself fits neither. 11 of the 9,841,665 events in
   [the E5 run](e5-run.md) are like this.
-- **A unix socket that CADETS reports as a file is not followed.** On E5 a
-  connected unix socket is a `FileObject` of type `FILE_OBJECT_UNIX_SOCKET`, and
-  no record links its two sides, so what one process sends cannot be matched to
-  who received it. The events are counted as `<Type> on File` and mark the process
-  severed: 170,387 of them in the one file read.
+- **A unix socket that CADETS reports as a file is not followed.** A connected
+  unix socket is a `FileObject` of type `FILE_OBJECT_UNIX_SOCKET`, and this adapter
+  does not link its two sides, so what one process sends is not matched to who
+  received it. An answer that reaches one stops there, marks it severed and says
+  `complete: false`. Reads and writes are edges as far as the socket. Sends,
+  receives, connects and accepts are counted as `<Type> on File` and mark the
+  process severed: 170,387 of them in one E5 file.
+
+  Up to and including 0.7.0 such an answer could say `complete: true`, because nothing had been
+  dropped. On E3 that included the worked example, `why path:/tmp/vUgefal`.
+- **A socket read from has a node the log does not name.** What goes into it leads
+  to a second node with a derived identity, which looking up the socket's UUID does
+  not find. [`design.md` Appendix A](design.md#how-a-unix-socket-recorded-as-a-file-maps)
+  says why there are two.
 - **Which host a node is from is not shown.** One CDM20 trace can hold several
   hosts. The reader keeps them apart, but no attribute carries the host, so
   `path:/etc/passwd` answers once for each and does not say which is which.

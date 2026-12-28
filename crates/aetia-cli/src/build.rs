@@ -189,6 +189,10 @@ fn ingest_and_write<S: Source>(
         builder.mark_truncated();
     }
 
+    for (side, reason) in source.severed() {
+        builder.note_severed(side, reason);
+    }
+
     let fidelity = source
         .fidelity()
         .map_err(|e| CliError::Ingest(e.to_string()))?;
@@ -1070,7 +1074,7 @@ fn ingest(
 mod tests {
     use super::*;
     use aetia_model::{
-        EdgeKind, EntityId, EntityRef, Fidelity, FidelityError, NodeKind, Timestamp,
+        Attribution, EdgeKind, EntityId, EntityRef, Fidelity, FidelityError, NodeKind, Timestamp,
     };
 
     /// Dozens of call sites say `BuildOptions::default()` and mean "the
@@ -1139,6 +1143,10 @@ mod tests {
 
         fn events(&mut self) -> Self::Events<'_> {
             self.items.drain(..)
+        }
+
+        fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)> {
+            std::iter::empty()
         }
 
         fn fidelity(&self) -> Result<Fidelity, FidelityError> {
@@ -1471,6 +1479,10 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         }
 
         fn events(&mut self) -> Self::Events<'_> {
+            std::iter::empty()
+        }
+
+        fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)> {
             std::iter::empty()
         }
 

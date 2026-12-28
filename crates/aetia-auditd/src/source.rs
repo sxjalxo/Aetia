@@ -10,7 +10,7 @@ use crate::group::{Group, Grouper, Push};
 use crate::identity::Identities;
 use crate::map::{group_ts, map_group, Mapped};
 use crate::stream::{StreamEnd, StreamReader};
-use aetia_model::{Event, Fidelity, FidelityError, Source, SourceError, Timestamp};
+use aetia_model::{Attribution, Event, Fidelity, FidelityError, Source, SourceError, Timestamp};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 
@@ -569,6 +569,12 @@ impl Source for AuditdSource {
             finished: rejected,
             rejected,
         }
+    }
+
+    /// None. A socket here is its address and not one side of a connection, and it
+    /// is only ever where a walk forward ends: no edge leads out of one.
+    fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)> {
+        std::iter::empty()
     }
 
     fn fidelity(&self) -> Result<Fidelity, FidelityError> {

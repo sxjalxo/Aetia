@@ -240,11 +240,12 @@ question:
 
 `why` returns the backward closure over a time-respecting walk, with every
 terminal classified: a genuine `[root]`, a `[truncated frontier]` where a budget
-stopped the walk, or a `[severed frontier]` where records the adapter could not
-use would have continued it. `complete: false` means this answer stops somewhere
+stopped the walk, or a `[severed frontier]` where something that would have
+continued it is missing: a record the adapter could not use, or the other side of a
+CADETS unix socket, which the log does not name. `complete: false` means this answer stops somewhere
 it should not — never merely that the input had drops.
 
-A `[severed frontier]` appears only where a drop **named** the entity it
+A drop leaves a `[severed frontier]` only where it **named** the entity it
 severed. A drop that named nothing marks no node, so `complete: true` and an
 empty severed list are not a measure of what the input lost, and the statement
 line says so. How many drops named nothing is not stored in a snapshot; a build

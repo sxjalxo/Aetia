@@ -720,6 +720,30 @@ fn wget_records() -> Vec<Value> {
     ]
 }
 
+/// A client that asks a server over a unix socket and writes the reply to a
+/// file. CADETS gives each side of the connection its own object and nothing to
+/// join them, so where the reply came from is not in the trace.
+pub fn unix_socket_trace(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let socket = |n| {
+        let ty = Value::String("FILE_OBJECT_UNIX_SOCKET".into());
+        datum("FileObject", vec![("uuid", cdm_uuid(n)), ("type", ty)])
+    };
+    let records = vec![
+        process_record(1, 100, 10),
+        process_record(2, 200, 20),
+        socket(3),
+        socket(4),
+        datum("FileObject", vec![("uuid", cdm_uuid(5))]),
+        event_record(90, "EVENT_CREATE_OBJECT", 1, 3, 1000, None),
+        event_record(91, "EVENT_WRITE", 1, 3, 2000, None),
+        event_record(92, "EVENT_READ", 2, 4, 2100, None),
+        event_record(93, "EVENT_WRITE", 2, 4, 2200, None),
+        event_record(94, "EVENT_READ", 1, 3, 3000, None),
+        event_record(95, "EVENT_WRITE", 1, 5, 4000, Some("/tmp/reply")),
+    ];
+    write_trace(dir, "unix-socket-cdm.bin", &records)
+}
+
 /// A known mix of what a build cannot use, plus one mappable event, so drop
 /// accounting is exercised in both categories and in the fatal set.
 /// Ten records:

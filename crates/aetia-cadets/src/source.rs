@@ -110,6 +110,11 @@ impl Source for CadetsSource {
         }
     }
 
+    fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)> {
+        let reason = "a unix socket whose other side the log does not name";
+        self.index.cut_off().map(move |side| (side, reason))
+    }
+
     fn fidelity(&self) -> Result<Fidelity, FidelityError> {
         // Both zeros are established, not unexamined. An undecodable UUID
         // rejects the entity and is counted `unsupported`, so no identity is
@@ -478,6 +483,9 @@ impl EventIter<'_> {
     /// and a write goes to the peer's. Treating the channel as one node instead
     /// would let a process that only ever sent on a socket pair look like the
     /// source of what another process sent the same way.
+    ///
+    /// A unix socket read from is one end of a channel whose other end no record
+    /// names, and `KindIndex` gives it one for what goes in.
     fn map_event(
         &mut self,
         ordinal: u64,

@@ -84,6 +84,17 @@ pub trait Source {
     /// which is the one outcome that variant exists to prevent.
     fn events(&mut self) -> Self::Events<'_>;
 
+    /// The entities with a side this source's log never records, each with the
+    /// reason as an operator should read it.
+    ///
+    /// Not a drop: every record was used, and what is missing was never in the
+    /// log. A socket whose other side no record names is one. Asked for after
+    /// `events`, and an entity no event named may be among them.
+    ///
+    /// It has no default body, for the reason `fidelity` has none: an adapter
+    /// that never considered this would answer that nothing is missing.
+    fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)>;
+
     /// What this source qualified about its own output.
     ///
     /// Deliberately has NO default body. A default returning
@@ -115,6 +126,10 @@ mod tests {
 
         fn events(&mut self) -> Self::Events<'_> {
             self.events.drain(..)
+        }
+
+        fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)> {
+            std::iter::empty()
         }
 
         fn fidelity(&self) -> Result<Fidelity, FidelityError> {

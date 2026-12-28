@@ -212,6 +212,16 @@ Attribute conflicts rise by 3,553 to 582,384: 1,784 `exe_path` and 1,769 `cmdlin
 from processes that ran more than one program. The `path` conflicts are still
 578,831, and node by node and edge by edge nothing else moved.
 
+**Unix sockets then stopped passing for the start of an answer,** after 0.7.0. CADETS
+reports each side of a connection as its own file and does not say which two belong
+together, and what was read from one used to look as if it came from nowhere, or from
+its reader. The trace now builds to 511,254 nodes: 7,528 more, one for what goes
+into each socket that is also read from. 17,630 of the 1,761,817 edges lead there
+instead, and edge by edge the rest are the same. No attribute, drop or conflict
+count moved. Severed nodes rise from 23,056 to 41,190 (36,543 inbound, 26,790
+outbound). The snapshot is 162,600,208 bytes, and 295,264,272 with `--no-dedupe`.
+`aetia eval` still reports **7 of 7** in **1 of 4 scenarios** over 7,301 nodes.
+
 Every one of the 6.58M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
 1.27M, `EVENT_OPEN` 1.23M and so on. **No `whose subject was never defined` or
@@ -228,26 +238,32 @@ aetia why cadets-e3.aetia path:/tmp/vUgefal
 
 One entity matched, at `2018-04-06T15:33:43Z` — inside the TA5.1 "Nginx Backdoor
 w/ Drakon In-Memory" window. The closure covers 7,296 nodes in either build;
-it holds 280,584 edges in a `--no-dedupe` build and 104,110 in the default
-one, which still carries all 280,584 offsets, and the verdict is:
+it holds 274,216 edges in a `--no-dedupe` build and 100,204 in the default
+one, which still carries all 274,216 offsets, and the verdict is:
 
 ```
-complete: true   roots: 1116   truncated: 0   severed: 0
+complete: false   roots: 274   truncated: 0   severed: 3112
 ```
 
-**That verdict is new, and it is the whole point of the change that produced
-it.** Until 2026-12-25 this query answered `complete: false   roots: 1105
-truncated: 0   severed: 11`, and all eleven severed frontiers carried the same
+**All 3,112 are unix sockets.** Up to and including 0.7.0 this answer said `complete: true` with
+1,116 roots over 104,110 edges, and that was wrong. 842 of the roots were sockets
+that a process had read from, reported as if nothing came before them. The other
+2,270 had also been written to by the process that read them, so the answer took its
+own request for where the reply came from. 3,906 edges, or 6,368 with no collapse,
+were writes of that kind, and they are no longer in it. The nodes are the same
+7,296, so nothing it named was wrong. What was missing is whatever sent the data.
+
+**The verdict had moved once before.** Until 2026-12-25 this query answered
+`complete: false   roots: 1105   truncated: 0   severed: 11`, and all eleven severed frontiers carried the same
 reason, `EVENT_CREATE_OBJECT on Pipe`. Creating a pipe is not an edge this
 model can represent, so the drop was correct — but the event loses no
 causality, because the fork edge already carries the link between the
-processes sharing the pipe, and marking its endpoints severed understated an
-answer that was in fact whole. The adapter now counts that drop without
+processes sharing the pipe, so marking its endpoints severed was wrong. The adapter now counts that drop without
 attributing it, and the eleven frontiers became the eleven additional roots:
 1,105 to 1,116, which is the same eleven nodes restated as "nothing came
-before" rather than "what came before is unknown". Nothing here is damaged
-input, and nothing here is missing. That last claim rests on the fork-edge
-premise: if a created pipe does lose causality, this answer only looks complete
+before" rather than "what came before is unknown". Those eleven are among the 274
+roots today. That they are roots rests on the fork-edge premise: if a created pipe
+does lose causality, they only look like the start
 ([Limitations](limitations.md), "Pipe creation is not an edge").
 
 The 1m37s wall clock for 13.9M records is one observation on one machine, taken
@@ -646,6 +662,7 @@ moved roots, severed and `complete`, which the dated row records:
 | `duplicate edges` reported | 5,104,753 | 5,104,753 |
 | `why path:/tmp/vUgefal`: nodes / roots / severed / `complete` | 7,296 / 1,105 / 11 / false | 7,296 / 1,105 / 11 / false |
 | ^ as of 2026-12-25 | 7,296 / 1,116 / 0 / true (inferred, not measured) | 7,296 / 1,116 / 0 / true |
+| ^ after 0.7.0, both measured | 7,296 / 274 / 3,112 / false | 7,296 / 274 / 3,112 / false |
 | edges in that closure | 280,584 | 104,110 |
 | source offsets across those edges | 280,584 | 280,584 |
 
