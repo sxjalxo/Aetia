@@ -117,6 +117,14 @@ the address the implant called back to, taken backward and forward.
 
 Both together took under 4 seconds.
 
+**Built again after unix sockets were linked,** later the same day, from the same 24
+files: 3,303,535 nodes and 22,493,246 edges, with 101,902,021 events mapped and
+133,228,155 unsupported. The snapshot is 1,873,111,696 bytes. The build took 33
+minutes with other work on the machine, and peaked at 10,108 MiB; the peak of the
+earlier build was not measured. The two scenarios give the same recall over 267,569
+and 193,007 nodes, 0.3% and 0.2% more, and the first attack is still answered in 7
+nodes and complete. The figures below are from the earlier build.
+
 - **The first attack is answered in 7 nodes and is complete.** `why
   addr:4.21.51.250:80` gives the POST, the implant's server, the nginx worker and
   its callback, with nothing severed. The 266,783 above is not that attack.
