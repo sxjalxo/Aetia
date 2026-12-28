@@ -219,9 +219,9 @@ No graph library, no database, no async runtime.
 
 Every kind also has `host`, the machine the entity was recorded on. Under CDM20 it
 comes from the record's envelope and has the name the trace's `Host` record gives;
-under CDM18 every node gets it when the input names exactly one host. It is absent
-where the log does not say. A host has the log's id for it when no name can be used:
-none is given, it is empty or longer than 255 bytes, it holds a control character,
+under CDM18 every node gets it when the input names exactly one host. Under Sysmon it is
+the record's `Computer` (Appendix D). It is absent where the log does not say. Under CDM
+a host has the log's id for it when no name can be used: none is given, it is empty or longer than 255 bytes, it holds a control character,
 another host has it too, ignoring case, or it is another host's id.
 
 The enum is closed deliberately. Source record types that do not map are
@@ -4562,8 +4562,9 @@ them rather than collapsing them.
 A node marked `[severed frontier]` is where an explanation stops because
 something that would have continued it is missing. The reason beside it is the drop
 reason, so "Reading the drop breakdown" says whether it is an expected gap or
-damage. The exception is `a unix socket whose other side the log does not name`,
-where nothing was dropped and there is nothing to investigate. `--fail-on-truncated` exits 3 for this as well as for a
+damage. The exceptions are `a unix socket whose other side the log does not name` and,
+from Sysmon, `a process whose GUID the log does not give`, where nothing was dropped and
+there is nothing to investigate. `--fail-on-truncated` exits 3 for this as well as for a
 budget cap.
 
 ### 5. Record the result
@@ -5704,15 +5705,32 @@ it becoming `Malformed`, and not read in a second shape.
 | Kind | Key |
 |---|---|
 | `Process` | `ProcessGuid` |
-| `File` | the path, ASCII-lowercased |
-| `User` | the account name, ASCII-lowercased |
-| `NetworkEndpoint` | address and port; address alone if the port is absent or unusable |
+| `Process`, all-zero GUID | the machine, the event time, the record number, and whether it is the parent |
+| `File` | the machine and the path, both ASCII-lowercased |
+| `User` | the machine and the account name, both ASCII-lowercased |
+| `NetworkEndpoint` | the machine, address and port; without the port if it is absent or unusable |
 
 `ProcessGuid` is a unique process key, so unlike auditd (§12.3) a process id here
-is not synthesised from a pid and a guess about reuse. Files and users have no
-id in the source and are keyed by name. Windows paths are case-insensitive, so
-the fold is deliberate. D.8, limit 5 records an attribute-conflict rise on the
-real run and says its cause is unresolved.
+is not synthesised from a pid and a guess about reuse.
+
+**The one exception is the all-zero GUID,** which Sysmon writes for a process it
+cannot identify, most often a parent. It names nobody, so taking it as a key would
+join every such process of every machine: the real file has two, pids 836 and 1216.
+Each is a node of its own, severed on both sides, because what started it and what
+else it did may be in the log under the GUID it really has.
+
+**The machine is `System/Computer`,** the one that recorded the event. A log can be
+forwarded from several, and a path, an account or a peer address means something else
+on each, so joining them would explain one machine's activity by another's. An endpoint
+is included because a peer that two machines both spoke to would otherwise carry one's
+`Connect` to the other's `Accept`. The machine is always part of the key, so that an id
+does not depend on what else was read. Its name is shown as first spelled. A record
+without one is keyed by name alone, and one whose name is longer than 255 bytes or
+holds a control character is treated so too, and counted as a dropped value.
+
+Files and users have no id in the source and are keyed by name. Windows paths are
+case-insensitive, so the fold is deliberate. It is in the key alone, so a path spelled in
+two cases is one file, and the two spellings can still conflict (D.8, limit 5).
 
 An endpoint with no usable port is the one weak key. It is recorded as weakly
 keyed instead of being passed off as the full key, because every port of that
@@ -5798,12 +5816,13 @@ accepted and not applied would let a caller believe the build was bounded.
 
 The summary is the drop-accounting report, read the same way as the other two
 (§5). Its `unsupported:` line names each unsupported event ID with its count.
-The snapshot's source is `sysmon`, its adapter version `sysmon-0.1`, and the
+The snapshot's source is `sysmon`, its adapter version `sysmon-0.2`, and the
 fidelity line is declared, so a zero on it is a measurement and not a gap in
 what was reported. The `severed nodes` and `unattributable drops` figures are
-different: the adapter reports no attributions (its `touched` list is always
-empty, which the `Source` contract permits), so both are always zero on a Sysmon
-snapshot and are not evidence that no edge was lost.
+different: no drop is attributed to an entity (the `touched` list is always empty,
+which the `Source` contract permits), so `unattributable drops` is always zero, and
+`severed nodes` counts only the processes the log gives an all-zero GUID. Neither is
+evidence that no edge was lost.
 
 ### D.7 The real run
 
@@ -5811,7 +5830,8 @@ snapshot and are not evidence that no edge was lost.
 records, 22 nodes and 29 edges, nothing dropped, malformed or unreadable, 37
 records unsupported by declaration, fidelity zero on every axis. It confirms the
 event-11 `TargetFilename` field name and the event-1 field names against real
-records, and recorded attribute conflicts (D.8, limit 5, gives their status).
+records. Built again with adapter version `sysmon-0.2` it has 23 nodes, because two
+unidentified parents are no longer one.
 
 It does **not** give recall or precision, because the corpus has technique
 names and no ground-truth entity labels, and it does **not** close the "second
@@ -5841,22 +5861,11 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    and not the local socket. It is **not** a dropped value: `values_dropped`
    counts values the adapter read and could not convert, and the local side is
    never read.
-5. **The attribute-conflict count rose from 1 to 2 and its cause is
-   unresolved.** The rise coincided with event 11 producing File nodes. It was
-   not a File-node merge: File nodes went 5 to 10 over exactly five event-11
-   records, one new node each, where a merge would have given 9. Process stayed
-   at 10, so every event-11 process was already known from event 1, and event 11
-   re-asserts `exe_path` from `Image` on that existing node; a casing difference
-   between that `Image` and event 1's `ParentImage` would conflict there, and the
-   case fold does not touch it. Event 11 also re-asserts `pid`, and attribute
-   merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the conflicting
-   attribute need not be `exe_path`. That is a candidate and not a finding:
-   `inspect` can now name the attribute and show the discarded value, but this
-   run was built at format 8 and has not been rebuilt since, so the cause
-   is unresolved. Rebuilding it at the current format and reading the named
-   attribute would settle it — stated without a number, because naming one
-   is what let this sentence and its twin in `limitations.md` both go stale. A later rise should be investigated, not dismissed, and that is
-   now cheap.
+5. **A path spelled in two cases is an attribute conflict.** Event 1 gave one parent as
+   `C:\Users\Public\test.tmp` and event 11 gave the same process as
+   `c:\Users\Public\test.tmp`. The key folds case and an attribute does not, so the one
+   read first, here event 11's, is kept and the other is counted. The real run has one such conflict. It had a
+   second, a pid, which was two parents with an all-zero GUID merged into one (D.3).
 6. **The reader is tested over files this project wrote.** No real `.evtx` may be
    committed (D.1), so the tests share this project's reading of the format. Its
    behaviour on a real file rests on one run.
@@ -5867,7 +5876,10 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    records of the real file are 74% of its records. A graph built from this
    adapter is the process, file-create and network subset of what happened,
    and says so in its `unsupported:` line.
-9. **The severance figures are structurally zero.** The adapter reports no
-   attributions, so `severed nodes` and `unattributable drops` read 0 on every
-   Sysmon snapshot, whatever was lost. They must not be read as evidence that no
-   edge was lost; 37 of the real run's 50 records were unsupported.
+9. **The severance figures say nothing of what was dropped.** No drop is attributed to
+   an entity, so `unattributable drops` reads 0 on every Sysmon snapshot and `severed
+   nodes` counts only processes with an all-zero GUID. They must not be read as evidence
+   that no edge was lost; 37 of the real run's 50 records were unsupported.
+10. **The machines of a forwarded log are kept apart on built records only.** No real
+    log forwarded from several was available. Whether record numbers repeat between
+    machines in one is not known.

@@ -39,11 +39,19 @@ The build was made at `80e1ccf`.
               each of these; it did not decline to say)
     inputs: 1 -> rundll32_cmd_schtask.evtx (50 records)
 
-Both blocks above are the output of the format 8 build this run was made with. A
-later build reports its own `format version:` and appends named counts to the
-attribute-conflicts line; this run has not been re-measured since, so what that
-group would contain here is not known. The format was 9 when this paragraph was
-written and is 10 now, which is why it no longer names one.
+Both blocks above are the output of the format 8 build this run was made with.
+
+**Built again on 2026-12-28** at `a7c0a60`, snapshot format 11, adapter version
+`sysmon-0.2`:
+
+    nodes: 23   edges: 29
+    node kinds: Process 11   File 10   User 2
+    attribute conflicts: 1 (exe_path 1)
+    severed nodes: 2 (inbound 2, outbound 2)
+    hosts: 1 (MSEDGEWIN10: 23 nodes)
+
+Every other count is the same. The one node more and the one conflict fewer are the same
+change, explained below. All 50 records name the machine, `MSEDGEWIN10`.
 
 How the figures reconcile. `events seen` counts events, not records: one Sysmon
 process-create record yields three (Spawn, Exec, RunsAs). The 50 records are
@@ -69,7 +77,7 @@ rather than declining to say. Counters that exist and read zero on real data is
 the claim this adapter makes. It is a measurement over 13 mapped records, not a
 property of Sysmon logs.
 
-**The attribute-conflict count rose from 1 to 2, and the cause is unresolved.**
+**The attribute-conflict count rose from 1 to 2, and both causes are now known.**
 The same file was built before event 11 was mapped, at `532bad9`, and again
 after:
 
@@ -84,30 +92,24 @@ after:
 Every row reconciles: the five event-11 records left the unsupported bucket and
 became five Create edges and five File nodes, and no other count moved.
 
-The rise coincided with event 11 producing File nodes and re-asserting `Image`.
-The File-node count rules out a File-node merge: five event-11 records added
-exactly five File nodes (5 to 10), one new node each, where a merge would have
-given 9. Process nodes stayed at 10, so every event-11 process was already known
-from event 1. Event 11 re-asserts `exe_path` from its `Image` on those existing
-nodes, and attribute merging compares strings exactly, so an `Image` that
-differs in casing from the one event 1 recorded would conflict there; the path
-case fold does not touch process attributes. Event 11 also re-asserts `pid`, and
-attribute merging covers `pid`, `ppid`, `cmdline` and `start_ts` too, so the
-conflicting attribute need not be `exe_path`. That is a candidate consistent with
-the figures, not a finding. `inspect` can now name the attribute that conflicted
-and show the discarded value, but this run was built at format 8, before it
-could, and has not been rebuilt since, so the cause is unresolved. Rebuilding
-it at the current format and reading the named attribute would settle it —
-the third place this advice is written, after `design.md` and
-`limitations.md`, and all three had gone stale on the same number. A
-later rise in conflicts should be investigated and not dismissed, and the
-investigation is now cheap.
+The later build names the two attributes and the values discarded, and the records say
+where each came from:
 
-**The severance figures are not evidence.** `severed nodes: 0` and
-`unattributable drops: 0` are structural zeros: the adapter reports no
-attributions, so they read 0 on every Sysmon snapshot, here with 37 of 50 records
-unsupported. Unlike the fidelity line, which was declared, these must not be read
-as a measurement that no edge was lost.
+- **The one that was there before is a pid, and it was a fault.** Sysmon could not
+  identify the parent in two of the eight process creates and gave both an all-zero
+  GUID, with pids 836 and 1216. The adapter took that GUID as a key and made them one
+  process, so `descendants` of one listed what the other had started. From `sysmon-0.2`
+  each is a process of its own, and an answer that stops at one says it is incomplete.
+- **The one event 11 added is a spelling.** Event 1 gives a parent's image as
+  `C:\Users\Public\test.tmp` and event 11 gives the same process
+  `c:\Users\Public\test.tmp`. The key folds case and an attribute does not, so this
+  one is still counted.
+
+**The severance figures are not evidence.** No drop is attributed to an entity, so
+`unattributable drops` reads 0 on every Sysmon snapshot, here with 37 of 50 records
+unsupported, and `severed nodes` counts only the processes with an all-zero GUID.
+Unlike the fidelity line, which was declared, these must not be read as a measurement
+that no edge was lost.
 
 ## What it does not establish
 

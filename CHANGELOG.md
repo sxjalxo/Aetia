@@ -22,10 +22,24 @@ saying which was which.
 - **`aetia inspect` lists the hosts** with the number of nodes on each.
 - **Every format says the host.** Text does so only when the snapshot holds two or more,
   so an answer from a trace of one machine prints as before.
-- **CADETS only.** auditd and Sysmon nodes have no host yet.
+- **CADETS and Sysmon.** auditd nodes have no host yet.
+
+**Build Sysmon logs again and distrust what 0.8.0 and earlier said of them** in two cases,
+where unrelated activity was joined and an answer could give a false explanation:
+
+- **A log forwarded from several machines.** A file, an account and a peer address were one
+  node for all of them. Each now belongs to the machine that recorded it. This was tested
+  on built records, since no real forwarded log was available.
+- **A process Sysmon could not identify.** It writes an all-zero GUID for one, most often a
+  parent, and all of them were one process. On the one real file read, two parents were
+  merged and each was given what the other had started. Each is now a node of its own, and
+  an answer that stops at one says `complete: false`, with the reason `a process whose GUID
+  the log does not give`.
 
 What a consumer must act on:
 
+- **Sysmon entity ids change once,** except those of processes with a GUID. The adapter
+  version is `sysmon-0.2`.
 - **A snapshot from 0.8.0 or earlier is refused.** Build it again from the log.
 - **Query JSON 7** has `query.host`, the `--host` given or `null`, and `host` on every
   node, `null` where the log does not say.
