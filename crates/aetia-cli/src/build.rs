@@ -578,18 +578,24 @@ fn render_auditd_counts(a: AuditdCounts) -> String {
         "path-only files: {}   pid generations: {}",
         a.weakly_keyed_entities, a.pid_generations
     );
-    // Sizes of the two structures that grow for the life of the read and are
-    // never pruned. A file read bounds them by its own length; a follow or a
-    // stream does not, so these are what an operator watches. `reopened
-    // serials` above counts events and tracks neither: a log where no serial
-    // returns reports zero reopens while the closed set keeps growing. The
-    // set holds DISTINCT serials displaced by a later group, so it trails the
-    // group count by the one group the end of input closes, and a repeated
-    // serial adds nothing -- it is a memory figure, not a second group count.
+    // Sizes of what is kept for the life of the read and never pruned. A file
+    // read bounds them by its own length; a follow or a stream does not. The
+    // serials are kept as unbroken ranges, so the ranges are the memory
+    // figure: a second one means a gap in the serials. `reopened serials`
+    // above counts events and tracks neither. The set holds DISTINCT serials
+    // displaced by a later group, so it trails the group count by the one
+    // group the end of input closes, and a repeated serial adds nothing.
     let _ = writeln!(
         s,
-        "retained: closed serials: {}   drop reasons: {}",
-        a.closed_serials, a.drop_reasons
+        "retained: closed serials: {} in {} {}   drop reasons: {}",
+        a.closed_serials,
+        a.closed_ranges,
+        if a.closed_ranges == 1 {
+            "range"
+        } else {
+            "ranges"
+        },
+        a.drop_reasons
     );
     match (a.first_ts, a.last_ts) {
         (Some(first), Some(last)) => {
@@ -1586,6 +1592,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             // Two groups closed, and the gap group contributed the one
             // reason, so the retained line has something to show.
             closed_serials: 2,
+            closed_ranges: 1,
             drop_reasons: 1,
             assumed_records: 0,
             weakly_keyed_entities: 0,
@@ -1785,9 +1792,14 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     fn the_retained_sizes_are_reported() {
         let s = render_auditd_counts(auditd_counts());
         assert!(
-            s.contains("retained: closed serials: 2   drop reasons: 1\n"),
+            s.contains("retained: closed serials: 2 in 1 range   drop reasons: 1\n"),
             "{s}"
         );
+        let s = render_auditd_counts(AuditdCounts {
+            closed_ranges: 2,
+            ..auditd_counts()
+        });
+        assert!(s.contains("closed serials: 2 in 2 ranges   drop"), "{s}");
     }
 
     #[test]

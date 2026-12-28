@@ -38,6 +38,12 @@ snapshots must be rebuilt rather than converted.
 - **`--strict` refuses an auditd log with any line that is not a record,** as it already did
   for a damaged CADETS or Sysmon record. Such a build used to succeed.
 
+- **Following an auditd log takes less memory.** `--follow` and stdin kept the serial of
+  every finished event, about 51 MiB for a million. They are now kept as unbroken ranges, of
+  which each of two real logs forms one. Four million events that add nothing to the graph
+  take 6 MiB where they took 210. Every count is still exact, and snapshots do not change.
+  The build report prints `closed serials: N in R ranges`, so a script that reads that line
+  must change, and `AuditdCounts` has a new field, `closed_ranges`.
 - **An evaluation label can name its host.** An anchor or an entity takes `"host": "NAME"`
   and is then looked for on that machine alone, as with `--host`. One selector on two hosts
   is two labels. A host the snapshot does not have leaves the scenario unevaluated, and

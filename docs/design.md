@@ -5641,23 +5641,19 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    and `res=` pairs — 118 of 118 contain spaces and key-like tokens — so the scan
    skips quoted spans and the `USER_*` refusal check reads `res` by a second
    lookup *inside* the extracted `msg`.
-6. **Two structures grow without bound.** The grouper's set of closed serials
-   holds one entry per **distinct serial** of each machine it has seen (31,893 on the capture,
-   against 32,236 groups) and the
-   drop-reason map's cardinality is bounded only by the input line count. Both are
-   accepted for a read build: the whole file is resident by design, so neither
-   can amplify beyond a constant factor of memory already committed, and
-   bounding the serial set would make `reopened serials` inexact. Under
-   `--follow` or over a stream the input is not resident and the premise lapses
-   for the serial set: either can run indefinitely, so that ceiling is
-   reachable. The report's `retained:` line prints the size of the serial set
-   and of the reason map, so the growth is visible while the read runs;
-   neither is bounded, since bounding the set is the trade above. `reopened
-   serials` is a different measurement and no proxy for the size, in either
-   direction: serials that never repeat give zero reopens while the set grows,
-   and interleaved serials give more reopens than the set has entries. The
-   reason map stays unbounded in cardinality; `map.rs` bounds the values
-   interpolated into a reason.
+6. **What is kept for the life of a read is not bounded.** The drop-reason map's
+   cardinality is bounded only by the input line count; `map.rs` bounds the values
+   interpolated into a reason. The serials of closed groups are kept for each
+   machine, so that `reopened serials` is exact, as the unbroken ranges they form.
+   The kernel numbers events in turn, so the 31,893 distinct serials of the capture
+   are one range, and never more than three on the way. An earlier version kept
+   one entry for each serial, on the belief that a bound had to cost the exact count.
+   That took 51 MiB for a million events under `--follow` or over a stream, where the
+   input is not resident and can run indefinitely. A log with a gap after every serial
+   still costs an entry for each. The report's `retained:` line prints the serials, the
+   ranges and the size of the reason map. `reopened serials` is a different
+   measurement and no proxy for any of them: serials that never repeat give zero
+   reopens, and interleaved serials give more reopens than there are serials.
 7. **`AuditdCounts` describes however much of the iterator was consumed**, with
    `drained` saying whether that was all of it. A partially consumed pass is
    internally consistent — `mapped + gaps + damaged == groups` still holds — so

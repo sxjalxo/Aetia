@@ -5,7 +5,8 @@
 //! machine has a group of its own open and only its own lines end it.
 
 use crate::parse::parse_line;
-use std::collections::{HashMap, HashSet};
+use crate::ranges::Ranges;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub struct Record {
@@ -50,6 +51,10 @@ struct Machine {
     name: Option<Arc<str>>,
     /// The group its lines are going to, and how many were opened before it.
     open: Option<(u64, Group)>,
+    /// The serials of the groups it has finished with. The kernel numbers
+    /// events in turn, so they form few ranges however long the log is: one,
+    /// and never more than three on the way, in each of two real captures.
+    closed: Ranges,
 }
 
 #[derive(Default)]
@@ -60,18 +65,6 @@ pub struct Grouper {
     /// The machine of the line before, which is most often that of the next.
     latest: usize,
     opened: u64,
-    // Known limitation, accepted: this holds one entry per serial ever seen,
-    // so it grows without bound. At the measured 31,893 serials that is
-    // trivial; on a multi-gigabyte log it is millions of entries. A bounded
-    // structure (a window or a filter) would cap memory but would make the
-    // reopened count inexact, and that count is what makes the cost of
-    // closing groups early visible. The accuracy was chosen over the bound.
-    // A follow makes that ceiling reachable in a way a file read never did,
-    // since a followed log can run indefinitely. The size IS reported --
-    // the build report's `retained:` line -- because reporting it costs
-    // none of the accuracy a bound would. `reopened serials` is a different
-    // count and does not track it, in either direction.
-    closed: HashSet<(usize, u64)>,
     unparseable: u64,
     reopened: u64,
 }
@@ -103,6 +96,7 @@ impl Grouper {
             self.machines.push(Machine {
                 name: name.map(Arc::from),
                 open: None,
+                closed: Ranges::default(),
             });
         }
         self.latest
@@ -124,7 +118,8 @@ impl Grouper {
             rest: l.rest.to_string(),
         };
         let machine = self.number(l.node);
-        match &mut self.machines[machine].open {
+        let Machine { open, closed, .. } = &mut self.machines[machine];
+        match open {
             Some((_, g)) if g.serial == l.serial => {
                 g.records.push(record);
                 Push::Buffered
@@ -134,7 +129,7 @@ impl Grouper {
                 // group rather than reopening the old one: holding groups
                 // open to end of input would be unbounded, and 1.1% of real
                 // serials are non-contiguous.
-                if self.closed.contains(&(machine, l.serial)) {
+                if closed.contains(l.serial) {
                     self.reopened += 1;
                 }
                 let group = Group {
@@ -147,7 +142,7 @@ impl Grouper {
                 self.opened += 1;
                 let done = open.replace((self.opened, group));
                 if let Some((_, d)) = &done {
-                    self.closed.insert((machine, d.serial));
+                    closed.insert(d.serial);
                 }
                 match done {
                     Some((_, d)) => Push::Completed(d),
@@ -183,18 +178,19 @@ impl Grouper {
     /// How many serials the closed set holds: DISTINCT serials of one machine
     /// displaced by a later group. The group the end of input closes never
     /// reaches the set, so this trails the group count by one for each machine
-    /// with a group open there, and a serial seen twice adds nothing. It measures the
-    /// set, not the groups, which is the point: the set is what occupies
-    /// memory, and it grows for the life of the read and is never pruned.
+    /// with a group open there, and a serial seen twice adds nothing.
     ///
     /// `reopened_groups` does NOT track it: that counts reopen events, so a
     /// log where no serial ever returns reports zero reopens while this set
-    /// holds an entry for every group it closed. Reporting the size does not
-    /// bound it -- bounding would make the reopened count inexact, which is
-    /// the trade the field above records -- but it does let an operator
-    /// following a log indefinitely see the growth instead of inferring it.
+    /// holds every group it closed.
     pub fn closed_serials(&self) -> u64 {
-        self.closed.len() as u64
+        self.machines.iter().map(|m| m.closed.len()).sum()
+    }
+
+    /// How many unbroken ranges those serials form. This is what occupies
+    /// memory: it grows with the gaps in a log and not with its length.
+    pub fn closed_ranges(&self) -> u64 {
+        self.machines.iter().map(|m| m.closed.ranges()).sum()
     }
 }
 
@@ -434,5 +430,16 @@ mod tests {
         assert_eq!(groups.len(), 5);
         assert_eq!(g.reopened_groups(), 1, "only the last goes back to one");
         assert_eq!(g.closed_serials(), 3);
+        assert_eq!(g.closed_ranges(), 2, "a run of its own for each machine");
+    }
+
+    /// What is kept does not grow with the length of the log.
+    #[test]
+    fn a_long_unbroken_log_keeps_one_range() {
+        let mut g = Grouper::new();
+        for serial in 1..=10_000 {
+            g.push(&format!("type=SYSCALL msg=audit(1.0:{serial}): pid=5"));
+        }
+        assert_eq!((g.closed_serials(), g.closed_ranges()), (9_999, 1));
     }
 }

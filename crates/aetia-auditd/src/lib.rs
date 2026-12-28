@@ -23,6 +23,7 @@ pub mod group;
 pub mod identity;
 pub mod map;
 pub mod parse;
+mod ranges;
 pub mod source;
 pub mod stream;
 

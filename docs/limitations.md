@@ -787,33 +787,30 @@ Stated here rather than discovered later.
   a memory guard, and no auditd line comes near it. A read build has no line
   bound at all.
 - **A follow or a stream can reach a memory ceiling that a file read never
-  could, and the report does not show it coming.** The grouper keeps a set of
-  closed serials that grows with every distinct serial, the drop-reason map
+  could.** The graph grows with what the log holds. Beside it, the drop-reason map
   grows with the number of distinct reasons, and the identity table keeps a set
   of weakly keyed `EntityId`s that grows with every distinct path-keyed file —
   the set `weakly_keyed_entities` is the size of, which must hold every id it
   has issued for the count to mean distinct entities rather than fallback uses.
-  All three were accepted because a file read keeps the whole input resident
+  Both were accepted because a file read keeps the whole input resident
   anyway. A follow or a stream can run indefinitely, since nothing in the input
-  bounds it, so the ceiling is now reachable.
+  bounds it, so the ceiling is reachable.
 
-  **The growth is now observable, and bounding it is still refused.** The
-  build report prints `retained: closed serials: N   drop reasons: M`, the
-  sizes of two of the three, beside the `path-only files` line that was
-  already the size of the third. Reporting a size costs nothing a bound would
-  cost: bounding the closed set would make `reopened serials` inexact, and
-  that count is what makes the price of closing groups early visible, so the
-  accuracy is still chosen over the bound. What changes is that an operator
-  following a log need no longer infer the growth.
+  The serials of finished groups are also kept, so that `reopened serials` is exact.
+  They are kept as unbroken ranges, one for each gap in a machine's serials and one
+  more. Two real captures of 31,893 and 36,777 serials form one range each. A log
+  filtered so that most serials are missing still costs a range for nearly every one.
 
-  `reopened serials` was never a proxy for it and the two move independently
-  in both directions. It counts reopen EVENTS, one per time a serial returns
+  The build report prints `retained: closed serials: N in R ranges   drop reasons: M`,
+  beside the `path-only files` line that is the size of the identity table's set.
+  `reopened serials` is no proxy for N, and the two move independently in both
+  directions. It counts reopen EVENTS, one per time a serial returns
   after its group closed, so a log whose serials never repeat reports zero
-  reopens while the set grows with every group; two serials interleaving
-  report a reopen per alternation while the set stays at two. Both directions
-  are pinned by tests in `group.rs`. The set holds DISTINCT serials displaced
+  reopens while N grows with every group; two serials interleaving
+  report a reopen per alternation while N stays at two. Both directions
+  are pinned by tests in `group.rs`. N counts DISTINCT serials displaced
   by a later group, so it also trails the group count by the one group of each
-  machine that the end of input closes -- it measures memory, not groups.
+  machine that the end of input closes.
 - **The three fidelity counters are three facts in three units, and are never
   summed.** A snapshot records `values_dropped` (source attribute values the
   adapter read, could not convert, and discarded, per value: for CADETS the
