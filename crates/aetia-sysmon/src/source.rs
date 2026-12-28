@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use aetia_model::{Attribution, Event, Fidelity, FidelityError, Source, SourceError};
+use aetia_model::{Attribution, Event, Fidelity, FidelityError, Severed, Source, SourceError};
 
 use crate::entity::Identities;
 use crate::events::{map_record, record_id, Mapped};
@@ -208,9 +208,19 @@ impl Source for SysmonSource {
         }
     }
 
-    /// None: every edge here is one record, which names both its ends.
+    /// Every edge here is one record, which names both its ends, except that
+    /// Sysmon may not know which process an end is. What started that one, and
+    /// what else it did, may be in the log under its real GUID and cannot be
+    /// linked.
     fn severed(&self) -> impl Iterator<Item = (Attribution, &'static str)> {
-        std::iter::empty()
+        let reason = "a process whose GUID the log does not give";
+        self.ids.unidentified().map(move |entity| {
+            let side = Attribution {
+                entity,
+                severed: Severed::Both,
+            };
+            (side, reason)
+        })
     }
 
     fn fidelity(&self) -> Result<Fidelity, FidelityError> {

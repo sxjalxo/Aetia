@@ -6,11 +6,11 @@
 //! File delete (23, 26) is not mapped: its field names are unconfirmed, and a
 //! wrong name reads absent without firing any counter.
 
-use aetia_model::{EdgeKind, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
+use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::entity::Identities;
+use crate::entity::{Identities, Role};
 
 /// What one record became.
 #[derive(Debug)]
@@ -168,11 +168,11 @@ fn computer(r: &Value, ids: &mut Identities) -> Option<Arc<str>> {
 
 fn process_ref(
     host: &Option<Arc<str>>,
-    guid: &str,
+    id: EntityId,
     pid: Option<u32>,
     image: Option<&str>,
 ) -> EntityRef {
-    let mut e = EntityRef::new(Identities::process(guid), NodeKind::Process);
+    let mut e = EntityRef::new(id, NodeKind::Process);
     e.attrs.host = host.clone();
     e.attrs.pid = pid;
     e.attrs.exe_path = image.map(str::to_owned);
@@ -227,11 +227,13 @@ fn map_create(
     let pid = counted_number::<u32>(data, "ProcessId", ids);
     let ppid = counted_number::<u32>(data, "ParentProcessId", ids);
 
-    let mut child = process_ref(&host, guid, pid, Some(image));
+    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process);
+    let mut child = process_ref(&host, id, pid, Some(image));
     child.attrs.cmdline = text(data, "CommandLine").map(str::to_owned);
     child.attrs.ppid = ppid;
     child.attrs.start_ts = Some(ts);
-    let parent = process_ref(&host, parent_guid, ppid, text(data, "ParentImage"));
+    let id = ids.process_at(parent_guid, host.as_deref(), ts, offset, Role::Parent);
+    let parent = process_ref(&host, id, ppid, text(data, "ParentImage"));
     let mut file = EntityRef::new(Identities::file(host.as_deref(), image), NodeKind::File);
     file.attrs.path = Some(image.to_owned());
     file.attrs.host = host.clone();
@@ -277,7 +279,8 @@ fn map_connect(
     let pid = counted_number::<u32>(data, "ProcessId", ids);
     let port = counted_number::<u16>(data, port_field, ids);
 
-    let proc = process_ref(&host, guid, pid, text(data, "Image"));
+    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process);
+    let proc = process_ref(&host, id, pid, text(data, "Image"));
     let mut ep = EntityRef::new(
         ids.endpoint(host.as_deref(), addr, port),
         NodeKind::NetworkEndpoint,
@@ -315,7 +318,8 @@ fn map_file_create(
     let host = computer(r, ids);
     let pid = counted_number::<u32>(data, "ProcessId", ids);
 
-    let proc = process_ref(&host, guid, pid, text(data, "Image"));
+    let id = ids.process_at(guid, host.as_deref(), ts, offset, Role::Process);
+    let proc = process_ref(&host, id, pid, text(data, "Image"));
     let mut file = EntityRef::new(Identities::file(host.as_deref(), target), NodeKind::File);
     file.attrs.path = Some(target.to_owned());
     file.attrs.host = host.clone();
@@ -841,6 +845,99 @@ mod tests {
             .remove("User");
         assert!(matches!(map_record(&r, ids), Mapped::Malformed { .. }));
         assert_eq!(ids.values_dropped(), 0);
+    }
+
+    const NIL: &str = "{00000000-0000-0000-0000-000000000000}";
+
+    /// A process start whose own and parent GUIDs and parent pid are these.
+    fn started(guid: &str, parent: &str, ppid: u64) -> serde_json::Value {
+        let mut r = create(guid, 1000);
+        r["Event"]["EventData"]["ParentProcessGuid"] = serde_json::json!(parent);
+        r["Event"]["EventData"]["ParentProcessId"] = serde_json::json!(ppid);
+        r
+    }
+
+    fn numbered(n: u64, mut r: serde_json::Value) -> serde_json::Value {
+        r["Event"]["System"]["EventRecordID"] = serde_json::json!(n);
+        r
+    }
+
+    /// The parent and the child of a process start.
+    fn pair(r: &serde_json::Value, ids: &mut Identities) -> (EntityRef, EntityRef) {
+        let spawn = mapped_events(r, ids).remove(0);
+        (spawn.src, spawn.dst)
+    }
+
+    #[test]
+    fn two_unknown_parents_are_two_processes() {
+        let ids = &mut Identities::new();
+        let (a, _) = pair(&numbered(1, started(GUID, NIL, 836)), ids);
+        let (b, _) = pair(&numbered(2, started(GUID, NIL, 1216)), ids);
+        assert_ne!(a.id, b.id);
+        assert_eq!((a.attrs.pid, b.attrs.pid), (Some(836), Some(1216)));
+        assert_eq!(
+            a.attrs.exe_path.as_deref(),
+            Some("C:\\Windows\\explorer.exe")
+        );
+    }
+
+    #[test]
+    fn an_unknown_parent_is_not_its_unknown_child() {
+        let ids = &mut Identities::new();
+        let evs = mapped_events(&started(NIL, NIL, 900), ids);
+        assert_eq!(evs.len(), 3);
+        let child = evs[0].dst.id;
+        assert_ne!(evs[0].src.id, child);
+        assert_eq!((evs[1].dst.id, evs[2].dst.id), (child, child));
+        assert_eq!(ids.values_dropped(), 0);
+        assert_eq!(ids.assumed_records(), 0);
+        assert_eq!(ids.weakly_keyed_entities(), 0, "nothing merges");
+    }
+
+    #[test]
+    fn an_unknown_process_of_a_connection_or_a_file_is_one_of_its_own() {
+        let ids = &mut Identities::new();
+        let mut c = connection();
+        c["Event"]["EventData"]["ProcessGuid"] = serde_json::json!(NIL);
+        let mut f = file_create(serde_json::json!("C:\\x"));
+        f["Event"]["EventData"]["ProcessGuid"] = serde_json::json!(NIL);
+        let mut got = vec![Identities::process(NIL)];
+        for (n, r) in [(1, c.clone()), (2, c), (3, f.clone()), (4, f)] {
+            let id = mapped_events(&numbered(n, r), ids)[0].src.id;
+            assert!(!got.contains(&id), "record {n}");
+            got.push(id);
+        }
+    }
+
+    #[test]
+    fn an_unknown_process_keeps_its_identity_on_its_own_machine_only() {
+        let ids = &mut Identities::new();
+        let r = on("PC1", started(NIL, NIL, 900));
+        let (first, again) = (pair(&r, ids), pair(&r, ids));
+        assert_eq!((first.0.id, first.1.id), (again.0.id, again.1.id));
+        let elsewhere = pair(&on("PC2", started(NIL, NIL, 900)), ids);
+        assert_ne!(first.0.id, elsewhere.0.id);
+        assert_ne!(first.1.id, elsewhere.1.id);
+    }
+
+    #[test]
+    fn only_a_guid_of_zeros_identifies_nobody() {
+        let ids = &mut Identities::new();
+        for nil in [
+            NIL,
+            "00000000-0000-0000-0000-000000000000",
+            "00000000000000000000000000000000",
+        ] {
+            let (parent, _) = pair(&started(GUID, nil, 900), ids);
+            assert_ne!(parent.id, Identities::process(nil), "{nil}");
+        }
+        for known in [
+            "{00000000-0000-0000-0000-000000000001}",
+            "{10000000-0000-0000-0000-000000000000}",
+        ] {
+            let (parent, _) = pair(&started(GUID, known, 900), ids);
+            assert_eq!(parent.id, Identities::process(known), "{known}");
+        }
     }
 
     #[test]

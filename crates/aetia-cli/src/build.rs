@@ -1924,6 +1924,45 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     }
 
     #[test]
+    fn a_sysmon_build_keeps_two_unknown_parents_apart_and_says_what_is_missing() {
+        use aetia_fixtures::sysmon::{write_evtx, Field, Record};
+        use aetia_query::{default_observation_time, descendants, why, Budgets};
+        let start = |child: u8, pid: u32, ppid: u32| Record {
+            event_id: 1,
+            system_time: 1_767_225_600,
+            computer: None,
+            data: vec![
+                ("UtcTime", Field::Text("2026-01-01 00:00:00.000")),
+                ("ProcessGuid", Field::Guid([child; 16])),
+                ("ProcessId", Field::U32(pid)),
+                ("Image", Field::Text("C:\\x.exe")),
+                ("User", Field::Text("CORP\\a")),
+                ("ParentProcessGuid", Field::Guid([0; 16])),
+                ("ParentProcessId", Field::U32(ppid)),
+            ],
+        };
+        let d = tmp("sysmon_unknown_parents");
+        let log = d.join("in.evtx");
+        write_evtx(&log, &[start(1, 2000, 836), start(2, 3000, 1216)]).expect("fixture");
+        let out = d.join("out.aetia");
+        build(&[log], &out, SourceKind::Sysmon, BuildOptions::default()).expect("builds");
+        let g = aetia_graph::Graph::open(&out).expect("open");
+        let one = |pid| {
+            let found = g.nodes_by_pid(pid);
+            assert_eq!(found.len(), 1, "pid {pid}");
+            found[0]
+        };
+        let (parent, child, other) = (one(836), one(2000), one(3000));
+        one(1216);
+
+        let at = default_observation_time(&g, child);
+        let below = descendants(&g, parent, at, Budgets::unlimited());
+        assert!(below.contains_node(child));
+        assert!(!below.contains_node(other), "started by the other parent");
+        assert!(!why(&g, child, at, Budgets::unlimited()).complete);
+    }
+
+    #[test]
     fn a_sysmon_build_reports_what_a_record_lacked() {
         use aetia_fixtures::sysmon::{write_evtx, Field, Record};
         let time = ("UtcTime", Field::Text("2026-01-01 00:00:00.000"));

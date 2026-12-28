@@ -8,8 +8,12 @@
 //! A process is keyed on its GUID alone. Everything else is keyed within the
 //! machine that recorded it, because a log can be forwarded from several and a
 //! path or an account name means something else on each.
+//!
+//! The one exception to the GUID: Sysmon writes all zeros when it cannot say
+//! which process it means. Such a process is keyed within its machine on the
+//! one record that mentions it.
 
-use aetia_model::{Counted, EntityId};
+use aetia_model::{Counted, EntityId, Timestamp};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -50,6 +54,23 @@ fn within(domain: &str, host: Option<&str>, parts: &[&[u8]]) -> EntityId {
     EntityId(hash128(&format!("{domain}@host"), &keyed))
 }
 
+/// The part a process plays in its record. One record can name two processes
+/// without a GUID, and they are not the same one.
+#[derive(Clone, Copy)]
+pub(crate) enum Role {
+    /// The parent in a process start.
+    Parent,
+    /// The process the record is about.
+    Process,
+}
+
+/// Whether a GUID is the one Sysmon writes for a process it cannot identify:
+/// only zeros, once braces and hyphens are set aside.
+fn identifies_nobody(guid: &str) -> bool {
+    let mut digits = guid.chars().filter(|c| !matches!(c, '{' | '}' | '-'));
+    digits.next() == Some('0') && digits.all(|c| c == '0')
+}
+
 /// Identity issuing and the fidelity accounting that goes with it.
 #[derive(Default)]
 pub struct Identities {
@@ -57,6 +78,8 @@ pub struct Identities {
     /// Only an endpoint whose port was unusable lands here; a process never
     /// does, because its key is its GUID.
     weak: HashSet<EntityId>,
+    /// Ids issued to processes whose GUID the log does not give.
+    unidentified: HashSet<EntityId>,
     /// Values read but not convertible, counted per value.
     dropped: Counted,
     /// Records interpreted under a stated assumption.
@@ -72,8 +95,39 @@ impl Identities {
 
     /// A process is its `ProcessGuid`. Case is folded because a GUID is hex
     /// and its case carries no meaning; nothing else is normalised.
+    ///
+    /// A GUID is unique, with one exception: all zeros identifies nobody, and
+    /// the mapping does not key such a process through this.
     pub fn process(guid: &str) -> EntityId {
         EntityId(hash128("process", &[guid.to_ascii_lowercase().as_bytes()]))
+    }
+
+    /// The process a record names. One without a GUID gets an identity of its
+    /// own from where it is mentioned, so that it merges with no other, and
+    /// reading the same record again gives the same one.
+    pub(crate) fn process_at(
+        &mut self,
+        guid: &str,
+        host: Option<&str>,
+        ts: Timestamp,
+        record: u64,
+        role: Role,
+    ) -> EntityId {
+        if !identifies_nobody(guid) {
+            return Self::process(guid);
+        }
+        let id = within(
+            "process-unknown",
+            host,
+            &[&ts.0.to_be_bytes(), &record.to_be_bytes(), &[role as u8]],
+        );
+        self.unidentified.insert(id);
+        id
+    }
+
+    /// The processes issued an identity for want of a GUID.
+    pub(crate) fn unidentified(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.unidentified.iter().copied()
     }
 
     /// Windows paths and account names are case-insensitive, so case is
