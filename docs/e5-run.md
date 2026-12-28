@@ -61,11 +61,11 @@ result is the same, 7 of 7 in 1 of 4 scenarios.
 
 ## What is still not read
 
-- **Unix sockets.** CADETS reports a connected unix socket as a file of type
-  `FILE_OBJECT_UNIX_SOCKET`, and its two sides are not linked. 170,387 sends,
-  receives, connects and accepts on files are counted as unsupported and mark the
-  process severed. Reads and writes are edges, and after 0.7.0 an answer that stops
-  at a socket says it is incomplete.
+- **Unix sockets, in part.** CADETS reports a connected unix socket as a file of type
+  `FILE_OBJECT_UNIX_SOCKET`. After 0.7.0 a message is followed to whoever received it
+  if the kernel numbered it, and those here all went to `syslogd`. A connection made
+  with `connect` and `accept` is not, and an answer that stops at one says it is
+  incomplete.
 - **`EVENT_FLOWS_TO`,** 246,646 of them, each naming the same object twice.
 - **The rest of the unsupported events** are mostly opens, closes, seeks and
   process changes, which describe access and not influence.
@@ -116,6 +116,14 @@ the address the implant called back to, taken backward and forward.
 | Result size | 266,783 nodes | 192,624 nodes |
 
 Both together took under 4 seconds.
+
+**Built again after unix sockets were linked,** later the same day, from the same 24
+files: 3,303,535 nodes and 22,493,246 edges, with 101,902,021 events mapped and
+133,228,155 unsupported. The snapshot is 1,873,111,696 bytes. The build took 33
+minutes with other work on the machine, and peaked at 10,108 MiB; the peak of the
+earlier build was not measured. The two scenarios give the same recall over 267,569
+and 193,007 nodes, 0.3% and 0.2% more, and the first attack is still answered in 7
+nodes and complete. The figures below are from the earlier build.
 
 - **The first attack is answered in 7 nodes and is complete.** `why
   addr:4.21.51.250:80` gives the POST, the implant's server, the nginx worker and

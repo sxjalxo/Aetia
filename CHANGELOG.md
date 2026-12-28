@@ -34,6 +34,24 @@ For library callers, `Source` has a new required method, `severed`. A caller tha
 feeds a `GraphBuilder` itself has to pass each item to `note_severed` after the last
 event, as `aetia build` does.
 
+**What one process sends another over a unix socket is followed, where CADETS says
+who received it.** It says so in two ways: the kernel numbers a message and puts the
+number on both the send and the receive, and the call that makes a pair of sockets
+names both. Sends and receives on a unix socket are now edges, and a send leads to
+the socket its receiver reads from. A connection made with `connect` and `accept`
+has neither, so it still stops the answer.
+
+- **No link is a guess.** A number has to be sent once, received once and not before
+  it was sent, on one host, by two processes the trace defines. Across all 24 E5 files
+  read, no number was used twice in 744,872.
+- **Expect larger answers through a logger.** Every numbered message measured went to
+  `syslogd`, so what it wrote now depends on whoever had logged by then. On E3
+  `why path:/tmp/vUgefal` goes from 7,296 nodes to 21,327 and is still
+  `complete: false`. A typical answer hardly changes: over 150 sampled files, processes
+  and addresses the median goes from 1,163 nodes to 1,165.
+- **Both evaluations find the same labels,** E3 over 21,332 nodes in place of 7,301.
+- **Fewer events are unsupported:** 39,172 fewer on E3.
+
 No document version moves.
 
 ## 0.7.0 — 2026-12-28

@@ -9,9 +9,10 @@ Stated here rather than discovered later.
   are reported under [What it costs on the real trace](e3-run.md), with the
   machine stated, because a timing figure without its machine is not a
   measurement. Ingest ran at 62,850 mapped events/sec and 30.0 MB/s with a
-  1,333.5 MiB peak, and a `why` over 7,296 nodes takes 113 ms end to end as text
-  on a default build with no depth budget. As JSON it takes 1.05 s, because the
-  document is 32 MB.
+  1,333.5 MiB peak, and a `why` over 7,296 nodes took 113 ms end to end as text
+  on a default build with no depth budget. As JSON it took 1.05 s, because the
+  document was 32 MB. That answer has since grown to 21,327 nodes, and takes 278 ms
+  as text.
 
   **What that is not:** a benchmark claim about Aetia in general, a comparison
   against any other system, or a figure anyone should plan capacity from. It is
@@ -528,20 +529,23 @@ Stated here rather than discovered later.
   An unnamed pipe or socket pair is two nodes, one for each direction, and an
   event naming the channel itself fits neither. 11 of the 9,841,665 events in
   [the E5 run](e5-run.md) are like this.
-- **A unix socket that CADETS reports as a file is not followed.** A connected
-  unix socket is a `FileObject` of type `FILE_OBJECT_UNIX_SOCKET`, and this adapter
-  does not link its two sides, so what one process sends is not matched to who
-  received it. An answer that reaches one stops there, marks it severed and says
-  `complete: false`. Reads and writes are edges as far as the socket. Sends,
-  receives, connects and accepts are counted as `<Type> on File` and mark the
-  process severed: 170,387 of them in one E5 file.
+- **A unix socket connection is followed only where CADETS says who received the
+  data.** That is a message with a number both sides report, or a pair of sockets one
+  call made. A connection made with `connect` and `accept` has neither, and it is how
+  most programs use a unix socket. An answer that reaches one stops there, marks it
+  severed and says `complete: false`. The connects and accepts themselves are counted
+  as `<Type> on File` and mark the process severed: 28,274 of them on E3.
 
   Up to and including 0.7.0 such an answer could say `complete: true`, because nothing had been
   dropped. On E3 that included the worked example, `why path:/tmp/vUgefal`.
+- **An answer that passes through `syslogd` is large and mostly unrelated.** It reads
+  every process's messages from one socket, so whatever it wrote depends on all that
+  was logged before. The graph does not know which message led to which line. On E3 the worked
+  example goes from 7,296 nodes to 21,327 this way. `--max-depth` bounds it.
 - **A socket read from has a node the log does not name.** What goes into it leads
   to a second node with a derived identity, which looking up the socket's UUID does
-  not find. [`design.md` Appendix A](design.md#how-a-unix-socket-recorded-as-a-file-maps)
-  says why there are two.
+  not find. So does what it received from no known sender, if it had a known one too. [`design.md` Appendix A](design.md#how-a-unix-socket-recorded-as-a-file-maps)
+  says why.
 - **Which host a node is from is not shown.** One CDM20 trace can hold several
   hosts. The reader keeps them apart, but no attribute carries the host, so
   `path:/etc/passwd` answers once for each and does not say which is which.

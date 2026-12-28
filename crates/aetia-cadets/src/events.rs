@@ -12,6 +12,30 @@ pub(crate) fn property<'v>(event: &'v Value, name: &str, acct: Acct<'_>) -> Opti
         .filter(|s| !s.is_empty())
 }
 
+/// Whether an event takes data out of its object.
+pub(crate) fn takes_data(event_type: &str) -> bool {
+    matches!(
+        event_type,
+        "EVENT_READ" | "EVENT_RECVFROM" | "EVENT_RECVMSG"
+    )
+}
+
+/// Whether an event moves data by naming a socket. CADETS uses these on network
+/// and unix sockets alone, so a file they name is a unix socket.
+pub(crate) fn is_message(event_type: &str) -> bool {
+    matches!(
+        event_type,
+        "EVENT_SENDTO" | "EVENT_SENDMSG" | "EVENT_RECVFROM" | "EVENT_RECVMSG"
+    )
+}
+
+/// The number the kernel gave the message an event sent or received. Both events
+/// of one message carry it, which is all that says who received what was sent.
+pub(crate) fn message_number(event_type: &str, event: &Value) -> Option<u64> {
+    let properties = field(event, "properties").filter(|_| is_message(event_type))?;
+    as_str(field(properties, "ret_msgid")?)?.parse().ok()
+}
+
 /// The edge a CDM event produces, given what kind of thing its
 /// `predicateObject` turned out to be.
 ///
@@ -41,6 +65,9 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
 
         ("EVENT_WRITE" | "EVENT_TRUNCATE", File) => Write,
         ("EVENT_READ", File) => Read,
+        // A file used with the socket calls is a unix socket.
+        ("EVENT_SENDTO" | "EVENT_SENDMSG", File) => Write,
+        ("EVENT_RECVFROM" | "EVENT_RECVMSG", File) => Read,
         ("EVENT_CREATE_OBJECT", File) => Create,
         // A socket pair is a `Pipe` too, and is used with the socket calls.
         ("EVENT_WRITE" | "EVENT_SENDTO" | "EVENT_SENDMSG", Pipe) => PipeWrite,
@@ -184,6 +211,10 @@ pub(crate) mod tests {
         ("EVENT_WRITE", NodeKind::File, EdgeKind::Write),
         ("EVENT_TRUNCATE", NodeKind::File, EdgeKind::Write),
         ("EVENT_READ", NodeKind::File, EdgeKind::Read),
+        ("EVENT_SENDTO", NodeKind::File, EdgeKind::Write),
+        ("EVENT_SENDMSG", NodeKind::File, EdgeKind::Write),
+        ("EVENT_RECVFROM", NodeKind::File, EdgeKind::Read),
+        ("EVENT_RECVMSG", NodeKind::File, EdgeKind::Read),
         ("EVENT_CREATE_OBJECT", NodeKind::File, EdgeKind::Create),
         ("EVENT_UNLINK", NodeKind::File, EdgeKind::Delete),
         (

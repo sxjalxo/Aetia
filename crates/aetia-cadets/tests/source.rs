@@ -1081,3 +1081,54 @@ fn a_file_that_is_not_a_unix_socket_is_never_cut_off() {
     );
     assert_eq!(severed, []);
 }
+
+/// The call that makes a pair names both, so what is sent on one is received on
+/// the other and nothing is missing.
+#[test]
+fn what_is_sent_on_one_of_a_pair_of_sockets_is_received_on_the_other() {
+    use EdgeKind::{Create, Read, Write};
+    let pair = |a, b, ts| {
+        let mut fields = vec![
+            ("uuid", uuid(200)),
+            ("type", Value::String("EVENT_CREATE_OBJECT".into())),
+            ("subject", uuid(1)),
+            ("predicateObject", uuid(a)),
+            ("predicateObject2", uuid(b)),
+            ("timestampNanos", Value::Long(ts)),
+        ];
+        fields.push(("name", Value::String("aue_socketpair".into())));
+        datum("Event", fields)
+    };
+    let (edges, severed) = edges_and_severed(
+        "socket_pair.bin",
+        &[
+            process(1, 100),
+            process(2, 200),
+            file_object(3, SOCKET),
+            file_object(4, SOCKET),
+            file_object(5, SOCKET),
+            file_object(6, SOCKET),
+            pair(3, 4, 1000),
+            pair(5, 6, 1100),
+            event("EVENT_SENDTO", 1, 3, 2000, None),
+            event("EVENT_RECVFROM", 2, 4, 3000, None),
+            event("EVENT_SENDMSG", 2, 4, 4000, None),
+            event("EVENT_RECVMSG", 1, 3, 5000, None),
+            event("EVENT_WRITE", 1, 3, 6000, None),
+        ],
+    );
+    assert_eq!(
+        edges,
+        [
+            // Each is still created under the name the log gives it.
+            (Create, 1, 3),
+            (Create, 1, 5),
+            (Write, 1, 4),
+            (Read, 4, 2),
+            (Write, 2, 3),
+            (Read, 3, 1),
+            (Write, 1, 4),
+        ]
+    );
+    assert_eq!(severed, []);
+}
