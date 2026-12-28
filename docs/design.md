@@ -593,11 +593,11 @@ Today the right column is the bare command and the left one needs
 | `duplicate_edges` | 5,104,753 | 5,104,753 |
 | `why path:/tmp/vUgefal`: nodes / roots / severed frontiers | 7,296 / 1,105 / 11 | 7,296 / 1,105 / 11 |
 | ^ as of 2026-12-25 | 7,296 / 1,116 / 0 (inferred, not measured) | 7,296 / 1,116 / 0 |
-| ^ after 0.7.0, both measured | 7,296 / 274 / 3,112 | 7,296 / 274 / 3,112 |
-| ^ once messages were linked, both measured | 21,327 / 316 / 4,230 | 21,327 / 316 / 4,230 |
+| ^ after 0.7.0, before messages were linked, both measured | 7,296 / 274 / 3,112 | 7,296 / 274 / 3,112 |
+| ^ in 0.8.0, once messages were linked, both measured | 21,327 / 316 / 4,230 | 21,327 / 316 / 4,230 |
 | `why path:/tmp/vUgefal`: edges in the closure | 280,584 | 104,110 |
-| ^ after 0.7.0 | 274,216 | 100,204 |
-| ^ once messages were linked | 652,758 | 245,430 |
+| ^ after 0.7.0, before messages were linked | 274,216 | 100,204 |
+| ^ in 0.8.0, once messages were linked | 652,758 | 245,430 |
 | `why path:/tmp/vUgefal`: offsets across those edges | 280,584 | 280,584 |
 
 The removed edges are 72.2% of the total, exactly the exact-duplicate share
