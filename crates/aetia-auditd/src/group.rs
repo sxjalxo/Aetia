@@ -1,8 +1,12 @@
 //! One logical audit event spans several lines sharing a serial. There is no
 //! terminator: a group ends when the serial changes.
+//!
+//! Serials count one machine's events, so in a log that several write to, each
+//! machine has a group of its own open and only its own lines end it.
 
 use crate::parse::parse_line;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 pub struct Record {
     pub rtype: String,
@@ -10,6 +14,8 @@ pub struct Record {
 }
 
 pub struct Group {
+    /// Which machine wrote it: a number the `Grouper` gave, for `machine`.
+    pub machine: usize,
     pub serial: u64,
     pub ts_secs: i64,
     pub ts_millis: u32,
@@ -38,9 +44,22 @@ pub enum Push {
     Unparseable,
 }
 
+/// One machine the log has named, or the one that lines with no name are from.
+struct Machine {
+    /// As first spelled.
+    name: Option<Arc<str>>,
+    /// The group its lines are going to, and how many were opened before it.
+    open: Option<(u64, Group)>,
+}
+
 #[derive(Default)]
 pub struct Grouper {
-    open: Option<Group>,
+    machines: Vec<Machine>,
+    /// Where each is in `machines`, by its name in lower case.
+    known: HashMap<Option<String>, usize>,
+    /// The machine of the line before, which is most often that of the next.
+    latest: usize,
+    opened: u64,
     // Known limitation, accepted: this holds one entry per serial ever seen,
     // so it grows without bound. At the measured 31,893 serials that is
     // trivial; on a multi-gigabyte log it is millions of entries. A bounded
@@ -52,7 +71,7 @@ pub struct Grouper {
     // the build report's `retained:` line -- because reporting it costs
     // none of the accuracy a bound would. `reopened serials` is a different
     // count and does not track it, in either direction.
-    closed: HashSet<u64>,
+    closed: HashSet<(usize, u64)>,
     unparseable: u64,
     reopened: u64,
 }
@@ -60,6 +79,38 @@ pub struct Grouper {
 impl Grouper {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The number of the machine called `name`. Only ASCII letters are folded,
+    /// as for a machine a Sysmon log names.
+    fn number(&mut self, name: Option<&str>) -> usize {
+        if let Some(m) = self.machines.get(self.latest) {
+            let same = match (&m.name, name) {
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return self.latest;
+            }
+        }
+        let next = self.machines.len();
+        self.latest = *self
+            .known
+            .entry(name.map(str::to_ascii_lowercase))
+            .or_insert(next);
+        if self.latest == next {
+            self.machines.push(Machine {
+                name: name.map(Arc::from),
+                open: None,
+            });
+        }
+        self.latest
+    }
+
+    /// The name of a group's machine, if its lines give one.
+    pub fn machine(&self, number: usize) -> Option<&Arc<str>> {
+        self.machines.get(number)?.name.as_ref()
     }
 
     /// Feed one line. Returns a completed group when the serial changed.
@@ -72,40 +123,50 @@ impl Grouper {
             rtype: l.rtype.to_string(),
             rest: l.rest.to_string(),
         };
-        match &mut self.open {
-            Some(g) if g.serial == l.serial => {
+        let machine = self.number(l.node);
+        match &mut self.machines[machine].open {
+            Some((_, g)) if g.serial == l.serial => {
                 g.records.push(record);
                 Push::Buffered
             }
-            _ => {
+            open => {
                 // A serial seen again after its group closed starts a new
                 // group rather than reopening the old one: holding groups
                 // open to end of input would be unbounded, and 1.1% of real
                 // serials are non-contiguous.
-                if self.closed.contains(&l.serial) {
+                if self.closed.contains(&(machine, l.serial)) {
                     self.reopened += 1;
                 }
-                let done = self.open.take();
-                if let Some(d) = &done {
-                    self.closed.insert(d.serial);
-                }
-                self.open = Some(Group {
+                let group = Group {
+                    machine,
                     serial: l.serial,
                     ts_secs: l.ts_secs,
                     ts_millis: l.ts_millis,
                     records: vec![record],
-                });
+                };
+                self.opened += 1;
+                let done = open.replace((self.opened, group));
+                if let Some((_, d)) = &done {
+                    self.closed.insert((machine, d.serial));
+                }
                 match done {
-                    Some(d) => Push::Completed(d),
+                    Some((_, d)) => Push::Completed(d),
                     None => Push::Buffered,
                 }
             }
         }
     }
 
-    /// Flush the final group at end of input.
-    pub fn finish(&mut self) -> Option<Group> {
-        self.open.take()
+    /// Flush the final group of each machine at end of input, in the order
+    /// they were opened.
+    pub fn finish(&mut self) -> Vec<Group> {
+        let mut last: Vec<_> = self
+            .machines
+            .iter_mut()
+            .filter_map(|m| m.open.take())
+            .collect();
+        last.sort_by_key(|(opened, _)| *opened);
+        last.into_iter().map(|(_, group)| group).collect()
     }
 
     pub fn unparseable_lines(&self) -> u64 {
@@ -119,10 +180,10 @@ impl Grouper {
         self.reopened
     }
 
-    /// How many serials the closed set holds: DISTINCT serials displaced by
-    /// a later group. The group the end of input closes never reaches the
-    /// set, so this trails the group count by one on any input that ends with
-    /// a group open, and a serial seen twice adds nothing. It measures the
+    /// How many serials the closed set holds: DISTINCT serials of one machine
+    /// displaced by a later group. The group the end of input closes never
+    /// reaches the set, so this trails the group count by one for each machine
+    /// with a group open there, and a serial seen twice adds nothing. It measures the
     /// set, not the groups, which is the point: the set is what occupies
     /// memory, and it grows for the life of the read and is never pruned.
     ///
@@ -149,7 +210,7 @@ mod tests {
                 out.push(grp);
             }
         }
-        if let Some(grp) = g.finish() {
+        for grp in g.finish() {
             out.push(grp);
         }
         (out, g)
@@ -284,6 +345,7 @@ mod tests {
     #[test]
     fn an_empty_group_has_no_records_to_find() {
         let g = Group {
+            machine: 0,
             serial: 1,
             ts_secs: 0,
             ts_millis: 0,
@@ -308,7 +370,7 @@ mod tests {
             g.push("type=PATH msg=audit(1.0:1): name=\"/a\""),
             Push::Buffered
         ));
-        let done = g.finish().expect("one group");
+        let done = g.finish().pop().expect("one group");
         assert_eq!(
             done.records.len(),
             2,
@@ -323,5 +385,54 @@ mod tests {
         assert!(groups.is_empty());
         assert_eq!(g.unparseable_lines(), 0);
         assert_eq!(g.reopened_groups(), 0);
+    }
+
+    #[test]
+    fn machines_that_use_the_same_serial_each_have_their_own_group() {
+        let (groups, g) = feed(&[
+            "node=a type=SYSCALL msg=audit(1.0:1): pid=5",
+            "node=b type=SYSCALL msg=audit(1.0:1): pid=6",
+            "type=SYSCALL msg=audit(1.0:1): pid=7",
+            "node=A type=PATH msg=audit(1.0:1): name=\"/a\"",
+            "node=b type=PATH msg=audit(1.0:1): name=\"/b\"",
+            "node=b type=SYSCALL msg=audit(2.0:2): pid=6",
+        ]);
+        let seen: Vec<_> = groups
+            .iter()
+            .map(|x| {
+                let name = g.machine(x.machine).map(|n| n.to_string());
+                (name, x.serial, x.records.len())
+            })
+            .collect();
+        let named = |n: &str| Some(n.to_string());
+        // `b` moved on first; the rest are in the order they were opened, and
+        // a name is as it was first spelled.
+        assert_eq!(
+            seen,
+            [
+                (named("b"), 1, 2),
+                (named("a"), 1, 2),
+                (None, 1, 1),
+                (named("b"), 2, 1),
+            ]
+        );
+        assert_eq!(g.reopened_groups(), 0);
+        assert_eq!(g.closed_serials(), 1);
+    }
+
+    /// Forwarded logs lag one another, so one machine comes to a serial long
+    /// after another has finished with it.
+    #[test]
+    fn a_serial_one_machine_has_finished_with_is_new_on_another() {
+        let (groups, g) = feed(&[
+            "node=a type=SYSCALL msg=audit(1.0:1): pid=5",
+            "node=a type=SYSCALL msg=audit(1.0:2): pid=5",
+            "node=b type=SYSCALL msg=audit(1.0:1): pid=5",
+            "node=b type=SYSCALL msg=audit(1.0:2): pid=5",
+            "node=b type=SYSCALL msg=audit(1.0:1): pid=5",
+        ]);
+        assert_eq!(groups.len(), 5);
+        assert_eq!(g.reopened_groups(), 1, "only the last goes back to one");
+        assert_eq!(g.closed_serials(), 3);
     }
 }

@@ -498,6 +498,8 @@ fn auditd_seeds() -> Vec<Seed> {
         fixtures::auditd_shared_socket_trace(&dir),
         fixtures::auditd_pid_reuse_trace(&dir),
         fixtures::auditd_false_dependency_trace(&dir),
+        fixtures::auditd_clean_trace(&dir)
+            .and_then(|p| fixtures::auditd_on_machines(&p, &["web1", "web2"])),
     ]
     .map(|p| {
         let bytes = std::fs::read(p.expect("trace")).expect("read");

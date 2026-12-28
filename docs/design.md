@@ -220,7 +220,8 @@ No graph library, no database, no async runtime.
 Every kind also has `host`, the machine the entity was recorded on. Under CDM20 it
 comes from the record's envelope and has the name the trace's `Host` record gives;
 under CDM18 every node gets it when the input names exactly one host. Under Sysmon it is
-the record's `Computer` (Appendix D). It is absent where the log does not say. Under CDM
+the record's `Computer` (Appendix D), and under auditd the `node=` its lines start with
+(C.2). It is absent where the log does not say. Under CDM
 a host has the log's id for it when no name can be used: none is given, it is empty or longer than 255 bytes, it holds a control character,
 another host has it too, ignoring case, or it is another host's id.
 
@@ -293,7 +294,8 @@ publish that finds the origin record again, and never a byte offset. CADETS uses
 the record's ordinal (the Nth record of the logical trace), because Avro records
 are variable-length and the container reader does not expose byte positions.
 auditd uses the **audit serial**, which is what correlates the several lines of
-one logical event and so is what a reader would search the log for. Sysmon uses
+one logical event and so is what a reader would search the log for. Each machine
+counts its own, so in a log of several the host is needed beside it. Sysmon uses
 the log's own **`EventRecordID`**, the record number the Windows channel stamped
 on the event. That number is per file: it starts again at 1 in each `.evtx`, so
 across several inputs it neither runs on continuously nor stays distinct, and
@@ -329,7 +331,9 @@ offset index, and a record ordinal is the one thing this crate may not invent.
 
 **An adapter is expected to emit ordinals that do not decrease with push
 order**, and two of the three do: CADETS counts records as it reads them, and an
-auditd serial rises through the log. Sysmon is the exception across several
+auditd serial rises through the log of one machine. In a log of several they do not
+rise together, but an edge is always of one machine, and only the offsets within an
+edge are compared. Sysmon is the exception across several
 files: each file's `EventRecordID` restarts at 1, so a second input's offsets
 fall back below the first's. Within one file they rise. Nothing in the graph enforces it and nothing
 breaks structurally without it, but the `rec#` a renderer prints would stop
@@ -416,8 +420,8 @@ snapshot a truncated read. `unframed` is the memory bound: more than
 newline search has failed over the whole buffer, so a line of exactly that
 length still frames rather than being discarded. It yields a line only once its newline has arrived. `None`
 from it means no further line will arrive, never "not yet", and that is why
-`Grouper::finish` runs on every exit path: the last open group is closed
-rather than lost.
+`Grouper::finish` runs on every exit path: the last open group of each machine
+is closed rather than lost.
 
 The stream reader reads blocking until the stream ends, with no idle timeout,
 thread or poll. It does not share the follow reader's framing, because that
@@ -5235,6 +5239,17 @@ closed starts a new group and is counted**; holding groups open to end of input
 would trade a bounded memory footprint for completeness on 1.1% of groups, so
 the bound is chosen and `reopened serials` makes its cost visible.
 
+**A line may name its machine first.** With `name_format` set, auditd puts
+`node=NAME ` before `type=`, and a log that several machines send to can hold their
+lines in any order. A serial is one machine's count, so each machine has its own open
+group and its own closed serials, and only its own lines end a group. The name runs to
+` type=`, since `name_format = user` allows any text. It is compared ignoring ASCII case and
+shown as first spelled. A line whose name is empty, longer than 255 bytes or
+holds a control character is unparseable: read as a line without a name, it would join its
+machine to every other that gave none. No capture with `node=` was available, so this was
+checked on built logs, and on the two real captures with names added and their lines
+alternated: each gave the events and drops it gives alone, one for one.
+
 Measured group shapes the parser can rely on, **on the fragment basis that rule
 produces** (C.1): 26,446 of four records (`CWD+PATH+PROCTITLE+SYSCALL`, the
 `openat` shape), 4,210 of six (`+EXECVE`), 607 of five, 494 of one, 286 of two
@@ -5264,6 +5279,11 @@ domain string and the key parts. §12.3 records what that cost.
 | `NetworkEndpoint` | `hash128("net", addr, port)`, from the decoded hex `saddr` |
 | `User` | `hash128("user", auid)`, excluding the unset sentinel `4294967295` |
 | `Group` | `hash128("group", gid)` |
+
+**On a named machine every one of these is hashed again with its name,** as
+`hash128("host", name, id)`, and pid generations are counted for each machine. Nothing
+auditd records is unique beyond one machine: a pid, an inode, a uid and `127.0.0.1` all
+come again on the next. Lines without a name keep the identities above.
 
 **`(pid, generation)`.** A generation advances when a `clone` group creates a pid
 the adapter has already seen; a pid's first creation is not reuse. 102 generations
@@ -5597,7 +5617,7 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    skips quoted spans and the `USER_*` refusal check reads `res` by a second
    lookup *inside* the extracted `msg`.
 6. **Two structures grow without bound.** The grouper's set of closed serials
-   holds one entry per **distinct serial** it has seen (31,893 on the capture,
+   holds one entry per **distinct serial** of each machine it has seen (31,893 on the capture,
    against 32,236 groups) and the
    drop-reason map's cardinality is bounded only by the input line count. Both are
    accepted for a read build: the whole file is resident by design, so neither

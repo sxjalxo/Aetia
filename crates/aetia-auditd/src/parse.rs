@@ -1,11 +1,32 @@
-//! One audit line: `type=NAME msg=audit(SECS.MILLIS:SERIAL): k=v k=v ...`
+//! One audit line: `type=NAME msg=audit(SECS.MILLIS:SERIAL): k=v k=v ...`,
+//! with `node=MACHINE ` before it where auditd's `name_format` is set.
 
 pub struct Line<'a> {
+    pub node: Option<&'a str>,
     pub rtype: &'a str,
     pub ts_secs: i64,
     pub ts_millis: u32,
     pub serial: u64,
     pub rest: &'a str,
+}
+
+/// Longest name taken for a machine, which is the longest a DNS name can be.
+const LONGEST_NAME: usize = 255;
+
+/// The machine a line names and the record after it. A name that is empty, too
+/// long or holds a control character makes the line unparseable: without it the
+/// record would join those of every other machine that is not named, and names
+/// are printed as they stand, where a newline could forge a line of output.
+fn split_node(line: &str) -> Option<(Option<&str>, &str)> {
+    let Some(named) = line.strip_prefix("node=") else {
+        return Some((None, line));
+    };
+    // Not to the first space: an administrator may choose the name.
+    let end = named.find(" type=")?;
+    let (node, record) = (&named[..end], &named[end + 1..]);
+    let usable =
+        !node.is_empty() && node.len() <= LONGEST_NAME && !node.chars().any(char::is_control);
+    usable.then_some((Some(node), record))
 }
 
 /// `ts_millis` is the digits after the dot parsed as a number, not scaled: `.5`
@@ -14,6 +35,7 @@ pub struct Line<'a> {
 /// done. If a format ever dropped the padding, timestamps would be wrong by up
 /// to 495 ms with nothing failing.
 pub fn parse_line(line: &str) -> Option<Line<'_>> {
+    let (node, line) = split_node(line)?;
     let rest = line.strip_prefix("type=")?;
     let (rtype, rest) = rest.split_once(' ')?;
     let rest = rest.strip_prefix("msg=audit(")?;
@@ -21,6 +43,7 @@ pub fn parse_line(line: &str) -> Option<Line<'_>> {
     let (time, serial) = stamp.split_once(':')?;
     let (secs, millis) = time.split_once('.')?;
     Some(Line {
+        node,
         rtype,
         ts_secs: secs.parse().ok()?,
         ts_millis: millis.parse().ok()?,
@@ -261,5 +284,36 @@ mod tests {
         assert!(parse_line("garbage").is_none());
         assert!(parse_line("type=X msg=audit(nope): a=1").is_none());
         assert!(parse_line("").is_none());
+    }
+
+    #[test]
+    fn a_line_may_name_its_machine_first() {
+        let line = format!("node=web1.example {SYSCALL}");
+        let l = parse_line(&line).expect("a line");
+        assert_eq!(
+            (l.node, l.rtype, l.serial),
+            (Some("web1.example"), "SYSCALL", 4567)
+        );
+        assert_eq!(field(l.rest, "pid"), Some("1234"));
+        assert_eq!(parse_line(SYSCALL).expect("a line").node, None);
+        // `name_format = user` is whatever the administrator wrote.
+        let line = format!("node=front door {SYSCALL}");
+        let l = parse_line(&line).expect("a line");
+        assert_eq!(l.node, Some("front door"));
+    }
+
+    /// Read as a line with no name, one of these would join its machine to
+    /// every other machine that gave none.
+    #[test]
+    fn a_line_whose_machine_has_no_usable_name_is_none() {
+        let long = "x".repeat(LONGEST_NAME + 1);
+        for name in ["", "a\tb", "a\u{1b}[2J", &long] {
+            assert!(
+                parse_line(&format!("node={name} {SYSCALL}")).is_none(),
+                "{name:?}"
+            );
+        }
+        assert!(parse_line("node=web1").is_none());
+        assert!(parse_line("node=web1 msg=audit(1.0:1): a=1").is_none());
     }
 }

@@ -550,9 +550,16 @@ Stated here rather than discovered later.
   the first file, so a build from later files alone shows each host by its id. In E3 the
   one `Host` record is in the first file, and without that file no node has a host.
   `--host` takes whichever of the two `aetia inspect` lists.
-- **auditd nodes have no host.** An auditd line that starts with `node=`, as
-  one forwarded from another machine can, is not read: the build counts it as
-  unparseable.
+- **An auditd node has a host only if its lines name one.** auditd writes the name when
+  `name_format` is set. If that was turned on partway through a log, the lines before
+  and after it count as two machines, and a dependency that crosses it is missing.
+- **An auditd log collected from several machines has not been tested on a real one.**
+  The machines are kept apart on built logs, and on two real captures that had names added.
+  Their serials overlap, so a `source_offset` needs the host beside it. The build
+  report's `timestamp range` can run backwards in such a log because one machine sends
+  later than another, and not only because files were joined in the wrong order.
+- **An auditd line with a syslog header before it is not read.** It counts as
+  unparseable, and a log of nothing else gives an empty graph.
 - **A Windows machine renamed partway through a log counts as two.** Its files, users and
   endpoints split at the rename, so a dependency that crosses it is missing. Merging two
   machines would give a false one instead. Only ASCII letters are folded, so two
@@ -718,13 +725,13 @@ Stated here rather than discovered later.
   `damaged` on the build's `groups:` line — and **the report now says whether
   the cap is why**. The `CUT SHORT BY LIMIT` line distinguishes a cap that
   landed inside a group from one that fell on a boundary, so a bounded run's
-  damage count is comparable with an unbounded one's to within the single
-  group a cap can cut.
+  damage count is comparable with an unbounded one's to within the one
+  group of each machine that a cap can cut.
 
   It is decided from the INPUT, at open, beside the flag that decides whether
-  the cap cuts at all: the line at the cap and the line after it either share a
-  serial or they do not. A read file is resident, so that comparison is exact
-  and costs nothing, and no line past the cap enters the graph. What cannot
+  the cap cuts at all: a machine's last line before the cap and its first after it
+  either share a serial or they do not. A read file is resident, so that comparison
+  is exact, and no line past the cap enters the graph. What cannot
   serve is the obvious proxy, "a group was still open when the read stopped":
   the grouper closes a group only when a different serial arrives, so the last
   group of a bounded read is ALWAYS still open, cut or not. On the clean
@@ -808,8 +815,8 @@ Stated here rather than discovered later.
   reopens while the set grows with every group; two serials interleaving
   report a reopen per alternation while the set stays at two. Both directions
   are pinned by tests in `group.rs`. The set holds DISTINCT serials displaced
-  by a later group, so it also trails the group count by the one group the end
-  of input closes -- it measures memory, not groups.
+  by a later group, so it also trails the group count by the one group of each
+  machine that the end of input closes -- it measures memory, not groups.
 - **The three fidelity counters are three facts in three units, and are never
   summed.** A snapshot records `values_dropped` (source attribute values the
   adapter read, could not convert, and discarded, per value: for CADETS the

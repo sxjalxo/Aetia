@@ -745,7 +745,7 @@ mod tests {
                 return done;
             }
         }
-        g.finish().expect("one group")
+        g.finish().pop().expect("one group")
     }
 
     fn events(lines: &[&str]) -> Vec<Event> {

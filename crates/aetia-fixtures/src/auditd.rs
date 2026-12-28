@@ -146,11 +146,26 @@ pub fn auditd_pid_reuse_trace(dir: &Path) -> std::io::Result<PathBuf> {
     )
 }
 
+/// The log at `trace` as each of `machines` would have written it, `node=`
+/// first on every line, collected into one: a line from each in turn, so that
+/// no event's lines are together.
+pub fn auditd_on_machines(trace: &Path, machines: &[&str]) -> std::io::Result<PathBuf> {
+    let text = std::fs::read_to_string(trace)?;
+    let lines: Vec<String> = text
+        .lines()
+        .flat_map(|l| machines.iter().map(move |m| format!("node={m} {l}")))
+        .collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let dir = trace.parent().expect("a file is in a directory");
+    write_lines(dir, &format!("auditd_on_{}.log", machines.join("_")), &refs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aetia_auditd::identity::on_machine;
     use aetia_auditd::AuditdSource;
-    use aetia_model::{EdgeKind, Event, Source as _, SourceError};
+    use aetia_model::{Attribution, EdgeKind, Event, Source as _, SourceError};
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join("aetia-auditd-fx").join(name);
@@ -355,5 +370,71 @@ mod tests {
         // note_spawn counts a re-creation, not a first creation: the pid is
         // seen at the first exec, so its re-creation is the only generation.
         assert_eq!(s.counts().pid_generations, 1);
+    }
+
+    type Read = (Vec<Event>, Vec<(String, Vec<Attribution>)>);
+
+    fn read(p: &Path) -> Read {
+        let (mut events, mut drops) = Read::default();
+        for e in AuditdSource::open(p).expect("open").events() {
+            match e {
+                Ok(e) => events.push(e),
+                Err(SourceError::UnsupportedRecord { kind, touched }) => {
+                    drops.push((kind, touched))
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        (events, drops)
+    }
+
+    /// Both machines use the same pids, inodes, uids, addresses and serials,
+    /// and write at the same moment. Each must come out as if alone, which is
+    /// as the log without a name does but for whose the entities are.
+    #[test]
+    fn a_log_two_machines_share_gives_each_what_it_gives_alone() {
+        let d = dir("two-machines");
+        let mut attributed = 0;
+        for trace in [
+            auditd_clean_trace,
+            auditd_clean_enriched_trace,
+            auditd_false_dependency_trace,
+            auditd_damaged_trace,
+            auditd_shared_socket_trace,
+            auditd_pid_reuse_trace,
+        ] {
+            let plain = trace(&d).expect("trace");
+            let on = |name: &str| {
+                let (mut events, mut drops) = read(&plain);
+                for e in events.iter_mut().flat_map(|e| [&mut e.src, &mut e.dst]) {
+                    e.id = on_machine(name, e.id);
+                    e.attrs.host = Some(name.into());
+                }
+                for t in drops.iter_mut().flat_map(|(_, touched)| touched) {
+                    t.entity = on_machine(name, t.entity);
+                }
+                (events, drops)
+            };
+            let (one, two) = (on("web1"), on("web2"));
+            let both = read(&auditd_on_machines(&plain, &["web1", "web2"]).expect("trace"));
+            for (name, alone) in [("web1", &one), ("web2", &two)] {
+                let its = both.0.iter();
+                let its = its.filter(|e| e.src.attrs.host.as_deref() == Some(name));
+                assert!(its.eq(&alone.0), "{name} in {}", plain.display());
+            }
+            assert_eq!(both.0.len(), 2 * one.0.len());
+
+            let mut dropped = [one.1, two.1].concat();
+            attributed += dropped.iter().filter(|d| !d.1.is_empty()).count();
+            let mut found = both.1;
+            for v in [&mut dropped, &mut found] {
+                v.sort_by_key(|d| format!("{d:?}"));
+            }
+            assert_eq!(found, dropped, "{}", plain.display());
+        }
+        assert!(
+            attributed > 0,
+            "no drop names an entity, so none is checked"
+        );
     }
 }
