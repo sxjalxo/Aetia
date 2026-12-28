@@ -1,4 +1,4 @@
-# Aetia
+<h1><img src="assets/aetia-lockup-black.svg" alt="Aetia" width="320"></h1>
 
 A provenance substrate for security telemetry. It builds a reproducible
 provenance graph from a supported source, answers five causal queries over
