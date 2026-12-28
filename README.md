@@ -110,7 +110,7 @@ build without obtaining anything:
 ```bash
 cargo build --release
 ./target/release/aetia bench all --quick -o /tmp/results.json
-./target/release/aetia build bench/bench-work/synthetic-5000-42.bin -o /tmp/sample.aetia
+./target/release/aetia build /tmp/bench-work/synthetic-5000-42.bin -o /tmp/sample.aetia
 ./target/release/aetia why /tmp/sample.aetia pid:1001
 ```
 
