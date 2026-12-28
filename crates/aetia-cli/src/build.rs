@@ -1931,6 +1931,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         let record = |data: Vec<(&'static str, Field<'static>)>| Record {
             event_id: 11,
             system_time: 1_767_225_600,
+            computer: None,
             data,
         };
         let target = ("TargetFilename", Field::Text("C:\\x"));

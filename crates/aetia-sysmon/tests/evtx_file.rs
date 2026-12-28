@@ -29,6 +29,7 @@ fn record<'a>(event_id: u16, data: Vec<(&'a str, Field<'a>)>) -> Record<'a> {
     Record {
         event_id,
         system_time: DAY + 9,
+        computer: None,
         data,
     }
 }
@@ -138,6 +139,29 @@ fn a_written_log_becomes_the_graph_its_records_describe() {
     assert_eq!(
         (f.values_dropped, f.assumed_records, f.weakly_keyed_entities),
         (0, 0, 0)
+    );
+}
+
+#[test]
+fn a_log_forwarded_from_two_machines_keeps_their_files_apart() {
+    let from = |computer, r: Record<'static>| Record {
+        computer: Some(computer),
+        ..r
+    };
+    let path = log(
+        "forwarded",
+        &[
+            from("PC1", file_create("C:\\x")),
+            from("PC2", file_create("C:\\x")),
+        ],
+    );
+    let e = events(&mut SysmonSource::new(&[path]).expect("opens"));
+    assert_eq!(e[0].dst.attrs.path, e[1].dst.attrs.path);
+    assert_ne!(e[0].dst.id, e[1].dst.id);
+    let host = |e: &Event| e.dst.attrs.host.as_deref().map(str::to_string);
+    assert_eq!(
+        (host(&e[0]).as_deref(), host(&e[1]).as_deref()),
+        (Some("PC1"), Some("PC2"))
     );
 }
 

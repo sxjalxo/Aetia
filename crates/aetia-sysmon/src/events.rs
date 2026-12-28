@@ -8,6 +8,7 @@
 
 use aetia_model::{EdgeKind, EntityRef, Event, NodeAttrs, NodeKind, Timestamp};
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::entity::Identities;
 
@@ -156,8 +157,23 @@ fn event_time(r: &Value, data: &Value, ids: &mut Identities) -> Option<Timestamp
     Some(Timestamp(t))
 }
 
-fn process_ref(guid: &str, pid: Option<u32>, image: Option<&str>) -> EntityRef {
+/// The machine that recorded this, which in a forwarded log is not the one that
+/// holds it. Read only once the record is known to be used.
+fn computer(r: &Value, ids: &mut Identities) -> Option<Arc<str>> {
+    let name = r
+        .pointer("/Event/System/Computer")
+        .and_then(Value::as_str)?;
+    ids.host(name)
+}
+
+fn process_ref(
+    host: &Option<Arc<str>>,
+    guid: &str,
+    pid: Option<u32>,
+    image: Option<&str>,
+) -> EntityRef {
     let mut e = EntityRef::new(Identities::process(guid), NodeKind::Process);
+    e.attrs.host = host.clone();
     e.attrs.pid = pid;
     e.attrs.exe_path = image.map(str::to_owned);
     e
@@ -207,18 +223,21 @@ fn map_create(
     // bumped a counter.
     let ts = event_time(r, data, ids)
         .ok_or_else(|| malformed("event 1 has no usable UtcTime or SystemTime"))?;
+    let host = computer(r, ids);
     let pid = counted_number::<u32>(data, "ProcessId", ids);
     let ppid = counted_number::<u32>(data, "ParentProcessId", ids);
 
-    let mut child = process_ref(guid, pid, Some(image));
+    let mut child = process_ref(&host, guid, pid, Some(image));
     child.attrs.cmdline = text(data, "CommandLine").map(str::to_owned);
     child.attrs.ppid = ppid;
     child.attrs.start_ts = Some(ts);
-    let parent = process_ref(parent_guid, ppid, text(data, "ParentImage"));
-    let mut file = EntityRef::new(Identities::file(image), NodeKind::File);
+    let parent = process_ref(&host, parent_guid, ppid, text(data, "ParentImage"));
+    let mut file = EntityRef::new(Identities::file(host.as_deref(), image), NodeKind::File);
     file.attrs.path = Some(image.to_owned());
-    let mut who = EntityRef::new(Identities::user(user), NodeKind::User);
+    file.attrs.host = host.clone();
+    let mut who = EntityRef::new(Identities::user(host.as_deref(), user), NodeKind::User);
     who.attrs.username = Some(user.to_owned());
+    who.attrs.host = host.clone();
 
     let ev = |kind, src: EntityRef, dst: EntityRef| Event {
         ts,
@@ -254,14 +273,19 @@ fn map_connect(
     let addr = required(data, addr_field, 3)?;
     let ts = event_time(r, data, ids)
         .ok_or_else(|| malformed("event 3 has no usable UtcTime or SystemTime"))?;
+    let host = computer(r, ids);
     let pid = counted_number::<u32>(data, "ProcessId", ids);
     let port = counted_number::<u16>(data, port_field, ids);
 
-    let proc = process_ref(guid, pid, text(data, "Image"));
-    let mut ep = EntityRef::new(ids.endpoint(addr, port), NodeKind::NetworkEndpoint);
+    let proc = process_ref(&host, guid, pid, text(data, "Image"));
+    let mut ep = EntityRef::new(
+        ids.endpoint(host.as_deref(), addr, port),
+        NodeKind::NetworkEndpoint,
+    );
     ep.attrs = NodeAttrs {
         remote_addr: Some(addr.to_owned()),
         remote_port: port,
+        host: host.clone(),
         ..NodeAttrs::default()
     };
     let (kind, src, dst) = if outbound {
@@ -288,11 +312,13 @@ fn map_file_create(
     let target = required(data, "TargetFilename", 11)?;
     let ts = event_time(r, data, ids)
         .ok_or_else(|| malformed("event 11 has no usable UtcTime or SystemTime"))?;
+    let host = computer(r, ids);
     let pid = counted_number::<u32>(data, "ProcessId", ids);
 
-    let proc = process_ref(guid, pid, text(data, "Image"));
-    let mut file = EntityRef::new(Identities::file(target), NodeKind::File);
+    let proc = process_ref(&host, guid, pid, text(data, "Image"));
+    let mut file = EntityRef::new(Identities::file(host.as_deref(), target), NodeKind::File);
     file.attrs.path = Some(target.to_owned());
+    file.attrs.host = host.clone();
     Ok(Mapped::Events(vec![Event {
         ts,
         kind: EdgeKind::Create,
@@ -516,12 +542,12 @@ mod tests {
     #[test]
     fn two_casings_of_a_path_or_user_are_one_entity_and_the_spelling_is_kept() {
         assert_eq!(
-            Identities::file("C:\\Windows\\System32\\cmd.exe"),
-            Identities::file("c:\\windows\\system32\\CMD.EXE")
+            Identities::file(None, "C:\\Windows\\System32\\cmd.exe"),
+            Identities::file(None, "c:\\windows\\system32\\CMD.EXE")
         );
         assert_eq!(
-            Identities::user("CORP\\Alice"),
-            Identities::user("corp\\alice")
+            Identities::user(None, "CORP\\Alice"),
+            Identities::user(None, "corp\\alice")
         );
         let mut r = create(GUID, 1000);
         r["Event"]["EventData"]["Image"] = serde_json::json!("C:\\Windows\\System32\\CMD.EXE");
@@ -540,9 +566,9 @@ mod tests {
     #[test]
     fn an_endpoint_without_a_port_never_merges_with_a_port_keyed_one() {
         let mut ids = Identities::new();
-        let none = ids.endpoint("10.0.0.9", None);
+        let none = ids.endpoint(None, "10.0.0.9", None);
         for p in [0u16, 80, 443, u16::MAX] {
-            assert_ne!(none, ids.endpoint("10.0.0.9", Some(p)));
+            assert_ne!(none, ids.endpoint(None, "10.0.0.9", Some(p)));
         }
     }
 
@@ -578,7 +604,10 @@ mod tests {
 
     #[test]
     fn a_file_and_a_user_of_the_same_text_are_different_entities() {
-        assert_ne!(Identities::file("alice"), Identities::user("alice"));
+        assert_ne!(
+            Identities::file(None, "alice"),
+            Identities::user(None, "alice")
+        );
     }
 
     #[test]
@@ -653,7 +682,7 @@ mod tests {
         e.validate().expect("process to file");
         assert_eq!(e.src.id, Identities::process(GUID));
         assert_eq!(e.src.attrs.pid, Some(1000));
-        assert_eq!(e.dst.id, Identities::file("C:\\Users\\alice\\a.txt"));
+        assert_eq!(e.dst.id, Identities::file(None, "C:\\Users\\alice\\a.txt"));
         assert_eq!(e.dst.attrs.path.as_deref(), Some("C:\\Users\\alice\\a.txt"));
         assert_eq!(e.ts.0, 1_767_225_602_250_000_000);
         assert_eq!(ids.values_dropped(), 0);
@@ -728,6 +757,90 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         }
+    }
+
+    fn on(computer: &str, mut r: serde_json::Value) -> serde_json::Value {
+        r["Event"]["System"]["Computer"] = serde_json::json!(computer);
+        r
+    }
+
+    fn connection() -> serde_json::Value {
+        connect(serde_json::json!(443))
+    }
+
+    /// Every entity of a process start and a connection, as (kind, id, host).
+    fn entities(
+        records: [serde_json::Value; 2],
+        ids: &mut Identities,
+    ) -> Vec<(NodeKind, u128, Option<String>)> {
+        let events = records.iter().flat_map(|r| mapped_events(r, ids));
+        events
+            .flat_map(|e| [e.src, e.dst])
+            .map(|e| (e.kind, e.id.0, e.attrs.host.as_deref().map(str::to_string)))
+            .collect()
+    }
+
+    #[test]
+    fn two_machines_share_no_file_user_or_endpoint() {
+        let ids = &mut Identities::new();
+        let one = entities([on("PC1", create(GUID, 1)), on("PC1", connection())], ids);
+        let two = entities([on("PC2", create(GUID, 1)), on("PC2", connection())], ids);
+        for (a, b) in one.iter().zip(&two) {
+            // A GUID is unique across machines, so it is the key on its own.
+            assert_eq!(a.1 == b.1, a.0 == NodeKind::Process, "{a:?} {b:?}");
+            assert_eq!((a.2.as_deref(), b.2.as_deref()), (Some("PC1"), Some("PC2")));
+        }
+    }
+
+    #[test]
+    fn one_machine_spelled_two_ways_is_one_host() {
+        let ids = &mut Identities::new();
+        let one = entities([on("PC1", create(GUID, 1)), on("PC1", connection())], ids);
+        let two = entities([on("pc1", create(GUID, 1)), on("pc1", connection())], ids);
+        assert_eq!(one, two);
+    }
+
+    #[test]
+    fn a_record_that_names_no_machine_keeps_the_identity_it_had() {
+        // Fixed here, so that a change to the key without a machine is seen.
+        let ids = &mut Identities::new();
+        let bare = entities([create(GUID, 1), connection()], ids);
+        let empty = entities([on("", create(GUID, 1)), on("", connection())], ids);
+        assert_eq!(bare, empty);
+        assert!(bare.iter().all(|e| e.2.is_none()));
+        assert_eq!(ids.values_dropped(), 0);
+        let file = bare.iter().find(|e| e.0 == NodeKind::File).unwrap();
+        assert_eq!(file.1, 0x7034_cc07_679f_1b6e_93dc_ee80_f7cc_1511);
+    }
+
+    #[test]
+    fn a_machine_name_too_long_to_be_one_is_dropped_and_counted() {
+        let ids = &mut Identities::new();
+        let long = "x".repeat(256);
+        let got = entities([on(&long, create(GUID, 1)), on(&long, connection())], ids);
+        assert!(got.iter().all(|e| e.2.is_none()));
+        assert_eq!(ids.values_dropped(), 2, "one per record");
+    }
+
+    #[test]
+    fn a_machine_name_with_a_control_character_is_dropped_and_counted() {
+        let ids = &mut Identities::new();
+        let forged = "PC1\nPC2";
+        let got = entities([on(forged, create(GUID, 1)), on(forged, connection())], ids);
+        assert!(got.iter().all(|e| e.2.is_none()));
+        assert_eq!(ids.values_dropped(), 2, "one per record");
+    }
+
+    #[test]
+    fn a_refused_record_drops_no_machine_name() {
+        let ids = &mut Identities::new();
+        let mut r = on(&"x".repeat(256), create(GUID, 1));
+        r["Event"]["EventData"]
+            .as_object_mut()
+            .unwrap()
+            .remove("User");
+        assert!(matches!(map_record(&r, ids), Mapped::Malformed { .. }));
+        assert_eq!(ids.values_dropped(), 0);
     }
 
     #[test]

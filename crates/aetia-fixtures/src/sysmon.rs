@@ -49,6 +49,8 @@ pub struct Record<'a> {
     pub event_id: u16,
     /// `TimeCreated/@SystemTime`, in seconds since the Unix epoch.
     pub system_time: u64,
+    /// `System/Computer`. Windows always writes it.
+    pub computer: Option<&'a str>,
     pub data: Vec<(&'a str, Field<'a>)>,
 }
 
@@ -91,8 +93,9 @@ fn utf16(s: &str) -> Vec<u8> {
     s.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
-/// What decides a record's template: its fields' names, types and repeats.
-type Shape = Vec<(String, u8, usize)>;
+/// What decides a record's template: whether it names its machine, and its
+/// fields' names, types and repeats.
+type Shape = (bool, Vec<(String, u8, usize)>);
 
 struct Chunk {
     buf: Vec<u8>,
@@ -135,11 +138,13 @@ impl Chunk {
         self.buf.extend(filetime.to_le_bytes());
 
         self.buf.extend([0x0f, 1, 1, 0, 0x0c, 1]);
-        let shape: Shape = r
-            .data
-            .iter()
-            .map(|(n, f)| ((*n).to_string(), f.stored().0, f.times()))
-            .collect();
+        let shape: Shape = (
+            r.computer.is_some(),
+            r.data
+                .iter()
+                .map(|(n, f)| ((*n).to_string(), f.stored().0, f.times()))
+                .collect(),
+        );
         match self.templates.iter().find(|(s, _)| *s == shape) {
             Some(&(_, at)) => {
                 self.u32(at);
@@ -153,6 +158,7 @@ impl Chunk {
             (0x0a, id.to_le_bytes().to_vec()),
             (0x11, filetime.to_le_bytes().to_vec()),
         ];
+        values.extend(r.computer.map(|c| Field::Text(c).stored()));
         values.extend(r.data.iter().map(|(_, f)| f.stored()));
         self.u32(values.len() as u32);
         for (ty, v) in &values {
@@ -193,19 +199,22 @@ impl Chunk {
         self.open("System", None);
         self.element("EventID", 0, 0x06);
         self.element("EventRecordID", 1, 0x0a);
+        if shape.0 {
+            self.element("Computer", 3, 0x01);
+        }
         self.open("TimeCreated", Some("SystemTime"));
         self.substitute(2, 0x11);
         self.buf.extend([0x02, 0x04]);
         self.buf.push(0x04);
         self.open("EventData", None);
-        for (i, (name, ty, times)) in shape.iter().enumerate() {
+        for (i, (name, ty, times)) in shape.1.iter().enumerate() {
             self.open("Data", Some("Name"));
             self.buf.extend([0x05, 0x01]);
             self.u16(name.len() as u16);
             self.buf.extend(utf16(name));
             self.buf.push(0x02);
             for _ in 0..*times {
-                self.substitute(3 + i as u16, *ty);
+                self.substitute(3 + u16::from(shape.0) + i as u16, *ty);
             }
             self.buf.push(0x04);
         }
