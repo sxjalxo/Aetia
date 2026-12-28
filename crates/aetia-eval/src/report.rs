@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use crate::score::{ScenarioScore, ScoreOutcome};
 
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Evaluation {
@@ -284,7 +284,7 @@ impl Aggregate {
 mod tests {
     use super::*;
     use crate::labels::AnchorKind;
-    use crate::score::{AnchorRecord, Counts, ScenarioScore, ScoreOutcome};
+    use crate::score::{AnchorRecord, Counts, LabelRef, ScenarioScore, ScoreOutcome};
 
     /// One anchor, no targets. These cases exercise the aggregate, which
     /// reads the outcome and never the anchors.
@@ -292,8 +292,16 @@ mod tests {
         vec![AnchorRecord {
             kind: AnchorKind::Why,
             selector: selector.into(),
+            host: None,
             targets: vec![],
         }]
+    }
+
+    fn label(selector: &str) -> LabelRef {
+        LabelRef {
+            selector: selector.into(),
+            host: None,
+        }
     }
 
     fn evaluated(id: &str, c: Counts) -> ScenarioScore {
@@ -317,9 +325,9 @@ mod tests {
                     present_found: 3,
                     absent_total: 3,
                     absent_confirmed: 1,
-                    present_unresolved_selectors: vec!["pid:1".into()],
-                    false_presences: vec!["path:/a".into()],
-                    malformed: vec!["pid:x".into()],
+                    present_unresolved_selectors: vec![label("pid:1")],
+                    false_presences: vec![label("path:/a")],
+                    malformed: vec![label("pid:x")],
                     ..Counts::default()
                 },
             ),

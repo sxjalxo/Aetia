@@ -2,7 +2,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use aetia_eval::{
-    fingerprint_file, score, Aggregate, Counts, Evaluation, Inputs, ScenarioScore, ScoreOutcome,
+    fingerprint_file, score, Aggregate, Counts, Evaluation, Inputs, LabelRef, ScenarioScore,
+    ScoreOutcome,
 };
 use aetia_graph::Graph;
 use aetia_model::Timestamp;
@@ -113,7 +114,7 @@ fn recall(found: u64, resolved: u64) -> String {
     }
 }
 
-fn names(out: &mut String, label: &str, list: &[String]) {
+fn names(out: &mut String, label: &str, list: &[LabelRef]) {
     if !list.is_empty() {
         let _ = writeln!(out, "  {label}:");
         for s in list {

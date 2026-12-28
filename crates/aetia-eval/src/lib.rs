@@ -10,6 +10,6 @@ pub use labels::{
 };
 pub use report::{fingerprint_file, Aggregate, Evaluation, Inputs, Methodology, SCHEMA_VERSION};
 pub use score::{
-    resolve_selector, score, AnchorRecord, AnchorTarget, Counts, ScenarioScore, ScoreOutcome,
-    SelectorError,
+    resolve_selector, score, AnchorRecord, AnchorTarget, Counts, LabelRef, ScenarioScore,
+    ScoreOutcome, SelectorError,
 };

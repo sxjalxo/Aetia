@@ -46,7 +46,7 @@ files, 3.17 GB, read as one logical trace.
 | Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |
 | `why` over 21,327 nodes | 278 ms end to end as text on a default build with no depth budget, median of ten, 1.5x faster than with no collapse |
-| Tests | 1,270, debug and release, gated in CI |
+| Tests | 1,277, debug and release, gated in CI |
 
 The build and ingest timings were taken on 2026-12-27, after 0.6.0, and the `why`
 on 2026-12-28, on the machine named in
@@ -61,9 +61,9 @@ a property of the dataset rather than of Aetia. The full record, with the commit
 behind every figure, is in [the real-dataset run](docs/e3-run.md), and what bounds
 it is in [Limitations](docs/limitations.md).
 
-On E5 CADETS, over 240,000,000 records, both attacks are evaluated: **12 of 12 in 2
+On E5 CADETS, over 240,000,000 records, both attacks are evaluated: **13 of 13 in 2
 of 2 scenarios**, with 4 further labels the trace holds no record of. The answer to
-the second attack is large, 192,624 of 3,298,397 nodes, and
+the second attack is large, 193,007 of 3,303,535 nodes, and
 [the E5 run](docs/e5-run.md#the-attacks) says what that means.
 
 ## The two claims

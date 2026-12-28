@@ -2,7 +2,7 @@
 
 Real CDM20 records through the reader, in two runs. The first read one file and
 showed what the reader had wrong. The second read 24 of the trace's 122 files and
-scored both CADETS attacks: **12 of 12 labelled entities that the trace holds, in
+scored both CADETS attacks: **13 of 13 labelled entities that the trace holds, in
 2 of 2 scenarios**, with 4 more labels that the trace does not hold.
 
 ## The first file
@@ -105,8 +105,8 @@ and mark what they touched as severed.
 
 ### The result
 
-`eval/cadets-e5.json` holds 17 labels transcribed from the report. Each anchor is
-the address the implant called back to, taken backward and forward.
+`eval/cadets-e5.json` held 17 labels transcribed from the report, and none named a host.
+Each anchor is the address the implant called back to, taken backward and forward.
 
 | | 9.3 | 10.4 |
 |---|---|---|
@@ -145,6 +145,23 @@ same recall over 267,569 and 193,007 nodes. The hosts hold 1,064,717, 1,063,256 
 1,175,562 nodes. The snapshot is 1,886,326,128 bytes, 0.7% more. The build took 34
 minutes with other work on the machine and peaked at 10,302 MiB.
 
+**The labels were then given hosts, and scored again,** on 2026-12-28, over all 24 files
+built once more with the same counts:
+
+| | 9.3 | 10.4 |
+|---|---|---|
+| Labelled-entity recall | 4 of 4 | 9 of 9 |
+| Labels the trace does not hold | 0 | 4 |
+| Asserted absent, and absent | none asserted | 1 of 1 |
+| Result size | 8 nodes | 193,007 nodes |
+
+The first attack's anchors now name ta1-cadets-1, the host whose console the report's log
+shows. This was done after the earlier result had shown that a second host widened it, so
+the 8 is not a first measurement. The report says `/etc/passwd` was read on both hosts,
+and that is now a label for each, which makes 18 labels in all. The labels as they were
+give the earlier figures on the same snapshot. The hosts' names come from the first file,
+so a build without it leaves both scenarios unevaluated.
+
 The figures below are from the first build of all 24 files.
 
 - **The first attack is answered in 7 nodes and is complete.** `why
@@ -172,8 +189,8 @@ The figures below are from the first build of all 24 files.
 
 - Labels were transcribed after the attacks had been located in the trace. Each
   rests on the report's own words, which `as_written` quotes.
-- Two of the 12 are the anchors themselves, and the POST and nginx's own address
-  are two ends of one connection. Fewer than 12 separate things were found.
+- Two of the 13 are the anchors themselves, and the POST and nginx's own address
+  are two ends of one connection. Fewer than 13 separate things were found.
 - Recall says nothing about the unlabelled nodes, and most of the second answer is
   ordinary activity.
 - The absence is weak evidence. An address nothing contacted leaves no record, and

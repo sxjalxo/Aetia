@@ -1761,7 +1761,7 @@ that happen to describe the same snapshot.
 **Four documents Aetia writes; one schema it reads.** Those four — query,
 inspect, bench, eval — are outputs, and the rule above governs them. The label
 file `aetia eval --labels` consumes is the other direction: an **input** schema,
-at `schema_version` **2**, so a loader can refuse a shape it does not understand
+at `schema_version` **3**, so a loader can refuse a shape it does not understand
 instead of misreading it (§9). Input and output schemas are both versioned,
 independently, and neither set moves with the other: a new key in the label file
 does not touch the eval document, and a new key in the eval document does not
@@ -1780,7 +1780,8 @@ because the other did: a later change to the label file will not touch the eval
 document. The snapshot `FORMAT_VERSION` was **not** involved — that change is
 not a snapshot change — and neither were the query and bench documents. Reading
 the pair as one version would reintroduce exactly the coupling the rule above
-forbids.
+forbids. The same two moved together again for `host` (§9), the label schema 2 → 3
+and the eval document 3 → 4, each for a key it had gained itself.
 
 **The bench document's 1 → 2 is the first time it has ever versioned**, and it
 moved for a key of its own: `config.deduped`, which records whether the build
@@ -2073,14 +2074,15 @@ in the repository that says what is tested and where.
 | Claim | Where |
 |---|---|
 | both committed label files load under the current schema | `the_committed_fixture_label_file_loads` and `the_committed_cadets_label_file_loads`, `crates/aetia-eval/src/labels.rs` |
-| every way a label file can fail to mean one thing is refused **by name**: no scenarios, no anchor, no entities in any covered scenario, a selector repeated in one scenario, a selector both present and absent, an unknown field, an unknown `outcome` (including the superseded `created` and `attempted`), `coverage` or anchor kind, and a missing, superseded or future `schema_version`; a missing file and malformed JSON each name the path and the defect | the test module of `labels.rs` |
+| every way a label file can fail to mean one thing is refused **by name**: no scenarios, no anchor, no entities in any covered scenario, a selector repeated in one scenario, a selector both present and absent, a selector both with a host and without one, an unknown field, an unknown `outcome` (including the superseded `created` and `attempted`), `coverage` or anchor kind, and a missing, superseded or future `schema_version`; a missing file and malformed JSON each name the path and the defect | the test module of `labels.rs` |
 | a coverage declaration carries its evidence or is refused: no note, a whitespace-only note, a note beside no declaration, and a file declaring **every** scenario uncovered are each refused by name, and a covered scenario with no entities is refused however many an uncovered one carries | `a_coverage_declaration_with_no_note_is_refused_by_scenario_name`, `a_coverage_note_of_only_whitespace_is_no_note_at_all`, `a_coverage_note_without_a_declaration_is_refused_by_scenario_name`, `a_file_that_declares_every_scenario_uncovered_is_refused` and `a_covered_scenario_with_no_entities_is_refused_however_many_an_uncovered_one_carries`, same file |
-| no load error message carries a lost line continuation, over all eleven `LoadError` variants, and the match that enumerates them has no wildcard, so a new variant cannot quietly escape the check | `no_load_error_message_carries_a_lost_line_continuation`, same file |
+| no load error message carries a lost line continuation, over all twelve `LoadError` variants, and the match that enumerates them has no wildcard, so a new variant cannot quietly escape the check | `no_load_error_message_carries_a_lost_line_continuation`, same file |
 | the displayed anchor kind is spelt exactly as its JSON value, so a reader can look an anchor back up | `the_displayed_kind_is_spelt_as_the_json_value`, same file |
 | the four-way taxonomy: a found label, a miss, a well-formed selector matching no node, and a malformed one are each counted as themselves and never as another | `recall_counts_present_entities_and_ignores_absent_ones`, `a_present_node_outside_the_closure_is_a_miss`, `a_selector_matching_no_node_is_reported_as_unresolved_not_as_a_miss`, `a_malformed_selector_is_a_label_defect_never_a_miss`, `crates/aetia-eval/src/score.rs` |
 | absence is closure-scoped: a selector matching nothing and one whose matches all lie outside the closure are both confirmed absent, while one matching a node inside it is a false presence | `an_absent_entity_that_resolves_but_is_outside_the_closure_is_confirmed_absent` and `an_absent_selector_is_a_false_presence_if_any_matching_node_is_present`, same file |
 | an anchor that resolves to nothing, and one that cannot be read, are errors carrying the selector rather than a zero score | `an_unresolvable_anchor_is_an_error_not_a_zero_score` and `an_unreadable_anchor_is_an_error_carrying_the_selector_error`, same file |
 | a coverage declaration is an assertion the scorer checks, not an exemption: anchors matching nothing confirm it, **any** one resolving anchor contradicts it and names itself, a selector the resolver cannot read is still an anchor failure, and an uncovered scenario's entities reach no aggregate field | `a_declared_uncovered_scenario_whose_anchors_match_nothing_is_scored_by_nothing`, `a_declared_uncovered_scenario_whose_anchor_resolves_contradicts_its_declaration`, `a_declared_uncovered_scenario_with_a_broken_anchor_selector_still_fails_its_anchor`, `one_resolving_anchor_of_two_contradicts_the_declaration` and `entities_in_an_uncovered_scenario_contribute_to_no_aggregate_field`, same file |
+| a label that names a host is met on that host alone, the name compared ignoring ASCII case, and a host the snapshot lacks leaves the scenario unscored whichever label names it | `an_anchor_on_a_host_starts_from_that_host_alone`, `a_label_on_a_host_is_met_by_that_host_alone` and `a_host_the_snapshot_lacks_leaves_the_scenario_unscored`, same file |
 | all four anchor kinds over a graph built to distinguish the two observation times, and a `descendants` anchor reaching a sibling `why` cannot | `every_anchor_kind_uses_the_observation_time_of_its_own_direction` and `a_descendants_anchor_reaches_a_sibling_that_why_cannot`, same file |
 | `addr:` resolution: with and without a port, malformed rather than unmatched, the address map built once for a run that needs it and never for one that does not | `addr_without_a_port_matches_a_node_by_local_and_by_remote_address`, `addr_with_a_port_does_not_match_the_same_ip_at_another_port`, `a_malformed_addr_selector_is_malformed_not_unmatched`, `the_address_map_is_built_once_for_a_run_with_several_addr_selectors` and `a_run_with_no_addr_selector_never_scans_for_addresses`, same file |
 | the document carries no float, no "precision" outside the methodology block, and neither spelling of the forbidden caption; `methodology` is pinned to exactly three keys; identical inputs serialize identically; an unevaluated scenario contributes nothing to the aggregate and carries no count fields | the test module of `crates/aetia-eval/src/report.rs` |
@@ -2088,7 +2090,7 @@ in the repository that says what is tested and where.
 | the fingerprint is FNV-1a as documented — the published vectors, and a chunked read equal to a whole one | `fnv1a64_matches_the_published_test_vectors` and `a_chunked_read_gives_the_same_fingerprint_as_a_whole_read`, same file |
 | the exit contract end to end: 0 for a success, for a well-formed selector matching no node and for a coverage declaration the dataset bore out, 1 for a missing label file, a failed anchor, a contradicted declaration, a malformed selector and an evaluated scenario with no resolved `present` label — with no figure printed where nothing was measured | `crates/aetia-cli/tests/eval.rs` |
 | a run that measured 1 scenario of 4 because three declared themselves uncovered exits **0** and still prints the full scenario total, the three ids, and "this run is not a result"; the uncovered scenario's own block carries no figure; and the document tags both coverage statuses with no counts beside them | `a_run_whose_only_unscored_scenarios_are_declared_uncovered_exits_zero`, `a_run_that_measured_one_scenario_of_four_still_says_it_is_not_a_result`, `an_uncovered_scenario_states_its_declaration_and_shows_no_figure`, `a_contradicted_coverage_declaration_fails_the_run_and_names_the_resolving_anchor` and `the_document_tags_both_coverage_statuses_and_gives_neither_any_counts`, same file |
-| `--format json` and `--out` are the same document, and the anchor's kind appears in both the text output and the document | `the_json_format_and_the_out_file_are_the_same_document` and `the_anchor_line_and_the_document_both_name_the_kind`, same file |
+| `--format json` and `--out` are the same document, the anchor's kind appears in both the text output and the document, and so does the host of an anchor or a label | `the_json_format_and_the_out_file_are_the_same_document`, `the_anchor_line_and_the_document_both_name_the_kind` and `a_host_is_named_beside_each_anchor_and_label`, same file |
 
 The integration file builds its label sets **in test** rather than committing a
 second file under `eval/`: a near-duplicate of the fixture file there would sit
@@ -2509,9 +2511,12 @@ the whole command:
 | | meaning | effect | in the document |
 |---|---|---|---|
 | found | resolved, inside the closure | numerator | `present_found`, an integer per scenario and in the aggregate |
-| miss | resolved, outside the closure | a retrieval finding, named in the output | `misses`, a list of selectors per scenario |
-| present unresolved | **well-formed**, matched no node | a **finding about the trace**, outside the denominator | `present_unresolved_selectors`, a list of selectors per scenario; `present_unresolved`, its count, in the aggregate |
-| `malformed` | the selector could not be parsed | a **label-file defect**, never blamed on retrieval | `malformed`, a list of selectors per scenario and its count in the aggregate |
+| miss | resolved, outside the closure | a retrieval finding, named in the output | `misses`, a list of labels per scenario |
+| present unresolved | **well-formed**, matched no node | a **finding about the trace**, outside the denominator | `present_unresolved_selectors`, a list of labels per scenario; `present_unresolved`, its count, in the aggregate |
+| `malformed` | the selector could not be parsed | a **label-file defect**, never blamed on retrieval | `malformed`, a list of labels per scenario and its count in the aggregate |
+
+Each label in these lists is its `selector` and its `host`, `null` where the label file
+gives none, because one selector may be labelled on several hosts.
 
 **A list and the count of that list never differ only by word order.** The
 per-scenario list carries the `_selectors` suffix and the aggregate's integer
@@ -2536,7 +2541,7 @@ appears — so an evaluated scenario with no resolved `present` label prints
 `not measurable (no present label resolved)`, an aggregate with no evaluated
 scenario prints `not measurable (no scenario was evaluated)`, and a scenario
 with no `absent` label prints `no absent entities labelled`. A scenario whose
-anchor did not resolve prints `NOT EVALUATED` with the error **first** and no
+anchor did not resolve, or that names a host the snapshot lacks, prints `NOT EVALUATED` with the error **first** and no
 figure at all, contributes nothing to the aggregate, and in the document carries
 a `status` tag with no count fields to misread. A scenario declared outside the
 dataset's coverage prints `NOT COVERED` with its note, and one whose declaration
@@ -2573,17 +2578,18 @@ nothing and the run would print `not measurable` and exit 0: a
 successful-looking document over no measurement at all.
 
 **The evaluation document** is the fourth document Aetia writes,
-`schema_version` **3** (§7) — 1 → 2 for the two coverage statuses a
-scenario can now carry and the two counts the aggregate gained with them, and
-2 → 3 for the anchor provenance that closed §6's reproducibility gap. It is
+`schema_version` **4** (§7) — 1 → 2 for the two coverage statuses a
+scenario can now carry and the two counts the aggregate gained with them,
+2 → 3 for the anchor provenance that closed §6's reproducibility gap, and 3 → 4
+for the `host` of each anchor and listed label. It is
 deterministic by construction — integers, strings and booleans only, no float,
 no wall-clock reading, no run duration, no iteration count — and identical
 inputs on the same machine produce a byte-identical document. It records
 snapshot identity, label-file identity, methodology, and — per scenario —
 every anchor as a structured record.
 
-**An anchor record carries the query, not a label for it.** `kind` and
-`selector` say what was asked; `targets` says what the selector resolved to,
+**An anchor record carries the query, not a label for it.** `kind`,
+`selector` and `host` say what was asked; `targets` says what the selector resolved to,
 one entry per node, each with the `entity` it walked from and `observed_at_ns`,
 the bound that walk ran under. `methodology.budgets` states the budget once —
 `unlimited`, constant by construction, since `reach` admits no other and a
@@ -2664,7 +2670,7 @@ validated; a required field can.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "dataset": {
     "name": "darpa-tc-e3-cadets",
     "source": "TC_Ground_Truth_Report_E3_Update.pdf",
@@ -2714,14 +2720,28 @@ exists to make judgements visible, and a typo that erases one defeats it. A
 file from a future schema is refused as a version rather than misdiagnosed as
 corrupt. A label set with no scenarios, a scenario with no anchor, a set with no
 entities in any **covered** scenario, a selector repeated in one scenario, a
-selector labelled both present and absent, a coverage declaration without its
+selector labelled both present and absent, a selector given both with a host and
+without one, a coverage declaration without its
 note, a note without its declaration, and a file declaring every scenario
 uncovered are each refused by name: a file that cannot mean one thing must not
 be scored at all. The order is part of the contract — read, parse, version,
 non-empty, anchors, entities, duplicate and contradictory selectors, then
 coverage — and this project does **not** migrate a label file forward: a
-`schema_version` of 1 is refused by the same strict `!=` that refuses one from
+`schema_version` of 1 or 2 is refused by the same strict `!=` that refuses one from
 the future.
+
+**`host` confines an anchor or an entity to one machine.** It is optional, and without
+it a selector matches on every host. The name is compared as `--host` compares it,
+ignoring ASCII case, and a node whose host is unknown is on none. One selector on two
+hosts is two labels. The same selector with a host and without one is refused, since the
+second already covers the first.
+
+**A host the snapshot lacks leaves the scenario unscored,** as an anchor that matches
+nothing does, and the run exits 1. The error names the host and those the snapshot has.
+It is not counted as an unresolved label, because a misspelt host matches nothing, and
+for an `absent` label that would be a confirmed absence nobody checked. In a scenario
+declared absent from the dataset only the anchors are resolved, so only their hosts are
+checked.
 
 **`coverage` is `expected` | `absent_from_dataset` and is a claim about the
 dataset, not about the graph.** It defaults to `expected`, so an undeclared
@@ -2843,8 +2863,9 @@ there. The aggregate is the fold over evaluated scenarios, reported with its
 composition rather than as a bare number.
 
 **The label file is an input schema, versioned independently of the four
-documents Aetia writes** (§7), now at **2** for `coverage` and `coverage_note`.
-The eval document moved 1 → 2 in the same change, for two statuses and two
+documents Aetia writes** (§7), now at **3**: 1 → 2 for `coverage` and
+`coverage_note`, and 2 → 3 for `host`.
+The eval document moved 1 → 2 in the first of those changes, for two statuses and two
 counts of its own; §7 records why that is coincidence rather than coupling, and
 that the snapshot `FORMAT_VERSION` did not move at all.
 
@@ -3846,7 +3867,7 @@ every `(from, to)` pair, as the other formats do.
 The document carries `export_schema_version`, currently **5**, in every
 `<graph>`. It is independent of the other six versions, which takes the project
 from six independently versioned documents to **seven**: the snapshot format
-(11), and the query (7), inspect (9), bench (3), eval (3) and label-file (2)
+(11), and the query (7), inspect (9), bench (3), eval (4) and label-file (3)
 documents, and this one. Adding it moved none of the other six, and the golden
 files for the text, JSON and DOT renderers did not change.
 
