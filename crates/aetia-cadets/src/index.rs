@@ -569,7 +569,8 @@ impl KindIndex {
     }
 
     /// Keeps what a `Host` record calls its host: the first name that can be used.
-    /// Returns the bytes kept.
+    /// Names are printed as they stand, so one with a control character, which
+    /// could forge a line of output, is not. Returns the bytes kept.
     fn note_host(&mut self, record: &Value) -> usize {
         let Some(uuid) = field(record, "uuid").and_then(as_uuid) else {
             return 0;
@@ -579,6 +580,7 @@ impl KindIndex {
             *known = field(record, "hostName")
                 .and_then(as_str)
                 .filter(|n| !n.is_empty() && n.len() <= LONGEST_NAME)
+                .filter(|n| !n.chars().any(char::is_control))
                 .map(str::to_string);
             return known.as_ref().map_or(0, String::len);
         }

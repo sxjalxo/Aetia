@@ -1243,6 +1243,19 @@ fn a_host_without_a_usable_name_goes_by_its_id() {
     }
 }
 
+/// A name is printed as it stands, so one holding a newline or an escape could
+/// forge a line of output or drive a terminal.
+#[test]
+fn a_name_with_a_control_character_is_not_used() {
+    for (case, bad) in [("newline", "al\nnode#9"), ("escape", "al\u{1b}[2J")] {
+        let got = two_machines(&format!("host-{case}"), &[(101, bad), (102, "beta")]);
+        assert_eq!(got, [both(HOST_101), both("beta")], "{case}");
+        let later = [(101, bad), (101, "alpha"), (102, "beta")];
+        let got = two_machines(&format!("host-{case}-later"), &later);
+        assert_eq!(got, [both("alpha"), both("beta")], "{case}");
+    }
+}
+
 #[test]
 fn a_host_named_twice_keeps_its_first_usable_name() {
     let got = two_machines("host-twice", &[(101, ""), (101, "alpha"), (101, "other")]);
