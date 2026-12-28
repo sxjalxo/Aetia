@@ -62,7 +62,7 @@ result is the same, 7 of 7 in 1 of 4 scenarios.
 ## What is still not read
 
 - **Unix sockets, in part.** CADETS reports a connected unix socket as a file of type
-  `FILE_OBJECT_UNIX_SOCKET`. After 0.7.0 a message is followed to whoever received it
+  `FILE_OBJECT_UNIX_SOCKET`. From 0.8.0 a message is followed to whoever received it
   if the kernel numbered it, and those here all went to `syslogd`. A connection made
   with `connect` and `accept` is not, and an answer that stops at one says it is
   incomplete.

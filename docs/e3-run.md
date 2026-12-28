@@ -222,7 +222,7 @@ count moved. Severed nodes rise from 23,056 to 41,190 (36,543 inbound, 26,790
 outbound). The snapshot is 162,600,208 bytes, and 295,264,272 with `--no-dedupe`.
 `aetia eval` still reports **7 of 7** in **1 of 4 scenarios** over 7,301 nodes.
 
-**Messages between processes were then linked,** where the log says who received them:
+**Messages between processes were then linked,** in 0.8.0, where the log says who received them:
 by the number the kernel gives a message, or by the call that made a pair of sockets
 ([design.md Appendix A](design.md#how-a-unix-socket-recorded-as-a-file-maps)). 39,172
 sends and receives are edges now, and the trace builds to 511,350 nodes and 1,790,362
@@ -683,8 +683,8 @@ moved roots, severed and `complete`, which the dated row records:
 | `duplicate edges` reported | 5,104,753 | 5,104,753 |
 | `why path:/tmp/vUgefal`: nodes / roots / severed / `complete` | 7,296 / 1,105 / 11 / false | 7,296 / 1,105 / 11 / false |
 | ^ as of 2026-12-25 | 7,296 / 1,116 / 0 / true (inferred, not measured) | 7,296 / 1,116 / 0 / true |
-| ^ after 0.7.0, both measured | 7,296 / 274 / 3,112 / false | 7,296 / 274 / 3,112 / false |
-| ^ once messages were linked, both measured | 21,327 / 316 / 4,230 / false | 21,327 / 316 / 4,230 / false |
+| ^ after 0.7.0, before messages were linked, both measured | 7,296 / 274 / 3,112 / false | 7,296 / 274 / 3,112 / false |
+| ^ in 0.8.0, once messages were linked, both measured | 21,327 / 316 / 4,230 / false | 21,327 / 316 / 4,230 / false |
 | edges in that closure | 280,584 | 104,110 |
 | source offsets across those edges | 280,584 | 280,584 |
 

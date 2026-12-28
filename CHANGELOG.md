@@ -10,49 +10,76 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.8.0 — 2026-12-28
 
-**An answer over CADETS data no longer says it is complete when it stops at a unix
-socket.** CADETS records each side of a connection as a file of its own, and what is
-read from one was written to the other. Up to and including 0.7.0 such a socket could be reported
-as a root, or explained by what its own reader had written to it, with
-`complete: true`. It is now a severed frontier with `complete: false` and the reason
-`a unix socket whose other side the log does not name`.
+**Upgrade if you read CADETS data, and rebuild its snapshots.** 0.7.0 and earlier can
+say `complete: true` when an answer stops at a unix socket whose other side the log
+does not name. The fault is in the graph, so an older snapshot opened here still
+gives the older answer.
 
-- **Rebuild a CADETS snapshot to get this.** The fault is in the graph, so an older
-  one still gives the older answer.
-- **On E3 the worked example changes its verdict.** `why path:/tmp/vUgefal` covers
-  the same 7,296 nodes, and goes from `complete: true` with 1,116 roots to
-  `complete: false` with 274 roots and 3,112 severed. A script that uses
-  `--fail-on-truncated` will see exit 3. Both evaluations are unchanged.
-- **A socket that is read from is two nodes.** What goes in leads to a second
-  one, whose identity is not in the log. E3 grows by 7,528 nodes in 511,254.
-- **`path` says `outbound edges missing from this graph`** where it said `dropped at
-  ingest`, since these were never in the log.
+Three things a consumer must act on:
 
-For library callers, `Source` has a new required method, `severed`. A caller that
-feeds a `GraphBuilder` itself has to pass each item to `note_severed` after the last
-event, as `aetia build` does.
+- **An answer that was `complete: true` can now be `complete: false`.** The reason it
+  gives is `a unix socket whose other side the log does not name`. A script that uses
+  `--fail-on-truncated` sees exit 3. On E3 the worked example, `why path:/tmp/vUgefal`,
+  is one of these: it said complete with 1,116 roots, and now has 316 roots and 4,230
+  severed.
+- **An answer that passes through a logger is larger.** What a process sent over a unix
+  socket is now followed to whoever received it, and every numbered message measured
+  went to `syslogd`. The same example goes from 7,296 nodes to 21,327. A typical answer
+  hardly changes: over 150 files, processes and addresses spread over E3, linking the
+  messages moved the median `why` from 1,163 nodes to 1,165.
+- **A library caller that implements `Source` must add a method, `severed`.** It names
+  the sides a log leaves out, and an adapter with none returns an empty iterator. A
+  caller that feeds a `GraphBuilder` itself has to pass each item to `note_severed`
+  after the last event, as `aetia build` does.
 
-**What one process sends another over a unix socket is followed, where CADETS says
-who received it.** It says so in two ways: the kernel numbers a message and puts the
-number on both the send and the receive, and the call that makes a pair of sockets
-names both. Sends and receives on a unix socket are now edges, and a send leads to
-the socket its receiver reads from. A connection made with `connect` and `accept`
-has neither, so it still stops the answer.
+Snapshots from auditd and Sysmon logs do not change. No document version moves, so
+0.7.0 and 0.8.0 open each other's snapshots.
 
+### Schema versions
+
+| Schema | 0.7.0 | 0.8.0 | |
+|---|---|---|---|
+| Snapshot format | 10 | 10 | unchanged |
+| Query JSON | 6 | 6 | unchanged |
+| Inspect JSON | 8 | 8 | unchanged |
+| Bench results JSON | 3 | 3 | unchanged |
+| Eval report JSON | 3 | 3 | unchanged |
+| Label file | 2 | 2 | unchanged |
+| GraphML export | 4 | 4 | unchanged |
+
+### Known
+
+A connection made with `connect` and `accept` is how most programs use a unix socket,
+and CADETS does not say which two sockets it joined, so an answer still stops there
+and says so. What passes through `syslogd` is mostly unrelated to the question, and
+`--max-depth` is the way to bound it. A large trace needs a large memory: the 24 E5
+files, 240,000,000 records, peaked at 10,108 MiB. The retrieval figures are 7 of 7
+labelled entities in one E3 scenario of four, and 12 of 12 in both E5 scenarios, over
+24 of the 122 E5 files. [Limitations](docs/limitations.md) has the rest.
+
+### What changed
+
+- **An answer no longer says it is complete when it stops at a unix socket.** CADETS
+  records each side of a connection as a file of its own, and what is read from one
+  was written to the other. Such a socket could be reported as a root, or explained by
+  what its own reader had written to it. It is now a severed frontier.
+- **What one process sends another over a unix socket is followed, where CADETS says
+  who received it.** The kernel numbers a message and puts the number on both the send
+  and the receive, and the call that makes a pair of sockets names both. Sends and
+  receives on a unix socket are now edges, and a send leads to the socket its receiver
+  reads from. On E3, 39,172 events that were unsupported are edges.
 - **No link is a guess.** A number has to be sent once, received once and not before
   it was sent, on one host, by two processes the trace defines. Across all 24 E5 files
   read, no number was used twice in 744,872.
-- **Expect larger answers through a logger.** Every numbered message measured went to
-  `syslogd`, so what it wrote now depends on whoever had logged by then. On E3
-  `why path:/tmp/vUgefal` goes from 7,296 nodes to 21,327 and is still
-  `complete: false`. A typical answer hardly changes: over 150 sampled files, processes
-  and addresses the median goes from 1,163 nodes to 1,165.
+- **A socket that is read from is two nodes, or three.** What goes in leads to a second
+  one, and what came from no known sender is read from a third if a known one sent
+  something too. The identities of those are not in the log. E3 goes from 503,726 nodes
+  to 511,350.
+- **`path` says `outbound edges missing from this graph`** where it said `dropped at
+  ingest`, since these were never in the log.
 - **Both evaluations find the same labels,** E3 over 21,332 nodes in place of 7,301.
-- **Fewer events are unsupported:** 39,172 fewer on E3.
-
-No document version moves.
 
 ## 0.7.0 — 2026-12-28
 
