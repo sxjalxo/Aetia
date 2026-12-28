@@ -45,6 +45,7 @@ impl Graph {
             section(SectionId::NodeUsername, self.node_username_col()),
             section(SectionId::NodeLocalAddr, self.node_local_addr_col()),
             section(SectionId::NodeRemoteAddr, self.node_remote_addr_col()),
+            section(SectionId::NodeHost, self.node_host_col()),
             section(SectionId::EdgeSrc, self.edge_src_col()),
             section(SectionId::EdgeDst, self.edge_dst_col()),
             section(SectionId::EdgeKind, self.edge_kind_col()),
@@ -79,6 +80,7 @@ impl Graph {
             section(SectionId::SeveredReason, self.severed_reason_col()),
             section(SectionId::Manifest, &self.manifest_col()),
             section(SectionId::AttrConflict, &self.attr_conflict_col()),
+            section(SectionId::Host, self.host_rows()),
         ];
 
         let mut cursor = HEADER_LEN + sections.len() * ENTRY_LEN;

@@ -560,6 +560,28 @@ pub fn dual_addressed_endpoint() -> Graph {
     b.freeze(Fidelity::unqualified())
 }
 
+/// One path and one pid on each of two hosts, and a file only the first has.
+pub fn two_hosts_builder() -> GraphBuilder {
+    fn on(host: &str, mut r: EntityRef) -> EntityRef {
+        r.attrs.host = Some(host.into());
+        r
+    }
+    let cat = |id, host| on(host, process(id, 100, "cat /etc/passwd", "/bin/cat"));
+    let passwd = |id, host| on(host, file(id, "/etc/passwd"));
+    let copy = on("alpha", file(0x23, "/tmp/alpha-only"));
+    let mut b = GraphBuilder::new("fixture", "two-hosts");
+    let (a, c) = (passwd(0x21, "alpha"), cat(0x22, "alpha"));
+    push(&mut b, 1_000, EdgeKind::Read, a, c.clone(), 1);
+    push(&mut b, 2_000, EdgeKind::Write, c, copy, 2);
+    let (a, c) = (passwd(0x24, "beta"), cat(0x25, "beta"));
+    push(&mut b, 3_000, EdgeKind::Read, a, c, 3);
+    b
+}
+
+pub fn two_hosts() -> Graph {
+    two_hosts_builder().freeze(Fidelity::unqualified())
+}
+
 pub fn builders() -> Vec<(&'static str, GraphBuilder)> {
     vec![
         ("wget-drop", wget_drop_builder()),
@@ -569,6 +591,7 @@ pub fn builders() -> Vec<(&'static str, GraphBuilder)> {
         ("cycle", cycle_builder()),
         ("multi-root", multi_root_builder()),
         ("severed-frontier", severed_frontier_builder()),
+        ("two-hosts", two_hosts_builder()),
     ]
 }
 
@@ -1483,7 +1506,8 @@ mod tests {
                 "read-storm",
                 "cycle",
                 "multi-root",
-                "severed-frontier"
+                "severed-frontier",
+                "two-hosts"
             ]
         );
     }

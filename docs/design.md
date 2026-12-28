@@ -1541,7 +1541,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 10, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 11, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1614,7 +1614,7 @@ in sorted order, which is how they are shown here:
 {
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
-  "graph":     { "edge_count": 0, "format_version": 10, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 11, "node_count": 0 },
   "inputs":    [ { "name": "", "records": 0 } ],
   "read":      { "truncated": false },
   "report":    { "adapter_version": "",

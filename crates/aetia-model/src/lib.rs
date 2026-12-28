@@ -14,5 +14,5 @@ pub use event::{AttrField, EntityRef, Event, EventInvalid, NodeAttrs};
 pub use fidelity::{Counted, Fidelity, FidelityError};
 pub use ids::{EdgeId, EntityId, NodeId, Timestamp};
 pub use kinds::{EdgeKind, NodeKind};
-pub use report::{AttrConflictSample, IngestReport, InputRecord};
+pub use report::{AttrConflictSample, HostRecord, IngestReport, InputRecord};
 pub use source::{Attribution, Severed, Source, SourceError, VoidRead};

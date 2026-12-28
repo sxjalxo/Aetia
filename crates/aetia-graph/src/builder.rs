@@ -6,8 +6,8 @@ use aetia_model::{
 };
 
 /// How many located examples are kept per attribute. Four is enough to show a
-/// pattern and small enough that the section stays O(1) in trace size: 13
-/// attributes give at most 52 rows. The count in `conflicts_by_attr` is never
+/// pattern and small enough that the section stays O(1) in trace size: 14
+/// attributes give at most 56 rows. The count in `conflicts_by_attr` is never
 /// capped, so raising or lowering this changes only how much detail a snapshot
 /// carries, never a published figure.
 ///

@@ -62,6 +62,7 @@ fn rich_sample() -> Graph {
     p.attrs.cmdline = Some("wget http://host/x".into());
     p.attrs.exe_path = Some("/usr/bin/wget".into());
     p.attrs.username = Some("analyst".into());
+    p.attrs.host = Some("alpha".into());
 
     let mut f = EntityRef::new(EntityId(2), NodeKind::File);
     f.attrs.path = Some("/tmp/vUgefal".into());
@@ -184,6 +185,7 @@ fn a_reopened_graph_is_indistinguishable_through_the_public_api() {
     assert_eq!(proc.cmdline(), Some("wget http://host/x"));
     assert_eq!(proc.exe_path(), Some("/usr/bin/wget"));
     assert_eq!(proc.username(), Some("analyst"));
+    assert_eq!(proc.host(), Some("alpha"));
     assert_eq!(proc.path(), None);
 
     let ep = built.node(NodeId(0));
@@ -222,6 +224,7 @@ fn a_reopened_graph_is_indistinguishable_through_the_public_api() {
         assert_eq!(a.cmdline(), b.cmdline());
         assert_eq!(a.exe_path(), b.exe_path());
         assert_eq!(a.username(), b.username());
+        assert_eq!(a.host(), b.host());
         assert_eq!(a.local_addr(), b.local_addr());
         assert_eq!(a.remote_addr(), b.remote_addr());
     }
@@ -1045,11 +1048,11 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
     let bytes = mapped.section_bytes().expect("a mapped graph has sections");
     // Every section the format requires is present and reported.
     // Every section the format requires is present and non-empty where the
-    // 40 is the number of sections the format declares, a bare literal because
+    // 42 is the number of sections the format declares, a bare literal because
     // `SectionId` is crate-private; adding a section deliberately fails this.
     assert_eq!(
         bytes.len(),
-        40,
+        42,
         "all declared sections are reported: {bytes:?}"
     );
     assert_eq!(
@@ -1186,7 +1189,7 @@ fn a_snapshot_claiming_format_seven_is_refused_by_version_not_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 7,
-            expected: 10
+            expected: 11
         }
     );
 }
@@ -1207,7 +1210,7 @@ fn a_format_eight_snapshot_is_refused_rather_than_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 8,
-            expected: 10
+            expected: 11
         }
     );
 }
@@ -1822,4 +1825,85 @@ fn a_kind_collision_is_not_mistaken_for_corruption() {
     let g = Graph::open(&path).expect("open");
     assert_eq!(g.outgoing(NodeId(0), Timestamp(i64::MIN)).count(), 2);
     assert_eq!(g.check_reads(), Ok(()));
+}
+
+/// `SectionId::Host`, spelt as a number for the reason the others here are.
+const SECTION_HOST: u16 = 91;
+
+/// Files 1 and 2 on beta and file 3 on alpha, written by a process with no host.
+fn on_hosts() -> Graph {
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    for (n, host) in [(1u128, "beta"), (2, "beta"), (3, "alpha")] {
+        let mut f = EntityRef::new(EntityId(n), NodeKind::File);
+        f.attrs.host = Some(host.into());
+        b.push(Event {
+            ts: Timestamp(n as i64),
+            kind: EdgeKind::Write,
+            src: EntityRef::new(EntityId(9), NodeKind::Process),
+            dst: f,
+            source_offset: n as u64,
+        });
+    }
+    b.freeze(Fidelity::unqualified())
+}
+
+fn hosts_of(g: &Graph) -> Vec<(String, u64)> {
+    let hosts = g.report().hosts.iter();
+    hosts.map(|h| (h.name.clone(), h.nodes)).collect()
+}
+
+#[test]
+fn each_node_keeps_its_host_and_the_report_counts_them() {
+    let path = tmp("rt-hosts.aetia");
+    let built = on_hosts();
+    built.write_snapshot(&path).expect("write");
+    let opened = Graph::open(&path).expect("open");
+    opened.verify_all().expect("sound");
+    for g in [&built, &opened] {
+        assert_eq!(
+            hosts_of(g),
+            [("alpha".to_string(), 1), ("beta".to_string(), 2)]
+        );
+        let host = |e| {
+            let id = g.node_by_entity(EntityId(e)).expect("a node");
+            g.node(id).host().map(str::to_string)
+        };
+        assert_eq!(host(1).as_deref(), Some("beta"));
+        assert_eq!(host(3).as_deref(), Some("alpha"));
+        assert_eq!(host(9), None);
+    }
+}
+
+#[test]
+fn a_graph_with_no_hosts_lists_none() {
+    let path = tmp("rt-no-hosts.aetia");
+    sample().write_snapshot(&path).expect("write");
+    assert_eq!(hosts_of(&Graph::open(&path).expect("open")), []);
+}
+
+#[test]
+fn a_host_list_that_cannot_be_true_is_refused() {
+    let path = tmp("rt-bad-hosts.aetia");
+    on_hosts().write_snapshot(&path).expect("write");
+    let good = std::fs::read(&path).unwrap();
+    let at = u64_at(&good, entry_of(&good, SECTION_HOST) + 8) as usize;
+    // A name past the string table, more nodes than there are, and two counts
+    // that only fit because they wrap.
+    let cases: [&[(usize, u64)]; 3] = [
+        &[(at, 0x00ff_ffff)],
+        &[(at + 8, 5)],
+        &[(at + 8, u64::MAX), (at + 24, 2)],
+    ];
+    for case in cases {
+        let mut bytes = good.clone();
+        for &(at, value) in case {
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            Graph::open(&path).unwrap_err(),
+            SnapshotError::CorruptSection { id: SECTION_HOST },
+            "{case:?}"
+        );
+    }
 }

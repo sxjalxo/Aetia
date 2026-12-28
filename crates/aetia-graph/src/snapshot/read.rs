@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use aetia_model::{AttrConflictSample, AttrField, EdgeKind, IngestReport, InputRecord, NodeKind};
+use aetia_model::{
+    AttrConflictSample, AttrField, EdgeKind, HostRecord, IngestReport, InputRecord, NodeKind,
+};
 use bytemuck::{pod_read_unaligned, Pod};
 
 use super::format::*;
@@ -274,6 +276,19 @@ impl Graph {
             report.inputs.push(InputRecord {
                 name: name.to_string(),
                 records: e.records,
+            });
+        }
+        // Every row names its host, and no node is on two.
+        let corrupt = || SnapshotError::CorruptSection {
+            id: SectionId::Host as u16,
+        };
+        let mut left = self.counts().nodes;
+        for row in self.host_rows() {
+            left = left.checked_sub(row.nodes).ok_or_else(corrupt)?;
+            let name = self.string(crate::StringId(row.name)).ok_or_else(corrupt)?;
+            report.hosts.push(HostRecord {
+                name: name.to_string(),
+                nodes: row.nodes,
             });
         }
         let rows = self.raw(SectionId::AttrConflict);

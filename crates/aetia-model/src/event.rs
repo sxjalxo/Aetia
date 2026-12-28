@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::{EdgeKind, EntityId, NodeKind, Timestamp};
 
 /// Typed entity attributes. Deliberately a flat struct of optional fields
@@ -18,6 +20,10 @@ pub struct NodeAttrs {
     pub uid: Option<u32>,
     pub gid: Option<u32>,
     pub username: Option<String>,
+    /// The machine the entity was recorded on, by name or by the log's own id.
+    /// Shared, unlike the texts above: every node of a host has the same one,
+    /// and an event carries both its entities whole.
+    pub host: Option<Arc<str>>,
 }
 
 impl NodeAttrs {
@@ -39,6 +45,8 @@ impl NodeAttrs {
             uid: _,
             gid: _,
             username,
+            // Shared by every node of the host.
+            host: _,
         } = self;
         [cmdline, exe_path, path, local_addr, remote_addr, username]
             .into_iter()
@@ -67,10 +75,11 @@ pub enum AttrField {
     Uid,
     Gid,
     Username,
+    Host,
 }
 
 impl AttrField {
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 14;
 
     pub const ALL: [AttrField; AttrField::COUNT] = [
         AttrField::Pid,
@@ -86,6 +95,7 @@ impl AttrField {
         AttrField::Uid,
         AttrField::Gid,
         AttrField::Username,
+        AttrField::Host,
     ];
 
     pub fn as_index(self) -> usize {
@@ -109,6 +119,7 @@ impl AttrField {
             AttrField::Uid => "uid",
             AttrField::Gid => "gid",
             AttrField::Username => "username",
+            AttrField::Host => "host",
         }
     }
 
@@ -161,6 +172,7 @@ impl NodeAttrs {
         merge_field!(mask, self, other, uid, AttrField::Uid);
         merge_field!(mask, self, other, gid, AttrField::Gid);
         merge_field!(mask, self, other, username, AttrField::Username);
+        merge_field!(mask, self, other, host, AttrField::Host);
         mask
     }
 
@@ -182,6 +194,7 @@ impl NodeAttrs {
             AttrField::Uid => self.uid.map(|v| v.to_string()),
             AttrField::Gid => self.gid.map(|v| v.to_string()),
             AttrField::Username => self.username.clone(),
+            AttrField::Host => self.host.as_deref().map(str::to_string),
         }
     }
 }
@@ -376,6 +389,10 @@ mod tests {
                 a.username = Some("a".into());
                 b.username = Some("b".into());
             }
+            AttrField::Host => {
+                a.host = Some("a".into());
+                b.host = Some("b".into());
+            }
         }
     }
 
@@ -410,14 +427,16 @@ mod tests {
         assert_eq!(AttrField::Uid.as_index(), 10);
         assert_eq!(AttrField::Gid.as_index(), 11);
         assert_eq!(AttrField::Username.as_index(), 12);
-        assert_eq!(AttrField::COUNT, 13);
+        assert_eq!(AttrField::Host.as_index(), 13);
+        assert_eq!(AttrField::COUNT, 14);
     }
 
     #[test]
     fn from_index_names_a_field_or_declines_without_panicking() {
         assert_eq!(AttrField::from_index(0), Some(AttrField::Pid));
         assert_eq!(AttrField::from_index(12), Some(AttrField::Username));
-        assert_eq!(AttrField::from_index(13), None);
+        assert_eq!(AttrField::from_index(13), Some(AttrField::Host));
+        assert_eq!(AttrField::from_index(14), None);
         assert_eq!(AttrField::from_index(usize::MAX), None);
     }
 
@@ -437,6 +456,7 @@ mod tests {
             uid: Some(10),
             gid: Some(11),
             username: Some("u".into()),
+            host: Some("h".into()),
         };
         assert_eq!(full.attr_as_string(AttrField::Pid).as_deref(), Some("4"));
         assert_eq!(
@@ -450,7 +470,7 @@ mod tests {
         // The brief's three spot checks leave ten arms unpinned (a Uid arm that
         // read gid passed), so pin every field against its distinct value.
         let expected = [
-            "4", "5", "c", "e", "7", "p", "la", "8", "ra", "9", "10", "11", "u",
+            "4", "5", "c", "e", "7", "p", "la", "8", "ra", "9", "10", "11", "u", "h",
         ];
         for (field, want) in AttrField::ALL.into_iter().zip(expected) {
             assert_eq!(
@@ -464,6 +484,23 @@ mod tests {
         for field in AttrField::ALL {
             assert_eq!(empty.attr_as_string(field), None, "{}", field.name());
         }
+    }
+
+    #[test]
+    fn two_hosts_on_one_node_are_one_conflict_and_the_first_stays() {
+        let on = |h: &str| NodeAttrs {
+            host: Some(h.into()),
+            ..NodeAttrs::default()
+        };
+        let mut a = on("alpha");
+        assert_eq!(a.merge_from(&on("alpha")), 0);
+        assert_eq!(a.merge_from(&on("beta")), 1 << AttrField::Host.as_index());
+        assert_eq!(a.host.as_deref(), Some("alpha"));
+        assert_eq!(
+            a.text_len(),
+            0,
+            "a host's name is shared, not the node's own"
+        );
     }
 
     #[test]
@@ -536,6 +573,7 @@ mod tests {
             uid: Some(0),
             gid: Some(1000),
             username: Some("root".into()),
+            host: Some("alpha".into()),
         };
         assert_eq!(empty.merge_from(&full), 0);
         assert_eq!(empty, full);
