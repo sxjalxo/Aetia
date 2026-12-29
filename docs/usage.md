@@ -176,6 +176,10 @@ an address is paired with *its own* port, so `addr:<local>:<remote-port>` names
 a combination no node has and matches nothing. A selector that matches nothing
 exits 2, which is a different answer from an entity with no history.
 
+A process that started one program and became another is named by both, as in
+`Process 3626 limits -C daemon /usr/sbin/sshd, then /usr/sbin/sshd`. Between more than
+two it counts the rest, and `--format json` lists each with its time in `programs`.
+
 ### Loading an answer into a graph tool
 
 `--format graphml` on `why`, `ancestors`, `descendants`, `impact` and `path`

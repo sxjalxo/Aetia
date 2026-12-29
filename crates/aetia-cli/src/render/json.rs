@@ -1,8 +1,9 @@
 use aetia_graph::Graph;
+use aetia_model::Timestamp;
 use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
-use crate::render::PathQuery;
+use crate::render::{program_starts, PathQuery};
 use crate::time::format_rfc3339;
 
 pub(crate) fn reason_name(r: TruncationReason) -> &'static str {
@@ -39,8 +40,13 @@ pub(crate) fn severance_direction(v: &aetia_graph::NodeView<'_>) -> &'static str
     }
 }
 
-fn node_json(g: &Graph, id: aetia_model::NodeId) -> serde_json::Value {
+/// `until` bounds `programs` alone, as `QueryKind::until` says.
+fn node_json(g: &Graph, id: aetia_model::NodeId, until: Option<Timestamp>) -> serde_json::Value {
     let n = g.node(id);
+    let programs: Vec<_> = program_starts(g, id, until)
+        .iter()
+        .map(|p| serde_json::json!({ "path": p.path, "ts": format_rfc3339(p.ts) }))
+        .collect();
     serde_json::json!({
         "id": id.0,
         "entity": format!("{:032x}", n.entity().0),
@@ -59,6 +65,9 @@ fn node_json(g: &Graph, id: aetia_model::NodeId) -> serde_json::Value {
         "gid": n.gid(),
         "cmdline": n.cmdline(),
         "exe_path": n.exe_path(),
+        // Every program the process started, where the two above are only the
+        // first one read. An empty list, never null, for any other kind.
+        "programs": programs,
         "username": n.username(),
         "local_addr": n.local_addr(),
         "local_port": n.local_port(),
@@ -90,6 +99,7 @@ pub fn subgraph_json(
     host: Option<&str>,
 ) -> serde_json::Value {
     let c = g.counts();
+    let until = kind.until(sg.at);
     serde_json::json!({
         "query": {
             "kind": kind.name(),
@@ -113,7 +123,7 @@ pub fn subgraph_json(
             "complete": sg.complete,
             "truncation_reason": sg.truncation_reason.map(reason_name),
         },
-        "nodes": sg.nodes.iter().map(|n| node_json(g, *n)).collect::<Vec<_>>(),
+        "nodes": sg.nodes.iter().map(|n| node_json(g, *n, until)).collect::<Vec<_>>(),
         "edges": sg.edges.iter().map(|e| edge_json(g, *e)).collect::<Vec<_>>(),
         "roots": sg.roots.iter().map(|n| n.0).collect::<Vec<_>>(),
         "truncated_at": sg.truncated_at.iter().map(|n| n.0).collect::<Vec<_>>(),
@@ -156,7 +166,7 @@ pub fn subgraph_json(
 pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 7,
+        "schema_version": 8,
         "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
         "provenance": {
             // Whether `--verify` checked every section checksum before this
@@ -240,7 +250,7 @@ pub fn render_json_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         "end_ts": p.map(|p| format_rfc3339(p.end_ts)),
     });
     let nodes: Vec<_> = p
-        .map(|p| p.nodes.iter().map(|n| node_json(g, *n)).collect())
+        .map(|p| p.nodes.iter().map(|n| node_json(g, *n, None)).collect())
         .unwrap_or_default();
     let edges: Vec<_> = p
         .map(|p| p.edges.iter().map(|e| edge_json(g, *e)).collect())

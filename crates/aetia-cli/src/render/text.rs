@@ -1,13 +1,13 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use aetia_graph::Graph;
-use aetia_model::{NodeId, NodeKind};
+use aetia_model::{NodeId, NodeKind, Timestamp};
 use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
 use crate::render::{
-    collapse, completeness_statement, on_host, on_other_host, verification_statement,
-    CollapsedEdge, Labelled, PathQuery,
+    collapse, completeness_statement, on_host, on_other_host, program_starts,
+    verification_statement, CollapsedEdge, Labelled, PathQuery,
 };
 use crate::time::{format_rfc3339, format_time_of_day};
 
@@ -24,14 +24,41 @@ fn render_record(offset: Option<u64>) -> String {
         .unwrap_or_else(|| "?".to_string())
 }
 
+/// The programs a process started after its first, for the end of its line.
+///
+/// It keeps the name of the first, so one that became another was shown as what
+/// it no longer was: an nginx started through `limits` read as `limits`. Starts
+/// of one path in a row are one program here, and only the last of several is
+/// named, since a line has to stay one line. The JSON lists every start.
+fn later_programs(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
+    let mut paths: Vec<Option<&str>> = program_starts(g, id, until)
+        .iter()
+        .map(|p| p.path)
+        .collect();
+    paths.dedup();
+    let Some(last) = paths.last().filter(|_| paths.len() > 1) else {
+        return String::new();
+    };
+    let between = match paths.len() - 2 {
+        0 => String::new(),
+        n => format!(", then {n} more"),
+    };
+    format!("{between}, then {}", last.unwrap_or("(unnamed)"))
+}
+
 /// One line describing a node, dense enough to identify it without a lookup.
-pub fn describe_node(g: &Graph, id: NodeId) -> String {
+///
+/// A process is given the programs it started up to `until`, or all of them.
+/// That reads every edge into it, so a caller that draws a node many times asks
+/// once and keeps the answer.
+pub fn describe_node(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
     let n = g.node(id);
     match n.kind() {
         NodeKind::Process => format!(
-            "Process {} {}",
+            "Process {} {}{}",
             n.pid().map(|p| p.to_string()).unwrap_or_else(|| "?".into()),
-            n.cmdline().or_else(|| n.exe_path()).unwrap_or("(unknown)")
+            n.cmdline().or_else(|| n.exe_path()).unwrap_or("(unknown)"),
+            later_programs(g, id, until)
         ),
         NodeKind::File => format!("File {}", n.path().unwrap_or("(unnamed)")),
         NodeKind::NetworkEndpoint => format!(
@@ -166,6 +193,8 @@ pub fn render_text_subgraph(
         labelled: &labelled,
         children: &children,
         seen: HashSet::new(),
+        until: kind.until(sg.at),
+        described: HashMap::new(),
         deepest: 0,
     };
     for start in starts {
@@ -273,6 +302,10 @@ struct Tree<'a> {
     labelled: &'a Labelled,
     children: &'a BTreeMap<NodeId, Vec<&'a CollapsedEdge>>,
     seen: HashSet<NodeId>,
+    until: Option<Timestamp>,
+    /// A node is drawn once for every edge into it, and describing one reads
+    /// every edge into it.
+    described: HashMap<NodeId, String>,
     deepest: usize,
 }
 
@@ -293,9 +326,12 @@ impl Tree<'_> {
                 self.edge_line(e, level - LEVELS_PER_STEP, out);
             }
             let pad = margin(level, LEVELS_PER_STEP);
+            let described = self
+                .described
+                .entry(node)
+                .or_insert_with(|| describe_node(self.g, node, self.until));
             out.push_str(&format!(
-                "{pad}{}{}{}\n",
-                describe_node(self.g, node),
+                "{pad}{described}{}{}\n",
                 on_other_host(self.g, node, self.target),
                 label(self.g, self.target, self.labelled, node)
             ));
@@ -371,7 +407,7 @@ fn completeness_block(g: &Graph, a: &PathAnswer, proven: &str, unproven: &str) -
             .map_or_else(String::new, |r| format!(" ({r})"));
         out.push_str(&format!(
             "  severed: {}{}{reason}\n",
-            describe_node(g, *n),
+            describe_node(g, *n, None),
             on_host(g, *n)
         ));
     }
@@ -431,7 +467,7 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         out.push_str(&format!(
             "{}{}{}\n",
             margin(i, 1),
-            describe_node(g, *node),
+            describe_node(g, *node, None),
             on_other_host(g, *node, p.nodes[0])
         ));
         if let Some(edge) = p.edges.get(i) {

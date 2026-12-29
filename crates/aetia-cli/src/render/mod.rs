@@ -6,7 +6,7 @@ pub mod text;
 use std::collections::HashSet;
 
 use aetia_graph::Graph;
-use aetia_model::{EdgeId, EdgeKind, NodeId, Timestamp};
+use aetia_model::{EdgeId, EdgeKind, NodeId, NodeKind, Timestamp};
 use aetia_query::{PathAnswer, Subgraph};
 
 /// What `path` was asked, carried into every renderer.
@@ -48,6 +48,46 @@ impl PathQuery<'_> {
             Self::matches_phrase(self.to_matches)
         )
     }
+}
+
+/// One start of a program by a process.
+pub(crate) struct ProgramStart<'g> {
+    /// `None` when the log gives the program's file no name.
+    pub path: Option<&'g str>,
+    pub ts: Timestamp,
+}
+
+/// Every program process `id` started, oldest first, none later than `until`.
+/// Empty for a node that is no process.
+///
+/// Read from the graph and not from the answer's own edges: a walk leaves out
+/// what cannot have led to its target, or what came before its start, and the
+/// process ran those programs all the same.
+///
+/// Reads every edge into a process, so a caller asks once per node. Nothing starts
+/// a program in any other kind, so those are not read.
+pub(crate) fn program_starts(
+    g: &Graph,
+    id: NodeId,
+    until: Option<Timestamp>,
+) -> Vec<ProgramStart<'_>> {
+    if g.node(id).kind() != NodeKind::Process {
+        return Vec::new();
+    }
+    let mut starts: Vec<_> = g
+        .incoming(id, until.unwrap_or(Timestamp(i64::MAX)))
+        .filter(|e| e.kind() == EdgeKind::Exec)
+        .collect();
+    // Edges of one time come in no order of their own. CADETS often gives two
+    // starts one time, and its record order says which was second.
+    starts.sort_by_key(|e| (e.ts(), e.source_offset()));
+    starts
+        .iter()
+        .map(|e| ProgramStart {
+            path: g.node(e.src()).path(),
+            ts: e.ts(),
+        })
+        .collect()
 }
 
 /// ` on <host>`, or nothing for a snapshot of fewer than two hosts, where it
@@ -521,7 +561,7 @@ mod tests {
     #[test]
     fn dot_marks_a_severed_answer_as_incomplete() {
         let (g, sg) = severed_scenario();
-        let out = dot::render_dot_subgraph(&g, &sg);
+        let out = dot::render_dot_subgraph(&g, &sg, crate::query_cmd::QueryKind::Why);
         assert!(out.contains("INCOMPLETE: severed"), "{out}");
         assert!(out.contains("severed frontier"), "{out}");
     }
@@ -556,7 +596,7 @@ mod tests {
         };
         let sg = aetia_query::why(&g, target, Timestamp(100), budgets);
         assert!(!sg.truncated_at.is_empty() && !sg.severed_at.is_empty());
-        let out = dot::render_dot_subgraph(&g, &sg);
+        let out = dot::render_dot_subgraph(&g, &sg, crate::query_cmd::QueryKind::Why);
         assert!(
             out.contains("INCOMPLETE: truncated (max-depth), severed"),
             "{out}"
