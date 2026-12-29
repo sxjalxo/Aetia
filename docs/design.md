@@ -5315,7 +5315,7 @@ domain string and the key parts. §12.3 records what that cost.
 |---|---|
 | `Process` | `hash128("proc", pid, generation)` |
 | `File` | `hash128("file", dev, inode)` when a `NORMAL` or `CREATE` `PATH` record carries both — all 35,571 of them on the capture |
-| `File`, fallback | `hash128("path", name)`, reported as `path-only files`, which printed **0** on the capture: the only `PATH` records missing `dev`/`inode` are `nametype=UNKNOWN`, and `target_path` never returns one. The count is of DISTINCT file identities issued from a path, not of the times the branch ran — a file named by twenty events is one — and it is the number persisted as `weakly_keyed_entities`. On a capture that took the branch 0 times the two readings coincide at 0, which is why no published figure moved. The 0.5% in C.1 is a count of records, not of file nodes |
+| `File`, fallback | `hash128("path", name)`, over the completed name (below), reported as `path-only files`, which printed **0** on the capture: the only `PATH` records missing `dev`/`inode` are `nametype=UNKNOWN`, and `target_path` never returns one. The count is of DISTINCT file identities issued from a path, not of the times the branch ran — a file named by twenty events is one — and it is the number persisted as `weakly_keyed_entities`. On a capture that took the branch 0 times the two readings coincide at 0, which is why no published figure moved. The 0.5% in C.1 is a count of records, not of file nodes |
 | `NetworkEndpoint` | `hash128("net", addr, port)`, from the decoded hex `saddr` |
 | `User` | `hash128("user", auid)`, excluding the unset sentinel `4294967295` |
 | `Group` | `hash128("group", gid)` |
@@ -5343,6 +5343,38 @@ began. `auid` is preferred over the effective uid because provenance cares who
 authenticated. `nametype=PARENT` records are skipped rather than turned into
 nodes — they name the containing directory, and admitting them would invent file
 nodes for directories, 424 of them on the capture.
+
+**A relative name is completed, or left as it is.** A `PATH` record holds the name the
+program gave. Relative to the working directory, it is joined to the `CWD` record of the
+same event. Relative to an open directory, `a0` is a number, and the open that returned that
+number in the same process says which directory it was. Most are of this kind: 612 of the
+661 files first opened by a relative name in a real log of four machines, because systemd
+and others open one directory from the next. Joined to the working directory, only 8 of 81
+such names were right.
+
+The adapter keeps the directories each process has open, and drops one when:
+
+| | |
+|---|---|
+| its number is returned by another open, or by `dup` or `fcntl` | the number stands for something else |
+| the process starts a program, and it was opened with `O_CLOEXEC` | closed |
+| the process id is created again, or makes a call of another architecture | what it has open is not known |
+| a serial is missing, or an event lacks what it did | all of that machine's go: the lost event may have replaced any |
+
+The last is what makes the rest safe. With 1% of the events of a real log taken out, about 3%
+of the names made this way were wrong without it, and none with it. The kernel numbers its
+events in turn, so a loss leaves a gap. An event whose lines come in pieces leaves one too,
+which costs a name and never makes one.
+
+`..` is resolved only at the start of a name, since anything before it could be a link.
+966 of 966 such steps led to the directory whose inode the log gives. A directory opened
+through `/proc/<process>/fd`, `cwd` or `root` is not kept: that name says where a link was, not
+where it led. A name longer than 4,096 bytes is not made, and at most 16,384 directories are
+kept for one machine.
+
+Checked on three real logs against a script written apart from the adapter: 2,167 of 2,180
+names were completed, the other 13 were left as they were, and none was wrong. Nodes, edges
+and drops did not change.
 
 ### C.4 The mapping
 

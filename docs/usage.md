@@ -142,7 +142,7 @@ read differs from a file read.
 Every query takes a `<selector>`:
 
 ```
-path:<filesystem-path>     a file, by path
+path:<filesystem-path>     a file, by its full path
 pid:<pid>                  a process, by process id
 addr:<ip>                  a network endpoint, at any port
 addr:<ip>:<port>           a network endpoint, at that port

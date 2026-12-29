@@ -560,12 +560,20 @@ Stated here rather than discovered later.
   only because files were joined in the wrong order. Tested on one real log: four virtual
   machines with auditd 3.0.7, 3.1.2 and 3.1.5, sent to one of them by `audisp-remote`,
   590,011 lines. Each machine's answers were those of its own lines alone.
-- **An auditd file first opened by a relative name is found only by that name.** auditd
-  records the name the program gave and, in a record of its own, the working directory. The
-  two are not joined, so `path:/home/op/count` finds nothing where the log says `count`, and
-  `path:count` finds it. The first name seen is kept, so a full path used later does not
-  find the file either. It is still one node, because its device and inode say which file it
-  is. In the log above this is 659 of the 4,572 files named.
+- **Some auditd files are found only by a relative name.** Where a program gave one, it
+  is completed from the working directory, or from the open directory it was relative to,
+  which is known from the opens before it. All of those are forgotten when a serial is
+  missing, or when an event is damaged or comes in pieces, since what was lost may have
+  opened another directory under the same number. Three real logs had 2,180 files first
+  opened by a relative name, and 13 kept it. A log whose rules do not record the opening
+  of directories completes only what is relative to the working directory.
+- **A completed auditd name can be wrong where an open directory was copied and the log
+  does not say so,** by `dup` or by being passed to another program, or where a process id
+  was used again unseen. No case was found in the three logs, by comparing with the full
+  names other events gave the same files.
+- **An auditd file is found only by the first name the log gave it.** That can be
+  `/proc/self/fd/21`, or a second place where the same directory is mounted, such as
+  `/run/systemd/mount-rootfs/sys` for `/sys`.
 - **An auditd line with a syslog header before it is not read.** It counts as
   unparseable, and a log of nothing else is refused. [Using Aetia](usage.md) shows how
   to remove the header.
