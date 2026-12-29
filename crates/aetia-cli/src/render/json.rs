@@ -3,7 +3,7 @@ use aetia_model::Timestamp;
 use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
-use crate::render::{program_starts, PathQuery};
+use crate::render::{file_names, program_starts, PathQuery};
 use crate::time::format_rfc3339;
 
 pub(crate) fn reason_name(r: TruncationReason) -> &'static str {
@@ -40,12 +40,16 @@ pub(crate) fn severance_direction(v: &aetia_graph::NodeView<'_>) -> &'static str
     }
 }
 
-/// `until` bounds `programs` alone, as `QueryKind::until` says.
+/// `until` bounds `programs` and `names` alone, as `QueryKind::until` says.
 fn node_json(g: &Graph, id: aetia_model::NodeId, until: Option<Timestamp>) -> serde_json::Value {
     let n = g.node(id);
     let programs: Vec<_> = program_starts(g, id, until)
         .iter()
         .map(|p| serde_json::json!({ "path": p.path, "ts": format_rfc3339(p.ts) }))
+        .collect();
+    let names: Vec<_> = file_names(g, id, until)
+        .iter()
+        .map(|n| serde_json::json!({ "path": n.path, "ts": format_rfc3339(n.ts) }))
         .collect();
     serde_json::json!({
         "id": id.0,
@@ -58,6 +62,9 @@ fn node_json(g: &Graph, id: aetia_model::NodeId, until: Option<Timestamp>) -> se
         "ppid": n.ppid(),
         "uid": n.uid(),
         "path": n.path(),
+        // Every name of a file that had several, where `path` is the first one
+        // read. An empty list, never null, for a file of one name.
+        "names": names,
         // `Group`'s only attribute, and the one typed attribute the text and
         // dot renderers showed while this document did not: the same query
         // read differently by format. Added with the severance bound below,
@@ -166,7 +173,7 @@ pub fn subgraph_json(
 pub fn wrap_json_results(g: &Graph, results: Vec<serde_json::Value>) -> String {
     let r = g.report();
     let v = serde_json::json!({
-        "schema_version": 8,
+        "schema_version": 9,
         "identity": "node ids are local to this document and renumber on every build; nodes[].entity is the identity that survives one",
         "provenance": {
             // Whether `--verify` checked every section checksum before this

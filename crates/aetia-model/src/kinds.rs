@@ -32,6 +32,7 @@ pub enum EdgeKind {
     PipeRead = 14,
     RunsAsGroup = 15,
     ConnectUnix = 16,
+    Rename = 17,
 }
 
 impl NodeKind {
@@ -65,7 +66,7 @@ impl NodeKind {
 }
 
 impl EdgeKind {
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 17;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -86,6 +87,7 @@ impl EdgeKind {
             EdgeKind::PipeRead => "PipeRead",
             EdgeKind::RunsAsGroup => "RunsAsGroup",
             EdgeKind::ConnectUnix => "ConnectUnix",
+            EdgeKind::Rename => "Rename",
         }
     }
 
@@ -106,6 +108,7 @@ impl EdgeKind {
         EdgeKind::PipeRead,
         EdgeKind::RunsAsGroup,
         EdgeKind::ConnectUnix,
+        EdgeKind::Rename,
     ];
 
     pub fn from_u8(v: u8) -> Option<Self> {
@@ -133,6 +136,7 @@ impl EdgeKind {
             PipeRead => (Pipe, Process),
             RunsAsGroup => (Group, Process),
             ConnectUnix => (Process, UnixSocket),
+            Rename => (Process, File),
         }
     }
 }
@@ -165,6 +169,7 @@ mod tests {
             (PipeRead, Pipe, Process),
             (RunsAsGroup, Group, Process),
             (ConnectUnix, Process, UnixSocket),
+            (Rename, Process, File),
         ];
         for (kind, src, dst) in expected {
             assert_eq!(kind.endpoints(), (src, dst), "wrong endpoints for {kind:?}");
@@ -186,7 +191,7 @@ mod tests {
             assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(EdgeKind::from_u8(0), None);
-        assert_eq!(EdgeKind::from_u8(17), None);
+        assert_eq!(EdgeKind::from_u8(18), None);
         for kind in [
             NodeKind::Process,
             NodeKind::File,

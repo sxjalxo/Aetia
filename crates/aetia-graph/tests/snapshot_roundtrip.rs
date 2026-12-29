@@ -1052,7 +1052,7 @@ fn section_bytes_are_available_for_a_mapped_graph_only() {
     // `SectionId` is crate-private; adding a section deliberately fails this.
     assert_eq!(
         bytes.len(),
-        42,
+        43,
         "all declared sections are reported: {bytes:?}"
     );
     assert_eq!(
@@ -1189,7 +1189,7 @@ fn a_snapshot_claiming_format_seven_is_refused_by_version_not_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 7,
-            expected: 11
+            expected: 12
         }
     );
 }
@@ -1210,7 +1210,7 @@ fn a_format_eight_snapshot_is_refused_rather_than_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 8,
-            expected: 11
+            expected: 12
         }
     );
 }
@@ -1235,12 +1235,12 @@ fn a_snapshot_with_no_conflicts_round_trips_an_empty_sample() {
 /// single-row test.
 #[test]
 fn a_snapshot_round_trips_the_histogram_and_the_sample() {
-    let view = |pid: u32, exe: &str, path: &str, off: u64| {
+    let view = |pid: u32, exe: &str, host: &str, off: u64| {
         let mut p = EntityRef::new(EntityId(1), NodeKind::Process);
         p.attrs.pid = Some(pid);
         p.attrs.exe_path = Some(exe.into());
         let mut f = EntityRef::new(EntityId(2), NodeKind::File);
-        f.attrs.path = Some(path.into());
+        f.attrs.host = Some(host.into());
         Event {
             ts: Timestamp(off as i64),
             kind: EdgeKind::Write,
@@ -1250,9 +1250,9 @@ fn a_snapshot_round_trips_the_histogram_and_the_sample() {
         }
     };
     let mut b = GraphBuilder::new("test", "0.1.0");
-    b.push(view(1, "/bin/a", "/tmp/x", 0));
-    b.push(view(2, "/bin/b", "/tmp/y", 1));
-    b.push(view(3, "/bin/b", "/tmp/y", 2));
+    b.push(view(1, "/bin/a", "alpha", 0));
+    b.push(view(2, "/bin/b", "beta", 1));
+    b.push(view(3, "/bin/b", "beta", 2));
     let g = b.freeze(Fidelity::unqualified());
     let before = g.report().clone();
     assert!(before.attr_conflicts > 0, "the fixture must conflict");

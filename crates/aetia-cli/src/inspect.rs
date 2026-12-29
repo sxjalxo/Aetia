@@ -12,13 +12,16 @@ pub fn inspect(path: &Path, verify: bool, format: InspectFormat) -> Result<Strin
     if verify {
         g.verify_all()?;
     }
+    let names = g.file_name_counts();
+    // The names are the one body read here without `--verify`.
+    g.check_reads()?;
     Ok(match format {
-        InspectFormat::Json => json(&g, verify),
-        InspectFormat::Text => text(&g, verify),
+        InspectFormat::Json => json(&g, names, verify),
+        InspectFormat::Text => text(&g, names, verify),
     })
 }
 
-fn text(g: &Graph, verified: bool) -> String {
+fn text(g: &Graph, (files, later): (u64, u64), verified: bool) -> String {
     let c = g.counts();
     let r = g.report();
     let mut out = String::new();
@@ -34,6 +37,11 @@ fn text(g: &Graph, verified: bool) -> String {
     out.push_str(&format!("  malformed: {}\n", r.events_malformed));
     out.push_str(&format!("  unsupported: {}\n", r.events_unsupported));
     out.push_str(&conflict_block(r));
+    if files > 0 {
+        out.push_str(&format!(
+            "file names: {later} besides the first, of {files} files\n"
+        ));
+    }
     out.push_str(&format!("kind collisions: {}\n", r.kind_collisions));
     out.push_str(&format!("duplicate edges: {}\n", r.duplicate_edges));
     // Printed on both outcomes, and here rather than beside `read:`, because
@@ -183,8 +191,8 @@ pub(crate) fn elision_notes(
         .collect()
 }
 
-fn json(g: &Graph, verified: bool) -> String {
-    let v = json_value(g.counts(), g.report(), verified);
+fn json(g: &Graph, names: (u64, u64), verified: bool) -> String {
+    let v = json_value(g.counts(), g.report(), names, verified);
     format!("{}\n", aetia_json::to_string_pretty_sorted(&v))
 }
 
@@ -241,9 +249,9 @@ fn fidelity_line(r: &IngestReport) -> String {
     }
 }
 
-fn json_value(c: Counts, r: &IngestReport, verified: bool) -> serde_json::Value {
+fn json_value(c: Counts, r: &IngestReport, names: (u64, u64), verified: bool) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": 9,
+        "schema_version": 10,
         // Whether `--verify` checked every section checksum on THIS read. The
         // document carried no such key, so `--format json` and
         // `--verify --format json` were byte-identical and a machine consumer
@@ -292,6 +300,7 @@ fn json_value(c: Counts, r: &IngestReport, verified: bool) -> serde_json::Value 
             "unattributable_drops": r.unattributable_drops,
             "limit_applied": r.limit_applied,
         },
+        "file_names": { "files": names.0, "later_names": names.1 },
         "severance": {
             "nodes": r.severed_nodes,
             "inbound": r.severed_inbound,
@@ -339,7 +348,7 @@ mod tests {
     }
 
     fn render_json(r: &IngestReport) -> serde_json::Value {
-        json_value(Counts { nodes: 0, edges: 0 }, r, false)
+        json_value(Counts { nodes: 0, edges: 0 }, r, (0, 0), false)
     }
 
     /// `severed nodes` and `unattributable drops` count the drops that named
@@ -414,7 +423,7 @@ mod tests {
     #[test]
     fn the_json_carries_the_three_counters_and_its_schema_version() {
         let v = render_json(&report_with(7, 3, 1));
-        assert_eq!(v["schema_version"], 9);
+        assert_eq!(v["schema_version"], 10);
         assert_eq!(v["fidelity"]["values_dropped"], 7);
         assert_eq!(v["fidelity"]["assumed_records"], 3);
         assert_eq!(v["fidelity"]["weakly_keyed_entities"], 1);
@@ -548,7 +557,7 @@ mod tests {
             ..IngestReport::default()
         };
         let v = render_json(&r);
-        assert_eq!(v["schema_version"], 9);
+        assert_eq!(v["schema_version"], 10);
         assert_eq!(
             v["report"]["attr_conflicts"], 2,
             "the published figure is unchanged"

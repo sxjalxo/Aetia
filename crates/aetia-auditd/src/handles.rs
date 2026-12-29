@@ -80,7 +80,7 @@ impl Handles {
         self.count -= self.open.remove(&pid).map_or(0, |of| of.len());
     }
 
-    fn forget_all(&mut self) {
+    pub(crate) fn forget_all(&mut self) {
         self.open.clear();
         self.count = 0;
     }

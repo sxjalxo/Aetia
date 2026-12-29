@@ -6,7 +6,7 @@ use aetia_model::{
     Source, SourceError, Timestamp,
 };
 
-use crate::events::{edge_for, message_number, property, takes_data};
+use crate::events::{edge_for, message_number, new_name, property, takes_data};
 use crate::index::{host_of, IndexCounts, KindIndex};
 use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{
@@ -278,6 +278,7 @@ pub(crate) fn sides(event_type: &str) -> (Severed, Severed) {
         | "EVENT_CONNECT"
         | "EVENT_CREATE_OBJECT"
         | "EVENT_UNLINK"
+        | "EVENT_RENAME"
         | "EVENT_FORK"
         | "EVENT_CLONE" => (Severed::Outbound, Severed::Inbound),
         // Object acts on subject.
@@ -296,7 +297,7 @@ pub(crate) fn sides(event_type: &str) -> (Severed, Severed) {
 /// Event types this adapter models as a real flow and gives NO direction.
 ///
 /// `splice`, `vmsplice` and `tee` move data between two descriptors. CDM names
-/// the second one in `predicateObject2`, which this adapter does not read, so
+/// the second one in `predicateObject2`, which is not read for them, so
 /// which of the two `predicateObject` is -- the source or the sink -- is not
 /// something the adapter knows. A direction picked here would put an edge the
 /// wrong way round on half the records, and the direction of an edge is what
@@ -656,6 +657,14 @@ impl EventIter<'_> {
                 let counted = "a present non-string command line is already counted in pass one, against AttrLoss::cmdline";
                 dst.attrs.cmdline =
                     property(record, "cmdLine", Acct::Exempt(counted)).map(str::to_string);
+            }
+        }
+        let mut path = path;
+        if kind == EdgeKind::Rename {
+            let counted = "a present non-string new name is already counted in pass one, against AttrLoss::event_path";
+            if let Some(new) = new_name(record, Acct::Exempt(counted)) {
+                dst.attrs.former_path = path.map(Into::into);
+                path = Some(new);
             }
         }
         if let Some(p) = path {
@@ -1186,7 +1195,8 @@ mod tests {
 
     #[test]
     fn a_directional_pair_is_empty_exactly_when_it_is_the_documented_exclusion() {
-        const DIRECTIONAL: [&str; 17] = [
+        const DIRECTIONAL: [&str; 18] = [
+            "EVENT_RENAME",
             "EVENT_WRITE",
             "EVENT_TRUNCATE",
             "EVENT_SENDTO",

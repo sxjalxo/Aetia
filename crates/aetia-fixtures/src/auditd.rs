@@ -562,10 +562,12 @@ mod tests {
         assert_eq!(made[2].2, gone[3].2, "/tmp/next");
         assert_ne!(gone[0].2, gone[3].2, "one inode, two files");
 
-        // The renaming itself is not shown, and the answers of 902 must say so.
-        let lost: Vec<_> = drops.iter().filter(|d| !d.1.is_empty()).collect();
-        assert_eq!(lost.len(), 1, "{lost:?}");
-        assert_eq!(lost[0].0, "syscall 82 renamed a file, which no edge shows");
+        // What replaced `/tmp/old` was `/tmp/new` before.
+        let renamed = of(EdgeKind::Rename);
+        assert_eq!(renamed.len(), 1);
+        assert_eq!((renamed[0].0, renamed[0].1), (902, "/tmp/old"));
+        assert_ne!(renamed[0].2, gone[2].2);
+        assert!(drops.iter().all(|d| d.1.is_empty()), "{drops:?}");
     }
 
     type Read = (Vec<Event>, Vec<(String, Vec<Attribution>)>);

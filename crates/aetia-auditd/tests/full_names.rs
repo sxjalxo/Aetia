@@ -301,6 +301,21 @@ fn a_gap_in_the_serials_forgets_every_open_directory() {
     assert_eq!(l.names(), ["a", "/etc/b"]);
 }
 
+/// The directory, or one above it, may be the one that has another name now.
+#[test]
+fn a_renamed_directory_forgets_them_too() {
+    let mut l = log();
+    l.dir(5, CWD, "/etc", 7)
+        .event(&[
+            "SYSCALL arch=c000003e syscall=82 success=yes exit=0 a0=7f a1=7f ppid=1 pid=6",
+            "CWD cwd=\"/\"",
+            "PATH item=0 name=\"/etc\" inode=2 dev=08:01 mode=040755 nametype=DELETE",
+            "PATH item=1 name=\"/old\" inode=2 dev=08:01 mode=040755 nametype=CREATE",
+        ])
+        .file(5, "7", "a");
+    assert_eq!(l.names(), ["a"]);
+}
+
 #[test]
 fn an_event_that_lost_its_syscall_forgets_them_too() {
     let mut l = log();

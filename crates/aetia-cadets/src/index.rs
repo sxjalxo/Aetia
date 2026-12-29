@@ -7,7 +7,7 @@ use aetia_model::{Attribution, EntityId, EntityRef, NodeKind, Severed, SourceErr
 use apache_avro::types::Value;
 
 use crate::entity::{entity_from_record, UNKNOWN_PATH};
-use crate::events::{edge_for, is_message, message_number, property, takes_data};
+use crate::events::{edge_for, is_message, message_number, new_name, property, takes_data};
 use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{
     as_enum, as_i64, as_str, as_uuid, attr, branch_disagreement, field, variant, Acct,
@@ -693,6 +693,17 @@ impl KindIndex {
                 let path = path.filter(|p| *p != UNKNOWN_PATH);
                 let object = field(record, "predicateObject").and_then(as_uuid);
                 let ty = field(record, "type").and_then(as_enum);
+                // Read for the count alone: pass two makes an edge of a rename,
+                // which carries the name.
+                if ty == Some("EVENT_RENAME") {
+                    new_name(
+                        record,
+                        Acct::Count(
+                            &mut self.counts.attrs_lost.event_path,
+                            &mut self.counts.attrs_lost.overflowed,
+                        ),
+                    );
+                }
                 // Pass two makes no edge of an event without a time.
                 let timed = field(record, "timestampNanos")
                     .and_then(as_i64)

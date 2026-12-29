@@ -1,9 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use aetia_model::{
     AttrConflictSample, AttrField, Attribution, EdgeKind, EntityId, EntityRef, Event, EventInvalid,
     Fidelity, IngestReport, InputRecord, NodeAttrs, NodeId, NodeKind, Severed, Timestamp,
 };
+
+use crate::graph::{path_key, same_path};
 
 /// How many located examples are kept per attribute. Four is enough to show a
 /// pattern and small enough that the section stays O(1) in trace size: 14
@@ -39,8 +41,19 @@ pub(crate) struct BuilderNode {
     pub(crate) attrs: NodeAttrs,
     pub(crate) first_ts: Timestamp,
     pub(crate) last_ts: Timestamp,
+    /// When `attrs.path` was first in use. Kept for a file only.
+    pub(crate) path_ts: Timestamp,
     pub(crate) severed: u8,
     pub(crate) severance_reason: Option<String>,
+}
+
+/// The names of one file besides the first, in the order they were read, each
+/// with the earliest time it was seen.
+#[derive(Debug, Default)]
+pub(crate) struct LaterNames {
+    pub(crate) list: Vec<(String, Timestamp)>,
+    /// Where each is in `list`, by its `path_key`.
+    at: HashMap<String, usize>,
 }
 
 /// The drops that named one entity before it was a node.
@@ -76,6 +89,8 @@ pub struct GraphBuilder {
     ids: HashMap<EntityId, NodeId>,
     pub(crate) nodes: Vec<BuilderNode>,
     pub(crate) edges: Vec<BuilderEdge>,
+    /// By node, for the few files that have any.
+    pub(crate) later_names: BTreeMap<u32, LaterNames>,
     report: IngestReport,
     limit: Option<u64>,
     /// Attributions whose entity was not a node when the drop arrived. Resolved
@@ -99,6 +114,7 @@ impl GraphBuilder {
             ids: HashMap::new(),
             nodes: Vec::new(),
             edges: Vec::new(),
+            later_names: BTreeMap::new(),
             report: IngestReport {
                 source_name: source_name.to_string(),
                 adapter_version: adapter_version.to_string(),
@@ -343,6 +359,11 @@ impl GraphBuilder {
     fn intern_node(&mut self, r: &EntityRef, ts: Timestamp) -> NodeId {
         match self.ids.get(&r.id) {
             Some(&id) => {
+                let is_file =
+                    r.kind == NodeKind::File && self.nodes[id.0 as usize].kind == NodeKind::File;
+                if is_file {
+                    self.note_names(id, r, ts);
+                }
                 let node = &mut self.nodes[id.0 as usize];
                 // Identity is the entity id alone, so an id reused under a
                 // second kind collapses into the node that claimed it first.
@@ -351,7 +372,11 @@ impl GraphBuilder {
                 if node.kind != r.kind {
                     self.report.kind_collisions += 1;
                 }
-                let mask = node.attrs.merge_from(&r.attrs);
+                let mut mask = node.attrs.merge_from(&r.attrs);
+                if is_file {
+                    // Another name is kept, not discarded.
+                    mask &= !(1u16 << AttrField::Path.as_index());
+                }
                 self.report.attr_conflicts += u64::from(mask.count_ones());
                 node.first_ts = node.first_ts.min(ts);
                 node.last_ts = node.last_ts.max(ts);
@@ -362,18 +387,50 @@ impl GraphBuilder {
             }
             None => {
                 let id = NodeId(self.nodes.len() as u32);
+                let mut attrs = r.attrs.clone();
+                let is_file = r.kind == NodeKind::File;
+                if let Some(former) = attrs.former_path.take().filter(|_| is_file) {
+                    attrs.path = Some(former.into());
+                }
                 self.nodes.push(BuilderNode {
                     entity: r.id,
                     kind: r.kind,
-                    attrs: r.attrs.clone(),
+                    attrs,
                     first_ts: ts,
                     last_ts: ts,
+                    path_ts: ts,
                     severed: 0,
                     severance_reason: None,
                 });
                 self.ids.insert(r.id, id);
                 self.report.record_node(r.kind);
+                if is_file {
+                    self.note_names(id, r, ts);
+                }
                 id
+            }
+        }
+    }
+
+    /// Keep the names an event gives a file.
+    fn note_names(&mut self, id: NodeId, r: &EntityRef, ts: Timestamp) {
+        let given = [r.attrs.former_path.as_deref(), r.attrs.path.as_deref()];
+        for name in given.into_iter().flatten() {
+            let node = &mut self.nodes[id.0 as usize];
+            match node.attrs.path.as_deref() {
+                None => {
+                    node.attrs.path = Some(name.to_string());
+                    node.path_ts = ts;
+                }
+                Some(first) if same_path(first, name) => node.path_ts = node.path_ts.min(ts),
+                Some(_) => {
+                    let LaterNames { list, at } = self.later_names.entry(id.0).or_default();
+                    let i = *at.entry(path_key(name)).or_insert_with(|| {
+                        list.push((name.to_string(), ts));
+                        list.len() - 1
+                    });
+                    list[i].1 = list[i].1.min(ts);
+                }
             }
         }
     }

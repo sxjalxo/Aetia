@@ -179,7 +179,7 @@ Stated here rather than discovered later.
 
   The audit covers `cid`, `startTimestampNanos`, a port, a `userId`, `cmdLine`,
   `localAddress`, `remoteAddress`, `username` and an event's
-  `predicateObjectPath`; the first four are the ones described above, the next
+  `predicateObjectPath`, with a rename's `predicateObject2Path`; the first four are the ones described above, the next
   four were added later, and the ninth is the only audited attribute read
   on the event path (see the boundary entry below).
 
@@ -237,16 +237,15 @@ Stated here rather than discovered later.
   about every read: the type cannot stop a new site from bypassing the gate by
   calling `field` directly, which stays available for structural reads.
   Grepping for constructions of `Acct::Exempt(` outside tests gives the
-  complete list of reads the gate does not count, which is one construction,
-  an event's `predicateObjectPath`, and its reason is that pass one already
-  counted it: `Attr::read` consults the accounting only when conversion
+  complete list of reads the gate does not count. They are all of an event's
+  names and command line in pass two, and the reason is that pass one already
+  counted them: `Attr::read` consults the accounting only when conversion
   fails, so a present non-string path is the only value that reaches the
   exemption, and `event_path` has it. A valid path that finds no slot -- the
   target is not a `File`, or it already has one -- never reaches the
   exemption at all: it converted, so it is a successful read whose value is
   discarded afterwards, and a value that converted is not a dropped value.
-  Fields this adapter never reads at all -- such as `predicateObject2`,
-  `threadId`, `programPoint`, and everything in `properties` but `cmdLine` and
+  Fields this adapter never reads at all -- such as `threadId`, `programPoint`, and everything in `properties` but `cmdLine` and
   `exec`, among the many CDM fields it ignores -- are outside the counter by design: a counter covering them
   would measure how much of CDM Aetia models, not what a build lost. This
   entry used to say the event path had no counter at all because `AttrLoss`
@@ -563,7 +562,7 @@ Stated here rather than discovered later.
 - **Some auditd files are found only by a relative name.** Where a program gave one, it
   is completed from the working directory, or from the open directory it was relative to,
   which is known from the opens before it. All of those are forgotten when a serial is
-  missing, or when an event is damaged or comes in pieces, since what was lost may have
+  missing, when a directory is renamed, or when an event is damaged or comes in pieces, since what was lost may have
   opened another directory under the same number. Three real logs had 2,180 files first
   opened by a relative name, and 13 kept it. A log whose rules do not record the opening
   of directories completes only what is relative to the working directory.
@@ -576,18 +575,23 @@ Stated here rather than discovered later.
   an open that made a file, and cannot where the rules did not record that open, where its
   lines come in pieces, or where the file was made by another call, such as `mknod`. An answer
   can then link programs that never used the same file.
-- **The auditd adapter does not show that a file was renamed.** What renamed it is marked as
-  missing an edge, and the file is found only by its first name. Its deletion then has that
-  name too.
+- **A renamed directory leaves the files in it with the names they had.** The log names the
+  directory alone. A file used again under the new path has that name too.
+- **A file is found by a name at any time, also before it had it.** `path:/a --at T` can give
+  a file that took the name `/a` after `T`. The answer names no name first seen later than
+  `T`, so its line may not show `/a`, and the first line says how many matched.
+- **The names of a file are not in GraphML.** `path` there is the first one. The query JSON
+  lists them all in `names`.
+- **A Sysmon log does not say that a file was renamed.** No event type does.
 - **An absent `Delete` edge in an auditd graph is no evidence that a file survived.** The rules
   may not record deletions: they need the calls `unlink`, `unlinkat`, `rename`, `renameat` and
-  `renameat2`. The deletion of a directory or a socket is only counted.
+  `renameat2`. The deletion or renaming of a directory or a socket is only counted.
 - **An auditd file with several names is given as deleted when one of them is.** The log does
   not say how many names a file has. What deleted one can then be linked to a program that
   read the file by another. No case was found in three real logs.
-- **An auditd file is found only by the first name the log gave it.** That can be
-  `/proc/self/fd/21`, or a second place where the same directory is mounted, such as
-  `/run/systemd/mount-rootfs/sys` for `/sys`.
+- **The first name of an auditd file, which its line starts with, can say little.** It can
+  be `/proc/self/fd/21`, or a second place where the same directory is mounted, such as
+  `/run/systemd/mount-rootfs/sys` for `/sys`. `path:` finds the file by its other names.
 - **An auditd line with a syslog header before it is not read.** It counts as
   unparseable, and a log of nothing else is refused. [Using Aetia](usage.md) shows how
   to remove the header.
@@ -622,7 +626,7 @@ Stated here rather than discovered later.
   `EVENT_SPLICE on Pipe`.
 
   **The mark carries no direction, and that is deliberate.** CDM names the
-  second descriptor in `predicateObject2`, which this adapter does not read, so
+  second descriptor in `predicateObject2`, which this adapter does not read for them, so
   which of the two `predicateObject` is -- the source or the sink -- is not
   something the adapter knows. A direction picked here would put an edge the
   wrong way round on half the records, and the direction of an edge is what
@@ -873,13 +877,13 @@ Stated here rather than discovered later.
   0, and zero uses is zero entities, so every published figure stays as
   measured and was not re-measured. The printed label `path-only files:` is
   unchanged.
-- **The format moved 10 to 11, and every snapshot built before it, by 0.8.0 or
+- **The format moved 11 to 12, and every snapshot built before it, by 0.9.1 or
   earlier, stays unreadable.** The check is a strict `!=` with no migration path. Each change
   replaces this entry rather than leaving a stale one, which is the convention
   the 6 to 7 change set — and which then failed twice: this entry still named
   7 to 8 while the format was 10, so a reader was told the wrong snapshots were
   stranded. The E3 build is kept at the current format on disk, as
-  `Data/tc-e3-work/e3-v11.aetia`, and [the E3 run](e3-run.md) re-verifies both
+  `Data/tc-e3-work/e3-v12.aetia`, and [the E3 run](e3-run.md) re-verifies both
   halves against it.
   Earlier figures there stand as measured against the snapshots they were
   taken on. `bench-work/bench.aetia` needs no deliberate
@@ -1127,8 +1131,6 @@ Stated here rather than discovered later.
   the machine's own end are not read, including an inbound listening port. That is a
   modelling choice and not a dropped value, since `values_dropped` counts values the
   adapter read and could not convert.
-- **A Sysmon path spelled in two cases is counted as an attribute conflict.** It is one
-  file, shown by the spelling read first, and `path:` finds it by either.
 - **A Windows path is found in any case, and in no other form.** Only ASCII letters are
   folded, so `É` and `é` differ. A short name (`PROGRA~1`), forward slashes (`C:/Windows`)
   and the prefix `\\?\` are compared as they stand.

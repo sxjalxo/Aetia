@@ -105,7 +105,8 @@ pub struct AttrLoss {
     /// together: the two ports are the same kind of thing, while an address
     /// and a name are distinct slots. The asymmetry is deliberate.
     pub username: u64,
-    /// A `predicateObjectPath` that is not a string. The only attribute this
+    /// A `predicateObjectPath` that is not a string, or a rename's
+    /// `predicateObject2Path`, its new name. The only attribute this
     /// adapter reads on the EVENT path, and the only counted one whose record
     /// keeps no node: an event is a relationship, not an entity.
     ///

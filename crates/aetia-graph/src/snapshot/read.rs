@@ -139,7 +139,8 @@ impl Graph {
         // computed on the other, so a disagreement between them is an
         // out-of-range slice inside a lookup. Two of the pairs filter on the
         // absent sentinel, so the header cannot pin their length — but it does
-        // bound it: every entry names a node, and no node appears twice.
+        // bound it: every entry names a node, and no node appears twice. In the
+        // path index a node appears once more for each other name it had.
         // Reported against the node array, which is the one a lookup indexes.
         for (key, node) in [
             (SectionId::PathIndexKey, SectionId::PathIndexNode),
@@ -152,7 +153,11 @@ impl Graph {
                 len as u64 / id.elem_size() as u64
             };
             let (keys, nodes) = (count(key), count(node));
-            if keys != nodes || nodes > header.node_count {
+            let names = match key {
+                SectionId::PathIndexKey => count(SectionId::FileName),
+                _ => 0,
+            };
+            if keys != nodes || nodes > header.node_count.saturating_add(names) {
                 return Err(SnapshotError::CorruptSection { id: node as u16 });
             }
         }
@@ -181,6 +186,7 @@ impl Graph {
             inconsistent: Default::default(),
             verified: Default::default(),
             offset_starts_ascend: Default::default(),
+            names_in_order: Default::default(),
         };
         graph.report = graph.read_report()?;
         Ok(graph)

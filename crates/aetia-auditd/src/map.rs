@@ -354,12 +354,111 @@ fn has_type(path_rec: &str, of: u32) -> bool {
 /// for the old name of what it moved too, and that file has a `CREATE` record
 /// for its new name.
 fn gone(g: &Group) -> Option<&str> {
-    let key = |r| (field(r, "dev"), field(r, "inode"));
-    let of = |t: &'static str| {
-        g.all("PATH")
-            .filter(move |r| field(r, "nametype") == Some(t))
+    of_type(g, "DELETE").find(|r| !of_type(g, "CREATE").any(|c| same_inode(c, r)))
+}
+
+/// The PATH records that say `nametype`.
+fn of_type<'g>(g: &'g Group, nametype: &'static str) -> impl Iterator<Item = &'g str> {
+    g.all("PATH")
+        .filter(move |r| field(r, "nametype") == Some(nametype))
+}
+
+fn same_inode(a: &str, b: &str) -> bool {
+    ["dev", "inode"]
+        .into_iter()
+        .all(|key| field(a, key) == field(b, key))
+}
+
+/// What a rename moved has a `CREATE` record for its new name. There are two if
+/// it exchanged two files, and what it replaced has none.
+fn map_rename(
+    g: &Group,
+    sys: &str,
+    nr: u64,
+    pid: u32,
+    ids: &mut Identities,
+    ev: &dyn Fn(EdgeKind, EntityRef, EntityRef) -> Event,
+) -> Mapped {
+    let moved: Vec<&str> = of_type(g, "CREATE").collect();
+    // Without the record of the new name, what it moved looks deleted.
+    if moved.is_empty() {
+        return unsupported(
+            format!("syscall {nr} has no CREATE PATH record"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    }
+    let (old_dir, new_dir) = match nr {
+        SYS_RENAME => (None, None),
+        _ => (Some("a0"), Some("a2")),
     };
-    of("DELETE").find(|&r| !of("CREATE").any(|c| key(c) == key(r)))
+    // Of two exchanged files, the log does not say which was in which directory.
+    let fd = |reg| hex_field(sys, reg).map(|fd| fd as u32);
+    let known = moved.len() == 1 || nr == SYS_RENAME || fd("a0") == fd("a2");
+    let named = |record, dir, ids: &Identities| match known {
+        true => full_name(g, sys, record, dir, pid, &ids.handles),
+        false => path_name(record, "name"),
+    };
+
+    let mut parts = Vec::new();
+    if gone(g).is_some() {
+        parts.push(map_delete(g, sys, nr, new_dir, pid, ids, ev));
+    }
+    for record in moved {
+        parts.push(if is_directory(record) {
+            // Any open directory may be in it, and have another place now.
+            ids.handles.forget_all();
+            gap("rename of a directory")
+        } else if has_type(record, S_IFSOCK) {
+            unsupported("rename of a socket", lost(ids, pid, Severed::Outbound))
+        } else if let Some(name) = named(record, new_dir, ids) {
+            let former = of_type(g, "DELETE")
+                .find(|r| same_inode(r, record))
+                .and_then(|r| named(r, old_dir, ids));
+            let mut file = file_ref(ids, record, &name);
+            file.attrs.former_path = former.map(Into::into);
+            let proc = process_ref(ids, pid);
+            Mapped::Events(vec![ev(EdgeKind::Rename, proc, file)])
+        } else {
+            unsupported(
+                format!("syscall {nr} PATH has no name"),
+                lost(ids, pid, Severed::Outbound),
+            )
+        });
+    }
+    joined(parts)
+}
+
+/// One answer for a call that did several things: every event, and the first
+/// thing that was lost. A gap counts only where there is nothing else.
+fn joined(parts: Vec<Mapped>) -> Mapped {
+    let (mut all, mut missing, mut nothing) = (Vec::new(), None, None);
+    for part in parts {
+        match part {
+            Mapped::Events(events) => all.extend(events),
+            Mapped::Gap { reason } => nothing = nothing.or(Some(reason)),
+            Mapped::Unsupported { reason, touched } => {
+                missing = missing.or(Some((reason, touched)));
+            }
+            Mapped::Partly {
+                events,
+                reason,
+                touched,
+            } => {
+                all.extend(events);
+                missing = missing.or(Some((reason, touched)));
+            }
+        }
+    }
+    match (missing, nothing) {
+        (Some((reason, touched)), _) if all.is_empty() => Mapped::Unsupported { reason, touched },
+        (Some((reason, touched)), _) => Mapped::Partly {
+            events: all,
+            reason,
+            touched,
+        },
+        (None, Some(reason)) if all.is_empty() => Mapped::Gap { reason },
+        (None, _) => Mapped::Events(all),
+    }
 }
 
 /// `from` holds the open directory the name of a deleted file starts from.
@@ -738,23 +837,7 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
         SYS_UNLINK => map_delete(g, sys, nr, None, pid, ids, &ev),
         SYS_UNLINKAT => map_delete(g, sys, nr, Some("a0"), pid, ids, &ev),
         SYS_RMDIR => gap("deletion of a directory"),
-        SYS_RENAME | SYS_RENAMEAT | SYS_RENAMEAT2 => {
-            // What it replaced had the new name, so its directory too.
-            let from = (nr != SYS_RENAME).then_some("a2");
-            // Without the record of the new name, what it moved looks deleted.
-            let whole = g
-                .all("PATH")
-                .any(|r| field(r, "nametype") == Some("CREATE"));
-            let events = match whole.then(|| map_delete(g, sys, nr, from, pid, ids, &ev)) {
-                Some(Mapped::Events(events)) => events,
-                _ => Vec::new(),
-            };
-            Mapped::Partly {
-                events,
-                reason: format!("syscall {nr} renamed a file, which no edge shows"),
-                touched: lost(ids, pid, Severed::Outbound),
-            }
-        }
+        SYS_RENAME | SYS_RENAMEAT | SYS_RENAMEAT2 => map_rename(g, sys, nr, pid, ids, &ev),
         SYS_CONNECT => {
             let Some(saddr) = g.first("SOCKADDR").and_then(|s| field(s, "saddr")) else {
                 return unsupported(
@@ -1807,34 +1890,102 @@ mod tests {
         }
     }
 
+    const FROM: &str = "name=\"new\" inode=9 dev=08:01 mode=0100644 nametype=DELETE";
+    const TO: &str = "name=\"old\" inode=9 dev=08:01 mode=0100644 nametype=CREATE";
+
+    /// The kind of each edge, and the name its file had and has.
+    fn shown(events: &[Event]) -> Vec<(EdgeKind, Option<&str>, &str)> {
+        events
+            .iter()
+            .map(|e| {
+                let a = &e.dst.attrs;
+                (e.kind, a.former_path.as_deref(), a.path.as_deref().unwrap())
+            })
+            .collect()
+    }
+
     /// A rename says `DELETE` of the old name too, and that file goes on under
     /// the new one.
     #[test]
-    fn a_rename_deletes_only_what_it_replaces() {
-        let from = "name=\"new\" inode=9 dev=08:01 mode=0100644 nametype=DELETE";
-        let to = "name=\"old\" inode=9 dev=08:01 mode=0100644 nametype=CREATE";
+    fn a_rename_is_an_edge_and_deletes_only_what_it_replaces() {
+        let renamed = (EdgeKind::Rename, Some("/w/new"), "/w/old");
         for (nr, args) in [
             (82, "a0=7f a1=7f"),
-            (264, "a0=5 a1=7f a2=ffffff9c a3=7f"),
-            (316, "a0=5 a1=7f a2=ffffff9c a3=7f"),
+            (264, "a0=ffffff9c a1=7f a2=ffffff9c a3=7f"),
+            (316, "a0=ffffff9c a1=7f a2=ffffff9c a3=7f"),
         ] {
-            let (e, reason, touched) = call(nr, args, &[from, to]);
-            assert!(e.is_empty(), "syscall {nr} replaced nothing");
-            assert_eq!((touched, reason.contains("renamed")), (1, true), "{reason}");
+            let (e, reason, _) = call(nr, args, &[FROM, TO]);
+            assert_eq!(shown(&e), [renamed], "syscall {nr} replaced nothing");
+            assert_eq!(e[0].src.attrs.pid, Some(10));
+            assert_eq!(reason, "", "nothing is missing");
 
-            let (e, reason, touched) = call(nr, args, &[from, OLD, to]);
-            assert_eq!(e.len(), 1, "syscall {nr}");
-            assert_eq!(e[0].kind, EdgeKind::Delete);
-            assert_eq!(e[0].dst.attrs.path.as_deref(), Some("/w/old"));
-            assert_eq!((touched, reason.contains("renamed")), (1, true), "{reason}");
+            let (e, reason, _) = call(nr, args, &[FROM, OLD, TO]);
+            assert_eq!(
+                shown(&e),
+                [(EdgeKind::Delete, None, "/w/old"), renamed],
+                "syscall {nr}"
+            );
+            assert_ne!(e[0].dst.id, e[1].dst.id);
+            assert_eq!(reason, "");
         }
-        // Without the record of the new name, what it moved looks deleted.
-        let (e, _, _) = call(82, "a0=7f a1=7f", &[from, OLD]);
-        assert!(e.is_empty());
-        // Two files that change places are both still there.
+    }
+
+    /// The two names may start from two directories.
+    #[test]
+    fn each_name_of_a_rename_starts_from_its_own_directory() {
+        let (e, _, _) = call(316, "a0=5 a2=ffffff9c", &[FROM, TO]);
+        assert_eq!(shown(&e), [(EdgeKind::Rename, Some("new"), "/w/old")]);
+        let (e, _, _) = call(316, "a0=ffffff9c a2=5", &[FROM, TO]);
+        assert_eq!(shown(&e), [(EdgeKind::Rename, Some("/w/new"), "old")]);
+    }
+
+    #[test]
+    fn two_files_that_change_places_are_both_renamed() {
         let back = "name=\"new\" inode=8 dev=08:01 mode=0100644 nametype=CREATE";
-        let (e, _, _) = call(316, "a0=ffffff9c a2=ffffff9c", &[from, OLD, to, back]);
+        let paths = [FROM, OLD, TO, back];
+        let (e, _, _) = call(316, "a0=ffffff9c a2=ffffff9c", &paths);
+        assert_eq!(
+            shown(&e),
+            [
+                (EdgeKind::Rename, Some("/w/new"), "/w/old"),
+                (EdgeKind::Rename, Some("/w/old"), "/w/new")
+            ]
+        );
+        // Which directory is whose is not in the log.
+        let (e, _, _) = call(316, "a0=ffffff9c a2=5", &paths);
+        assert_eq!(
+            shown(&e),
+            [
+                (EdgeKind::Rename, Some("new"), "old"),
+                (EdgeKind::Rename, Some("old"), "new")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rename_that_is_not_shown_says_why() {
+        // Without the record of the new name, what it moved looks deleted.
+        let (e, reason, touched) = call(82, "a0=7f a1=7f", &[FROM, OLD]);
         assert!(e.is_empty());
+        assert_eq!(
+            (reason.as_str(), touched),
+            ("syscall 82 has no CREATE PATH record", 1)
+        );
+        for (mode, want, lost) in [
+            ("040755", "rename of a directory", 0),
+            ("0140755", "rename of a socket", 1),
+        ] {
+            let of = |r: &str| r.replace("0100644", mode);
+            let (from, to) = (of(FROM), of(TO));
+            let (e, reason, touched) = call(82, "a0=7f a1=7f", &[&from, &to]);
+            assert!(e.is_empty());
+            assert_eq!((reason.as_str(), touched), (want, lost));
+        }
+        // One that replaced a file did delete it.
+        let to = TO.replace("0100644", "0140755");
+        let (e, reason, touched) = call(82, "a0=7f a1=7f", &[FROM, OLD, &to]);
+        assert_eq!(shown(&e), [(EdgeKind::Delete, None, "/w/old")]);
+        assert_eq!((reason.as_str(), touched), ("rename of a socket", 1));
     }
 
     #[test]
