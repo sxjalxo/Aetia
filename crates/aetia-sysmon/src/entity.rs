@@ -42,6 +42,12 @@ fn hash128(domain: &str, parts: &[&[u8]]) -> u128 {
 /// node of the machine repeats it in the output.
 const LONGEST_NAME: usize = 255;
 
+/// Whether `name` is short enough, and free of control characters: names are
+/// printed as they stand, and a newline in one could forge a line of output.
+pub(crate) fn is_name(name: &str) -> bool {
+    name.len() <= LONGEST_NAME && !name.chars().any(char::is_control)
+}
+
 /// A key within a machine, under a domain of its own: one without a machine is
 /// never the same as one with. The name is folded to lower case in the key, in
 /// ASCII only, so two spellings that differ in the case of a letter outside
@@ -168,14 +174,13 @@ impl Identities {
     }
 
     /// The machine a record names, as first spelled. A name that is too long
-    /// or holds a control character is a dropped value, the latter because
-    /// names are printed as they stand and a newline in one could forge a line
-    /// of output. A missing name is only missing.
+    /// or holds a control character is a dropped value. A missing name is only
+    /// missing.
     pub fn host(&mut self, name: &str) -> Option<Arc<str>> {
         if name.is_empty() {
             return None;
         }
-        if name.len() > LONGEST_NAME || name.chars().any(char::is_control) {
+        if !is_name(name) {
             self.note_dropped();
             return None;
         }

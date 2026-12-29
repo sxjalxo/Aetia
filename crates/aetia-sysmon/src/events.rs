@@ -10,7 +10,7 @@ use aetia_model::{EdgeKind, EntityId, EntityRef, Event, NodeAttrs, NodeKind, Tim
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::entity::{Identities, Role};
+use crate::entity::{is_name, Identities, Role};
 
 /// What one record became.
 #[derive(Debug)]
@@ -22,6 +22,11 @@ pub enum Mapped {
     /// vanishing.
     Unsupported {
         event_id: u64,
+    },
+    /// A record of another program, with its name unless that is unfit to
+    /// print. Its number and fields mean something else.
+    Foreign {
+        program: Option<String>,
     },
     /// A record that cannot be mapped: a required field is absent or the
     /// record has no usable time. Nothing is guessed in its place.
@@ -40,6 +45,23 @@ fn malformed(reason: impl Into<String>) -> Mapped {
 /// others forward to, as every value there is.
 fn header_number(r: &Value, name: &str) -> Option<u64> {
     number(r.pointer("/Event/System")?, name)?.ok()
+}
+
+/// What Sysmon calls itself in `System/Provider`.
+const SYSMON: &str = "Microsoft-Windows-Sysmon";
+
+/// The program that wrote the record, if that is not Sysmon. Windows always
+/// names one, so a record without is taken for Sysmon's.
+pub(crate) fn other_program(r: &Value) -> Option<&str> {
+    r.pointer("/Event/System/Provider_attributes/Name")?
+        .as_str()
+        .filter(|p| !p.eq_ignore_ascii_case(SYSMON))
+}
+
+/// `program` as a line of the report can hold it.
+pub(crate) fn printable(program: &str) -> Option<String> {
+    let fit = !program.is_empty() && is_name(program);
+    fit.then(|| program.to_string())
 }
 
 pub(crate) fn event_id(r: &Value) -> Option<u64> {
@@ -188,6 +210,11 @@ fn process_ref(
 }
 
 pub fn map_record(r: &Value, ids: &mut Identities) -> Mapped {
+    if let Some(program) = other_program(r) {
+        return Mapped::Foreign {
+            program: printable(program),
+        };
+    }
     let Some(id) = event_id(r) else {
         return malformed("record has no numeric EventID");
     };

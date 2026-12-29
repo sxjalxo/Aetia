@@ -1085,6 +1085,9 @@ Stated here rather than discovered later.
   and there is no `(Process, Pipe)` creation edge. Mapping creation onto
   `PipeWrite` would assert flow the record does not report. Events 7, 8 and 10
   (image load, remote thread, process access) are deferred, not refused.
+- **A Sysmon log that is damaged nearly throughout still builds.** It is refused only if
+  damage leaves no event at all. With one event left the graph is written, and only the
+  counts in the build report show how much is missing. `--strict` refuses it.
 - **The Sysmon reader has no committed test against a real file.** No `.evtx` may
   be committed: the corpus is GPL and this repository is Apache-2.0. The tests
   read files that `aetia-fixtures` writes, with templates, several chunks and the

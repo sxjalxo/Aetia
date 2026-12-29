@@ -28,8 +28,15 @@ snapshots must be rebuilt rather than converted.
   it. This needs no rebuild. Other paths are still matched as they stand.
 - **A label file that lists one Windows path in two cases is refused,** as one that lists a
   selector twice is.
-- The adapter version is `auditd-0.3`. No schema version moved. A snapshot made before
-  still opens, and must be built again to have full auditd names.
+- **A Sysmon input that gives nothing is refused.** A log of another program, such as
+  Security, and a log damaged throughout both gave an empty graph and exit code 0, which also
+  replaced a good snapshot of that name. Both now exit with 1 and write nothing. An empty
+  log still builds, and so does one that holds only event types Aetia does not read.
+- **An event of another program is no longer taken for a Sysmon one.** Programs number
+  their events independently, so another's event 1, 3 or 11 was counted as a damaged Sysmon
+  record, and `--strict` refused a sound log that several programs write to.
+- The adapter versions are `auditd-0.3` and `sysmon-0.4`. No schema version moved. A
+  snapshot made before still opens, and must be built again to have full auditd names.
 
 ## 0.9.1 — 2026-12-29
 

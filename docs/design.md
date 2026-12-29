@@ -1426,7 +1426,9 @@ An empty input list is an error under every adapter. **`--source auditd` refuses
 input that has lines and no audit record in them,** strict or not, and one that runs for
 `MAX_UNFRAMED` bytes down a pipe or under `--follow` without a line end. Such an input is not
 an audit log, and an empty graph would take the place of a sound snapshot. An input
-of no lines is a log with nothing in it yet, and gives an empty graph. Under
+of no lines is a log with nothing in it yet, and gives an empty graph. **`--source sysmon`
+refuses a file whose events are all of other programs, and inputs of which damage leaves
+no event** (D.2). Under
 `--strict` that adapter also refuses any line that is not a record, an event the graph
 rejects and a record read under a fallback assumption. It reports no kind conflict, and
 its truncated reads are not held against `--strict`. Under `--follow` the read is always truncated, by
@@ -5815,9 +5817,23 @@ count is a **lower bound** on records lost: a chunk-level failure yields one
 error for a whole chunk that may have held many records. A file that cannot be opened at all is refused
 before anything is read. `--strict` makes any unreadable record fail the build.
 
-An empty file builds an empty graph with its fidelity declared, and a damaged
-file is counted, not skipped. Those two cases are the reader's **only** test
-coverage (D.8, limit 6).
+Windows programs number their events independently, so a record counts as Sysmon's only
+if `System/Provider` names `Microsoft-Windows-Sysmon`, in any case. A record of another
+program is unsupported, never malformed, whatever its number: its event 1 is no process
+creation. A record that names no program is taken for Sysmon's. Windows always names one.
+
+Two inputs are refused, strict or not, and nothing is written, since an empty graph would
+take the place of a sound snapshot:
+
+- **A file that has readable records and none of them Sysmon's,** also beside a good file.
+  The message names the file and up to ten of the programs.
+- **Inputs of which damage leaves no event.** No record gave an event, and at least one was
+  unreadable or malformed. This is judged over all the files together. The message gives
+  the number of damaged records and what was wrong with the first.
+
+A damaged log that still gives one event is built, and the damage counted. A file of no
+records builds an empty graph with its fidelity declared, and so does a sound log that holds
+only event IDs the adapter does not map.
 
 Fields are addressed by JSON pointer. The reader pins
 `separate_json_attributes(true)`, which is required: with attributes merged,
@@ -5944,7 +5960,7 @@ accepted and not applied would let a caller believe the build was bounded.
 
 The summary is the drop-accounting report, read the same way as the other two
 (§5). Its `unsupported:` line names each unsupported event ID with its count.
-The snapshot's source is `sysmon`, its adapter version `sysmon-0.3`, and the
+The snapshot's source is `sysmon`, its adapter version `sysmon-0.4`, and the
 fidelity line is declared, so a zero on it is a measurement and not a gap in
 what was reported. The `severed nodes` and `unattributable drops` figures are
 different: no drop is attributed to an entity (the `touched` list is always empty,
