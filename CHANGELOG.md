@@ -11,6 +11,20 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+- **An auditd file is found by its full path.** A program often names a file relative to
+  its working directory, or to a directory it has open, and the graph kept that name. So
+  `path:/home/op/w/count` found nothing and `path:count` did. The name is now completed where
+  the log says what it starts from: 2,167 of 2,180 such files in three real logs. The rest
+  keep the short name. No edge changes.
+- **A `path:` selector or an evaluation label that uses such a short name must change to the
+  full path.** The short name no longer matches a file whose name was completed.
+- **Two files are no longer one because they have the same relative name.** That happened
+  only where the log gives no inode, since the name is then all that identifies a file.
+- The adapter version is `auditd-0.3`. No schema version moved. A snapshot made before
+  still opens, and must be built again to have full names.
+
 ## 0.9.1 — 2026-12-29
 
 **Upgrade if you read logs that several machines send to, or any Sysmon log.** 0.9.0 and

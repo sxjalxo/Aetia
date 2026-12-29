@@ -20,6 +20,7 @@
 
 pub mod follow;
 pub mod group;
+mod handles;
 pub mod identity;
 pub mod map;
 pub mod parse;

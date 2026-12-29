@@ -10,6 +10,7 @@
 //! offset, and the serial is what traces an edge back to its records.
 
 use crate::group::Group;
+use crate::handles::join;
 use crate::identity::{Identities, AUID_UNSET};
 use crate::parse::{field, hex_field, u64_field};
 use aetia_model::{Attribution, EdgeKind, EntityRef, Event, NodeKind, Severed, Timestamp};
@@ -21,18 +22,29 @@ const NANOS_PER_MILLI: i64 = 1_000_000;
 
 const O_CREAT: u64 = 0o100;
 const O_DIRECTORY: u64 = 0o200_000;
+const O_CLOEXEC: u64 = 0o2_000_000;
 const O_ACCMODE: u64 = 3;
 /// `O_TMPFILE` contains the `O_DIRECTORY` bit, so it must be tested first.
 const O_TMPFILE: u64 = 0o20_200_000;
 /// `exit` of a non-blocking connect that is still in progress.
 const EINPROGRESS: i64 = -115;
 
+/// `dirfd` for "relative to the working directory", as an `int`.
+const AT_FDCWD: i32 = -100;
+/// The type bits of a PATH record's `mode`, and their value for a directory.
+const S_IFMT: u32 = 0o170_000;
+const S_IFDIR: u32 = 0o040_000;
+
 const SYS_OPEN: u64 = 2;
+const SYS_DUP: u64 = 32;
+const SYS_DUP2: u64 = 33;
 const SYS_CONNECT: u64 = 42;
 const SYS_CLONE: u64 = 56;
 const SYS_FORK: u64 = 57;
 const SYS_VFORK: u64 = 58;
 const SYS_EXECVE: u64 = 59;
+const SYS_FCNTL: u64 = 72;
+const SYS_CREAT: u64 = 85;
 const SYS_SETUID: u64 = 105;
 const SYS_SETGID: u64 = 106;
 const SYS_SETREUID: u64 = 113;
@@ -40,8 +52,10 @@ const SYS_SETREGID: u64 = 114;
 const SYS_SETRESUID: u64 = 117;
 const SYS_SETRESGID: u64 = 119;
 const SYS_OPENAT: u64 = 257;
+const SYS_DUP3: u64 = 292;
 const SYS_EXECVEAT: u64 = 322;
 const SYS_CLONE3: u64 = 435;
+const SYS_OPENAT2: u64 = 437;
 
 pub enum Mapped {
     Events(Vec<Event>),
@@ -199,12 +213,13 @@ fn target_path(g: &Group) -> Option<&str> {
 /// auditd writes a name containing special characters as unquoted hex. `field`
 /// strips quotes, so the raw text is checked to tell the two apart: a hex name
 /// taken literally would become a path that never existed.
-fn path_name(rest: &str) -> Option<String> {
-    let v = field(rest, "name")?;
+fn path_name(rest: &str, key: &str) -> Option<String> {
+    let v = field(rest, key)?;
     if v == "(null)" {
         return None;
     }
-    let quoted = rest.starts_with("name=\"") || rest.contains(" name=\"");
+    let start = format!("{key}=\"");
+    let quoted = rest.starts_with(&start) || rest.contains(&format!(" {start}"));
     if !quoted && !v.is_empty() && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()) {
         // Every byte pair is already checked to be ASCII hex, so `ok()` never
         // drops one; it is used instead of a fabricated 0 byte.
@@ -214,6 +229,90 @@ fn path_name(rest: &str) -> Option<String> {
         return Some(String::from_utf8_lossy(&bytes).into_owned());
     }
     Some(v.to_string())
+}
+
+/// The file the syscall named: its PATH record and its name, in full where
+/// the log says what a relative one starts from.
+struct Target<'a> {
+    record: &'a str,
+    name: Option<String>,
+}
+
+/// The name of the target, and what the syscall did to the open directories
+/// of its process. Only for one that succeeded.
+fn named_target<'a>(
+    g: &'a Group,
+    sys: &str,
+    nr: u64,
+    pid: u32,
+    ids: &mut Identities,
+) -> Option<Target<'a>> {
+    let result = || field(sys, "exit").and_then(|e| e.parse::<i32>().ok());
+    let handles = &mut ids.handles;
+    match nr {
+        SYS_DUP | SYS_DUP2 | SYS_DUP3 | SYS_FCNTL => {
+            // `fcntl` returns other things than a number of a file too, and
+            // forgetting one directory more is harmless.
+            if let Some(fd) = result() {
+                handles.set(pid, fd, None, false);
+            }
+            return None;
+        }
+        SYS_CLONE | SYS_FORK | SYS_VFORK | SYS_CLONE3 => {
+            if let Some(child) = result().and_then(|c| u32::try_from(c).ok()) {
+                handles.forget(child);
+            }
+            return None;
+        }
+        SYS_OPEN | SYS_CREAT | SYS_OPENAT | SYS_OPENAT2 | SYS_EXECVE | SYS_EXECVEAT => {}
+        _ => return None,
+    }
+    let target = target_path(g).map(|record| {
+        let given = path_name(record, "name");
+        let full = given
+            .as_deref()
+            .filter(|n| !n.starts_with('/'))
+            .and_then(|n| {
+                // An `int` in a 64-bit register, so only its low half counts.
+                let dirfd = match nr {
+                    SYS_OPENAT | SYS_OPENAT2 | SYS_EXECVEAT => hex_field(sys, "a0")? as u32 as i32,
+                    _ => AT_FDCWD,
+                };
+                if dirfd == AT_FDCWD {
+                    join(&path_name(g.first("CWD")?, "cwd")?, n)
+                } else {
+                    join(handles.directory(pid, dirfd)?, n)
+                }
+            });
+        Target {
+            record,
+            name: full.or(given),
+        }
+    });
+    if matches!(nr, SYS_EXECVE | SYS_EXECVEAT) {
+        handles.exec(pid);
+    } else if let Some(fd) = result() {
+        // `openat2` has its flags in memory and `creat` opens no directory.
+        // Taken as closed on exec, a directory is forgotten there.
+        let flags = match nr {
+            SYS_OPEN => hex_field(sys, "a1"),
+            SYS_OPENAT => hex_field(sys, "a2"),
+            _ => None,
+        };
+        let place = target
+            .as_ref()
+            .filter(|t| is_directory(t.record))
+            .and_then(|t| t.name.as_deref());
+        let cloexec = flags.is_none_or(|f| f & O_CLOEXEC != 0);
+        handles.set(pid, fd, place, cloexec);
+    }
+    target
+}
+
+fn is_directory(path_rec: &str) -> bool {
+    field(path_rec, "mode")
+        .and_then(|m| u32::from_str_radix(m, 8).ok())
+        .is_some_and(|m| m & S_IFMT == S_IFDIR)
 }
 
 enum Sock {
@@ -352,6 +451,13 @@ pub(crate) fn group_ts(g: &Group) -> Option<Timestamp> {
 }
 
 pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
+    let whole = match g.first("SYSCALL") {
+        Some(s) => ["syscall", "success", "pid"]
+            .iter()
+            .all(|key| field(s, key).is_some()),
+        None => g.first("PATH").is_none() && g.first("CWD").is_none(),
+    };
+    ids.handles.event(g.serial, whole);
     let Some(ts) = group_ts(g) else {
         // The header is not what the format promises, so an edge was lost. The
         // pid is independently parsed and still readable, so attribute rather
@@ -408,6 +514,9 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
     match field(sys, "arch") {
         Some(arch) => {
             if let Some(reason) = foreign_architecture(arch) {
+                if let Some(pid) = pid {
+                    ids.handles.forget(pid);
+                }
                 return unsupported(reason, both(ids));
             }
         }
@@ -436,21 +545,22 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
         return unsupported(format!("syscall {nr} has no pid"), Vec::new());
     };
 
+    let target = named_target(g, sys, nr, pid, ids);
     match nr {
         SYS_EXECVE | SYS_EXECVEAT => {
-            let Some(p) = target_path(g) else {
+            let Some(Target { record, name }) = target else {
                 return unsupported(
                     format!("exec syscall {nr} has no NORMAL PATH record"),
                     lost(ids, pid, Severed::Inbound),
                 );
             };
-            let Some(name) = path_name(p) else {
+            let Some(name) = name else {
                 return unsupported(
                     format!("exec syscall {nr} PATH has no name"),
                     lost(ids, pid, Severed::Inbound),
                 );
             };
-            let file = file_ref(ids, p, &name);
+            let file = file_ref(ids, record, &name);
             let mut proc = process_ref(ids, pid);
             // exe_path is populated ONLY here: a process legitimately changes
             // exe at each exec (21.5% of real pids show more than one), so
@@ -543,7 +653,7 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
             let proc = process_ref(ids, pid);
             Mapped::Events(vec![ev(EdgeKind::RunsAsGroup, group, proc)])
         }
-        SYS_OPEN | SYS_OPENAT => map_open(g, sys, nr, pid, ids, &ev),
+        SYS_OPEN | SYS_OPENAT => map_open(target, sys, nr, pid, ids, &ev),
         SYS_CONNECT => {
             let Some(saddr) = g.first("SOCKADDR").and_then(|s| field(s, "saddr")) else {
                 return unsupported(
@@ -613,7 +723,7 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
 }
 
 fn map_open(
-    g: &Group,
+    target: Option<Target>,
     sys: &str,
     nr: u64,
     pid: u32,
@@ -655,7 +765,7 @@ fn map_open(
     // directions, and emitting only one half would be arbitrary.
     let acc = flags & O_ACCMODE;
     let write = acc != 0;
-    let Some(p) = target_path(g) else {
+    let Some(Target { record, name }) = target else {
         let side = if write {
             Severed::Outbound
         } else {
@@ -666,7 +776,7 @@ fn map_open(
             lost(ids, pid, side),
         );
     };
-    let Some(name) = path_name(p) else {
+    let Some(name) = name else {
         return unsupported(
             format!("open syscall {nr} PATH has no name"),
             lost(ids, pid, Severed::Both),
@@ -674,7 +784,7 @@ fn map_open(
     };
     // Resolved once: Create and Write share one file, and resolving twice
     // would double-count the path-only fallback.
-    let file = file_ref(ids, p, &name);
+    let file = file_ref(ids, record, &name);
     let proc = process_ref(ids, pid);
     let mut out = Vec::new();
     // Create only when the PATH record says the file was created. O_CREAT on
@@ -685,7 +795,7 @@ fn map_open(
     // serial-MERGED groups the ratio reads 308 and 103, a basis this adapter
     // does not use -- see C.1. And the 321 CREATE PATH records seen across ALL
     // syscalls answer a different question and are not this ratio either.)
-    let created = flags & O_CREAT != 0 && field(p, "nametype") == Some("CREATE");
+    let created = flags & O_CREAT != 0 && field(record, "nametype") == Some("CREATE");
     if created {
         out.push(ev(EdgeKind::Create, proc.clone(), file.clone()));
     }

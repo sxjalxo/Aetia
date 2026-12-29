@@ -2,6 +2,7 @@
 //! synthesised. That is the point of this adapter: CDM hands the other one a
 //! uuid per entity, so the identity abstraction has never been tested.
 
+use crate::handles::Handles;
 use aetia_model::{Counted, EntityId};
 use std::collections::{HashMap, HashSet};
 
@@ -47,6 +48,8 @@ pub fn on_machine(name: &str, id: EntityId) -> EntityId {
 /// One of these serves one machine.
 #[derive(Default)]
 pub struct Identities {
+    /// Kept here because they are one machine's too, and numbered by its pids.
+    pub(crate) handles: Handles,
     generation: HashMap<u32, u32>,
     seen: HashSet<u32>,
     /// Weakly keyed ids already ISSUED, so a second reference to one adds
