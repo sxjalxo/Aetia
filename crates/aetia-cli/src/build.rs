@@ -974,7 +974,10 @@ fn build_auditd(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
 /// Unsupported event IDs are counted and never fatal. There is no kind-conflict
 /// or input-order check.
 ///
-/// Lenient, an unreadable record is counted on the `unreadable` line and again
+/// A file whose events are all of other programs is refused, and so are inputs
+/// of which damage leaves no event at all. Nothing is written then.
+///
+/// Otherwise, lenient, an unreadable record is counted on the `unreadable` line and again
 /// as `malformed`, and the read goes on. This arm never marks a snapshot a
 /// truncated read, and its summary has no `read:` line.
 fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<String, CliError> {
@@ -1052,7 +1055,13 @@ fn build_sysmon(inputs: &[PathBuf], out: &Path, opts: BuildOptions) -> Result<St
         strict,
         None,
         false,
-        |_| Ok(false),
+        |s| match s.lost_to_damage() {
+            // An empty graph would take the place of a sound snapshot.
+            Some((damaged, first)) => Err(CliError::Ingest(format!(
+                "no event could be read. Damaged records: {damaged}, the first: {first}"
+            ))),
+            None => Ok(false),
+        },
         dedupe,
         inputs_recorded,
     )?;
@@ -1113,6 +1122,7 @@ fn ingest(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aetia_fixtures::sysmon::{write_evtx, Field, Record, SYSMON};
     use aetia_model::{
         Attribution, EdgeKind, EntityId, EntityRef, Fidelity, FidelityError, NodeKind, Timestamp,
     };
@@ -1936,8 +1946,9 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     #[test]
     fn strict_aborts_on_an_unreadable_sysmon_record_and_lenient_counts_it() {
         let d = tmp("sysmon_damaged");
-        let log = d.join("in.evtx");
+        let (log, sound) = (d.join("in.evtx"), d.join("sound.evtx"));
         aetia_sysmon::write_damaged_evtx(&log).expect("fixture");
+        write_evtx(&sound, &[new_file(SYSMON)]).expect("fixture");
         let strict = BuildOptions {
             strict: true,
             ..BuildOptions::default()
@@ -1952,14 +1963,14 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         assert!(err.to_string().contains("unreadable = 2"), "{err}");
         assert!(!d.join("strict.aetia").exists());
         let summary = build(
-            &[log],
+            &[log, sound],
             &d.join("lenient.aetia"),
             SourceKind::Sysmon,
             BuildOptions::default(),
         )
         .expect("lenient succeeds");
         assert!(
-            summary.contains("records read: 0   unreadable: 2"),
+            summary.contains("records read: 1   unreadable: 2"),
             "{summary}"
         );
         assert!(
@@ -1969,11 +1980,95 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         assert!(summary.contains("(first at record 1)"), "{summary}");
     }
 
+    /// A record that `program` made a file.
+    fn new_file(program: &str) -> Record<'_> {
+        Record {
+            program: Some(program),
+            event_id: 11,
+            system_time: 1_767_225_600,
+            computer: None,
+            data: vec![
+                ("UtcTime", Field::Text("2026-01-01 00:00:00.000")),
+                ("ProcessGuid", Field::Guid([1; 16])),
+                ("TargetFilename", Field::Text("C:\\x")),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_sysmon_input_that_damage_leaves_nothing_of_is_refused_and_writes_nothing() {
+        let d = tmp("sysmon_nothing_left");
+        let (log, out) = (d.join("in.evtx"), d.join("out.aetia"));
+        std::fs::write(&out, "an earlier snapshot").expect("write");
+        let refused = |why: &[&str]| {
+            let log = std::slice::from_ref(&log);
+            let err = build(log, &out, SourceKind::Sysmon, BuildOptions::default());
+            let err = err.expect_err("must fail").to_string();
+            assert!(why.iter().all(|w| err.contains(w)), "{err}");
+            let kept = std::fs::read_to_string(&out).expect("kept");
+            assert_eq!(kept, "an earlier snapshot");
+        };
+        aetia_sysmon::write_damaged_evtx(&log).expect("fixture");
+        refused(&["Damaged records: 2", "unreadable: "]);
+
+        // As when every field is there under a name or type nobody knew of. The
+        // one of a kind that is not read cannot make up for the rest.
+        let lacking = |event_id| Record {
+            event_id,
+            data: vec![],
+            ..new_file(SYSMON)
+        };
+        write_evtx(&log, &[lacking(5), lacking(11), lacking(11)]).expect("fixture");
+        refused(&["Damaged records: 2", "event 11 has no EventData"]);
+    }
+
+    /// Nothing is wrong with it, so an empty graph is the answer.
+    #[test]
+    fn a_sound_sysmon_log_of_kinds_that_are_not_read_builds_an_empty_graph() {
+        let d = tmp("sysmon_other_kinds");
+        let log = d.join("in.evtx");
+        let ended = Record {
+            event_id: 5,
+            ..new_file(SYSMON)
+        };
+        write_evtx(&log, &[ended]).expect("fixture");
+        let strict = BuildOptions {
+            strict: true,
+            ..BuildOptions::default()
+        };
+        let summary = build(&[log], &d.join("out.aetia"), SourceKind::Sysmon, strict);
+        let summary = summary.expect("builds");
+        assert!(summary.contains("nodes: 0   edges: 0"), "{summary}");
+    }
+
+    #[test]
+    fn strict_takes_a_log_that_other_programs_write_to_as_well() {
+        let d = tmp("sysmon_mixed");
+        let log = d.join("in.evtx");
+        let clock = Record {
+            event_id: 1,
+            data: vec![],
+            ..new_file("Microsoft-Windows-Kernel-General")
+        };
+        write_evtx(&log, &[clock, new_file(SYSMON)]).expect("fixture");
+        let strict = BuildOptions {
+            strict: true,
+            ..BuildOptions::default()
+        };
+        let summary = build(&[log], &d.join("out.aetia"), SourceKind::Sysmon, strict);
+        let summary = summary.expect("nothing in it is damaged");
+        assert!(summary.contains("nodes: 2   edges: 1"), "{summary}");
+        assert!(
+            summary.contains("1 x an event of Microsoft-Windows-Kernel-General"),
+            "{summary}"
+        );
+    }
+
     #[test]
     fn a_sysmon_build_keeps_two_unknown_parents_apart_and_says_what_is_missing() {
-        use aetia_fixtures::sysmon::{write_evtx, Field, Record};
         use aetia_query::{default_observation_time, descendants, why, Budgets};
         let start = |child: u8, pid: u32, ppid: u32| Record {
+            program: Some(SYSMON),
             event_id: 1,
             system_time: 1_767_225_600,
             computer: None,
@@ -2010,10 +2105,10 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
 
     #[test]
     fn a_sysmon_build_reports_what_a_record_lacked() {
-        use aetia_fixtures::sysmon::{write_evtx, Field, Record};
         let time = ("UtcTime", Field::Text("2026-01-01 00:00:00.000"));
         let process = ("ProcessGuid", Field::Guid([1; 16]));
         let record = |data: Vec<(&'static str, Field<'static>)>| Record {
+            program: Some(SYSMON),
             event_id: 11,
             system_time: 1_767_225_600,
             computer: None,

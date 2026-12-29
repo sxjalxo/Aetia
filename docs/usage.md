@@ -305,7 +305,9 @@ logs. A log that other machines forward their events to is read as any other:
 `--follow`, `--schema` and `--limit` are refused for `--source sysmon` rather
 than ignored. Only event IDs 1, 3 and 11 are mapped; every other ID is counted
 as unsupported and named in the build summary, and `docs/limitations.md` says
-why for each. For development, `aetia-fixtures` generates CDM and auditd traces and
+why for each. Events that other programs wrote to the same log are counted the same way. A
+file with no Sysmon event in it is refused, and so is a log of which damage leaves nothing;
+no snapshot is written then. For development, `aetia-fixtures` generates CDM and auditd traces and
 `.evtx` files programmatically, including the scalable synthetic trace used above.
 
 ## Reading attribute conflicts

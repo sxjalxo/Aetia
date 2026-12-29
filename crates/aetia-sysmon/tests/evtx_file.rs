@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use aetia_fixtures::sysmon::{write_evtx, write_forwarded_evtx, Field, Record};
+use aetia_fixtures::sysmon::{write_evtx, write_forwarded_evtx, Field, Record, SYSMON};
 use aetia_model::{Attribution, EdgeKind, Event, Severed, Source, SourceError};
 use aetia_sysmon::SysmonSource;
 
@@ -27,6 +27,7 @@ fn log(name: &str, records: &[Record]) -> PathBuf {
 
 fn record<'a>(event_id: u16, data: Vec<(&'a str, Field<'a>)>) -> Record<'a> {
     Record {
+        program: Some(SYSMON),
         event_id,
         system_time: DAY + 9,
         computer: None,
@@ -168,6 +169,78 @@ fn a_log_forwarded_from_two_machines_keeps_their_files_apart() {
     assert_eq!(
         (by(&e[0]).as_deref(), by(&e[1]).as_deref()),
         (Some("PC1"), Some("PC2"))
+    );
+}
+
+/// Every program numbers its events for itself, so another's event 1 is no
+/// process creation, and lacking what one has is not damage.
+#[test]
+fn a_record_of_another_program_is_unsupported_whatever_its_number() {
+    let by = |program, r: Record<'static>| Record {
+        program: Some(program),
+        ..r
+    };
+    let path = log(
+        "programs",
+        &[
+            by("Microsoft-Windows-Kernel-General", record(1, vec![])),
+            by("Other", create()),
+            by("microsoft-windows-sysmon", file_create("C:\\x")),
+            Record {
+                program: None,
+                ..file_create("C:\\y")
+            },
+            by("a\u{1}b", record(1, vec![])),
+        ],
+    );
+    let mut s = SysmonSource::new(&[path]).expect("opens");
+    let (mut paths, mut kinds) = (Vec::new(), Vec::new());
+    for e in s.events() {
+        match e {
+            Ok(e) => paths.push(e.dst.attrs.path.expect("a file")),
+            Err(SourceError::UnsupportedRecord { kind, touched }) => {
+                assert!(touched.is_empty());
+                kinds.push(kind);
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert_eq!(paths, ["C:\\x", "C:\\y"]);
+    assert_eq!(
+        kinds,
+        [
+            "an event of Microsoft-Windows-Kernel-General",
+            "an event of Other",
+            "an event of another program",
+        ]
+    );
+}
+
+#[test]
+fn a_file_with_no_sysmon_record_is_refused_and_says_what_it_holds() {
+    let by = |program| Record {
+        program: Some(program),
+        ..record(1, vec![])
+    };
+    let sysmon = log("of-sysmon", &[create()]);
+    let other = log("of-others", &[by("B"), by("A"), by("B")]);
+    // Beside a good one too: it was given by mistake.
+    for paths in [vec![other.clone()], vec![sysmon, other]] {
+        let err = SysmonSource::new(&paths).err().expect("refused");
+        let err = err.to_string();
+        assert!(err.contains("of-others.evtx"), "{err}");
+        assert!(
+            err.ends_with("holds no Sysmon event. Events in it: 3, from: A, B"),
+            "{err}"
+        );
+    }
+    let names: Vec<String> = (10..30).map(|i| format!("P{i}")).collect();
+    let many: Vec<Record> = names.iter().map(|n| by(n)).collect();
+    let err = SysmonSource::new(&[log("of-many", &many)]).err();
+    let err = err.expect("refused").to_string();
+    assert!(
+        err.contains("P10, P11") && err.ends_with("P19 and more"),
+        "{err}"
     );
 }
 

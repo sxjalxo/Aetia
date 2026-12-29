@@ -44,8 +44,14 @@ impl Field<'_> {
     }
 }
 
+/// How Sysmon names itself in its records.
+pub const SYSMON: &str = "Microsoft-Windows-Sysmon";
+
 #[derive(Clone, Debug)]
 pub struct Record<'a> {
+    /// `System/Provider/@Name`, the program that wrote the record. Windows
+    /// always writes it.
+    pub program: Option<&'a str>,
     pub event_id: u16,
     /// `TimeCreated/@SystemTime`, in seconds since the Unix epoch.
     pub system_time: u64,
@@ -104,9 +110,9 @@ fn utf16(s: &str) -> Vec<u8> {
     s.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
-/// What decides a record's template: whether it names its machine, and its
-/// fields' names, types and repeats.
-type Shape = (bool, Vec<(String, u8, usize)>);
+/// What decides a record's template: its program, whether it names its machine,
+/// and its fields' names, types and repeats.
+type Shape = (Option<String>, bool, Vec<(String, u8, usize)>);
 
 struct Chunk {
     buf: Vec<u8>,
@@ -152,6 +158,7 @@ impl Chunk {
 
         self.buf.extend([0x0f, 1, 1, 0, 0x0c, 1]);
         let shape: Shape = (
+            r.program.map(str::to_string),
             r.computer.is_some(),
             r.data
                 .iter()
@@ -214,6 +221,11 @@ impl Chunk {
         self.buf.extend([0x0f, 1, 1, 0]);
         self.open("Event", None);
         self.open("System", None);
+        if let Some(program) = &shape.0 {
+            self.open("Provider", Some("Name"));
+            self.literal(program);
+            self.buf.push(0x03);
+        }
         let (event, number) = if self.forwarded {
             (0x01, 0x01)
         } else {
@@ -221,7 +233,7 @@ impl Chunk {
         };
         self.element("EventID", 0, event);
         self.element("EventRecordID", 1, number);
-        if shape.0 {
+        if shape.1 {
             self.element("Computer", 3, 0x01);
         }
         self.open("TimeCreated", Some("SystemTime"));
@@ -229,14 +241,12 @@ impl Chunk {
         self.buf.extend([0x02, 0x04]);
         self.buf.push(0x04);
         self.open("EventData", None);
-        for (i, (name, ty, times)) in shape.1.iter().enumerate() {
+        for (i, (name, ty, times)) in shape.2.iter().enumerate() {
             self.open("Data", Some("Name"));
-            self.buf.extend([0x05, 0x01]);
-            self.u16(name.len() as u16);
-            self.buf.extend(utf16(name));
+            self.literal(name);
             self.buf.push(0x02);
             for _ in 0..*times {
-                self.substitute(3 + u16::from(shape.0) + i as u16, *ty);
+                self.substitute(3 + u16::from(shape.1) + i as u16, *ty);
             }
             self.buf.push(0x04);
         }
@@ -267,6 +277,14 @@ impl Chunk {
         self.open(name, None);
         self.substitute(id, ty);
         self.buf.push(0x04);
+    }
+
+    /// Text that is the same in every record of the template.
+    fn literal(&mut self, text: &str) {
+        let text = utf16(text);
+        self.buf.extend([0x05, 0x01]);
+        self.u16((text.len() / 2) as u16);
+        self.buf.extend(text);
     }
 
     fn substitute(&mut self, id: u16, ty: u8) {

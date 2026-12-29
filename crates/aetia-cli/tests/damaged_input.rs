@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use aetia_fixtures as fixtures;
 use aetia_fixtures::cdm_uuid;
-use aetia_fixtures::sysmon::{write_evtx, Field, Record};
+use aetia_fixtures::sysmon::{write_evtx, Field, Record, SYSMON};
 use apache_avro::types::Value;
 
 /// Far beyond what any of these inputs needs, on a busy machine included.
@@ -466,6 +466,7 @@ fn sysmon_log(path: &Path) {
                 _ => vec![("TargetFilename", Field::Text("C:\\Users\\alice\\x.exe"))],
             });
             Record {
+                program: Some(SYSMON),
                 event_id,
                 system_time: 1_767_225_600 + u64::from(i),
                 computer: machines[usize::from(i % 4)],

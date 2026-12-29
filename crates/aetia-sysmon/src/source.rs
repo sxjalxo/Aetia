@@ -1,13 +1,13 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use aetia_model::{Attribution, Event, Fidelity, FidelityError, Severed, Source, SourceError};
 
 use crate::entity::Identities;
-use crate::events::{map_record, record_id, Mapped};
+use crate::events::{map_record, other_program, printable, record_id, Mapped};
 use crate::reader::{self, OpenError, RecordError};
 
-pub const ADAPTER_VERSION: &str = "sysmon-0.3";
+pub const ADAPTER_VERSION: &str = "sysmon-0.4";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SysmonError {
@@ -16,6 +16,12 @@ pub enum SysmonError {
         path: PathBuf,
         #[source]
         source: OpenError,
+    },
+    #[error("{} holds no Sysmon event. Events in it: {records}, from: {programs}", path.display())]
+    NotSysmon {
+        path: PathBuf,
+        records: u64,
+        programs: String,
     },
 }
 
@@ -61,13 +67,46 @@ pub struct EventIter<'a> {
     /// Text the current file may still yield.
     text_left: u64,
     ids: &'a mut Identities,
+    outcome: &'a mut Outcome,
     pending: VecDeque<Result<Event, SourceError>>,
+}
+
+/// What a pass over the inputs came to.
+#[derive(Default)]
+struct Outcome {
+    mapped: bool,
+    damaged: u64,
+    first_damage: Option<String>,
+}
+
+impl Outcome {
+    fn note(&mut self, item: &Result<Event, SourceError>) {
+        match item {
+            Ok(_) => self.mapped = true,
+            // Nothing is wrong with one that is not read.
+            Err(SourceError::UnsupportedRecord { .. }) => {}
+            Err(e) => {
+                self.damaged += 1;
+                self.first_damage.get_or_insert_with(|| e.to_string());
+            }
+        }
+    }
 }
 
 impl Iterator for EventIter<'_> {
     type Item = Result<Event, SourceError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        let item = self.advance();
+        if let Some(item) = &item {
+            self.outcome.note(item);
+        }
+        item
+    }
+}
+
+impl EventIter<'_> {
+    fn advance(&mut self) -> Option<Result<Event, SourceError>> {
         loop {
             if let Some(item) = self.pending.pop_front() {
                 return Some(item);
@@ -124,6 +163,15 @@ impl Iterator for EventIter<'_> {
                             touched: Vec::new(),
                         }))
                     }
+                    Mapped::Foreign { program } => {
+                        return Some(Err(SourceError::UnsupportedRecord {
+                            kind: format!(
+                                "an event of {}",
+                                program.as_deref().unwrap_or(UNPRINTABLE)
+                            ),
+                            touched: Vec::new(),
+                        }))
+                    }
                     Mapped::Malformed { reason } => {
                         return Some(Err(SourceError::Malformed {
                             offset: record_id(&v),
@@ -140,11 +188,13 @@ pub struct SysmonSource {
     paths: Vec<PathBuf>,
     counts: Vec<InputCount>,
     ids: Identities,
+    outcome: Outcome,
 }
 
 impl SysmonSource {
     /// Opens every path and counts its records. A file that is not an evtx
-    /// file is an error here, not an empty input.
+    /// file is an error here, not an empty input, and so is one whose records
+    /// are all of other programs.
     pub fn new(paths: &[PathBuf]) -> Result<Self, SysmonError> {
         let mut counts = Vec::with_capacity(paths.len());
         for path in paths {
@@ -154,6 +204,7 @@ impl SysmonSource {
             paths: paths.to_vec(),
             counts,
             ids: Identities::new(),
+            outcome: Outcome::default(),
         })
     }
 
@@ -162,15 +213,29 @@ impl SysmonSource {
         &self.counts
     }
 
+    /// Why the last pass gave no event, if damage is why: how many records were
+    /// damaged, and what was wrong with the first.
+    pub fn lost_to_damage(&self) -> Option<(u64, &str)> {
+        let first = self.outcome.first_damage.as_deref()?;
+        (!self.outcome.mapped).then_some((self.outcome.damaged, first))
+    }
+
     #[cfg(test)]
     fn empty_for_test() -> Self {
         SysmonSource {
             paths: Vec::new(),
             counts: Vec::new(),
             ids: Identities::new(),
+            outcome: Outcome::default(),
         }
     }
 }
+
+/// Stands for a program's name that cannot be shown.
+const UNPRINTABLE: &str = "another program";
+
+/// How many programs a refusal names.
+const PROGRAMS_SHOWN: usize = 10;
 
 fn count(path: &Path) -> Result<InputCount, SysmonError> {
     let records = reader::records(path).map_err(|source| SysmonError::Open {
@@ -178,11 +243,30 @@ fn count(path: &Path) -> Result<InputCount, SysmonError> {
         source,
     })?;
     let mut c = InputCount::default();
+    let mut foreign = 0;
+    let (mut programs, mut more) = (BTreeSet::new(), "");
     for r in records {
-        match r {
-            Ok(_) => c.records += 1,
-            Err(_) => c.unreadable += 1,
+        let Ok(r) = r else {
+            c.unreadable += 1;
+            continue;
+        };
+        c.records += 1;
+        if let Some(program) = other_program(&r) {
+            foreign += 1;
+            programs.insert(printable(program).unwrap_or_else(|| UNPRINTABLE.to_string()));
+            if programs.len() > PROGRAMS_SHOWN {
+                programs.pop_last();
+                more = " and more";
+            }
         }
+    }
+    if foreign > 0 && foreign == c.records {
+        let programs: Vec<String> = programs.into_iter().collect();
+        return Err(SysmonError::NotSysmon {
+            path: path.to_path_buf(),
+            records: c.records,
+            programs: programs.join(", ") + more,
+        });
     }
     Ok(c)
 }
@@ -199,11 +283,13 @@ impl Source for SysmonSource {
         // hashes, so starting afresh changes no id, and a second call does
         // not count the same drops twice.
         self.ids = Identities::new();
+        self.outcome = Outcome::default();
         EventIter {
             paths: self.paths.iter(),
             current: None,
             text_left: 0,
             ids: &mut self.ids,
+            outcome: &mut self.outcome,
             pending: VecDeque::new(),
         }
     }

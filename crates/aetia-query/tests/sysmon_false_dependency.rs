@@ -129,6 +129,7 @@ fn build_graph() -> Graph {
             Mapped::Unsupported { event_id } => {
                 panic!("record {i} (event {event_id}) is unsupported; the fixture is wrong")
             }
+            Mapped::Foreign { .. } => panic!("fixture record is Sysmon's"),
             Mapped::Malformed { reason } => {
                 panic!("record {i} is malformed: {reason}")
             }
