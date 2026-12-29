@@ -186,7 +186,8 @@ path. Two of the three have since shipped, and saying what they turned out
 to be worth is more useful than moving the goalposts quietly. The Windows
 adapter reads finished `.evtx` files only, not a live channel, and its
 evidence is the weakest of the three: one 50-record file, with 37 of those
-records declared unsupported on purpose. The interchange path is a GraphML
+records declared unsupported on purpose, and the logs of three machines set up
+to test it. The interchange path is a GraphML
 export of a query answer, verified by a parser rather than by string
 matching, and it carries a seventh independently versioned document.
 

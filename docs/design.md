@@ -3800,8 +3800,8 @@ identity is the CADETS case again and not the auditd one. Files, users and
 endpoints are synthesised from names, and the only weak key is an endpoint
 with no usable port.
 
-And its evidence is thin. It has one real file of 50 records, no `Accept`
-record in it, and a reader otherwise tested over generated files. §12.0's
+And its evidence is thin. It has one real file of 50 records, the logs of three
+machines set up for the purpose, and a reader otherwise tested over generated files. §12.0's
 non-circular false-dependency test has since been repeated for it, over records
 built in the test, in `crates/aetia-query/tests/sysmon_false_dependency.rs`.
 Breaking the time comparison fails it along with the other two. So the time
@@ -5696,7 +5696,7 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
 The operational runbook and the binding record for `aetia-sysmon`, kept here for
 the reason Appendices A and C are. §12 is what the second adapter established
 about the substrate; this appendix is the third adapter, and
-[`sysmon-run.md`](sysmon-run.md) is its one real-data run.
+[`sysmon-run.md`](sysmon-run.md) has its two real-data runs.
 
 ### D.1 Evidence base, and the dependency decision
 
@@ -5821,16 +5821,18 @@ merges with another. An endpoint can be weakly keyed.
 |---|---|---|
 | 1, process create | `Spawn`, `Exec`, `RunsAs` | parent to child; image `File` to child; `User` to child |
 | 3, network connection, `Initiated=true` | `Connect` | process to the destination endpoint |
-| 3, network connection, `Initiated=false` | `Accept` | source endpoint to process |
+| 3, network connection, `Initiated=false` | `Accept` | source endpoint to process, or for UDP the destination endpoint |
 | 11, file create | `Create` | process to file |
 
 One event-1 record is three edges, so `events seen` in the build report counts
 events and not records.
 
 Event 3 models the **peer**, never the local socket. An outbound connection
-keys its endpoint on `DestinationIp` and `DestinationPort`; an inbound one on
-`SourceIp` and `SourcePort`, on the assumption that Sysmon puts the peer in
-`Source*` when `Initiated=false` (D.8, limit 2). A record whose `Initiated`
+keys its endpoint on `DestinationIp` and `DestinationPort`. An inbound TCP one is
+keyed on `SourceIp` and `SourcePort`, and an inbound UDP one on the `Destination*`
+fields again: Sysmon writes the receiver's own end as the source of a datagram, or
+the group or broadcast address it was sent to (D.8, limit 2). A record whose
+`Protocol` is neither is read as TCP. A record whose `Initiated`
 is missing or is neither `true` nor `false` is refused as `Malformed`, since the
 direction is unknown and none is guessed.
 
@@ -5893,7 +5895,7 @@ accepted and not applied would let a caller believe the build was bounded.
 
 The summary is the drop-accounting report, read the same way as the other two
 (§5). Its `unsupported:` line names each unsupported event ID with its count.
-The snapshot's source is `sysmon`, its adapter version `sysmon-0.2`, and the
+The snapshot's source is `sysmon`, its adapter version `sysmon-0.3`, and the
 fidelity line is declared, so a zero on it is a measurement and not a gap in
 what was reported. The `severed nodes` and `unattributable drops` figures are
 different: no drop is attributed to an entity (the `touched` list is always empty,
@@ -5927,13 +5929,15 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    `weakly_keyed_entities`, and that cannot be told apart from a port that was
    genuinely absent. A wrong `SourceIp` is a *required* field, so it is refused
    as `Malformed`. The two directions fail in opposite ways.
-2. **The `Accept` path is unverified against real data.** No inbound event-3
-   record was available. `SourceIp`, `SourcePort` and the assumption that Sysmon
-   puts the peer in `Source*` when `Initiated=false` come from documentation.
+2. **Which end of an inbound connection is the peer was measured on one version
+   of Windows.** Three Windows Server 2022 machines that spoke to each other gave
+   the peer as `Source*` in every inbound TCP record and as `Destination*` in every
+   inbound UDP one. Up to adapter version `sysmon-0.2` both were read from
+   `Source*`, so what sent a datagram was given as the receiver itself or as a
+   group address.
 3. **The `TimeCreated/SystemTime` fallback has never fired on real data.** Every
    real record carried a usable `UtcTime`.
-4. **The local side of a connection is discarded by design.** `Connect` discards
-   `Source*` and `Accept` discards `Destination*`, including an inbound
+4. **The local side of a connection is discarded by design,** including an inbound
    listening port. This is a modelling choice, that the adapter models the peer
    and not the local socket. It is **not** a dropped value: `values_dropped`
    counts values the adapter read and could not convert, and the local side is
@@ -5941,7 +5945,8 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
 5. **A path spelled in two cases is an attribute conflict.** Event 1 gave one parent as
    `C:\Users\Public\test.tmp` and event 11 gave the same process as
    `c:\Users\Public\test.tmp`. The key folds case and an attribute does not, so the one
-   read first, here event 11's, is kept and the other is counted. The real run has one such conflict. It had a
+   read first, here event 11's, is kept and the other is counted. `path:` finds the
+   file by the kept spelling alone. The real run has one such conflict. It had a
    second, a pid, which was two parents with an all-zero GUID merged into one (D.3).
 6. **The reader is tested over files this project wrote.** No real `.evtx` may be
    committed (D.1), so the tests share this project's reading of the format. Its
@@ -5957,6 +5962,7 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    an entity, so `unattributable drops` reads 0 on every Sysmon snapshot and `severed
    nodes` counts only processes with an all-zero GUID. They must not be read as evidence
    that no edge was lost; 37 of the real run's 50 records were unsupported.
-10. **The machines of a forwarded log are kept apart on built records only.** No real
-    log forwarded from several was available. Whether record numbers repeat between
-    machines in one is not known.
+10. **Record numbers repeat between the machines of a forwarded log.** Each keeps the
+    number its own machine gave it, so a `source_offset` needs the host beside it. Such a
+    log holds every value as text, the event and record numbers included. Up to adapter
+    version `sysmon-0.2` those two had to be numbers, so every record was malformed.

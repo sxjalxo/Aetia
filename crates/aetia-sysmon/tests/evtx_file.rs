@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use aetia_fixtures::sysmon::{write_evtx, Field, Record};
+use aetia_fixtures::sysmon::{write_evtx, write_forwarded_evtx, Field, Record};
 use aetia_model::{Attribution, EdgeKind, Event, Severed, Source, SourceError};
 use aetia_sysmon::SysmonSource;
 
@@ -169,6 +169,48 @@ fn a_log_forwarded_from_two_machines_keeps_their_files_apart() {
         (by(&e[0]).as_deref(), by(&e[1]).as_deref()),
         (Some("PC1"), Some("PC2"))
     );
+}
+
+/// The machine that others forward to stores each record as the text it was
+/// sent, so nothing in its log has the type it had at its source.
+#[test]
+fn a_log_holding_records_as_text_gives_the_events_of_the_typed_one() {
+    let typed = [connection(true), connection(false), file_create("C:\\x")];
+    let guid = "{11223344-5566-7788-99AA-BBCCDDEEFF01}";
+    let connection = |initiated| {
+        record(
+            3,
+            vec![
+                ("UtcTime", Text("2026-01-01 00:00:01.500")),
+                ("ProcessGuid", Text(guid)),
+                ("ProcessId", Text("4321")),
+                ("Initiated", Text(initiated)),
+                ("SourceIp", Text("10.0.0.7")),
+                ("SourcePort", Text("50000")),
+                ("DestinationIp", Text("10.0.0.9")),
+                ("DestinationPort", Text("443")),
+            ],
+        )
+    };
+    let file = record(
+        11,
+        vec![
+            ("UtcTime", Text("2026-01-01 00:00:02.000")),
+            ("ProcessGuid", Text(guid)),
+            ("ProcessId", Text("4321")),
+            ("TargetFilename", Text("C:\\x")),
+        ],
+    );
+    let typed = log("typed", &typed);
+    let text = typed.with_file_name("text.evtx");
+    write_forwarded_evtx(&text, &[connection("true"), connection("false"), file]).expect("write");
+    let read = |p: PathBuf| {
+        let mut s = SysmonSource::new(&[p]).expect("opens");
+        (events(&mut s), s.fidelity())
+    };
+    let (want, got) = (read(typed), read(text));
+    assert_eq!(want.0.len(), 3);
+    assert_eq!(format!("{got:?}"), format!("{want:?}"));
 }
 
 #[test]

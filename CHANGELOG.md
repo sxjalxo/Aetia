@@ -68,8 +68,20 @@ snapshots must be rebuilt rather than converted.
   `cmdline` and `exe_path` are still the first program's. GraphML does not change. In the
   library, `describe_node` takes the time to stop at, and `render_dot_subgraph` the query kind.
 
-No other schema version moved. Only a snapshot of an auditd log with `node=` lines needs
-rebuilding.
+- **A Sysmon log that other machines forward to is read.** Windows Event Forwarding stores
+  every value as text, and the event number had to be a number. Every record was counted
+  as malformed, the graph was empty, and the build exited 0. One record's `source_offset`
+  is the number its own machine gave it, so in such a log it needs the host beside it.
+- **The sender of what came in by UDP is right in a Sysmon graph.** It was given as the
+  receiver itself or as a group address such as `224.0.0.252`. Incoming TCP was right.
+  The adapter version is `sysmon-0.3`.
+- **Both adapters were tested on real logs of several machines.** Four Linux machines sent
+  to one auditd log of 590,011 lines, and three Windows machines forwarded 3,911 Sysmon
+  events to one. In each, the answers for a machine are those its own log gives.
+  [Limitations](docs/limitations.md) has what the logs showed that is not solved.
+
+No other schema version moved. Build a snapshot again if it is of an auditd log with
+`node=` lines, of a forwarded Sysmon log, or of any Sysmon log with incoming UDP.
 
 ## 0.9.0 — 2026-12-28
 

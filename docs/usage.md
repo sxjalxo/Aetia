@@ -293,8 +293,8 @@ or on every answer that will be published.
 
 For real data, `design.md` Appendix A is the runbook for DARPA TC E3 and
 Appendix C is the same for a Linux audit log you capture yourself. Appendix D
-documents the Sysmon adapter, and [the Sysmon run](sysmon-run.md) is its one real
-run:
+documents the Sysmon adapter, and [the Sysmon runs](sysmon-run.md) are its two on real
+logs. A log that other machines forward their events to is read as any other:
 
     aetia build --source sysmon path/to/Sysmon.evtx -o sysmon.aetia
 

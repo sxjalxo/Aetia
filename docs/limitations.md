@@ -553,11 +553,19 @@ Stated here rather than discovered later.
 - **An auditd node has a host only if its lines name one.** auditd writes the name when
   `name_format` is set. If that was turned on partway through a log, the lines before
   and after it count as two machines, and a dependency that crosses it is missing.
-- **An auditd log collected from several machines has not been tested on a real one.**
-  The machines are kept apart on built logs, and on two real captures that had names added.
-  Their serials overlap, so a `source_offset` needs the host beside it. The build
-  report's `timestamp range` can run backwards in such a log because one machine sends
-  later than another, and not only because files were joined in the wrong order.
+- **In an auditd log collected from several machines, a `source_offset` needs the host
+  beside it.** Their serials overlap, and one machine's start again when it restarts. The
+  build report counts a serial used again under `reopened serials`. Its `timestamp range`
+  can run backwards in such a log because one machine sends later than another, and not
+  only because files were joined in the wrong order. Tested on one real log: four virtual
+  machines with auditd 3.0.7, 3.1.2 and 3.1.5, sent to one of them by `audisp-remote`,
+  590,011 lines. Each machine's answers were those of its own lines alone.
+- **An auditd file first opened by a relative name is found only by that name.** auditd
+  records the name the program gave and, in a record of its own, the working directory. The
+  two are not joined, so `path:/home/op/count` finds nothing where the log says `count`, and
+  `path:count` finds it. The first name seen is kept, so a full path used later does not
+  find the file either. It is still one node, because its device and inode say which file it
+  is. In the log above this is 659 of the 4,572 files named.
 - **An auditd line with a syslog header before it is not read.** It counts as
   unparseable, and a log of nothing else is refused. [Using Aetia](usage.md) shows how
   to remove the header.
@@ -566,10 +574,10 @@ Stated here rather than discovered later.
   machines would give a false one instead. Only ASCII letters are folded, so two
   spellings of a name that differ in the case of a letter outside ASCII also count as
   two machines.
-- **A Sysmon log forwarded from several machines has not been tested on a real one.** The
-  machines are kept apart on records built for the purpose. Whether the record numbers in
-  such a log repeat between machines is not known, so a `source_offset` may need the host
-  beside it.
+- **In a Sysmon log forwarded from several machines, a `source_offset` needs the host
+  beside it.** It is the number the record had on its own machine: in the one real log
+  tested, of three machines and 3,911 records, 1,298 of the 1,370 numbers are used by more
+  than one. `--strict` does not refuse such a log, as it does several files.
 - **A Sysmon process with an all-zero GUID is linked to nothing else.** Sysmon writes one
   when it cannot tell which process it means. The process may be in the log under its real
   GUID, so an answer that stops at it says it is incomplete. `descendants` of it goes on
@@ -1048,7 +1056,7 @@ Stated here rather than discovered later.
   also unsupported: the model's `Event` is an edge, and there is no edge for a
   process's lifetime ending.
 - **Sysmon registry events (12, 13, 14) are unsupported: there is no `Registry`
-  node kind.** On the one real file they are 34 of 50 records. A graph built from
+  node kind.** On the first real file they are 34 of 50 records. A graph built from
   Sysmon says nothing about registry persistence, which is much of what the
   telemetry exists to show. Adding the kind is a model change and a snapshot
   format change, so it is its own design pass.
@@ -1070,38 +1078,36 @@ Stated here rather than discovered later.
   be committed: the corpus is GPL and this repository is Apache-2.0. The tests
   read files that `aetia-fixtures` writes, with templates, several chunks and the
   value types Sysmon declares. That shows the reader and a reading of the format
-  agree, not that either agrees with Windows. Behaviour on real data rests on one
-  documented run, over one 50-record file ([the Sysmon run](sysmon-run.md)). That run produces no
-  recall or precision figure, because the corpus has technique names and no
-  ground-truth entity labels, and it does not close the second-dataset roadmap
-  item.
-- **The Sysmon `Accept` path is unverified against real data, and one way it can
-  go wrong is silent.** No inbound event-3 record was available. `SourceIp`,
-  `SourcePort` and the assumption that Sysmon puts the peer in `Source*` when
-  `Initiated=false` come from documentation. A wrong `SourcePort` name is not
-  refused and is not counted: the lookup returns `None`, the endpoint keys on
-  address alone, every port of that peer merges into one node, and the edge still
-  emits with the right direction. The only signal is an unexpectedly high
-  `weakly_keyed_entities`, indistinguishable from a port that was genuinely
-  absent. A wrong `SourceIp` fails loudly, as `Malformed`. Likewise the
-  `TimeCreated/SystemTime` fallback has never fired on real data, since every
-  real record had a usable `UtcTime`. Both are tested over written files, which
-  use the documented names and so cannot show that the names are right.
-- **A Sysmon connection records the peer and discards the local socket.**
-  `Connect` ignores `Source*` and `Accept` ignores `Destination*`, including an
-  inbound listening port. That is a modelling choice and not a dropped value,
-  since `values_dropped` counts values the adapter read and could not convert and
-  the local side is never read.
-- **A Sysmon path spelled in two cases is counted as an attribute conflict.** The key
-  folds case and the attribute does not. The one real run has one: event 1 and event 11
-  spell one program `C:\` and `c:\`. It had a second conflict, a pid, whose cause was not
-  known until the file was built again: two unidentified parents had been merged into one
-  process, which no longer happens.
+  agree, not that either agrees with Windows. Behaviour on real data rests on two
+  documented runs ([the Sysmon runs](sysmon-run.md)), over one file of 50 records and over
+  the logs of three machines that forward to one. Neither gives a recall or precision
+  figure, because neither has ground-truth entity labels, and they do not close the
+  second-dataset roadmap item.
+- **Which end of an inbound Sysmon connection is the peer was measured on Windows
+  Server 2022 only.** The peer is the `Source` of a TCP record and the `Destination`
+  of a UDP one there. A Sysmon or Windows that writes them otherwise would have the
+  wrong end named, and nothing in the build report would say so.
+- **The Sysmon `TimeCreated/SystemTime` fallback has never fired on real data,** since
+  every real record had a usable `UtcTime`. It is tested over written files.
+- **Sysmon cannot always say which program made a connection.** It then writes
+  `<unknown process>` and an all-zero GUID. In the forwarded log above that is 359 of 842
+  connections, nearly all of the system process or of a short `curl`. The record does give a
+  process id, but ids are used again, so Aetia does not match it to a process: the
+  connection gets a node of its own, and an answer that reaches it stops there and says
+  `complete: false`.
+- **A Sysmon connection records the peer and discards the local socket.** The fields of
+  the machine's own end are not read, including an inbound listening port. That is a
+  modelling choice and not a dropped value, since `values_dropped` counts values the
+  adapter read and could not convert.
+- **A Sysmon path spelled in two cases is counted as an attribute conflict, and is
+  looked up by the first spelling alone.** The key folds case and the attribute does not,
+  so where the log says `C:\Windows\System32\cmd.exe` first,
+  `path:C:\Windows\system32\cmd.exe` finds nothing.
 - **Sysmon severance figures say nothing of what was dropped, and the build report
   says so.** The adapter attributes no drop to an entity (the `Source` contract permits
   this), so `unattributable drops` reads 0 on every Sysmon snapshot, and `severed nodes`
   counts only processes with an all-zero GUID. Neither is evidence that no edge was lost.
-  In the one real run 37 of 50 records were unsupported.
+  In the first real run 37 of 50 records were unsupported.
 
   A `drops naming nothing:` line now counts the drops that arrived with no
   attribution at all, so a zero above it cannot be read as "nothing was lost".
@@ -1142,7 +1148,7 @@ Stated here rather than discovered later.
   restarts at 1 in each `.evtx`. Over several inputs offsets also collide, so a
   deduplicated edge's `rec#` (the smallest offset in its list) may name a
   different record than a `--no-dedupe` build names for the same edge. Within
-  one file the offsets are the log's own record numbers and resolve exactly.
+  one file of one machine the offsets are the log's own record numbers and resolve exactly.
   **`--strict` now refuses several `.evtx` inputs** for this reason, before a
   byte is read, so a build that asserts its input is clean cannot rest on an
   offset that names no single record. It is the only strict trigger that is a

@@ -131,7 +131,7 @@ lists them, an answer says which one each node is on, and `--host` picks one to 
 | [Using Aetia](docs/usage.md) | The commands, what each one does, and the crate layout |
 | [The real-dataset run](docs/e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
 | [The E5 run](docs/e5-run.md) | Real CDM20 through the reader: the assumptions it disproved, and both CADETS attacks evaluated |
-| [The Sysmon run](docs/sysmon-run.md) | One real Sysmon file through the adapter: parsing and mapping checked, with no recall or precision figure and why |
+| [The Sysmon runs](docs/sysmon-run.md) | One real Sysmon file, and one that three machines forwarded to, through the adapter: parsing and mapping checked, with no recall or precision figure and why |
 | [Limitations](docs/limitations.md) | What has not been built, and what the published figures cannot be read as |
 | [docs/design.md](docs/design.md) | The specification |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | The five gates, the house rules, and how to open a pull request |
