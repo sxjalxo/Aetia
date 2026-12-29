@@ -642,9 +642,29 @@ impl Graph {
         bytemuck::cast_slice(nodes)
     }
 
-    /// Every node that carried this filesystem path. A path may map to several
-    /// nodes: node identity is the source's object id, and a re-created path
-    /// gets a new one.
+    /// Every node a person means by this path, ascending. A Windows path is
+    /// one file in any case, and each node keeps the spelling its log gave
+    /// first, so those are compared one by one. Any other is looked up as it
+    /// stands.
+    pub fn nodes_at_path(&self, path: &str) -> Vec<NodeId> {
+        if !is_windows_path(path) {
+            return self.nodes_by_path(path).to_vec();
+        }
+        let nodes = self.path_index_node_col();
+        let mut hits = Vec::new();
+        for (i, &sid) in self.path_index_key_col().iter().enumerate() {
+            let text = self.string(StringId(sid)).unwrap_or_default();
+            if text.eq_ignore_ascii_case(path) {
+                hits.extend(self.index_hits(nodes.get(i..=i), SectionId::PathIndexNode));
+            }
+        }
+        hits.sort_unstable();
+        hits
+    }
+
+    /// Every node that carried this filesystem path, spelled so. A path may map
+    /// to several nodes: node identity is the source's object id, and a
+    /// re-created path gets a new one.
     pub fn nodes_by_path(&self, path: &str) -> &[NodeId] {
         let keys = self.path_index_key_col();
         let text = |sid: u32| self.string(StringId(sid)).unwrap_or_default();
@@ -675,6 +695,21 @@ impl Graph {
         let node = *self.entity_index_node_col().get(i)?;
         self.admits_stored_node(node, SectionId::EntityIndexNode)
             .then_some(NodeId(node))
+    }
+}
+
+/// Whether `path` starts as Windows paths do: with a drive, as in `C:\`, or with
+/// a backslash, as a share and `\Device\` do.
+fn is_windows_path(path: &str) -> bool {
+    matches!(path.as_bytes(), [b'\\', ..] | [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', ..])
+}
+
+/// What the spellings that [`Graph::nodes_at_path`] takes for one path share.
+/// Only ASCII letters are folded, as in the identity of a Windows file.
+pub fn path_key(path: &str) -> String {
+    match is_windows_path(path) {
+        true => path.to_ascii_lowercase(),
+        false => path.to_string(),
     }
 }
 

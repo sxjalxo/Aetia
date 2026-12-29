@@ -1110,10 +1110,11 @@ Stated here rather than discovered later.
   the machine's own end are not read, including an inbound listening port. That is a
   modelling choice and not a dropped value, since `values_dropped` counts values the
   adapter read and could not convert.
-- **A Sysmon path spelled in two cases is counted as an attribute conflict, and is
-  looked up by the first spelling alone.** The key folds case and the attribute does not,
-  so where the log says `C:\Windows\System32\cmd.exe` first,
-  `path:C:\Windows\system32\cmd.exe` finds nothing.
+- **A Sysmon path spelled in two cases is counted as an attribute conflict.** It is one
+  file, shown by the spelling read first, and `path:` finds it by either.
+- **A Windows path is found in any case, and in no other form.** Only ASCII letters are
+  folded, so `É` and `é` differ. A short name (`PROGRA~1`), forward slashes (`C:/Windows`)
+  and the prefix `\\?\` are compared as they stand.
 - **Sysmon severance figures say nothing of what was dropped, and the build report
   says so.** The adapter attributes no drop to an entity (the `Source` contract permits
   this), so `unattributable drops` reads 0 on every Sysmon snapshot, and `severed nodes`

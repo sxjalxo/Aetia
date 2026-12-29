@@ -22,8 +22,14 @@ snapshots must be rebuilt rather than converted.
   full path.** The short name no longer matches a file whose name was completed.
 - **Two files are no longer one because they have the same relative name.** That happened
   only where the log gives no inode, since the name is then all that identifies a file.
+- **A Windows path is found in any case.** Windows logs one file as both
+  `C:\Windows\System32\cmd.exe` and `C:\Windows\system32\cmd.exe`, and `path:` found only
+  the spelling read first. It can match more files than before, one on each machine that has
+  it. This needs no rebuild. Other paths are still matched as they stand.
+- **A label file that lists one Windows path in two cases is refused,** as one that lists a
+  selector twice is.
 - The adapter version is `auditd-0.3`. No schema version moved. A snapshot made before
-  still opens, and must be built again to have full names.
+  still opens, and must be built again to have full auditd names.
 
 ## 0.9.1 — 2026-12-29
 

@@ -337,6 +337,49 @@ fn the_cli_and_eval_resolvers_agree_on_every_addr_case() {
     }
 }
 
+/// Each search, and the entities it finds, in both copies of the grammar.
+#[test]
+fn a_windows_path_is_found_in_any_case_and_no_other_is() {
+    let g = aetia_fixtures::windows_and_linux_files();
+    for (path, want) in [
+        // Both hosts have it, and neither spelling hides the other.
+        (r"C:\Windows\System32\cmd.exe", vec![0x31, 0x32]),
+        (r"c:\WINDOWS\system32\cmd.exe", vec![0x31, 0x32]),
+        (r"c:\windows\system32\CMD.EXE", vec![0x31, 0x32]),
+        (r"\\SRV\share\plan.TXT", vec![0x33]),
+        (r"c:\temp\É.TXT", vec![0x34]),
+        // Only ASCII letters are folded, as in the identity of the file.
+        (r"C:\Temp\é.txt", vec![]),
+        (r"C:\Windows\System32\cmd.ex", vec![]),
+        (r"C:\Windows\System32\cmd.exe\", vec![]),
+        ("System", vec![0x35]),
+        ("system", vec![]),
+        ("/tmp/A", vec![0x36]),
+        ("/tmp/a", vec![0x37]),
+        ("/TMP/a", vec![]),
+        ("C:", vec![]),
+        ("", vec![]),
+    ] {
+        let raw = format!("path:{path}");
+        let ids = |hits: Vec<aetia_model::NodeId>| -> Vec<u128> {
+            hits.iter().map(|n| g.node(*n).entity().0).collect()
+        };
+        let mine = resolve(&g, &Selector::parse(&raw).unwrap(), None, None);
+        assert_eq!(ids(mine.unwrap_or_default()), want, "a query for {raw}");
+        let theirs = aetia_eval::resolve_selector(&g, &raw).expect("a selector");
+        assert_eq!(ids(theirs), want, "a label for {raw}");
+    }
+}
+
+#[test]
+fn a_host_narrows_a_windows_path_in_any_case() {
+    let g = aetia_fixtures::windows_and_linux_files();
+    let sel = Selector::parse(r"C:\Windows\System32\cmd.exe").unwrap();
+    let hits = resolve(&g, &sel, Some("beta"), None).expect("on beta");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(g.node(hits[0]).entity(), EntityId(0x32));
+}
+
 fn on_host(sel: &str, host: &str, node: Option<u32>) -> Result<Vec<u128>, ResolveError> {
     let g = aetia_fixtures::two_hosts();
     let hits = resolve(&g, &Selector::parse(sel).unwrap(), Some(host), node)?;

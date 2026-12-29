@@ -156,6 +156,10 @@ may match several nodes — a deleted-and-recreated path is two entities, not on
 — and all of them are explained; `--node` narrows that set but cannot point
 outside it.
 
+A Windows path, one that starts with a drive such as `C:\` or with a backslash, is found
+in any case. Any other path must be spelled as the log has it, since `/tmp/a` and
+`/tmp/A` are two files.
+
 A log can hold several machines, and `/etc/passwd` is on each. `--host` keeps the
 matches on one, by the name `aetia inspect` lists, in any case:
 
