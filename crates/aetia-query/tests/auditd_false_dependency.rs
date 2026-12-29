@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use aetia_auditd::{AuditdSource, ADAPTER_VERSION};
 use aetia_graph::{Graph, GraphBuilder};
-use aetia_model::{Fidelity, NodeId, Source, SourceError, Timestamp};
+use aetia_model::{EdgeKind, Fidelity, NodeId, Source, SourceError, Timestamp};
 use aetia_query::{ancestors, default_observation_time, descendants, Budgets};
 
 const WORKER: &str = "/opt/app/worker";
@@ -143,11 +143,33 @@ fn a_file_that_got_the_inode_of_another_does_not_link_their_programs() {
 #[test]
 fn what_deleted_a_file_is_an_ancestor_only_once_it_did() {
     let g = graph_of(aetia_fixtures::auditd_deletion_trace);
-    let old = by_path(&g, "/tmp/old");
+    let old = made_by(&g, 900);
     let (made, removed) = (g.nodes_by_pid(900)[0], g.nodes_by_pid(902)[0]);
     let above = |at| ancestors(&g, old, at, Budgets::unlimited());
     let last = default_observation_time(&g, old);
     assert!(above(last).contains_node(made) && above(last).contains_node(removed));
     let before = above(Timestamp(last.0 - 1));
     assert!(before.contains_node(made) && !before.contains_node(removed));
+}
+
+/// The one file process `pid` created.
+fn made_by(g: &Graph, pid: u32) -> NodeId {
+    let p = g.nodes_by_pid(pid)[0];
+    let edges = g.outgoing(p, Timestamp(i64::MIN));
+    let mut made = edges.filter(|e| e.kind() == EdgeKind::Create);
+    let file = made.next().expect("a file").dst();
+    assert!(made.next().is_none());
+    file
+}
+
+/// The file at `/tmp/old` is one of two, and either name finds what replaced it.
+#[test]
+fn a_renamed_file_is_found_by_both_names_and_leads_to_who_renamed_it() {
+    let g = graph_of(aetia_fixtures::auditd_deletion_trace);
+    let new = by_path(&g, "/tmp/new");
+    assert_eq!(g.nodes_at_path("/tmp/old").len(), 2);
+    assert!(g.nodes_at_path("/tmp/old").contains(&new));
+    let last = default_observation_time(&g, new);
+    let above = ancestors(&g, new, last, Budgets::unlimited());
+    assert!(above.contains_node(g.nodes_by_pid(902)[0]));
 }

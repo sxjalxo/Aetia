@@ -88,6 +88,64 @@ fn the_predicate_object_path_lands_on_the_object_endpoint() {
     );
 }
 
+/// A rename of file 2. It names the file again with the new name.
+fn rename(again: u8, old: Option<&str>, new: Option<Value>) -> Value {
+    let mut fields = vec![
+        ("uuid", uuid(200)),
+        ("type", Value::String("EVENT_RENAME".into())),
+        ("subject", uuid(1)),
+        ("predicateObject", uuid(2)),
+        ("predicateObject2", uuid(again)),
+        ("timestampNanos", Value::Long(10)),
+    ];
+    let old = old.map(|p| Value::String(p.into()));
+    fields.extend(old.map(|p| ("predicateObjectPath", p)));
+    fields.extend(new.map(|p| ("predicateObject2Path", p)));
+    datum("Event", fields)
+}
+
+#[test]
+fn a_rename_is_an_edge_that_carries_both_names() {
+    let text = |p: &str| Some(Value::String(p.into()));
+    for (again, old, new, want) in [
+        (2, Some("/a"), text("/b"), (Some("/a"), Some("/b"))),
+        // The one name there is, whichever it is, is the name of the file.
+        (2, Some("/a"), None, (None, Some("/a"))),
+        (2, Some("/a"), text("<unknown>"), (None, Some("/a"))),
+        (2, None, text("/b"), (None, Some("/b"))),
+        // The second name is that of another file.
+        (3, Some("/a"), text("/b"), (None, Some("/a"))),
+    ] {
+        let records = [
+            process(1, 4991),
+            datum("FileObject", vec![("uuid", uuid(2))]),
+            datum("FileObject", vec![("uuid", uuid(3))]),
+            rename(again, old, new),
+        ];
+        let path = write("rename.bin", &records);
+        let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+        let e = src.events().next().expect("one").expect("mapped");
+        assert_eq!((e.kind, e.src.id), (EdgeKind::Rename, EntityId(1)));
+        assert_eq!((e.dst.kind, e.dst.id), (NodeKind::File, EntityId(2)));
+        let a = &e.dst.attrs;
+        assert_eq!((a.former_path.as_deref(), a.path.as_deref()), want);
+        assert_eq!(src.fidelity().expect("in range").values_dropped, 0);
+    }
+}
+
+#[test]
+fn a_new_name_that_is_not_text_is_counted_as_lost() {
+    let records = [
+        process(1, 4991),
+        datum("FileObject", vec![("uuid", uuid(2))]),
+        rename(2, Some("/a"), Some(Value::Long(7))),
+    ];
+    let path = write("rename-lost.bin", &records);
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+    assert!(src.events().next().expect("one").is_ok());
+    assert_eq!(src.fidelity().expect("in range").values_dropped, 1);
+}
+
 #[test]
 fn a_read_event_reverses_the_direction() {
     let path = write(

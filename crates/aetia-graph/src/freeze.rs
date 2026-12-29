@@ -2,7 +2,7 @@ use aetia_model::{Fidelity, HostRecord, IngestReport};
 
 use crate::builder::{BuilderEdge, GraphBuilder, SEVERED_IN, SEVERED_OUT};
 use crate::graph::{Columns, Graph, Store, NONE_U32};
-use crate::snapshot::format::HostEntry;
+use crate::snapshot::format::{HostEntry, NameEntry};
 use crate::StringInterner;
 
 /// Deterministic ordering of edge indices. The trailing index makes the key
@@ -128,6 +128,22 @@ impl GraphBuilder {
             }
         }
 
+        // By node, and by time within one, so a file's names are one run.
+        for (&node, later) in &self.later_names {
+            let of = &nodes[node as usize];
+            let first = of.attrs.path.iter().map(|p| (p, of.path_ts));
+            let mut names: Vec<_> = first
+                .chain(later.list.iter().map(|(n, ts)| (n, *ts)))
+                .collect();
+            names.sort_by_key(|&(_, ts)| ts);
+            cols.name_rows
+                .extend(names.into_iter().map(|(name, ts)| NameEntry {
+                    node,
+                    name: strings.intern(name).0,
+                    ts: ts.0,
+                }));
+        }
+
         cols.edge_offset_start.push(0);
         // One representative per emitted row, in column order, so edge id i in
         // the columns IS index i here. The adjacency below is built from this
@@ -227,6 +243,7 @@ impl GraphBuilder {
             inconsistent: Default::default(),
             verified: Default::default(),
             offset_starts_ascend: Default::default(),
+            names_in_order: Default::default(),
         }
     }
 }

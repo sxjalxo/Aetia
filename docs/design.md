@@ -240,6 +240,12 @@ naming a path resolves to a set of nodes and explains all of them, reporting
 how many matched. Collapsing them into a single node would be convenient and
 false.
 
+**A file keeps every name it was seen under,** with the time each was first seen: after a
+rename, through a hard link, or where a directory is mounted twice. `path:` and a label
+file's `path` find it by any of them, whatever the time asked about. The node's `path` is
+the first name. A later one is not an attribute conflict, as a second value of any other
+attribute is. Two spellings of a Windows path that differ only in case are one name.
+
 ### Edge kinds — direction is causal influence
 
 `src` influenced `dst`. `ancestors` walks incoming edges, `descendants` walks
@@ -263,6 +269,7 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `PipeWrite` | Process → Pipe | process content into pipe |
 | `PipeRead` | Pipe → Process | pipe content into process |
 | `ConnectUnix` | Process → UnixSocket | outbound association over a unix socket |
+| `Rename` | Process → File | the file has another name |
 
 Pipe-mediated flow is representable: a process writing to a pipe is a
 `PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
@@ -674,13 +681,18 @@ Sections (each 64-byte aligned):
   attr_conflict            (one AttrConflictEntry per sampled attribute conflict, 12-byte rows, section id 90)
   node_host                (one string id per node, section id 17)
   host                     (one HostEntry per host, its name and number of nodes, 16-byte rows, section id 91)
+  file_name                (one NameEntry per name of each file that had several, 16-byte rows, section id 92)
 ```
 
 - Little-endian only; other byte orders are rejected explicitly.
-- `format_version` is **11**, and a mismatch is a hard error. No migrations in
-  v0.1. Each bump is forward-only: version 11 reads no version 10 file, and a
-  binary built for an older version refuses a version 11 file by the
+- `format_version` is **12**, and a mismatch is a hard error. No migrations in
+  v0.1. Each bump is forward-only: version 12 reads no version 11 file, and a
+  binary built for an older version refuses a version 12 file by the
   magic-and-version check rather than misreading a shorter report block.
+  Version 12 broke for the names of a file (id 92) and the `Rename` edge kind, which took
+  the report block from 456 to 464 bytes. The rows are in order of node, then of time, and
+  hold all names of a file that had several, the first one too. The path index has an
+  entry for each name.
   Version 11 broke for the host a node is from: a string column (id 17) and a list of
   the hosts with their node counts (id 91), and the per-attribute conflict count grew
   to 14 slots, taking the report block from 448 to 456 bytes. `open` refuses a host
@@ -1579,6 +1591,10 @@ crossed them. An answer that looks back names none started after its time, and
 `impact`, `descendants` and `path` name them all. Two starts at one instant are in
 the order of their records. DOT labels read the same.
 
+A file that had several names is given its first and its last, as in
+`File /etc/passwd+ (also /etc/passwd)`, or `(also /d and 2 more)` when there are others.
+An answer that looks back leaves out a name first seen after its time.
+
 The `verified:` line is printed by every answer. Under `--verify` it reads
 `verified: every section checksum matches`. DOT carries the same sentence as a
 comment, JSON and GraphML a boolean.
@@ -1617,7 +1633,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "host": null, "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 11, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 12, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1627,7 +1643,7 @@ which is how they are shown here:
       "severed": []
     }
   ],
-  "schema_version": 8
+  "schema_version": 9
 }
 ```
 
@@ -1661,6 +1677,11 @@ own, or `null` where the log does not say.
 for a node that is no process, and never `null`. It is bounded by the time asked
 about as the text is, and starts of one path in a row are each listed. `cmdline` and
 `exe_path` hold the first program read and say nothing of the others.
+
+**`nodes[].names` is every name of a file that had several**, in order of the time each was
+first seen, each a `path` and a `ts`. `path` beside it is the first one read. The list is
+empty for a file of one name and for a node that is no file, and never `null`. It is
+bounded by the time asked about, as `programs` is.
 
 **It is not the same fact as `results[].result.complete`.** That describes the
 walk: whether this answer stopped somewhere it should not. `provenance` describes
@@ -1699,7 +1720,8 @@ in sorted order, which is how they are shown here:
 {
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
-  "graph":     { "edge_count": 0, "format_version": 11, "node_count": 0 },
+  "file_names": { "files": 0, "later_names": 0 },
+  "graph":     { "edge_count": 0, "format_version": 12, "node_count": 0 },
   "hosts":     [ { "name": "", "nodes": 0 } ],
   "inputs":    [ { "name": "", "records": 0 } ],
   "nodes_without_host": 0,
@@ -1714,7 +1736,7 @@ in sorted order, which is how they are shown here:
                  "events_seen": 0, "events_unsupported": 0, "kind_collisions": 0,
                  "limit_applied": null, "source_name": "",
                  "unattributable_drops": 0 },
-  "schema_version": 9,
+  "schema_version": 10,
   "severance": { "drops_naming_nothing": null, "inbound": 0, "nodes": 0,
                  "outbound": 0 },
   "verified": false
@@ -1750,7 +1772,12 @@ and from 5 to 6 when `report` gained `attr_conflicts_by_field` and
 `attr_conflict_samples`, which say which attributes disagreed and show where,
 since this object is a documented contract and each was a new key, from 6
 to 7 when `severance` gained `drops_naming_nothing`, from 7 to 8 when `verified` was
-added, and from 8 to 9 when `hosts` and `nodes_without_host` were.
+added, from 8 to 9 when `hosts` and `nodes_without_host` were, and from 9 to 10 when
+`file_names` was.
+
+`file_names` counts the files that had several names, and the names they had besides the
+first. The text form is `file names: 57 besides the first, of 55 files`, left out when
+there are none.
 
 `hosts` lists every host with a node, by name, and is never cut short. The text form
 is one line after `edges:`, `hosts: 2 (alpha: 3 nodes, beta: 2 nodes)`. It names ten
@@ -1772,13 +1799,14 @@ adapter’s reticence as the input’s completeness, and on real data the gap is
 wide: over 20,000 CADETS records, 9,423 of 9,549 unsupported events named
 nothing, so 35 severed nodes spoke for 126 drops. The
 other JSON documents version independently: the query document above, now at
-`schema_version` 8 (2 when it gained its own `provenance` block, 3 when
+`schema_version` 9 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
 list of every record behind the edge, 4 when `provenance` gained `deduped`, 5
 when `provenance` gained `drops_naming_nothing` and `nodes[]` gained `gid` —
 two changes that each move this version, taken together so it moves once, 6
 when `provenance` gained `verified`, 7 when `query` and `nodes[]` gained `host`,
-8 when `nodes[]` gained `programs`),
+8 when `nodes[]` gained `programs`, 9 when it gained `names`, every name of a file that
+had several, each with the time it was first seen),
 `aetia bench --out`, now at **3** (2 → 3 when the benchmark could measure
 telemetry already on disk), and `aetia eval --out`, now at **4** (1 → 2
 when a scenario gained the two coverage statuses and the aggregate the two
@@ -3137,7 +3165,10 @@ set, because blessing there would overwrite the gate instead of running it. `res
 machine-dependent figures are inspectable without gating anything.
 
 Platform status: **not currently observed.** `bench/baselines/quick.json` was last
-re-blessed for snapshot format 11, which moved three sizes: `section_bytes.60` from
+re-blessed for snapshot format 12: `section_bytes.60` went from 456 to 464, and
+`section_bytes."92"` and `edges_by_kind.Rename` are new, both zero, because no file of the
+synthetic workload has a second name. Before that it was re-blessed for format 11, which
+moved three sizes: `section_bytes.60` from
 448 to 456, a new `section_bytes."17"` of 800 bytes, the `NodeHost` column, and a new
 `section_bytes."91"` of zero, because the synthetic workload has no hosts. Before that
 it was re-blessed for snapshot format 8, which added the group identity node, the last
@@ -4760,7 +4791,7 @@ They are unmapped still, but they are no longer silent about it: the adapter
 holds them in `UNDIRECTED_FLOWS` and marks both endpoints severed both ways, so
 an answer touching one stops claiming to be whole. The direction is not guessed,
 because CDM puts the second descriptor in `predicateObject2`, which this adapter
-does not read (`limitations.md`).
+does not read for them (`limitations.md`).
 
 **A CDM20 entity is its UUID and its host.** The envelope of every CDM20 record
 names the host that wrote it, and one trace can hold several. CADETS derives a
@@ -4856,9 +4887,14 @@ damage, and `--strict` rejects them.
   deliberately not edges. They describe access, not influence.
 - `ppid` is never populated; the parent relationship reaches the graph as a
   `Spawn` edge instead.
-- A file's path comes only from an event's `predicateObjectPath`, because
+- A rename is a `Rename` edge from the process to the file. Its record names the file
+  twice: `predicateObjectPath` is the old name and `predicateObject2Path` the new one,
+  beside a `predicateObject2` that is the same file. The new name is not read if that is
+  another one.
+- A file's path comes only from an event's `predicateObjectPath`, or a rename's
+  `predicateObject2Path`, because
   `FileObject` carries no path field. An edge names the file with its own event's
-  path, and the first one wins. A file no edge names takes the first path any of
+  path, and keeps every one of them (§4). A file no edge names takes the first path any of
   its events gives, because CDM20 puts the path on the open, which is no edge, and
   leaves it off the reads and writes. A file touched by no path-carrying event
   stays unnamed. The path is attached to a `File` only, so a `Pipe` never has
@@ -5418,6 +5454,7 @@ architecture is refused rather than read against this table; a record with no
 | `openat`, `open` | access mode `O_WRONLY` or `O_RDWR` | `Write` | process → file |
 | `openat`, `open` | `O_CREAT` **and** the `PATH` record says `nametype=CREATE` | `Create` | process → file |
 | `unlink`, `unlinkat` | success, a `DELETE` `PATH` record of anything but a directory or a socket | `Delete` | process → file |
+| `rename`, `renameat`, `renameat2` | success, a `CREATE` `PATH` record of anything but a directory or a socket | `Rename` | process → file |
 | `rename`, `renameat`, `renameat2` | success, and it replaced a file | `Delete` | process → the replaced file |
 | `connect` | INET family, and success or `EINPROGRESS` | `Connect` | process → endpoint |
 | `setuid`, `setreuid`, `setresuid` | success, and the effective uid is not `-1` | `RunsAs` | user → process |
@@ -5427,15 +5464,21 @@ architecture is refused rather than read against this table; a record with no
 **A rename has a `DELETE` record for the old name of what it moved as well,** and that file
 goes on under the new one, which has a `CREATE` record. So the file that is gone is the one
 with a `DELETE` record and no `CREATE` record for its inode. A rename that lost its `CREATE`
-record gives no `Delete` edge, since both files would look deleted. The renaming itself has no edge:
-the process is marked as severed outbound and the group counted as damaged, whether or not it
-gave a `Delete` edge. The deletion of a directory, which has no node, is a gap, `rmdir`
-included. That of a socket is damage: a socket's node is keyed by its name, not its inode.
+record gives no edge and is damage, since both files would look deleted. The old and the new
+name are each completed from their own directory, `a0` and `a2`, and the file keeps both.
+Two files that a call exchanged are both renamed; if their directories differ, their
+names stay as the log has them, since it does not say which file was in which.
+
+The renaming or deletion of a directory, which has no node, is a gap, `rmdir` included. After
+a renaming all open directories are forgotten (C.3), since any may be inside it. The files in it
+keep the names they were seen under. A socket is damage: its node is keyed by its
+name, not its inode.
 
 Checked on three real logs against a script written apart from the adapter: all 143 files that
 were deleted or replaced have their edge, 142 on the right node. The other was made by an
 event whose lines come in pieces, so its node is that of the file before it (C.3). No other
-edge changed.
+edge changed. The same was done for the 150 renames in them, all of files: each has its edge,
+and `path:` finds each file by both names, where it found nine by both before.
 
 **The effective id is the identity, for the uid and the gid alike.** `setuid(uid)`
 carries it in `a0`; `setreuid(ruid, euid)` and `setresuid(ruid, euid, suid)`
@@ -5510,7 +5553,7 @@ assert.
 Damage: a header timestamp outside the representable range; a group with no
 `SYSCALL` record and no `USER_*` record either — **397** on the capture, out of
 the 464 with no `SYSCALL` record at all, the other 67 being `USER_*` records that
-map; an unmapped syscall (`sendto`, 11 occurrences); a rename, and the deletion
+map; an unmapped syscall (`sendto`, 11 occurrences); the renaming or deletion
 of a socket (C.4); a `connect`
 whose sockaddr is neither INET nor a NAMED unix socket — format 10 gave the
 named case a node (§12.2), leaving an autobound or unnamed sockaddr, which has
@@ -6037,11 +6080,11 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    and not the local socket. It is **not** a dropped value: `values_dropped`
    counts values the adapter read and could not convert, and the local side is
    never read.
-5. **A path spelled in two cases is an attribute conflict.** Event 1 gave one parent as
+5. **A program's path spelled in two cases is an attribute conflict.** Event 1 gave one parent as
    `C:\Users\Public\test.tmp` and event 11 gave the same process as
    `c:\Users\Public\test.tmp`. The key folds case and an attribute does not, so the one
-   read first, here event 11's, is kept and the other is counted. `path:` finds the
-   file by either (§7). The real run has one such conflict. It had a
+   read first, here event 11's, is kept and the other is counted. A file's own path
+   is not (§4), and `path:` finds the file by either (§7). The real run has one such conflict. It had a
    second, a pid, which was two parents with an all-zero GUID merged into one (D.3).
 6. **The reader is tested over files this project wrote.** No real `.evtx` may be
    committed (D.1), so the tests share this project's reading of the format. Its

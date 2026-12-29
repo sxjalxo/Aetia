@@ -5,7 +5,7 @@ pub mod text;
 
 use std::collections::HashSet;
 
-use aetia_graph::Graph;
+use aetia_graph::{FileName, Graph};
 use aetia_model::{EdgeId, EdgeKind, NodeId, NodeKind, Timestamp};
 use aetia_query::{PathAnswer, Subgraph};
 
@@ -88,6 +88,13 @@ pub(crate) fn program_starts(
             ts: e.ts(),
         })
         .collect()
+}
+
+/// The names of a file that had several, none first seen later than `until`.
+pub(crate) fn file_names(g: &Graph, id: NodeId, until: Option<Timestamp>) -> Vec<FileName<'_>> {
+    let mut names = g.node(id).names();
+    names.retain(|n| until.is_none_or(|until| n.ts <= until));
+    names
 }
 
 /// ` on <host>`, or nothing for a snapshot of fewer than two hosts, where it

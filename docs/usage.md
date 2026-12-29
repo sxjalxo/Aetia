@@ -184,6 +184,10 @@ A process that started one program and became another is named by both, as in
 `Process 3626 limits -C daemon /usr/sbin/sshd, then /usr/sbin/sshd`. Between more than
 two it counts the rest, and `--format json` lists each with its time in `programs`.
 
+A file that was renamed, or had several names at once, is found by any of them and shown with
+the first and the last, as in `File /etc/passwd+ (also /etc/passwd)`. `--format json` lists all
+in `names`. What renamed it has a `Rename` edge to it, for auditd and CADETS.
+
 ### Loading an answer into a graph tool
 
 `--format graphml` on `why`, `ancestors`, `descendants`, `impact` and `path`
@@ -322,7 +326,7 @@ descending and then by attribute declaration order, naming only attributes whose
 count is non-zero. For example (illustrative, not measured output):
 
 ```
-attribute conflicts: 2 (exe_path 1, path 1)
+attribute conflicts: 2 (cmdline 1, exe_path 1)
 ```
 
 Below it comes one indented row per sampled conflict: the node index, the
@@ -347,8 +351,9 @@ so a parser of the quiet case did not move. A populated build is different: the
 line gains a trailing parenthesis group, so a parser that matches
 `attribute conflicts: <integer>` through to end-of-line **will break** on it.
 That is the one compatibility break in this change. The snapshot format is now
-11 and `inspect --format json` `schema_version` is 9; a format 10 snapshot is refused
-rather than misread, and must be rebuilt.
+12 and `inspect --format json` `schema_version` is 10; a format 11 snapshot is refused
+rather than misread, and must be rebuilt. A second name of a file is counted in
+`file names`, not here.
 
 ## The crates
 

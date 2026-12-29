@@ -13,6 +13,9 @@ pub struct NodeAttrs {
     pub exe_path: Option<String>,
     pub start_ts: Option<Timestamp>,
     pub path: Option<String>,
+    /// The name a rename took from the file, where `path` is the one it gave.
+    /// No attribute of a node: the graph keeps it as one of the file's names.
+    pub former_path: Option<Box<str>>,
     pub local_addr: Option<String>,
     pub local_port: Option<u16>,
     pub remote_addr: Option<String>,
@@ -38,6 +41,7 @@ impl NodeAttrs {
             exe_path,
             start_ts: _,
             path,
+            former_path,
             local_addr,
             local_port: _,
             remote_addr,
@@ -52,6 +56,7 @@ impl NodeAttrs {
             .into_iter()
             .flatten()
             .map(String::len)
+            .chain(former_path.as_deref().map(str::len))
             .sum()
     }
 }
@@ -449,6 +454,7 @@ mod tests {
             exe_path: Some("e".into()),
             start_ts: Some(Timestamp(7)),
             path: Some("p".into()),
+            former_path: None,
             local_addr: Some("la".into()),
             local_port: Some(8),
             remote_addr: Some("ra".into()),
@@ -566,6 +572,7 @@ mod tests {
             exe_path: Some("/sbin/init".into()),
             start_ts: Some(Timestamp(5)),
             path: Some("/sbin/init".into()),
+            former_path: None,
             local_addr: Some("127.0.0.1".into()),
             local_port: Some(80),
             remote_addr: Some("10.0.0.1".into()),

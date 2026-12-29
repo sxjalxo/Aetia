@@ -11,6 +11,8 @@ use clap::Parser;
 use common::snapshot;
 
 const FIXTURE: &str = "wget-drop";
+/// The only one with files of several names, which have a section of their own.
+const RENAMED: &str = "renamed";
 
 fn closure(p: &Path, kind: QueryKind, selector: &str, format: Format) -> Result<String, CliError> {
     closure_verifying(p, kind, selector, format, false)
@@ -45,6 +47,7 @@ fn every_query(p: &Path, last: u32) {
     let _ = closure(p, QueryKind::Why, &b, Format::Dot);
     let _ = closure(p, QueryKind::Descendants, &a, Format::Graphml);
     let _ = closure(p, QueryKind::Why, "path:/tmp/vUgefal", Format::Text);
+    let _ = closure(p, QueryKind::Why, "path:/var/log/app.log.2", Format::Text);
     let _ = closure(p, QueryKind::Why, "addr:81.49.200.166", Format::Text);
     let _ = run_path_query(p, &a, &b, None, "0", Format::Json, false, false);
 }
@@ -90,21 +93,23 @@ fn flips_where(sound: &[u8], tag: &str, bad: impl Fn(usize, &Path) -> bool + Syn
 /// flips across a CADETS snapshot panicked one of four queries.
 #[test]
 fn no_single_byte_flip_panics_a_query() {
-    let sound = std::fs::read(snapshot(FIXTURE)).expect("fixture");
-    let last = aetia_graph::Graph::open(&snapshot(FIXTURE))
-        .expect("open")
-        .counts()
-        .nodes as u32
-        - 1;
-    let panicked = flips_where(&sound, "panic", |_, p| {
-        catch_unwind(AssertUnwindSafe(|| every_query(p, last))).is_err()
-    });
-    assert!(
-        panicked.is_empty(),
-        "a flip at {} of {} offsets panicked a query: {panicked:?}",
-        panicked.len(),
-        sound.len()
-    );
+    for fixture in [FIXTURE, RENAMED] {
+        let sound = std::fs::read(snapshot(fixture)).expect("fixture");
+        let last = aetia_graph::Graph::open(&snapshot(fixture))
+            .expect("open")
+            .counts()
+            .nodes as u32
+            - 1;
+        let panicked = flips_where(&sound, "panic", |_, p| {
+            catch_unwind(AssertUnwindSafe(|| every_query(p, last))).is_err()
+        });
+        assert!(
+            panicked.is_empty(),
+            "{fixture}: a flip at {} of {} offsets panicked a query: {panicked:?}",
+            panicked.len(),
+            sound.len()
+        );
+    }
 }
 
 /// A query that dropped something refuses, with the exit code of a failure and
@@ -150,7 +155,7 @@ fn section_bodies(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
 /// and by a path; alignment padding holds nothing and is not covered.
 #[test]
 fn a_verified_query_refuses_a_flip_anywhere_in_a_section() {
-    let sound = std::fs::read(snapshot(FIXTURE)).expect("fixture");
+    let sound = std::fs::read(snapshot(RENAMED)).expect("fixture");
     let bodies = section_bodies(&sound);
     let answered = flips_where(&sound, "verify", |off, p| {
         bodies.iter().any(|b| b.contains(&off))
@@ -162,7 +167,7 @@ fn a_verified_query_refuses_a_flip_anywhere_in_a_section() {
 
     // The premise: without the flag some of the same bytes are answered from,
     // differently. If this ever finds none, the flag has nothing to add.
-    let honest = closure(&snapshot(FIXTURE), QueryKind::Why, "node:0", Format::Json).unwrap();
+    let honest = closure(&snapshot(RENAMED), QueryKind::Why, "node:0", Format::Json).unwrap();
     let wrong = flips_where(&sound, "unverified", |_, p| {
         closure(p, QueryKind::Why, "node:0", Format::Json).is_ok_and(|a| a != honest)
     });

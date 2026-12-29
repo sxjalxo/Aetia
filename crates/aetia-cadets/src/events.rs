@@ -1,7 +1,8 @@
 use aetia_model::{EdgeKind, NodeKind};
 use apache_avro::types::Value;
 
-use crate::value::{as_str, attr, field, Acct};
+use crate::entity::UNKNOWN_PATH;
+use crate::value::{as_str, as_uuid, attr, field, Acct};
 
 /// A text entry of an event's `properties`, where CADETS puts what CDM has no
 /// field for. An empty one is the producer having nothing to say: it reports an
@@ -10,6 +11,15 @@ pub(crate) fn property<'v>(event: &'v Value, name: &str, acct: Acct<'_>) -> Opti
     attr(field(event, "properties")?, name)
         .read(acct, as_str)
         .filter(|s| !s.is_empty())
+}
+
+/// The name a rename gave its file. A record says it of `predicateObject2`,
+/// which is the same file again.
+pub(crate) fn new_name<'v>(event: &'v Value, acct: Acct<'_>) -> Option<&'v str> {
+    let name = attr(event, "predicateObject2Path").read(acct, as_str);
+    let file = |name| field(event, name).and_then(as_uuid);
+    let same = file("predicateObject2") == file("predicateObject");
+    name.filter(|n| same && *n != UNKNOWN_PATH)
 }
 
 /// Whether an event takes data out of its object.
@@ -73,6 +83,7 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
         ("EVENT_WRITE" | "EVENT_SENDTO" | "EVENT_SENDMSG", Pipe) => PipeWrite,
         ("EVENT_READ" | "EVENT_RECVFROM" | "EVENT_RECVMSG", Pipe) => PipeRead,
         ("EVENT_UNLINK", File) => Delete,
+        ("EVENT_RENAME", File) => Rename,
 
         ("EVENT_CONNECT", NetworkEndpoint) => Connect,
         ("EVENT_ACCEPT", NetworkEndpoint) => Accept,
@@ -217,6 +228,7 @@ pub(crate) mod tests {
         ("EVENT_RECVMSG", NodeKind::File, EdgeKind::Read),
         ("EVENT_CREATE_OBJECT", NodeKind::File, EdgeKind::Create),
         ("EVENT_UNLINK", NodeKind::File, EdgeKind::Delete),
+        ("EVENT_RENAME", NodeKind::File, EdgeKind::Rename),
         (
             "EVENT_CONNECT",
             NodeKind::NetworkEndpoint,

@@ -6,7 +6,7 @@ use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 
 use crate::query_cmd::QueryKind;
 use crate::render::{
-    collapse, completeness_statement, on_host, on_other_host, program_starts,
+    collapse, completeness_statement, file_names, on_host, on_other_host, program_starts,
     verification_statement, CollapsedEdge, Labelled, PathQuery,
 };
 use crate::time::{format_rfc3339, format_time_of_day};
@@ -46,9 +46,23 @@ fn later_programs(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
     format!("{between}, then {}", last.unwrap_or("(unnamed)"))
 }
 
+/// The other names of a file, for the end of its line: the last one, which it
+/// most likely has now, and how many more. The JSON lists every name.
+fn other_names(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
+    let first = g.node(id).path();
+    let mut others = file_names(g, id, until);
+    others.retain(|n| Some(n.path) != first);
+    match others.last() {
+        None => String::new(),
+        Some(last) if others.len() == 1 => format!(" (also {})", last.path),
+        Some(last) => format!(" (also {} and {} more)", last.path, others.len() - 1),
+    }
+}
+
 /// One line describing a node, dense enough to identify it without a lookup.
 ///
-/// A process is given the programs it started up to `until`, or all of them.
+/// A process is given the programs it started up to `until`, or all of them,
+/// and a file its names.
 /// That reads every edge into it, so a caller that draws a node many times asks
 /// once and keeps the answer.
 pub fn describe_node(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
@@ -60,7 +74,11 @@ pub fn describe_node(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String 
             n.cmdline().or_else(|| n.exe_path()).unwrap_or("(unknown)"),
             later_programs(g, id, until)
         ),
-        NodeKind::File => format!("File {}", n.path().unwrap_or("(unnamed)")),
+        NodeKind::File => format!(
+            "File {}{}",
+            n.path().unwrap_or("(unnamed)"),
+            other_names(g, id, until)
+        ),
         NodeKind::NetworkEndpoint => format!(
             "NetworkEndpoint {}:{}",
             n.remote_addr().unwrap_or("?"),

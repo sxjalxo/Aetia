@@ -13,6 +13,22 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+- **Every snapshot must be built again.** The snapshot format moved 11 to 12, and an older
+  file is refused.
+- **A file is found by every name it had.** The graph kept the first name of a file and counted
+  the others as conflicts, so `path:` did not find a file under the name it was renamed to.
+  Now all are kept, for every source, also those of hard links. The text shows the first
+  and the last, as in `File /etc/passwd+ (also /etc/passwd)`. A `path:` selector and an
+  evaluation label can match more files than before.
+- **What renamed a file is shown,** for auditd and CADETS. A rename gives the new edge kind
+  `Rename`, from the process to the file, so `why` and `ancestors` of a file include what
+  renamed it. In auditd logs a rename was counted as damage and made answers say
+  `complete: false`. Three real logs held 150: each has its edge, and each file is
+  found by both names, where nine were before.
+- **A second name of a file is no longer an attribute conflict.** Nearly every conflict counted
+  in real logs was one. `aetia inspect` has a `file names:` line instead.
+- **Two documents changed.** The query JSON is version 9: every node has `names`. The
+  inspect JSON is version 10: it has `file_names`.
 - **An auditd file is found by its full path.** A program often names a file relative to
   its working directory, or to a directory it has open, and the graph kept that name. So
   `path:/home/op/w/count` found nothing and `path:count` did. The name is now completed where
@@ -27,16 +43,16 @@ snapshots must be rebuilt rather than converted.
   the first one's name for the second, and linked a program that wrote the one to a program
   that read the other. A file the log shows being made is now a new node. Five real logs
   held 251 such files and 13 such links. All the links are gone, and 85 of the 96 files that
-  `path:` did not find are found. **An auditd snapshot must be built again to have this.**
+  `path:` did not find are found.
 - **What deleted a file is shown for auditd.** A deletion gives a `Delete` edge from the
   process to the file, and so does a rename that replaces one. `descendants` and `impact` of a
   process list what it deleted. `why` and `ancestors` of a deleted file include what deleted
-  it, unless `--at` names an earlier time. The audit rules must record these calls: the
+  it, unless `--at` names an earlier time. The audit rules must record these calls and renames: the
   runbook in `docs/design.md` has a new line for it. Three real logs held 143 such files.
 - **A Windows path is found in any case.** Windows logs one file as both
   `C:\Windows\System32\cmd.exe` and `C:\Windows\system32\cmd.exe`, and `path:` found only
   the spelling read first. It can match more files than before, one on each machine that has
-  it. This needs no rebuild. Other paths are still matched as they stand.
+  it. Other paths are still matched as they stand.
 - **A label file that lists one Windows path in two cases is refused,** as one that lists a
   selector twice is.
 - **A Sysmon input that gives nothing is refused.** A log of another program, such as
@@ -46,8 +62,8 @@ snapshots must be rebuilt rather than converted.
 - **An event of another program is no longer taken for a Sysmon one.** Programs number
   their events independently, so another's event 1, 3 or 11 was counted as a damaged Sysmon
   record, and `--strict` refused a sound log that several programs write to.
-- The adapter versions are `auditd-0.3` and `sysmon-0.4`. No schema version moved. A
-  snapshot made before still opens, and must be built again to have what is new for auditd.
+- The adapter versions are `auditd-0.3` and `sysmon-0.4`. The snapshot format, the query JSON
+  and the inspect JSON are the schema versions that moved.
 
 ## 0.9.1 — 2026-12-29
 

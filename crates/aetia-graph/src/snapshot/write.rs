@@ -156,6 +156,7 @@ impl Graph {
             section(SectionId::Manifest, &self.manifest_col()),
             section(SectionId::AttrConflict, &self.attr_conflict_col()),
             section(SectionId::Host, self.host_rows()),
+            section(SectionId::FileName, self.name_rows()),
         ];
 
         let mut cursor = HEADER_LEN + sections.len() * ENTRY_LEN;

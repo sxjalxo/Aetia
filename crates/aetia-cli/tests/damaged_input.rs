@@ -384,7 +384,7 @@ fn cdm20_trace(path: &Path) {
             ("EVENT_WRITE", 2, 6),
             ("EVENT_READ", 1, 6),
             ("EVENT_WRITE", 1, 3),
-            ("EVENT_CLOSE", 1, 4),
+            ("EVENT_RENAME", 1, 3),
         ]
         .into_iter()
         .cycle()
@@ -400,6 +400,8 @@ fn cdm20_trace(path: &Path) {
                     ("subject", id(subject)),
                     ("predicateObject", id(object)),
                     ("predicateObjectPath", text("/var/log/app.log")),
+                    ("predicateObject2", id(object)),
+                    ("predicateObject2Path", text("/var/log/app.log.1")),
                     ("timestampNanos", Value::Long(1_000 + i as i64)),
                     ("properties", Value::Map(number.into())),
                 ],
@@ -588,7 +590,8 @@ fn a_damaged_snapshot_is_answered_from_or_refused() {
     let args = ["build", "--source", "sysmon", text(&log), "-o", text(&own)];
     let edges = built(finish(aetia(&args).spawn().expect("runs"), &[]), &own);
     assert!(edges.expect("builds") > 0);
-    let seeds = [own, common::snapshot("two-hosts")].map(|p| std::fs::read(p).expect("read"));
+    let [hosts, renamed] = ["two-hosts", "renamed"].map(common::snapshot);
+    let seeds = [own, hosts, renamed].map(|p| std::fs::read(p).expect("read"));
     std::fs::remove_dir_all(&dir).expect("clean up");
 
     every_case("snapshot", case_count(150), 20, |rng, dir| {

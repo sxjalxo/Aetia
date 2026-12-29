@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use aetia_model::{EdgeId, EdgeKind, EntityId, IngestReport, NodeId, NodeKind, Timestamp};
 
 use crate::builder::{SEVERED_IN, SEVERED_OUT};
-use crate::snapshot::format::{HostEntry, SectionId, SnapshotError};
+use crate::snapshot::format::{HostEntry, NameEntry, SectionId, SnapshotError};
 use crate::StringId;
 
 /// The absent-value sentinel for the `u32` node attribute columns: pid,
@@ -89,6 +89,7 @@ pub(crate) struct Columns {
     pub(crate) entity_index_key: Vec<u128>,
     pub(crate) entity_index_node: Vec<u32>,
     pub(crate) host_rows: Vec<HostEntry>,
+    pub(crate) name_rows: Vec<NameEntry>,
 }
 
 /// A snapshot mapped into the address space, plus its parsed section table.
@@ -127,6 +128,8 @@ pub struct Graph {
     /// Whether `EdgeOffsetStart` never decreases, settled on the first
     /// `source_offsets` call. See `offset_starts_ascend`.
     pub(crate) offset_starts_ascend: OnceLock<bool>,
+    /// Whether the rows of file names are in order, settled on the first use.
+    pub(crate) names_in_order: OnceLock<bool>,
 }
 
 impl Graph {
@@ -298,6 +301,29 @@ impl Graph {
             Store::Owned(c) => &c.host_rows,
             Store::Mapped(_) => bytemuck::cast_slice(self.raw(SectionId::Host)),
         }
+    }
+
+    /// Every name of every file that had several, or none if the rows are out
+    /// of order: a search in them would then give one file another's names.
+    pub(crate) fn name_rows(&self) -> &[NameEntry] {
+        let rows = match &self.store {
+            Store::Owned(c) => &c.name_rows,
+            Store::Mapped(_) => bytemuck::cast_slice(self.raw(SectionId::FileName)),
+        };
+        let in_order = || rows.is_sorted_by_key(|r| (r.node, r.ts));
+        if !*self.names_in_order.get_or_init(in_order) {
+            self.note_inconsistent(SectionId::FileName);
+            return &[];
+        }
+        rows
+    }
+
+    /// How many files had more than one name, and how many names those had
+    /// besides their first.
+    pub fn file_name_counts(&self) -> (u64, u64) {
+        let rows = self.name_rows();
+        let files = rows.chunk_by(|a, b| a.node == b.node).count();
+        (files as u64, (rows.len() - files) as u64)
     }
 }
 
@@ -659,12 +685,13 @@ impl Graph {
             }
         }
         hits.sort_unstable();
+        hits.dedup();
         hits
     }
 
-    /// Every node that carried this filesystem path, spelled so. A path may map
-    /// to several nodes: node identity is the source's object id, and a
-    /// re-created path gets a new one.
+    /// Every node that carried this filesystem path, spelled so, at any time.
+    /// A path may map to several nodes: node identity is the source's object
+    /// id, and a re-created path gets a new one.
     pub fn nodes_by_path(&self, path: &str) -> &[NodeId] {
         let keys = self.path_index_key_col();
         let text = |sid: u32| self.string(StringId(sid)).unwrap_or_default();
@@ -711,6 +738,18 @@ pub fn path_key(path: &str) -> String {
         true => path.to_ascii_lowercase(),
         false => path.to_string(),
     }
+}
+
+/// Whether two names are spellings of one path.
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
+    a == b || is_windows_path(a) && a.eq_ignore_ascii_case(b)
+}
+
+/// A name a file had, and the first time it was seen under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileName<'g> {
+    pub path: &'g str,
+    pub ts: Timestamp,
 }
 
 /// Which adjacency an edge entry was read from.
@@ -791,8 +830,23 @@ impl<'g> NodeView<'g> {
         )
     }
 
+    /// The first name the log gave, for a file that had several.
     pub fn path(&self) -> Option<&'g str> {
         self.s(self.graph.node_path_col())
+    }
+
+    /// Every name of a file that had several, by the time each was first seen.
+    /// Empty for any other node: the one name of a file is its `path`.
+    pub fn names(&self) -> Vec<FileName<'g>> {
+        let rows = self.graph.name_rows();
+        let start = rows.partition_point(|r| r.node < self.id.0);
+        let own = rows[start..].iter().take_while(|r| r.node == self.id.0);
+        own.filter_map(|r| {
+            let path = self.graph.string(StringId(r.name))?;
+            let ts = Timestamp(r.ts);
+            Some(FileName { path, ts })
+        })
+        .collect()
     }
 
     /// This node lost an edge that would have pointed at it, so its ancestry

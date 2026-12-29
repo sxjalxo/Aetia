@@ -241,6 +241,15 @@ and `why path:/tmp/vUgefal` prints the same text byte for byte. The snapshot is
 reports the same **7 of 7** in **1 of 4 scenarios** over 21,332 nodes. The snapshot is
 `Data/tc-e3-work/e3-v11.aetia`, at `fnv1a64:f88f6a8abef0c2dd`.
 
+**Files then kept every name, and renames became edges,** in snapshot format 12, built on
+2026-12-29. 5,343 files had several names, 10,407 besides their first, and `path:` finds them
+by each. The 5,324 `EVENT_RENAME` records are `Rename` edges, so the trace builds to 511,373
+nodes and 1,795,686 edges, or 6,380,937 with `--no-dedupe`: 23 files have no other edge. No
+other edge, severed node or drop changed. Attribute conflicts go from 582,384 to 3,553, since
+578,831 were names. The snapshot is 166,424,544 bytes, and 299,396,832 with `--no-dedupe`.
+`aetia eval` reports the same **7 of 7** in **1 of 4 scenarios** over 21,332 nodes. The
+snapshot is `Data/tc-e3-work/e3-v12.aetia`, at `fnv1a64:c0f322350274b78d`.
+
 Every one of the 6.54M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
 1.27M, `EVENT_OPEN` 1.23M and so on. **No `whose subject was never defined` or

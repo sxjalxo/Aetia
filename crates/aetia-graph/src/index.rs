@@ -10,12 +10,15 @@ pub(crate) fn build_indexes(cols: &mut Columns) {
         .enumerate()
         .filter(|(_, &sid)| sid != NONE_U32)
         .map(|(n, &sid)| (sid, n as u32))
+        .chain(cols.name_rows.iter().map(|r| (r.name, r.node)))
         .collect();
     path.sort_unstable_by(|a, b| {
         string_at(cols, a.0)
             .cmp(string_at(cols, b.0))
             .then(a.1.cmp(&b.1))
     });
+    // The first name of a file with several is in both lists.
+    path.dedup();
     cols.path_index_key = path.iter().map(|e| e.0).collect();
     cols.path_index_node = path.iter().map(|e| e.1).collect();
 

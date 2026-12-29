@@ -36,7 +36,7 @@
       ],
       "graph": {
         "edge_count": 4,
-        "format_version": 11,
+        "format_version": 12,
         "node_count": 3,
         "source": "fixture"
       },
@@ -53,6 +53,7 @@
           "last_ts": "1970-01-01T00:00:00.000004000Z",
           "local_addr": null,
           "local_port": null,
+          "names": [],
           "path": null,
           "pid": 4991,
           "ppid": null,
@@ -74,6 +75,7 @@
           "last_ts": "1970-01-01T00:00:00.000002000Z",
           "local_addr": null,
           "local_port": null,
+          "names": [],
           "path": "/tmp/vUgefal",
           "pid": null,
           "ppid": null,
@@ -128,7 +130,7 @@
       ],
       "graph": {
         "edge_count": 4,
-        "format_version": 11,
+        "format_version": 12,
         "node_count": 3,
         "source": "fixture"
       },
@@ -145,6 +147,7 @@
           "last_ts": "1970-01-01T00:00:00.000004000Z",
           "local_addr": null,
           "local_port": null,
+          "names": [],
           "path": null,
           "pid": 4991,
           "ppid": null,
@@ -166,6 +169,7 @@
           "last_ts": "1970-01-01T00:00:00.000004000Z",
           "local_addr": null,
           "local_port": null,
+          "names": [],
           "path": "/tmp/vUgefal",
           "pid": null,
           "ppid": null,
@@ -196,5 +200,5 @@
       "truncated_at": []
     }
   ],
-  "schema_version": 8
+  "schema_version": 9
 }

@@ -1,6 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 12 for the names of a file: a `FileName` section holds every name
+/// of each file that had several, and the path index finds a file by any. Only
+/// the first was kept before. The `Rename` edge kind says what gave a file
+/// another, and takes `edges_by_kind` to seventeen slots and the block from 456
+/// to 464 bytes. Forward-only, as every bump before it.
+///
 /// Bumped to 11 for the host a node is from: a `NodeHost` column, and a `Host`
 /// section with one row per host and its number of nodes. A trace can hold
 /// several machines, and nothing in the file said which one a node belonged
@@ -72,7 +78,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 11;
+pub const FORMAT_VERSION: u32 = 12;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -141,7 +147,7 @@ pub struct ReportBlock {
     pub assumed_records: u64,
     pub weakly_keyed_entities: u64,
     pub nodes_by_kind: [u64; 7],
-    pub edges_by_kind: [u64; 16],
+    pub edges_by_kind: [u64; 17],
     /// `attr_conflicts` split by attribute, indexed by `AttrField::as_index()`.
     /// An array, so it follows the other arrays rather than taking a scalar's
     /// slot before them. Appending it took the block from 328 to 432 bytes for
@@ -174,6 +180,8 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 464 = 456 plus one more u64 in edges_by_kind, for `Rename`.
+        //
         // 456 = 448 plus one more u64 in conflicts_by_attr, for the host.
         //
         // 448 = source_name (4) + adapter_version (4) + nineteen u64 counters
@@ -204,6 +212,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            12 => 464,
             11 => 456,
             10 => 448,
             9 => 432,
@@ -266,6 +275,18 @@ pub struct HostEntry {
 
 const _: () = assert!(std::mem::size_of::<HostEntry>() == 16);
 
+/// One name of a file that had several: its node, the interned name and the
+/// first time it was seen. Ascending by node, then time.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct NameEntry {
+    pub node: u32,
+    pub name: u32,
+    pub ts: i64,
+}
+
+const _: () = assert!(std::mem::size_of::<NameEntry>() == 16);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
 pub enum SectionId {
@@ -311,13 +332,14 @@ pub enum SectionId {
     Manifest = 80,
     AttrConflict = 90,
     Host = 91,
+    FileName = 92,
 }
 
 impl SectionId {
     /// Every section a snapshot must contain, in the order the writer
     /// emits them. The loader uses this to reject a file that is missing
     /// a section, so no accessor can fault on a hole later.
-    pub(crate) const ALL: [SectionId; 42] = [
+    pub(crate) const ALL: [SectionId; 43] = [
         SectionId::NodeKind,
         SectionId::NodeFirstTs,
         SectionId::NodeLastTs,
@@ -360,6 +382,7 @@ impl SectionId {
         SectionId::Manifest,
         SectionId::AttrConflict,
         SectionId::Host,
+        SectionId::FileName,
     ];
 
     /// The element width each section is cast to when it is read. The
@@ -409,6 +432,7 @@ impl SectionId {
             SectionId::Manifest => std::mem::size_of::<ManifestEntry>() as u16,
             SectionId::AttrConflict => std::mem::size_of::<AttrConflictEntry>() as u16,
             SectionId::Host => std::mem::size_of::<HostEntry>() as u16,
+            SectionId::FileName => std::mem::size_of::<NameEntry>() as u16,
         }
     }
 
@@ -479,6 +503,8 @@ impl SectionId {
             // One row per host, which the header does not count. `open` checks
             // the rows against the node count instead.
             SectionId::Host => return None,
+            // One row per name of a file that had several.
+            SectionId::FileName => return None,
             SectionId::StringBlob
             | SectionId::StringOffsets
             | SectionId::PathIndexKey

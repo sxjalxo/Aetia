@@ -583,6 +583,32 @@ pub fn two_hosts() -> Graph {
     two_hosts_builder().freeze(Fidelity::unqualified())
 }
 
+/// Two files that had other names before. The second takes the first one's.
+pub fn renamed_builder() -> GraphBuilder {
+    let mv = || process(WGET, 4991, "mv", "/bin/mv");
+    let renamed = |id, from: &str, to| {
+        let mut f = file(id, to);
+        f.attrs.former_path = Some(from.into());
+        f
+    };
+    let mut b = GraphBuilder::new("fixture", "renamed");
+    let log = file(0x41, "/var/log/app.log");
+    push(&mut b, 1_000, EdgeKind::Write, mv(), log, 1);
+    for (i, (id, from, to)) in [
+        (0x41, "/var/log/app.log", "/var/log/app.log.1"),
+        (0x42, "/tmp/app.new", "/var/log/app.log"),
+        (0x41, "/var/log/app.log.1", "/var/log/app.log.2"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = 2 + i as u64;
+        let f = renamed(id, from, to);
+        push(&mut b, 1_000 * n as i64, EdgeKind::Rename, mv(), f, n);
+    }
+    b
+}
+
 /// Files of Windows and of Linux, each read once by one process. `cmd.exe` is
 /// on two hosts, which spell it differently.
 pub fn windows_and_linux_files() -> Graph {
@@ -618,6 +644,7 @@ pub fn builders() -> Vec<(&'static str, GraphBuilder)> {
         ("multi-root", multi_root_builder()),
         ("severed-frontier", severed_frontier_builder()),
         ("two-hosts", two_hosts_builder()),
+        ("renamed", renamed_builder()),
     ]
 }
 
@@ -1136,6 +1163,8 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
                      {{"name":"predicateObjectPath","type":["null","string"],"default":null}},
                      {{"name":"subject","type":["null",{{"type":"fixed","name":"Subject_{b}","size":16}}],"default":null}},
                      {{"name":"predicateObject","type":["null",{{"type":"fixed","name":"Object_{b}","size":16}}],"default":null}},
+                     {{"name":"predicateObject2","type":["null",{{"type":"fixed","name":"Object2_{b}","size":16}}],"default":null}},
+                     {{"name":"predicateObject2Path","type":["null","string"],"default":null}},
                      {{"name":"timestampNanos","type":["null","long"],"default":null}},
                      {{"name":"cid","type":["null","long"],"default":null}},
                      {{"name":"uuid1","type":["null",{{"type":"fixed","name":"End1_{b}","size":16}}],"default":null}},
@@ -1166,12 +1195,14 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
 }
 
 /// The fields every branch of `cdm20_union_schema` declares, in its order.
-const CDM20_FIELDS: [&str; 12] = [
+const CDM20_FIELDS: [&str; 14] = [
     "uuid",
     "type",
     "predicateObjectPath",
     "subject",
     "predicateObject",
+    "predicateObject2",
+    "predicateObject2Path",
     "timestampNanos",
     "cid",
     "uuid1",
@@ -1535,7 +1566,8 @@ mod tests {
                 "cycle",
                 "multi-root",
                 "severed-frontier",
-                "two-hosts"
+                "two-hosts",
+                "renamed"
             ]
         );
     }
