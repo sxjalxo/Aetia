@@ -2002,6 +2002,7 @@ TEST-NET-1 (192.0.2.0/24): nothing from a real capture reaches the repository.
 | `auditd_false_dependency_trace` | the decisive property, carried to a second adapter and proven by a walk (§12.0) |
 | `auditd_damaged_trace` | one case per drop class: a gap, an attributed damage, an unparseable line, an unattributed damage |
 | `auditd_pid_reuse_trace` | a reused pid becomes two `(pid, generation)` entities, never one collapsed node |
+| `auditd_open_directories_trace` | names given relative to an open directory or the working directory, and the two cases where the log no longer says which |
 
 The equivalence assertion is the one that matters most. §12.5 records why: a test
 that only parses the enriched format would have passed throughout the period
