@@ -1,6 +1,7 @@
 # Changelog
 
-Versions are `0.x`, so a minor bump is where a breaking change goes.
+Versions are `0.x`, and any release can break something. After 0.9.0 only the last number
+moves until 1.0.0, for a breaking change too, so read what each release says to act on.
 
 The seven schema versions are independent of this one and of each other: the
 snapshot format version, and the query, inspect, bench, eval, label-file and
@@ -10,7 +11,61 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.9.1 — 2026-12-29
+
+**Upgrade if you read logs that several machines send to, or any Sysmon log.** 0.9.0 and
+earlier went wrong on them, mostly without an error:
+
+- **An auditd log with `node=` lines, and a Sysmon log that other machines forward to, gave
+  an empty graph** and exit 0. Both are read now, and were tested on real logs of four
+  Linux and three Windows machines.
+- **A Sysmon answer named the wrong sender for what came in by UDP:** the receiver itself, or
+  a group address. Build such a snapshot again.
+
+Every other 0.9.0 snapshot opens and answers as it did, apart from the program names below.
+
+This release has changes that break a consumer, though only the last number moves. What to
+act on:
+
+- **Two documents changed.** In the query JSON, version 8, every node has `programs`. In the
+  evaluation report, version 4, four lists hold objects where they held strings.
+- **A label file must say `"schema_version": 3`.** An older one is refused.
+- **`--strict` refuses an auditd log with any line that is not a record,** and
+  `--source auditd` refuses a file that is not an audit log. Both exit 1.
+- **The directory of a snapshot must be writable,** and it holds the old and the new
+  snapshot until a build ends.
+- **The `retained:` line of an auditd build report** reads `closed serials: N in R ranges`.
+- **A library caller** passes a time to `describe_node` and the query kind to
+  `render_dot_subgraph`. `AuditdCounts` has a new field, `closed_ranges`. The label and
+  report types hold a host, and `LoadError` and `SelectorError` have new variants.
+
+### Schema versions
+
+| Schema | 0.9.0 | 0.9.1 | |
+|---|---|---|---|
+| Snapshot format | 11 | 11 | unchanged |
+| Query JSON | 7 | 8 | `programs` |
+| Inspect JSON | 9 | 9 | unchanged |
+| Bench results JSON | 3 | 3 | unchanged |
+| Eval report JSON | 3 | 4 | `host`, and objects in four lists |
+| Label file | 2 | 3 | `host` |
+| GraphML export | 5 | 5 | unchanged |
+
+The adapter versions are `auditd-0.2` and `sysmon-0.3`.
+
+### Known
+
+An auditd file first opened by a relative name is found only by that name, and a Sysmon file
+only by the spelling the log used first. Sysmon does not name the program of many
+connections, and those are linked to nothing else. In a log of several machines the record
+numbers repeat, so a `source_offset` needs the host beside it. The two logs of several
+machines were made for the test, on virtual machines, and hold no attack. In CADETS a unix
+socket connection made with `connect` and `accept` is still not linked, so an answer stops
+there and says so. The retrieval figures are 7 of 7 labelled entities in one E3 scenario of
+four, and 13 of 13 in both E5 scenarios, over 24 of the 122 E5 files.
+[Limitations](docs/limitations.md) has the rest.
+
+### What changed
 
 - **Rebuilding a snapshot no longer kills a query that is reading it.** On Linux,
   `aetia build` onto an existing snapshot emptied the file under any query that had it
@@ -37,7 +92,6 @@ snapshots must be rebuilt rather than converted.
   empty log still gives an empty graph.
 - **`--strict` refuses an auditd log with any line that is not a record,** as it already did
   for a damaged CADETS or Sysmon record. Such a build used to succeed.
-
 - **Following an auditd log takes less memory.** `--follow` and stdin kept the serial of
   every finished event, about 51 MiB for a million. They are now kept as unbroken ranges, of
   which each of two real logs forms one. Four million events that add nothing to the graph
@@ -67,7 +121,6 @@ snapshots must be rebuilt rather than converted.
   and `ts` of every program the process started. It is empty for any other kind of node.
   `cmdline` and `exe_path` are still the first program's. GraphML does not change. In the
   library, `describe_node` takes the time to stop at, and `render_dot_subgraph` the query kind.
-
 - **A Sysmon log that other machines forward to is read.** Windows Event Forwarding stores
   every value as text, and the event number had to be a number. Every record was counted
   as malformed, the graph was empty, and the build exited 0. One record's `source_offset`
@@ -79,9 +132,6 @@ snapshots must be rebuilt rather than converted.
   to one auditd log of 590,011 lines, and three Windows machines forwarded 3,911 Sysmon
   events to one. In each, the answers for a machine are those its own log gives.
   [Limitations](docs/limitations.md) has what the logs showed that is not solved.
-
-No other schema version moved. Build a snapshot again if it is of an auditd log with
-`node=` lines, of a forwarded Sysmon log, or of any Sysmon log with incoming UDP.
 
 ## 0.9.0 — 2026-12-28
 
