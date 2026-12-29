@@ -662,6 +662,9 @@ fn the_other_formats_did_not_move() {
 /// for every shared field, on the committed fixtures and on a real E3 answer.
 /// This is a regression guard, not a repair.
 ///
+/// The numbers are chosen for the other half of a declaration, its width: any
+/// that fits in 32 bits satisfies `int` and `long` alike.
+///
 /// The graph is built here with EVERY typed attribute populated, because the
 /// committed fixtures leave six of them null in every document -- `gid`,
 /// `local_addr`, `local_port`, `ppid`, `uid` and `username` -- and a null
@@ -673,10 +676,11 @@ fn every_graphml_node_declaration_agrees_with_the_model() {
     use aetia_model::{EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeKind, Timestamp};
 
     let mut src = EntityRef::new(EntityId(1), NodeKind::Process);
-    src.attrs.pid = Some(4321);
-    src.attrs.ppid = Some(1);
-    src.attrs.uid = Some(1000);
-    src.attrs.gid = Some(1000);
+    // Each above 2^31 - 1, which a key declared `int` cannot hold.
+    src.attrs.pid = Some(4_000_000_001);
+    src.attrs.ppid = Some(4_000_000_002);
+    src.attrs.uid = Some(4_000_000_003);
+    src.attrs.gid = Some(4_000_000_004);
     src.attrs.cmdline = Some("/bin/sh -c id".to_string());
     src.attrs.exe_path = Some("/bin/sh".to_string());
     src.attrs.username = Some("operator".to_string());
@@ -760,7 +764,8 @@ fn every_graphml_node_declaration_agrees_with_the_model() {
                 "boolean" => v.is_boolean(),
                 "int" | "long" => v.is_number(),
                 "float" | "double" => v.is_number(),
-                "string" => v.is_string(),
+                // A list is given as its JSON text.
+                "string" => v.is_string() || v.is_array(),
                 _ => true,
             };
             assert!(

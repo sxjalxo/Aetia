@@ -1676,7 +1676,7 @@ fn graphml_says_the_host_of_each_node_and_the_one_asked_for() {
     for kind in ["impact", "path"] {
         let out = two_hosts(kind, Some("beta"), Format::Graphml);
         assert!(
-            out.contains(r#"<data key="d_export_schema_version">5</data>"#),
+            out.contains(r#"<data key="d_export_schema_version">6</data>"#),
             "{out}"
         );
         assert!(

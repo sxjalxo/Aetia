@@ -580,8 +580,8 @@ Stated here rather than discovered later.
 - **A file is found by a name at any time, also before it had it.** `path:/a --at T` can give
   a file that took the name `/a` after `T`. The answer names no name first seen later than
   `T`, so its line may not show `/a`, and the first line says how many matched.
-- **The names of a file are not in GraphML.** `path` there is the first one. The query JSON
-  lists them all in `names`.
+- **A GraphML viewer shows the names of a file as one text.** GraphML has no list type, so
+  `names` holds JSON, as `programs` does for a process. `path` is still the first name.
 - **A Sysmon log does not say that a file was renamed.** No event type does.
 - **An absent `Delete` edge in an auditd graph is no evidence that a file survived.** The rules
   may not record deletions: they need the calls `unlink`, `unlinkat`, `rename`, `renameat` and
@@ -736,7 +736,7 @@ Stated here rather than discovered later.
   time asked about after the first, and JSON lists all of them in `programs`. Only
   the first keeps its command line. The later ones are known by path alone, which
   for an auditd script is the script and not its interpreter. `cmdline` and
-  `exe_path` stay those of the first, in GraphML too, which has no list, and each
+  `exe_path` stay those of the first, and each
   later value is counted as an attribute conflict. A process that started nothing
   shows the bare name its events give, such as `nginx`, and one that never acted
   shows `(unknown)`.
@@ -1308,11 +1308,9 @@ Stated here rather than discovered later.
   regression guard and not a repair. Declaring `gid` a `string` fails it with
   `GraphML declares gid as string, the model holds 1000`.
 
-  **What is NOT covered:** the width rule of `design.md` 13.4.3 — that GraphML’s
-  `int` is 32-bit and its `long` 64-bit, so a `u32` takes `long` — is still a
-  property of the renderer that the golden files pin. A `u32` attribute declared
-  `int` holds every value a test fixture is likely to carry, so the cross-check
-  passes it; only a value above 2^31-1 would expose it, and no fixture has one.
+  The width rule of `design.md` 13.4.3 is covered by the same test: GraphML’s `int` is
+  32-bit and its `long` 64-bit, so a `u32` takes `long`. The four such attributes of a
+  node hold values above 2^31-1 there, and declaring any of them `int` fails it.
 - **A GraphML edge set is not the induced subgraph.** The edges are the
   traversal tree plus every time-valid edge the walk crossed between two included
   nodes. An edge between two included nodes that the walk never crossed is

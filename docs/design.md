@@ -3929,21 +3929,21 @@ every `(from, to)` pair, as the other formats do.
 
 ### 13.3 Versioning, and the seventh document
 
-The document carries `export_schema_version`, currently **5**, in every
+The document carries `export_schema_version`, currently **6**, in every
 `<graph>`. It is independent of the other six versions, which takes the project
 from six independently versioned documents to **seven**: the snapshot format
-(11), and the query (7), inspect (9), bench (3), eval (4) and label-file (3)
+(12), and the query (9), inspect (10), bench (3), eval (4) and label-file (3)
 documents, and this one. Adding it moved none of the other six, and the golden
 files for the text, JSON and DOT renderers did not change.
 
-**What moved it to 2, to 3, to 4, and then to 5.** For the first two, the
+**What moved it to 2, to 3, to 4, to 5, and then to 6.** For the first two, the
 `unrepresentable_keys` key of 13.5, declared first for `node` and `edge`, then for `graph` as well once the graph’s
 own data proved able to carry an alteration that no element owned. A reader of
 an earlier version meets keys it does not know and a datum it will not find,
 which is what a version is for. The three GraphML golden documents moved with
 each bump, by the declarations, the version number and the `<desc>`; the text,
 JSON and DOT goldens moved with neither, because none of the other six
-documents did. Version 5 added the `host` node key and the `host_filter` graph key.
+documents did. Version 6 added the `names` and `programs` node keys. Version 5 added the `host` node key and the `host_filter` graph key.
 Version 4 added the `verified` graph key. The query document
 moved for the same fact in the same change, and for its own reason: each has
 readers who never see the other.
@@ -4076,10 +4076,10 @@ Notes on the table:
 One key per attribute `NodeView` exposes, declared in this order: `kind`,
 `entity`, `first_ts`, `last_ts`, `pid`, `ppid`, `uid`, `gid`, `local_port`,
 `remote_port`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
-`remote_addr`, `host`; then the role keys of 13.4.5, then `unrepresentable_keys`
+`remote_addr`, `host`, `names`, `programs`; then the role keys of 13.4.5, then `unrepresentable_keys`
 (`d_unrepresentable_keys`). Types: `kind`, `entity`, `first_ts`,
 `last_ts`, `path`, `cmdline`, `exe_path`, `username`, `local_addr`,
-`remote_addr` and `host` are `string`; `pid`, `ppid`, `uid` and `gid` are `long`, because a
+`remote_addr`, `host`, `names` and `programs` are `string`; `pid`, `ppid`, `uid` and `gid` are `long`, because a
 `u32` id above `i32::MAX` is storable and real (only `u32::MAX` is the absent
 sentinel); `local_port` and `remote_port` are `int`; the four role keys and
 `on_route` are `boolean`; `severance_reason` and `severed_direction` are `string`.
@@ -4091,6 +4091,14 @@ identifier, and `json.rs` uses `name()` because an interface may not change its
 vocabulary when someone renames an enum variant. An absent `Option` emits **no
 `<data>` element**, which is how GraphML says absent. It does not emit an empty
 string, because an empty `cmdline` and no `cmdline` are different facts.
+
+**`names` and `programs` are the two lists of the query JSON, as JSON text:**
+`[{"path":"/tmp/a","ts":"…"}]`. GraphML has no list type, and a separator would not
+do, since a file name can hold any character but `/` and NUL. The time asked about bounds
+both as it does there, and an empty list gives no `<data>` element. JSON has an escape
+for the characters of 13.5, so none is ever replaced in a list, while the same character
+in `path` is. A node a `path` search found severed has its lists too, which the query
+JSON, giving only its id, direction and reason, does not show.
 
 **`gid` was here before the query JSON had it.** That document omitted it until
 its `schema_version` 5, because adding it alone would have moved the version,

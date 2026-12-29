@@ -41,6 +41,8 @@
   <key id="d_local_addr" for="node" attr.name="local_addr" attr.type="string"/>
   <key id="d_remote_addr" for="node" attr.name="remote_addr" attr.type="string"/>
   <key id="d_host" for="node" attr.name="host" attr.type="string"/>
+  <key id="d_names" for="node" attr.name="names" attr.type="string"/>
+  <key id="d_programs" for="node" attr.name="programs" attr.type="string"/>
   <key id="d_is_target" for="node" attr.name="is_target" attr.type="boolean"/>
   <key id="d_is_root" for="node" attr.name="is_root" attr.type="boolean"/>
   <key id="d_is_truncated_frontier" for="node" attr.name="is_truncated_frontier" attr.type="boolean"/>
@@ -55,7 +57,7 @@
   <key id="d_source_offset_count" for="edge" attr.name="source_offset_count" attr.type="long"/>
   <key id="d_edge_unrepresentable_keys" for="edge" attr.name="unrepresentable_keys" attr.type="string"/>
   <graph id="g0" edgedefault="directed">
-    <data key="d_export_schema_version">5</data>
+    <data key="d_export_schema_version">6</data>
     <data key="d_query_kind">why</data>
     <data key="d_selector">/tmp/vUgefal</data>
     <data key="d_target_node">g0_n4</data>

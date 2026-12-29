@@ -12,14 +12,14 @@ use aetia_model::{EdgeId, NodeId, Timestamp};
 use aetia_query::{PathAnswer, Subgraph};
 
 use crate::query_cmd::QueryKind;
-use crate::render::json::{reason_name, severance_direction};
+use crate::render::json::{names_json, programs_json, reason_name, severance_direction};
 use crate::render::{Labelled, PathQuery};
 use crate::time::format_rfc3339;
 
 /// This document's own version. Independent of the snapshot format and of the
 /// query, inspect, bench, eval and label-file versions, and moved only for a
 /// reason specific to this document.
-pub const EXPORT_SCHEMA_VERSION: u32 = 5;
+pub const EXPORT_SCHEMA_VERSION: u32 = 6;
 
 /// `(key id suffix, attr.name, attr.type)`, declared in this order. GraphML
 /// requires every `<key>` before the first `<graph>`, and every key id to be
@@ -78,6 +78,10 @@ const NODE_KEYS: &[(&str, &str, &str)] = &[
     ("local_addr", "local_addr", "string"),
     ("remote_addr", "remote_addr", "string"),
     ("host", "host", "string"),
+    // Each a list, as JSON text. GraphML has no list type, and any separator
+    // can be part of a name.
+    ("names", "names", "string"),
+    ("programs", "programs", "string"),
     ("is_target", "is_target", "boolean"),
     ("is_root", "is_root", "boolean"),
     ("is_truncated_frontier", "is_truncated_frontier", "boolean"),
@@ -205,6 +209,24 @@ fn opt_datum(
 ) {
     if let Some(v) = value {
         datum(out, indent, key, v, replaced);
+    }
+}
+
+/// A list as the JSON document has it, and nothing for an empty one. JSON
+/// escapes the control characters itself, and the two others XML cannot hold are
+/// escaped here, so nothing in a list is ever replaced.
+fn list_datum(
+    out: &mut String,
+    indent: &str,
+    key: &str,
+    list: Vec<serde_json::Value>,
+    replaced: &mut Replaced,
+) {
+    if !list.is_empty() {
+        let text = serde_json::Value::Array(list).to_string();
+        let text = text.replace('\u{fffe}', "\\ufffe");
+        let text = text.replace('\u{ffff}', "\\uffff");
+        datum(out, indent, key, &text, replaced);
     }
 }
 
@@ -351,11 +373,13 @@ fn graph_open(g: &Graph, index: usize, h: &Head, replaced: &mut Replaced) -> Str
 }
 
 /// One `<node>` element. The single place a node is written, for every query.
+/// `until` bounds the lists, as `QueryKind::until` says.
 fn node_element(
     out: &mut String,
     g: &Graph,
     index: usize,
     id: NodeId,
+    until: Option<Timestamp>,
     roles: Roles,
     replaced: &mut Replaced,
 ) {
@@ -405,6 +429,8 @@ fn node_element(
     opt_datum(out, ind, "local_addr", n.local_addr(), replaced);
     opt_datum(out, ind, "remote_addr", n.remote_addr(), replaced);
     opt_datum(out, ind, "host", n.host(), replaced);
+    list_datum(out, ind, "names", names_json(g, id, until), replaced);
+    list_datum(out, ind, "programs", programs_json(g, id, until), replaced);
     // Independent booleans, so no role masks another: a target can also be
     // a root, or a severed frontier.
     datum(out, ind, "is_target", flag(roles.target), replaced);
@@ -503,7 +529,8 @@ pub fn graphml_subgraph(
             severed: labelled.severed.contains(&id),
             on_route: None,
         };
-        node_element(&mut out, g, index, id, roles, replaced);
+        let until = kind.until(sg.at);
+        node_element(&mut out, g, index, id, until, roles, replaced);
     }
     for &id in &sg.edges {
         edge_element(&mut out, g, index, id, replaced);
@@ -561,7 +588,7 @@ pub fn graphml_path(
             severed: severed.contains(&id),
             on_route: Some(on_route.contains(&id)),
         };
-        node_element(&mut out, g, index, id, roles, replaced);
+        node_element(&mut out, g, index, id, None, roles, replaced);
     }
     for &id in route.map_or(&[][..], |p| &p.edges) {
         edge_element(&mut out, g, index, id, replaced);
@@ -818,7 +845,7 @@ mod tests {
         let target = g.nodes_by_path("/tmp/vUgefal")[0];
         let sg = why(&g, target, g.node(target).last_ts(), Budgets::unlimited());
         let out = render_graphml_subgraph(&g, &sg, QueryKind::Why, "/tmp/vUgefal");
-        assert!(out.contains(r#"<data key="d_export_schema_version">5</data>"#));
+        assert!(out.contains(r#"<data key="d_export_schema_version">6</data>"#));
         // The snapshot's own version is reported, and is a different number.
         assert!(out.contains(&format!(
             r#"<data key="d_snapshot_format_version">{}</data>"#,
