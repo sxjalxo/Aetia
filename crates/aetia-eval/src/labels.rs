@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use aetia_graph::path_key;
 use serde::{Deserialize, Serialize};
 
 pub const LABEL_SCHEMA_VERSION: u32 = 3;
@@ -106,6 +107,24 @@ pub struct Anchor {
     /// The one host the selector is looked for on. Without it, every host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+}
+
+/// The one form of the selectors that find the same nodes: a Windows path does
+/// in any case.
+fn one_form(selector: &str) -> String {
+    match selector.strip_prefix("path:") {
+        Some(path) => format!("path:{}", path_key(path)),
+        None => selector.to_string(),
+    }
+}
+
+/// `selector` as `shown`, and the other spelling where `earlier` has one.
+/// Neither would be found twice in the file.
+fn both(shown: String, selector: &str, earlier: &str) -> String {
+    match selector == earlier {
+        true => shown,
+        false => format!("{shown}, also spelled {earlier}"),
+    }
 }
 
 /// A selector as a reader sees it, with the host it is confined to.
@@ -282,22 +301,23 @@ pub fn load(path: &Path) -> Result<Labels, LoadError> {
     // Scoring cannot tell a typo from intent, so a label set that cannot mean
     // one thing is refused here rather than double-counted there.
     for sc in &labels.scenarios {
-        let mut seen: std::collections::HashMap<&str, Vec<&Entity>> =
-            std::collections::HashMap::new();
+        let mut seen: std::collections::HashMap<_, Vec<&Entity>> = Default::default();
         for e in &sc.entities {
-            let earlier = seen.entry(e.selector.as_str()).or_default();
+            let earlier = seen.entry(one_form(&e.selector)).or_default();
             let (path, scenario) = (shown.clone(), sc.id.clone());
-            if earlier.iter().any(|p| p.host.is_some() != e.host.is_some()) {
+            let apart = |p: &&&Entity| p.host.is_some() != e.host.is_some();
+            if let Some(prev) = earlier.iter().find(apart) {
                 return Err(LoadError::OverlappingHosts {
                     path,
                     scenario,
-                    selector: e.selector.clone(),
+                    selector: both(e.selector.clone(), &e.selector, &prev.selector),
                 });
             }
             // Host names are compared as `--host` compares them.
             let host = |e: &Entity| e.host.as_deref().map(str::to_ascii_lowercase);
             if let Some(prev) = earlier.iter().find(|p| host(p) == host(e)) {
-                let selector = on_host(&e.selector, e.host.as_deref());
+                let on = on_host(&e.selector, e.host.as_deref());
+                let selector = both(on, &e.selector, &prev.selector);
                 return Err(if prev.outcome == e.outcome {
                     LoadError::DuplicateSelector {
                         path,
@@ -990,6 +1010,41 @@ mod tests {
             matches!(err, LoadError::ContradictorySelector { .. }),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_windows_path_twice_is_refused_whatever_its_case() {
+        let (x, y) = (r"path:C:\\Temp\\a.exe", r"path:c:\\temp\\A.EXE");
+        let err = load_entities("windows-twice", [ent(x, "present"), ent(y, "present")]);
+        let err = err.expect_err("must fail");
+        assert!(matches!(err, LoadError::DuplicateSelector { .. }), "{err}");
+        // Neither spelling is there twice, so the message has to show both.
+        let msg = err.to_string();
+        assert!(msg.contains("A.EXE") && msg.contains("a.exe"), "{msg}");
+        let err = load_entities("windows-contrary", [ent(x, "present"), ent(y, "absent")]);
+        let err = err.expect_err("must fail");
+        assert!(
+            matches!(err, LoadError::ContradictorySelector { .. }),
+            "{err}"
+        );
+        let err = load_entities(
+            "windows-hosts",
+            [ent(x, "present"), ent_on(y, "present", "h")],
+        );
+        let err = err.expect_err("must fail");
+        assert!(matches!(err, LoadError::OverlappingHosts { .. }), "{err}");
+
+        // Two files where case tells names apart.
+        for (i, (x, y)) in [("path:/tmp/a", "path:/tmp/A"), ("path:sys", "path:SYS")]
+            .into_iter()
+            .enumerate()
+        {
+            load_entities(
+                &format!("linux-{i}"),
+                [ent(x, "present"), ent(y, "present")],
+            )
+            .expect("two files");
+        }
     }
 
     /// Without a host it matches on every one, that one included.

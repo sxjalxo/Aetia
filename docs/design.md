@@ -878,7 +878,8 @@ impl Graph {
     fn edge(&self, id: EdgeId) -> EdgeView<'_>;
     fn incoming(&self, id: NodeId, at_or_before: Timestamp) -> impl Iterator<Item = EdgeView<'_>>;
     fn outgoing(&self, id: NodeId, at_or_after: Timestamp) -> impl Iterator<Item = EdgeView<'_>>;
-    fn nodes_by_path(&self, path: &str) -> &[NodeId];
+    fn nodes_at_path(&self, path: &str) -> Vec<NodeId>;   // a Windows path in any case
+    fn nodes_by_path(&self, path: &str) -> &[NodeId];     // spelled so
     fn nodes_by_pid(&self, pid: u32) -> &[NodeId];
     fn node_by_entity(&self, id: EntityId) -> Option<NodeId>;
     fn counts(&self) -> Counts;
@@ -1470,6 +1471,19 @@ A bare argument is interpreted as `path:`. Documentation refers to this as the
 **selector grammar**, and reserves the bare word "path" for the `path` graph
 query. `path:` the selector scheme and `path(a, b)` the temporal query are
 unrelated concepts and must not be described with shared vocabulary.
+
+**A Windows path is matched ignoring ASCII case,** as the identity of a Windows file is
+made (D.3). A path is one if it starts with a letter, `:` and a backslash, or with a
+backslash. The graph keeps the spelling read first, and a machine often logs two: in a
+real log of three machines, 8 of the 467 spellings found nothing while their file was in
+the graph, `C:\Windows\system32\cmd.exe` among them. Every match is returned, also when
+one is exact, because two machines can spell one path differently and an answer about one
+of them would look like an answer about both. All other paths are matched as they stand.
+
+The path index is in byte order, so this compares every path in it. On the E3 graph of
+511,350 nodes that takes about 3 ms, too little to store a second index for, and a
+snapshot made before needs no rebuild. The rule is in `aetia-graph`, so queries and labels
+cannot differ in it.
 
 **`addr:` names a network endpoint**, which no other scheme can reach: a
 `NetFlowObject` carries `localAddress`/`localPort` and
@@ -2099,6 +2113,7 @@ in the repository that says what is tested and where.
 | an anchor that resolves to nothing, and one that cannot be read, are errors carrying the selector rather than a zero score | `an_unresolvable_anchor_is_an_error_not_a_zero_score` and `an_unreadable_anchor_is_an_error_carrying_the_selector_error`, same file |
 | a coverage declaration is an assertion the scorer checks, not an exemption: anchors matching nothing confirm it, **any** one resolving anchor contradicts it and names itself, a selector the resolver cannot read is still an anchor failure, and an uncovered scenario's entities reach no aggregate field | `a_declared_uncovered_scenario_whose_anchors_match_nothing_is_scored_by_nothing`, `a_declared_uncovered_scenario_whose_anchor_resolves_contradicts_its_declaration`, `a_declared_uncovered_scenario_with_a_broken_anchor_selector_still_fails_its_anchor`, `one_resolving_anchor_of_two_contradicts_the_declaration` and `entities_in_an_uncovered_scenario_contribute_to_no_aggregate_field`, same file |
 | a label that names a host is met on that host alone, the name compared ignoring ASCII case, and a host the snapshot lacks leaves the scenario unscored whichever label names it | `an_anchor_on_a_host_starts_from_that_host_alone`, `a_label_on_a_host_is_met_by_that_host_alone` and `a_host_the_snapshot_lacks_leaves_the_scenario_unscored`, same file |
+| a Windows path is found in any case, on every host that has it, by a query and by a label alike, and no other path is; two labels for one in two cases are refused | `a_windows_path_is_found_in_any_case_and_no_other_is` in `aetia-cli/tests/selectors.rs`, `a_windows_path_twice_is_refused_whatever_its_case` in `aetia-eval/src/labels.rs` |
 | all four anchor kinds over a graph built to distinguish the two observation times, and a `descendants` anchor reaching a sibling `why` cannot | `every_anchor_kind_uses_the_observation_time_of_its_own_direction` and `a_descendants_anchor_reaches_a_sibling_that_why_cannot`, same file |
 | `addr:` resolution: with and without a port, malformed rather than unmatched, the address map built once for a run that needs it and never for one that does not | `addr_without_a_port_matches_a_node_by_local_and_by_remote_address`, `addr_with_a_port_does_not_match_the_same_ip_at_another_port`, `a_malformed_addr_selector_is_malformed_not_unmatched`, `the_address_map_is_built_once_for_a_run_with_several_addr_selectors` and `a_run_with_no_addr_selector_never_scans_for_addresses`, same file |
 | the document carries no float, no "precision" outside the methodology block, and neither spelling of the forbidden caption; `methodology` is pinned to exactly three keys; identical inputs serialize identically; an unevaluated scenario contributes nothing to the aggregate and carries no count fields | the test module of `crates/aetia-eval/src/report.rs` |
@@ -2750,7 +2765,8 @@ the future.
 it a selector matches on every host. The name is compared as `--host` compares it,
 ignoring ASCII case, and a node whose host is unknown is on none. One selector on two
 hosts is two labels. The same selector with a host and without one is refused, since the
-second already covers the first.
+second already covers the first. Two spellings of one Windows path are the same selector
+here, and are refused as one listed twice.
 
 **A host the snapshot lacks leaves the scenario unscored,** as an anchor that matches
 nothing does, and the run exits 1. The error names the host and those the snapshot has.
@@ -5979,7 +5995,7 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    `C:\Users\Public\test.tmp` and event 11 gave the same process as
    `c:\Users\Public\test.tmp`. The key folds case and an attribute does not, so the one
    read first, here event 11's, is kept and the other is counted. `path:` finds the
-   file by the kept spelling alone. The real run has one such conflict. It had a
+   file by either (§7). The real run has one such conflict. It had a
    second, a pid, which was two parents with an all-zero GUID merged into one (D.3).
 6. **The reader is tested over files this project wrote.** No real `.evtx` may be
    committed (D.1), so the tests share this project's reading of the format. Its

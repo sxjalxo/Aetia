@@ -239,7 +239,7 @@ pub fn resolve(
     node_override: Option<u32>,
 ) -> Result<Vec<NodeId>, ResolveError> {
     let mut hits: Vec<NodeId> = match sel {
-        Selector::Path(p) => g.nodes_by_path(p).to_vec(),
+        Selector::Path(p) => g.nodes_at_path(p),
         Selector::Pid(p) => g.nodes_by_pid(*p).to_vec(),
         Selector::Uuid(u) => g.node_by_entity(EntityId(*u)).into_iter().collect(),
         Selector::Addr { ip, port } => {

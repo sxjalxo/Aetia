@@ -197,7 +197,7 @@ impl<'g> Resolver<'g> {
             return Err(malformed());
         };
         match scheme {
-            "path" => Ok(g.nodes_by_path(rest).to_vec()),
+            "path" => Ok(g.nodes_at_path(rest)),
             "pid" => {
                 let pid: u32 = rest.parse().map_err(|_| malformed())?;
                 Ok(g.nodes_by_pid(pid).to_vec())

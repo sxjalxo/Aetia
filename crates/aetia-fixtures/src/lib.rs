@@ -583,6 +583,31 @@ pub fn two_hosts() -> Graph {
     two_hosts_builder().freeze(Fidelity::unqualified())
 }
 
+/// Files of Windows and of Linux, each read once by one process. `cmd.exe` is
+/// on two hosts, which spell it differently.
+pub fn windows_and_linux_files() -> Graph {
+    let mut b = GraphBuilder::new("fixture", "windows-and-linux-files");
+    for (i, (host, path)) in [
+        ("alpha", r"C:\Windows\System32\cmd.exe"),
+        ("beta", r"c:\WINDOWS\system32\cmd.exe"),
+        ("alpha", r"\\srv\Share\Plan.txt"),
+        ("alpha", r"C:\Temp\É.txt"),
+        ("alpha", "System"),
+        ("gamma", "/tmp/A"),
+        ("gamma", "/tmp/a"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = i as u64;
+        let mut f = file(0x31 + u128::from(n), path);
+        f.attrs.host = Some(host.into());
+        let reader = process(0x30, 7, "reader", "/bin/reader");
+        push(&mut b, 1_000 + n as i64, EdgeKind::Read, f, reader, n);
+    }
+    b.freeze(Fidelity::unqualified())
+}
+
 pub fn builders() -> Vec<(&'static str, GraphBuilder)> {
     vec![
         ("wget-drop", wget_drop_builder()),
