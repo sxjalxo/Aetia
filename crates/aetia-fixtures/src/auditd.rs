@@ -170,6 +170,53 @@ pub fn auditd_inode_reuse_trace(dir: &Path) -> std::io::Result<PathBuf> {
     )
 }
 
+/// 900 makes `/tmp/old`, which 902 replaces by renaming another file. 901 makes
+/// `/srv/data`, named by an open directory, and 902 deletes it by a name that
+/// cannot be completed; 901 deletes `/srv/gone`, never seen before. 903 fails to
+/// delete a file, makes one on the inode of `/srv/data` and deletes that.
+pub fn auditd_deletion_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(
+        dir,
+        "auditd_deletion.log",
+        &[
+            r#"type=SYSCALL msg=audit(801.000:1): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=241 a3=1b6 ppid=1 pid=900 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(801.000:1): cwd="/home/op""#,
+            r#"type=PATH msg=audit(801.000:1): item=0 name="/tmp/old" inode=9001 dev=08:01 mode=0100644 nametype=CREATE"#,
+            r#"type=SYSCALL msg=audit(802.000:2): arch=c000003e syscall=257 success=yes exit=7 a0=ffffff9c a1=7f0000000100 a2=290000 a3=0 ppid=1 pid=901 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(802.000:2): cwd="/home/op""#,
+            r#"type=PATH msg=audit(802.000:2): item=0 name="/srv" inode=9000 dev=08:01 mode=040755 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(803.000:3): arch=c000003e syscall=257 success=yes exit=8 a0=7 a1=7f0000000100 a2=241 a3=1b6 ppid=1 pid=901 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(803.000:3): cwd="/home/op""#,
+            r#"type=PATH msg=audit(803.000:3): item=0 name="data" inode=9002 dev=08:01 mode=0100644 nametype=CREATE"#,
+            r#"type=SYSCALL msg=audit(804.000:4): arch=c000003e syscall=263 success=yes exit=0 a0=7 a1=7f0000000100 a2=0 a3=0 ppid=1 pid=902 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(804.000:4): cwd="/home/op""#,
+            r#"type=PATH msg=audit(804.000:4): item=0 name="/srv" inode=9000 dev=08:01 mode=040755 nametype=PARENT"#,
+            r#"type=PATH msg=audit(804.000:4): item=1 name="data" inode=9002 dev=08:01 mode=0100644 nametype=DELETE"#,
+            r#"type=SYSCALL msg=audit(805.000:5): arch=c000003e syscall=263 success=yes exit=0 a0=7 a1=7f0000000100 a2=0 a3=0 ppid=1 pid=901 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(805.000:5): cwd="/home/op""#,
+            r#"type=PATH msg=audit(805.000:5): item=0 name="/srv" inode=9000 dev=08:01 mode=040755 nametype=PARENT"#,
+            r#"type=PATH msg=audit(805.000:5): item=1 name="gone" inode=9004 dev=08:01 mode=0100644 nametype=DELETE"#,
+            r#"type=SYSCALL msg=audit(806.000:6): arch=c000003e syscall=82 success=yes exit=0 a0=7f0000000100 a1=7f0000000200 a2=0 a3=0 ppid=1 pid=902 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(806.000:6): cwd="/home/op""#,
+            r#"type=PATH msg=audit(806.000:6): item=0 name="/tmp/" inode=8000 dev=08:01 mode=040755 nametype=PARENT"#,
+            r#"type=PATH msg=audit(806.000:6): item=1 name="/tmp/" inode=8000 dev=08:01 mode=040755 nametype=PARENT"#,
+            r#"type=PATH msg=audit(806.000:6): item=2 name="/tmp/new" inode=9003 dev=08:01 mode=0100644 nametype=DELETE"#,
+            r#"type=PATH msg=audit(806.000:6): item=3 name="/tmp/old" inode=9001 dev=08:01 mode=0100644 nametype=DELETE"#,
+            r#"type=PATH msg=audit(806.000:6): item=4 name="/tmp/old" inode=9003 dev=08:01 mode=0100644 nametype=CREATE"#,
+            r#"type=SYSCALL msg=audit(807.000:7): arch=c000003e syscall=87 success=no exit=-2 a0=7f0000000100 a1=0 a2=0 a3=0 ppid=1 pid=903 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(807.000:7): cwd="/home/op""#,
+            r#"type=PATH msg=audit(807.000:7): item=0 name="/tmp/" inode=8000 dev=08:01 mode=040755 nametype=PARENT"#,
+            r#"type=SYSCALL msg=audit(808.000:8): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=241 a3=1b6 ppid=1 pid=903 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(808.000:8): cwd="/home/op""#,
+            r#"type=PATH msg=audit(808.000:8): item=0 name="/tmp/next" inode=9002 dev=08:01 mode=0100644 nametype=CREATE"#,
+            r#"type=SYSCALL msg=audit(809.000:9): arch=c000003e syscall=87 success=yes exit=0 a0=7f0000000100 a1=0 a2=0 a3=0 ppid=1 pid=903 auid=1000 uid=0 comm="app" exe="/opt/app/app""#,
+            r#"type=CWD msg=audit(809.000:9): cwd="/tmp""#,
+            r#"type=PATH msg=audit(809.000:9): item=0 name="/tmp" inode=8001 dev=08:01 mode=040755 nametype=PARENT"#,
+            r#"type=PATH msg=audit(809.000:9): item=1 name="next" inode=9002 dev=08:01 mode=0100644 nametype=DELETE"#,
+        ],
+    )
+}
+
 /// Pid 700 names its files relative to directories it has open and to where it
 /// runs. It copies a number over a directory's, opens another there, and starts
 /// a program, which closes the one of the two opened with `O_CLOEXEC`.
@@ -487,6 +534,40 @@ mod tests {
         assert_ne!(of("/tmp/old"), of("/tmp/new"));
     }
 
+    #[test]
+    fn a_deleted_or_replaced_file_has_an_edge_from_what_removed_it() {
+        let p = auditd_deletion_trace(&dir("deletion")).expect("trace");
+        let (evs, drops) = read(&p);
+        let of = |kind| -> Vec<_> {
+            let its = evs.iter().filter(move |e| e.kind == kind);
+            its.map(|e| {
+                let path = e.dst.attrs.path.as_deref().expect("a file");
+                (e.src.attrs.pid.expect("a pid"), path, e.dst.id)
+            })
+            .collect()
+        };
+        let (made, gone) = (of(EdgeKind::Create), of(EdgeKind::Delete));
+        let named: Vec<_> = gone.iter().map(|g| (g.0, g.1)).collect();
+        assert_eq!(
+            named,
+            [
+                (902, "data"),
+                (901, "/srv/gone"),
+                (902, "/tmp/old"),
+                (903, "/tmp/next")
+            ]
+        );
+        assert_eq!(made[0].2, gone[2].2, "/tmp/old");
+        assert_eq!(made[1].2, gone[0].2, "/srv/data");
+        assert_eq!(made[2].2, gone[3].2, "/tmp/next");
+        assert_ne!(gone[0].2, gone[3].2, "one inode, two files");
+
+        // The renaming itself is not shown, and the answers of 902 must say so.
+        let lost: Vec<_> = drops.iter().filter(|d| !d.1.is_empty()).collect();
+        assert_eq!(lost.len(), 1, "{lost:?}");
+        assert_eq!(lost[0].0, "syscall 82 renamed a file, which no edge shows");
+    }
+
     type Read = (Vec<Event>, Vec<(String, Vec<Attribution>)>);
 
     fn read(p: &Path) -> Read {
@@ -518,6 +599,7 @@ mod tests {
             auditd_shared_socket_trace,
             auditd_pid_reuse_trace,
             auditd_inode_reuse_trace,
+            auditd_deletion_trace,
         ] {
             let plain = trace(&d).expect("trace");
             let on = |name: &str| {

@@ -28,6 +28,11 @@ snapshots must be rebuilt rather than converted.
   that read the other. A file the log shows being made is now a new node. Five real logs
   held 251 such files and 13 such links. All the links are gone, and 85 of the 96 files that
   `path:` did not find are found. **An auditd snapshot must be built again to have this.**
+- **What deleted a file is shown for auditd.** A deletion gives a `Delete` edge from the
+  process to the file, and so does a rename that replaces one. `descendants` and `impact` of a
+  process list what it deleted. `why` and `ancestors` of a deleted file include what deleted
+  it, unless `--at` names an earlier time. The audit rules must record these calls: the
+  runbook in `docs/design.md` has a new line for it. Three real logs held 143 such files.
 - **A Windows path is found in any case.** Windows logs one file as both
   `C:\Windows\System32\cmd.exe` and `C:\Windows\system32\cmd.exe`, and `path:` found only
   the spelling read first. It can match more files than before, one on each machine that has

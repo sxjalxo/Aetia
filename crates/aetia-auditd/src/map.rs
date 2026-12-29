@@ -10,7 +10,7 @@
 //! offset, and the serial is what traces an edge back to its records.
 
 use crate::group::Group;
-use crate::handles::join;
+use crate::handles::{join, Handles};
 use crate::identity::{Identities, AUID_UNSET};
 use crate::parse::{field, hex_field, u64_field};
 use aetia_model::{Attribution, EdgeKind, EntityRef, Event, NodeKind, Severed, Timestamp};
@@ -34,6 +34,7 @@ const AT_FDCWD: i32 = -100;
 /// The type bits of a PATH record's `mode`, and their value for a directory.
 const S_IFMT: u32 = 0o170_000;
 const S_IFDIR: u32 = 0o040_000;
+const S_IFSOCK: u32 = 0o140_000;
 
 const SYS_OPEN: u64 = 2;
 const SYS_DUP: u64 = 32;
@@ -44,7 +45,10 @@ const SYS_FORK: u64 = 57;
 const SYS_VFORK: u64 = 58;
 const SYS_EXECVE: u64 = 59;
 const SYS_FCNTL: u64 = 72;
+const SYS_RENAME: u64 = 82;
+const SYS_RMDIR: u64 = 84;
 const SYS_CREAT: u64 = 85;
+const SYS_UNLINK: u64 = 87;
 const SYS_SETUID: u64 = 105;
 const SYS_SETGID: u64 = 106;
 const SYS_SETREUID: u64 = 113;
@@ -52,7 +56,10 @@ const SYS_SETREGID: u64 = 114;
 const SYS_SETRESUID: u64 = 117;
 const SYS_SETRESGID: u64 = 119;
 const SYS_OPENAT: u64 = 257;
+const SYS_UNLINKAT: u64 = 263;
+const SYS_RENAMEAT: u64 = 264;
 const SYS_DUP3: u64 = 292;
+const SYS_RENAMEAT2: u64 = 316;
 const SYS_EXECVEAT: u64 = 322;
 const SYS_CLONE3: u64 = 435;
 const SYS_OPENAT2: u64 = 437;
@@ -69,6 +76,13 @@ pub enum Mapped {
     /// it. Carries the entities whose edges are now missing, with the side
     /// each one lost.
     Unsupported {
+        reason: String,
+        touched: Vec<Attribution>,
+    },
+    /// Both: the call did one thing an edge shows and one that none does. Its
+    /// group counts as unsupported.
+    Partly {
+        events: Vec<Event>,
         reason: String,
         touched: Vec<Attribution>,
     },
@@ -268,25 +282,13 @@ fn named_target<'a>(
         _ => return None,
     }
     let target = target_path(g).map(|record| {
-        let given = path_name(record, "name");
-        let full = given
-            .as_deref()
-            .filter(|n| !n.starts_with('/'))
-            .and_then(|n| {
-                // An `int` in a 64-bit register, so only its low half counts.
-                let dirfd = match nr {
-                    SYS_OPENAT | SYS_OPENAT2 | SYS_EXECVEAT => hex_field(sys, "a0")? as u32 as i32,
-                    _ => AT_FDCWD,
-                };
-                if dirfd == AT_FDCWD {
-                    join(&path_name(g.first("CWD")?, "cwd")?, n)
-                } else {
-                    join(handles.directory(pid, dirfd)?, n)
-                }
-            });
+        let from = match nr {
+            SYS_OPENAT | SYS_OPENAT2 | SYS_EXECVEAT => Some("a0"),
+            _ => None,
+        };
         Target {
             record,
-            name: full.or(given),
+            name: full_name(g, sys, record, from, pid, handles),
         }
     });
     if matches!(nr, SYS_EXECVE | SYS_EXECVEAT) {
@@ -309,10 +311,89 @@ fn named_target<'a>(
     target
 }
 
+/// The name in a PATH record, completed where the log says what it starts from:
+/// the open directory in the register `from`, or where the process runs.
+fn full_name(
+    g: &Group,
+    sys: &str,
+    record: &str,
+    from: Option<&str>,
+    pid: u32,
+    handles: &Handles,
+) -> Option<String> {
+    let given = path_name(record, "name")?;
+    if given.starts_with('/') {
+        return Some(given);
+    }
+    let full = || {
+        // An `int` in a 64-bit register, so only its low half counts.
+        let dirfd = match from {
+            Some(reg) => hex_field(sys, reg)? as u32 as i32,
+            None => AT_FDCWD,
+        };
+        if dirfd == AT_FDCWD {
+            join(&path_name(g.first("CWD")?, "cwd")?, &given)
+        } else {
+            join(handles.directory(pid, dirfd)?, &given)
+        }
+    };
+    full().or(Some(given))
+}
+
 fn is_directory(path_rec: &str) -> bool {
+    has_type(path_rec, S_IFDIR)
+}
+
+fn has_type(path_rec: &str, of: u32) -> bool {
     field(path_rec, "mode")
         .and_then(|m| u32::from_str_radix(m, 8).ok())
-        .is_some_and(|m| m & S_IFMT == S_IFDIR)
+        .is_some_and(|m| m & S_IFMT == of)
+}
+
+/// The PATH record of the file that is gone after the call. A rename has one
+/// for the old name of what it moved too, and that file has a `CREATE` record
+/// for its new name.
+fn gone(g: &Group) -> Option<&str> {
+    let key = |r| (field(r, "dev"), field(r, "inode"));
+    let of = |t: &'static str| {
+        g.all("PATH")
+            .filter(move |r| field(r, "nametype") == Some(t))
+    };
+    of("DELETE").find(|&r| !of("CREATE").any(|c| key(c) == key(r)))
+}
+
+/// `from` holds the open directory the name of a deleted file starts from.
+fn map_delete(
+    g: &Group,
+    sys: &str,
+    nr: u64,
+    from: Option<&str>,
+    pid: u32,
+    ids: &mut Identities,
+    ev: &dyn Fn(EdgeKind, EntityRef, EntityRef) -> Event,
+) -> Mapped {
+    let Some(record) = gone(g) else {
+        return unsupported(
+            format!("syscall {nr} has no DELETE PATH record"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    };
+    if is_directory(record) {
+        return gap("deletion of a directory");
+    }
+    // Its node is known by the name programs connect to, not by an inode.
+    if has_type(record, S_IFSOCK) {
+        return unsupported("deletion of a socket", lost(ids, pid, Severed::Outbound));
+    }
+    let Some(name) = full_name(g, sys, record, from, pid, &ids.handles) else {
+        return unsupported(
+            format!("syscall {nr} PATH has no name"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    };
+    let file = file_ref(ids, record, &name);
+    let proc = process_ref(ids, pid);
+    Mapped::Events(vec![ev(EdgeKind::Delete, proc, file)])
 }
 
 enum Sock {
@@ -654,6 +735,26 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
             Mapped::Events(vec![ev(EdgeKind::RunsAsGroup, group, proc)])
         }
         SYS_OPEN | SYS_OPENAT => map_open(target, sys, nr, pid, ids, &ev),
+        SYS_UNLINK => map_delete(g, sys, nr, None, pid, ids, &ev),
+        SYS_UNLINKAT => map_delete(g, sys, nr, Some("a0"), pid, ids, &ev),
+        SYS_RMDIR => gap("deletion of a directory"),
+        SYS_RENAME | SYS_RENAMEAT | SYS_RENAMEAT2 => {
+            // What it replaced had the new name, so its directory too.
+            let from = (nr != SYS_RENAME).then_some("a2");
+            // Without the record of the new name, what it moved looks deleted.
+            let whole = g
+                .all("PATH")
+                .any(|r| field(r, "nametype") == Some("CREATE"));
+            let events = match whole.then(|| map_delete(g, sys, nr, from, pid, ids, &ev)) {
+                Some(Mapped::Events(events)) => events,
+                _ => Vec::new(),
+            };
+            Mapped::Partly {
+                events,
+                reason: format!("syscall {nr} renamed a file, which no edge shows"),
+                touched: lost(ids, pid, Severed::Outbound),
+            }
+        }
         SYS_CONNECT => {
             let Some(saddr) = g.first("SOCKADDR").and_then(|s| field(s, "saddr")) else {
                 return unsupported(
@@ -866,7 +967,9 @@ mod tests {
         match map_group(&group(lines), &mut ids) {
             Mapped::Events(e) => e,
             Mapped::Gap { reason } => panic!("unexpected gap: {reason}"),
-            Mapped::Unsupported { reason, .. } => panic!("unexpected unsupported: {reason}"),
+            Mapped::Unsupported { reason, .. } | Mapped::Partly { reason, .. } => {
+                panic!("unexpected unsupported: {reason}")
+            }
         }
     }
 
@@ -874,7 +977,9 @@ mod tests {
         let mut ids = Identities::new();
         match map_group(&group(lines), &mut ids) {
             Mapped::Events(e) => panic!("expected a drop, got {} events", e.len()),
-            Mapped::Gap { reason } | Mapped::Unsupported { reason, .. } => reason,
+            Mapped::Gap { reason }
+            | Mapped::Unsupported { reason, .. }
+            | Mapped::Partly { reason, .. } => reason,
         }
     }
 
@@ -1150,7 +1255,7 @@ mod tests {
                 reason
             }
             Mapped::Gap { reason } => panic!("a connect is never a gap: {reason}"),
-            Mapped::Events(_) => panic!("expected a drop"),
+            Mapped::Events(_) | Mapped::Partly { .. } => panic!("expected a drop"),
         }
     }
 
@@ -1567,6 +1672,7 @@ mod tests {
                 );
             }
             Mapped::Events(e) => panic!("expected damage, got {} events", e.len()),
+            Mapped::Partly { events, .. } => panic!("expected damage, got {} events", events.len()),
             Mapped::Gap { reason } => panic!("expected damage, got a gap: {reason}"),
         }
     }
@@ -1659,6 +1765,96 @@ mod tests {
         );
     }
 
+    /// Runs one call that names its files, from `/w`.
+    fn call(nr: u32, args: &str, paths: &[&str]) -> (Vec<Event>, String, usize) {
+        let sys = format!("type=SYSCALL msg=audit(5.0:1): arch=c000003e syscall={nr} success=yes exit=0 {args} pid=10 ppid=1");
+        let mut lines = vec![sys, "type=CWD msg=audit(5.0:1): cwd=\"/w\"".to_string()];
+        lines.extend(
+            paths
+                .iter()
+                .map(|p| format!("type=PATH msg=audit(5.0:1): {p}")),
+        );
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        match map_group(&group(&lines), &mut Identities::new()) {
+            Mapped::Events(e) => (e, String::new(), 0),
+            Mapped::Partly {
+                events,
+                reason,
+                touched,
+            } => (events, reason, touched.len()),
+            Mapped::Gap { reason } => (Vec::new(), reason, 0),
+            Mapped::Unsupported { reason, touched } => (Vec::new(), reason, touched.len()),
+        }
+    }
+
+    const OLD: &str = "name=\"old\" inode=8 dev=08:01 mode=0100644 nametype=DELETE";
+
+    #[test]
+    fn a_deletion_is_an_edge_from_the_process_to_the_file() {
+        for (nr, args) in [(87, "a0=7f a2=200"), (263, "a0=ffffff9c a1=7f a2=0")] {
+            let (e, _, _) = call(
+                nr,
+                args,
+                &[
+                    "name=\"/w\" inode=1 dev=08:01 mode=040755 nametype=PARENT",
+                    OLD,
+                ],
+            );
+            assert_eq!(e.len(), 1, "syscall {nr}");
+            assert_eq!(e[0].kind, EdgeKind::Delete);
+            assert_eq!(e[0].src.attrs.pid, Some(10));
+            assert_eq!(e[0].dst.attrs.path.as_deref(), Some("/w/old"));
+        }
+    }
+
+    /// A rename says `DELETE` of the old name too, and that file goes on under
+    /// the new one.
+    #[test]
+    fn a_rename_deletes_only_what_it_replaces() {
+        let from = "name=\"new\" inode=9 dev=08:01 mode=0100644 nametype=DELETE";
+        let to = "name=\"old\" inode=9 dev=08:01 mode=0100644 nametype=CREATE";
+        for (nr, args) in [
+            (82, "a0=7f a1=7f"),
+            (264, "a0=5 a1=7f a2=ffffff9c a3=7f"),
+            (316, "a0=5 a1=7f a2=ffffff9c a3=7f"),
+        ] {
+            let (e, reason, touched) = call(nr, args, &[from, to]);
+            assert!(e.is_empty(), "syscall {nr} replaced nothing");
+            assert_eq!((touched, reason.contains("renamed")), (1, true), "{reason}");
+
+            let (e, reason, touched) = call(nr, args, &[from, OLD, to]);
+            assert_eq!(e.len(), 1, "syscall {nr}");
+            assert_eq!(e[0].kind, EdgeKind::Delete);
+            assert_eq!(e[0].dst.attrs.path.as_deref(), Some("/w/old"));
+            assert_eq!((touched, reason.contains("renamed")), (1, true), "{reason}");
+        }
+        // Without the record of the new name, what it moved looks deleted.
+        let (e, _, _) = call(82, "a0=7f a1=7f", &[from, OLD]);
+        assert!(e.is_empty());
+        // Two files that change places are both still there.
+        let back = "name=\"new\" inode=8 dev=08:01 mode=0100644 nametype=CREATE";
+        let (e, _, _) = call(316, "a0=ffffff9c a2=ffffff9c", &[from, OLD, to, back]);
+        assert!(e.is_empty());
+    }
+
+    #[test]
+    fn a_deletion_that_makes_no_edge_says_why() {
+        let dir = "name=\"d\" inode=8 dev=08:01 mode=040755 nametype=DELETE";
+        let sock = "name=\"s\" inode=8 dev=08:01 mode=0140755 nametype=DELETE";
+        let none = "name=(null) inode=8 dev=08:01 mode=0100644 nametype=DELETE";
+        for (nr, paths, want, lost) in [
+            (263, vec![dir], "deletion of a directory", 0),
+            (84, vec![dir], "deletion of a directory", 0),
+            (87, vec![sock], "deletion of a socket", 1),
+            (87, vec![none], "syscall 87 PATH has no name", 1),
+            (87, vec![], "syscall 87 has no DELETE PATH record", 1),
+        ] {
+            let (e, reason, touched) = call(nr, "a0=ffffff9c a2=0", &paths);
+            assert!(e.is_empty());
+            assert_eq!((reason.as_str(), touched), (want, lost));
+        }
+    }
+
     /// sendto appeared 11 times and is not mapped. An unmapped syscall is an
     /// outbound loss on the caller: whatever it influenced is missing.
     #[test]
@@ -1702,7 +1898,7 @@ mod tests {
         match map_group(&group(lines), &mut ids) {
             Mapped::Unsupported { reason, touched } => (reason, touched, ids),
             Mapped::Gap { reason } => panic!("expected unsupported, got gap: {reason}"),
-            Mapped::Events(_) => panic!("expected a drop"),
+            Mapped::Events(_) | Mapped::Partly { .. } => panic!("expected a drop"),
         }
     }
 
