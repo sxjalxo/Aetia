@@ -243,6 +243,7 @@ const NASTY: &[&[u8]] = &[
     b"\"",
     b"\xff\xfe",
     b"type=EOE msg=audit(",
+    b"../",
 ];
 
 fn damage(rng: &mut Rng, seed: &Seed) -> Vec<u8> {
@@ -498,6 +499,9 @@ fn auditd_seeds() -> Vec<Seed> {
         fixtures::auditd_shared_socket_trace(&dir),
         fixtures::auditd_pid_reuse_trace(&dir),
         fixtures::auditd_false_dependency_trace(&dir),
+        fixtures::auditd_open_directories_trace(&dir),
+        fixtures::auditd_open_directories_trace(&dir)
+            .and_then(|p| fixtures::auditd_on_machines(&p, &["web1", "web2"])),
         fixtures::auditd_clean_trace(&dir)
             .and_then(|p| fixtures::auditd_on_machines(&p, &["web1", "web2"])),
     ]

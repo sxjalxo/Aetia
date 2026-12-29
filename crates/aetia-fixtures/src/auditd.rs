@@ -146,6 +146,49 @@ pub fn auditd_pid_reuse_trace(dir: &Path) -> std::io::Result<PathBuf> {
     )
 }
 
+/// Pid 700 names its files relative to directories it has open and to where it
+/// runs. It copies a number over a directory's, opens another there, and starts
+/// a program, which closes the one of the two opened with `O_CLOEXEC`.
+pub fn auditd_open_directories_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(
+        dir,
+        "auditd_open_directories.log",
+        &[
+            r#"type=SYSCALL msg=audit(601.000:1): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=290000 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(601.000:1): cwd="/home/op""#,
+            r#"type=PATH msg=audit(601.000:1): item=0 name="/srv/app" inode=7001 dev=08:01 mode=040755 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(602.000:2): arch=c000003e syscall=257 success=yes exit=4 a0=3 a1=7f0000000100 a2=90000 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(602.000:2): cwd="/home/op""#,
+            r#"type=PATH msg=audit(602.000:2): item=0 name="conf" inode=7002 dev=08:01 mode=040755 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(603.000:3): arch=c000003e syscall=257 success=yes exit=5 a0=4 a1=7f0000000100 a2=0 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(603.000:3): cwd="/home/op""#,
+            r#"type=PATH msg=audit(603.000:3): item=0 name="main.ini" inode=7003 dev=08:01 mode=0100644 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(604.000:4): arch=c000003e syscall=257 success=yes exit=6 a0=4 a1=7f0000000100 a2=c1 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(604.000:4): cwd="/home/op""#,
+            r#"type=PATH msg=audit(604.000:4): item=0 name="../log/app.log" inode=7004 dev=08:01 mode=0100644 nametype=CREATE"#,
+            r#"type=SYSCALL msg=audit(605.000:5): arch=c000003e syscall=257 success=yes exit=7 a0=ffffff9c a1=7f0000000100 a2=0 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(605.000:5): cwd="/home/op""#,
+            r#"type=PATH msg=audit(605.000:5): item=0 name="notes" inode=7005 dev=08:01 mode=0100644 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(606.000:6): arch=c000003e syscall=32 success=yes exit=4 a0=5 a1=7f0000000100 a2=0 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=SYSCALL msg=audit(607.000:7): arch=c000003e syscall=257 success=yes exit=8 a0=4 a1=7f0000000100 a2=0 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(607.000:7): cwd="/home/op""#,
+            r#"type=PATH msg=audit(607.000:7): item=0 name="copied" inode=7006 dev=08:01 mode=0100644 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(608.000:8): arch=c000003e syscall=257 success=yes exit=4 a0=3 a1=7f0000000100 a2=10000 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(608.000:8): cwd="/home/op""#,
+            r#"type=PATH msg=audit(608.000:8): item=0 name="bin" inode=7007 dev=08:01 mode=040755 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(609.000:9): arch=c000003e syscall=322 success=yes exit=0 a0=4 a1=7f0000000100 a2=0 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(609.000:9): cwd="/home/op""#,
+            r#"type=PATH msg=audit(609.000:9): item=0 name="run" inode=7008 dev=08:01 mode=0100755 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(610.000:10): arch=c000003e syscall=257 success=yes exit=5 a0=4 a1=7f0000000100 a2=0 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(610.000:10): cwd="/home/op""#,
+            r#"type=PATH msg=audit(610.000:10): item=0 name="kept" inode=7009 dev=08:01 mode=0100644 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(611.000:11): arch=c000003e syscall=257 success=yes exit=5 a0=3 a1=7f0000000100 a2=0 a3=0 ppid=1 pid=700 auid=1000 uid=0 comm="app" exe="/srv/app/bin/app""#,
+            r#"type=CWD msg=audit(611.000:11): cwd="/home/op""#,
+            r#"type=PATH msg=audit(611.000:11): item=0 name="closed" inode=7010 dev=08:01 mode=0100644 nametype=NORMAL"#,
+        ],
+    )
+}
+
 /// The log at `trace` as each of `machines` would have written it, `node=`
 /// first on every line, collected into one: a line from each in turn, so that
 /// no event's lines are together.
@@ -289,6 +332,30 @@ mod tests {
         assert_ne!(
             write.dst.id, read.src.id,
             "the payload and the secret are different files"
+        );
+    }
+
+    /// The two short names are the ones the log does not say the place of.
+    #[test]
+    fn the_open_directories_trace_names_files_from_what_is_open() {
+        let p = auditd_open_directories_trace(&dir("open_directories")).expect("trace");
+        let names: Vec<String> = mapped(&p)
+            .0
+            .into_iter()
+            .filter_map(|e| e.src.attrs.path.or(e.dst.attrs.path))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "/srv/app/conf/main.ini",
+                "/srv/app/log/app.log",
+                "/srv/app/log/app.log",
+                "/home/op/notes",
+                "copied",
+                "/srv/app/bin/run",
+                "/srv/app/bin/kept",
+                "closed",
+            ]
         );
     }
 
