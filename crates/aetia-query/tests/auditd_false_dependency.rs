@@ -5,20 +5,25 @@
 //! The auditd adapter synthesises entity ids by hashing, so nodes are looked up
 //! by path, not by id.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use aetia_auditd::{AuditdSource, ADAPTER_VERSION};
 use aetia_graph::{Graph, GraphBuilder};
 use aetia_model::{Fidelity, NodeId, Source, SourceError, Timestamp};
-use aetia_query::{ancestors, default_observation_time, Budgets};
+use aetia_query::{ancestors, default_observation_time, descendants, Budgets};
 
 const WORKER: &str = "/opt/app/worker";
 const PAYLOAD: &str = "/var/tmp/payload";
 const SECRET: &str = "/var/lib/secret";
 const PID: u32 = 300;
 
-/// Drive the adapter into a builder and freeze it.
 fn build_graph() -> Graph {
+    graph_of(aetia_fixtures::auditd_false_dependency_trace)
+}
+
+/// Drive the adapter into a builder and freeze it.
+fn graph_of(trace: fn(&Path) -> std::io::Result<PathBuf>) -> Graph {
     // Unique per call: the tests run in parallel and each removes its own dir.
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
@@ -27,8 +32,7 @@ fn build_graph() -> Graph {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    let trace =
-        aetia_fixtures::auditd_false_dependency_trace(&dir).expect("write the auditd trace");
+    let trace = trace(&dir).expect("write the auditd trace");
 
     let mut source = AuditdSource::open(&trace).expect("open the trace");
     let name = source.name();
@@ -107,4 +111,30 @@ fn the_secret_is_reachable_when_the_bound_is_moved_past_the_read() {
         sg.contains_node(secret),
         "with the bound after the read, the secret IS an ancestor of the process"
     );
+}
+
+/// What was in a deleted file did not reach whoever read the next file to get
+/// its inode.
+#[test]
+fn a_file_that_got_the_inode_of_another_does_not_link_their_programs() {
+    let g = graph_of(aetia_fixtures::auditd_inode_reuse_trace);
+    let one = |nodes: &[NodeId]| {
+        assert_eq!(nodes.len(), 1);
+        nodes[0]
+    };
+    let pid = |pid| one(g.nodes_by_pid(pid));
+    let below = |n| descendants(&g, n, Timestamp(0), Budgets::unlimited());
+
+    let old = below(pid(800));
+    assert!(old.contains_node(one(g.nodes_by_path("/tmp/old"))));
+    assert!(old.contains_node(pid(801)));
+    let new = below(pid(802));
+    assert!(new.contains_node(one(g.nodes_by_path("/tmp/new"))));
+    for later in [803, 804] {
+        assert!(new.contains_node(pid(later)));
+        assert!(
+            !old.contains_node(pid(later)),
+            "{later} never saw the old file"
+        );
+    }
 }

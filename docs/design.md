@@ -5334,10 +5334,19 @@ domain string and the key parts. §12.3 records what that cost.
 |---|---|
 | `Process` | `hash128("proc", pid, generation)` |
 | `File` | `hash128("file", dev, inode)` when a `NORMAL` or `CREATE` `PATH` record carries both — all 35,571 of them on the capture |
+| `File`, made on an inode already seen | `hash128("file", dev, inode, made)`, where `made` counts the files made on it since the first |
 | `File`, fallback | `hash128("path", name)`, over the completed name (below), reported as `path-only files`, which printed **0** on the capture: the only `PATH` records missing `dev`/`inode` are `nametype=UNKNOWN`, and `target_path` never returns one. The count is of DISTINCT file identities issued from a path, not of the times the branch ran — a file named by twenty events is one — and it is the number persisted as `weakly_keyed_entities`. On a capture that took the branch 0 times the two readings coincide at 0, which is why no published figure moved. The 0.5% in C.1 is a count of records, not of file nodes |
 | `NetworkEndpoint` | `hash128("net", addr, port)`, from the decoded hex `saddr` |
 | `User` | `hash128("user", auid)`, excluding the unset sentinel `4294967295` |
 | `Group` | `hash128("group", gid)` |
+
+**An inode is not a file for good.** Linux gives the inode of a deleted file to a new one,
+often the next. So an open that made a file (`O_CREAT`, and `nametype=CREATE`) starts a new
+one if its inode was seen before, and what comes after belongs to that file until another is
+made. Five real logs held 251 files that shared a node with an earlier one, up to 30 in one
+node, and 13 pairs of programs that no file connected were given as connected through one. A
+file made unseen still shares the node of the one before it: the log may not record its
+making, may give it in pieces, or it was made by a call this adapter does not map.
 
 **On a named machine every one of these is hashed again with its name,** as
 `hash128("host", name, id)`, and pid generations are counted for each machine. Nothing
@@ -5598,7 +5607,9 @@ groups: 32236   mapped: 28741   gaps: 2829   damaged: 666   reopened serials: 34
 
 No residue, on either. It yields 5,710 nodes and 29,150 edges across seven edge
 kinds, with `path-only files: 0` and 102 pid generations — the same figures C.1
-records, so the adapter's behaviour on this input has not moved.
+records, so the adapter's behaviour on this input has not moved. (On 2026-12-29 it gave 5,809
+nodes and 29,199 edges: unix sockets have nodes since format 10, and since `auditd-0.3` 94 files
+no longer share the node of an earlier file with the same inode.)
 
 The runbook below is kept because the gate is repeatable and because a reader
 reproducing it needs the rules; it is **not** a statement that the gate is

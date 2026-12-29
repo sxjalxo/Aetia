@@ -22,6 +22,12 @@ snapshots must be rebuilt rather than converted.
   full path.** The short name no longer matches a file whose name was completed.
 - **Two files are no longer one because they have the same relative name.** That happened
   only where the log gives no inode, since the name is then all that identifies a file.
+- **An auditd file is no longer one with an earlier file that had its inode.** Linux gives
+  the inode of a deleted file to a new one, and Aetia took both for one file: an answer gave
+  the first one's name for the second, and linked a program that wrote the one to a program
+  that read the other. A file the log shows being made is now a new node. Five real logs
+  held 251 such files and 13 such links. All the links are gone, and 85 of the 96 files that
+  `path:` did not find are found. **An auditd snapshot must be built again to have this.**
 - **A Windows path is found in any case.** Windows logs one file as both
   `C:\Windows\System32\cmd.exe` and `C:\Windows\system32\cmd.exe`, and `path:` found only
   the spelling read first. It can match more files than before, one on each machine that has
@@ -36,7 +42,7 @@ snapshots must be rebuilt rather than converted.
   their events independently, so another's event 1, 3 or 11 was counted as a damaged Sysmon
   record, and `--strict` refused a sound log that several programs write to.
 - The adapter versions are `auditd-0.3` and `sysmon-0.4`. No schema version moved. A
-  snapshot made before still opens, and must be built again to have full auditd names.
+  snapshot made before still opens, and must be built again to have what is new for auditd.
 
 ## 0.9.1 — 2026-12-29
 

@@ -146,6 +146,30 @@ pub fn auditd_pid_reuse_trace(dir: &Path) -> std::io::Result<PathBuf> {
     )
 }
 
+/// Pid 800 makes `/tmp/old` and 801 reads it. It is gone when 802 makes
+/// `/tmp/new`, which gets its inode; 802 opens that again, 803 reads it and 804
+/// runs it.
+pub fn auditd_inode_reuse_trace(dir: &Path) -> std::io::Result<PathBuf> {
+    write_lines(
+        dir,
+        "auditd_inode_reuse.log",
+        &[
+            r#"type=SYSCALL msg=audit(701.000:1): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=241 a3=1b6 ppid=1 pid=800 auid=1000 uid=0 comm="maker" exe="/opt/app/maker""#,
+            r#"type=PATH msg=audit(701.000:1): item=0 name="/tmp/old" inode=8001 dev=08:01 mode=0100755 nametype=CREATE"#,
+            r#"type=SYSCALL msg=audit(702.000:2): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=0 a3=1b6 ppid=1 pid=801 auid=1000 uid=0 comm="reader" exe="/opt/app/reader""#,
+            r#"type=PATH msg=audit(702.000:2): item=0 name="/tmp/old" inode=8001 dev=08:01 mode=0100755 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(703.000:3): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=241 a3=1b6 ppid=1 pid=802 auid=1000 uid=0 comm="second" exe="/opt/app/second""#,
+            r#"type=PATH msg=audit(703.000:3): item=0 name="/tmp/new" inode=8001 dev=08:01 mode=0100755 nametype=CREATE"#,
+            r#"type=SYSCALL msg=audit(704.000:4): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=441 a3=1b6 ppid=1 pid=802 auid=1000 uid=0 comm="second" exe="/opt/app/second""#,
+            r#"type=PATH msg=audit(704.000:4): item=0 name="/tmp/new" inode=8001 dev=08:01 mode=0100755 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(705.000:5): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=0 a3=1b6 ppid=1 pid=803 auid=1000 uid=0 comm="other" exe="/opt/app/other""#,
+            r#"type=PATH msg=audit(705.000:5): item=0 name="/tmp/new" inode=8001 dev=08:01 mode=0100755 nametype=NORMAL"#,
+            r#"type=SYSCALL msg=audit(706.000:6): arch=c000003e syscall=59 success=yes exit=3 a0=ffffff9c a1=7f0000000100 a2=0 a3=1b6 ppid=1 pid=804 auid=1000 uid=0 comm="new" exe="/opt/app/new""#,
+            r#"type=PATH msg=audit(706.000:6): item=0 name="/tmp/new" inode=8001 dev=08:01 mode=0100755 nametype=NORMAL"#,
+        ],
+    )
+}
+
 /// Pid 700 names its files relative to directories it has open and to where it
 /// runs. It copies a number over a directory's, opens another there, and starts
 /// a program, which closes the one of the two opened with `O_CLOEXEC`.
@@ -439,6 +463,30 @@ mod tests {
         assert_eq!(s.counts().pid_generations, 1);
     }
 
+    /// Linux gives the inode of a deleted file to a new one.
+    #[test]
+    fn a_reused_inode_becomes_a_second_file() {
+        let p = auditd_inode_reuse_trace(&dir("inode_reuse")).expect("trace");
+        let (evs, _) = mapped(&p);
+        let files: Vec<_> = evs
+            .iter()
+            .flat_map(|e| [&e.src, &e.dst])
+            .filter_map(|n| Some((n.attrs.path.as_deref()?, n.id)))
+            .collect();
+        let of = |path| {
+            let mut ids: Vec<_> = files.iter().filter(|f| f.0 == path).map(|f| f.1).collect();
+            assert!(ids.len() > 1, "{path} is used after it is made");
+            ids.dedup();
+            assert_eq!(
+                ids.len(),
+                1,
+                "{path} is one file however often it is opened"
+            );
+            ids[0]
+        };
+        assert_ne!(of("/tmp/old"), of("/tmp/new"));
+    }
+
     type Read = (Vec<Event>, Vec<(String, Vec<Attribution>)>);
 
     fn read(p: &Path) -> Read {
@@ -469,6 +517,7 @@ mod tests {
             auditd_damaged_trace,
             auditd_shared_socket_trace,
             auditd_pid_reuse_trace,
+            auditd_inode_reuse_trace,
         ] {
             let plain = trace(&d).expect("trace");
             let on = |name: &str| {
