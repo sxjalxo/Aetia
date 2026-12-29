@@ -576,9 +576,15 @@ Stated here rather than discovered later.
   an open that made a file, and cannot where the rules did not record that open, where its
   lines come in pieces, or where the file was made by another call, such as `mknod`. An answer
   can then link programs that never used the same file.
-- **The auditd adapter does not show that a file was deleted or renamed.** `unlink`,
-  `rename` and their variants are counted as unsupported. An absent `Delete` edge is no
-  evidence that a file survived, and a renamed file is found only by its first name.
+- **The auditd adapter does not show that a file was renamed.** What renamed it is marked as
+  missing an edge, and the file is found only by its first name. Its deletion then has that
+  name too.
+- **An absent `Delete` edge in an auditd graph is no evidence that a file survived.** The rules
+  may not record deletions: they need the calls `unlink`, `unlinkat`, `rename`, `renameat` and
+  `renameat2`. The deletion of a directory or a socket is only counted.
+- **An auditd file with several names is given as deleted when one of them is.** The log does
+  not say how many names a file has. What deleted one can then be linked to a program that
+  read the file by another. No case was found in three real logs.
 - **An auditd file is found only by the first name the log gave it.** That can be
   `/proc/self/fd/21`, or a second place where the same directory is mounted, such as
   `/run/systemd/mount-rootfs/sys` for `/sys`.

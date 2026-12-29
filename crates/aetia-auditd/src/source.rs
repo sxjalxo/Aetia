@@ -459,26 +459,37 @@ impl AuditdEvents<'_> {
             st.ids.resize_with(g.machine + 1, Identities::new);
         }
         let host = st.grouper.machine(g.machine);
-        let (reason, mut touched) = match map_group(&g, &mut st.ids[g.machine]) {
-            Mapped::Events(mut v) => {
+        let (mut events, drop) = match map_group(&g, &mut st.ids[g.machine]) {
+            Mapped::Events(events) => {
                 st.mapped += 1;
-                if let Some(host) = host {
-                    for e in v.iter_mut().flat_map(|e| [&mut e.src, &mut e.dst]) {
-                        e.id = on_machine(host, e.id);
-                        e.attrs.host = Some(host.clone());
-                    }
-                }
-                self.pending.extend(v.into_iter().map(Ok));
-                return;
+                (events, None)
             }
             Mapped::Gap { reason } => {
                 st.gaps += 1;
-                (reason, Vec::new())
+                (Vec::new(), Some((reason, Vec::new())))
             }
             Mapped::Unsupported { reason, touched } => {
                 st.unsupported += 1;
-                (reason, touched)
+                (Vec::new(), Some((reason, touched)))
             }
+            Mapped::Partly {
+                events,
+                reason,
+                touched,
+            } => {
+                st.unsupported += 1;
+                (events, Some((reason, touched)))
+            }
+        };
+        if let Some(host) = host {
+            for e in events.iter_mut().flat_map(|e| [&mut e.src, &mut e.dst]) {
+                e.id = on_machine(host, e.id);
+                e.attrs.host = Some(host.clone());
+            }
+        }
+        self.pending.extend(events.into_iter().map(Ok));
+        let Some((reason, mut touched)) = drop else {
+            return;
         };
         if let Some(host) = host {
             for t in &mut touched {

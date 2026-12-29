@@ -5417,10 +5417,25 @@ architecture is refused rather than read against this table; a record with no
 | `openat`, `open` | access mode `O_RDONLY` or `O_RDWR`, and the group created nothing | `Read` | file → process |
 | `openat`, `open` | access mode `O_WRONLY` or `O_RDWR` | `Write` | process → file |
 | `openat`, `open` | `O_CREAT` **and** the `PATH` record says `nametype=CREATE` | `Create` | process → file |
+| `unlink`, `unlinkat` | success, a `DELETE` `PATH` record of anything but a directory or a socket | `Delete` | process → file |
+| `rename`, `renameat`, `renameat2` | success, and it replaced a file | `Delete` | process → the replaced file |
 | `connect` | INET family, and success or `EINPROGRESS` | `Connect` | process → endpoint |
 | `setuid`, `setreuid`, `setresuid` | success, and the effective uid is not `-1` | `RunsAs` | user → process |
 | `setgid`, `setregid`, `setresgid` | success, and the effective gid is not `-1` | `RunsAsGroup` | group → process |
 | any record type beginning `USER_` — the capture carries `USER_START` (17), `USER_ACCT` (17), `USER_END` (17), `USER_CMD` (15), `USER_AUTH` (1) | no `SYSCALL` record in the group, `auid` set, and the inner `msg` not a refusal | `RunsAs` | user → process |
+
+**A rename has a `DELETE` record for the old name of what it moved as well,** and that file
+goes on under the new one, which has a `CREATE` record. So the file that is gone is the one
+with a `DELETE` record and no `CREATE` record for its inode. A rename that lost its `CREATE`
+record gives no `Delete` edge, since both files would look deleted. The renaming itself has no edge:
+the process is marked as severed outbound and the group counted as damaged, whether or not it
+gave a `Delete` edge. The deletion of a directory, which has no node, is a gap, `rmdir`
+included. That of a socket is damage: a socket's node is keyed by its name, not its inode.
+
+Checked on three real logs against a script written apart from the adapter: all 143 files that
+were deleted or replaced have their edge, 142 on the right node. The other was made by an
+event whose lines come in pieces, so its node is that of the file before it (C.3). No other
+edge changed.
 
 **The effective id is the identity, for the uid and the gid alike.** `setuid(uid)`
 carries it in `a0`; `setreuid(ruid, euid)` and `setresuid(ruid, euid, suid)`
@@ -5487,7 +5502,7 @@ whatever entities are still known, with a `Severed` direction.
 
 Gaps: a failed syscall (`success=no`, 180 measured, except a `connect` returning
 `EINPROGRESS`); an `O_DIRECTORY` open (2,654, the 2,655 of C.1 less the one
-`O_TMPFILE`); an unset `auid`, where there is no
+`O_TMPFILE`); the deletion of a directory; an unset `auid`, where there is no
 login user to attribute; a `USER_*` record whose inner `msg` carries a refusal
 (`res=failed`), where the authentication was refused so no session existed to
 assert.
@@ -5495,7 +5510,8 @@ assert.
 Damage: a header timestamp outside the representable range; a group with no
 `SYSCALL` record and no `USER_*` record either — **397** on the capture, out of
 the 464 with no `SYSCALL` record at all, the other 67 being `USER_*` records that
-map; an unmapped syscall (`sendto`, 11 occurrences); a `connect`
+map; an unmapped syscall (`sendto`, 11 occurrences); a rename, and the deletion
+of a socket (C.4); a `connect`
 whose sockaddr is neither INET nor a NAMED unix socket — format 10 gave the
 named case a node (§12.2), leaving an autobound or unnamed sockaddr, which has
 no identity to issue, and any other family; an `O_TMPFILE` open (1 measured), which creates and writes an
@@ -5662,7 +5678,10 @@ absent**: `-F dir=` cannot match fd-bearing syscalls, so it produces nothing.
 -a always,exit -F arch=b64 -S clone,clone3,fork,vfork -k aetia_fork
 -a always,exit -F arch=b64 -S connect -k aetia_net
 -a always,exit -F arch=b64 -S openat,open -F success=1 -k aetia_open
+-a always,exit -F arch=b64 -S unlink,unlinkat,rename,renameat,renameat2 -F success=1 -k aetia_file
 ```
+
+The two private captures were made without the last line, so they hold no deletion.
 
 Load with `augenrules --load`, then verify with `auditctl -l`. `-b` in a rules
 file may not take effect — a capture reported `backlog_limit 8192` regardless — so

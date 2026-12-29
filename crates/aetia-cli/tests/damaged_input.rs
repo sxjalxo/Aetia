@@ -500,6 +500,7 @@ fn auditd_seeds() -> Vec<Seed> {
         fixtures::auditd_shared_socket_trace(&dir),
         fixtures::auditd_pid_reuse_trace(&dir),
         fixtures::auditd_inode_reuse_trace(&dir),
+        fixtures::auditd_deletion_trace(&dir),
         fixtures::auditd_false_dependency_trace(&dir),
         fixtures::auditd_open_directories_trace(&dir),
         fixtures::auditd_open_directories_trace(&dir)

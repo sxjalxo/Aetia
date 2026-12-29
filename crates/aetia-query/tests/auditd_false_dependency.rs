@@ -138,3 +138,16 @@ fn a_file_that_got_the_inode_of_another_does_not_link_their_programs() {
         );
     }
 }
+
+/// Asked about the moment before, the deletion is no part of the answer.
+#[test]
+fn what_deleted_a_file_is_an_ancestor_only_once_it_did() {
+    let g = graph_of(aetia_fixtures::auditd_deletion_trace);
+    let old = by_path(&g, "/tmp/old");
+    let (made, removed) = (g.nodes_by_pid(900)[0], g.nodes_by_pid(902)[0]);
+    let above = |at| ancestors(&g, old, at, Budgets::unlimited());
+    let last = default_observation_time(&g, old);
+    assert!(above(last).contains_node(made) && above(last).contains_node(removed));
+    let before = above(Timestamp(last.0 - 1));
+    assert!(before.contains_node(made) && !before.contains_node(removed));
+}
