@@ -578,6 +578,9 @@ Stated here rather than discovered later.
   beside it.** It is the number the record had on its own machine: in the one real log
   tested, of three machines and 3,911 records, 1,298 of the 1,370 numbers are used by more
   than one. `--strict` does not refuse such a log, as it does several files.
+- **A forwarded Sysmon record that also holds the text of its event is untested.** A
+  subscription can ask for that text (`RenderedText`). Two of the three machines tested were
+  set to send it, and no record that arrived had it.
 - **A Sysmon process with an all-zero GUID is linked to nothing else.** Sysmon writes one
   when it cannot tell which process it means. The process may be in the log under its real
   GUID, so an answer that stops at it says it is incomplete. `descendants` of it goes on

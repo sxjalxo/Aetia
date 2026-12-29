@@ -164,5 +164,8 @@ With both corrected, each machine's log was compared with the collected one:
 - **The sender of every inbound record is right.** The 453 were counted by machine and sender
   without the adapter, and the 23 counts agree.
 
+The recording was made a second time, and all 3,920 records of that log were read as well.
+
 It establishes no more than the first run did about recall, and nothing about other versions
-of Windows.
+of Windows. Two of the three machines were set to send each event with its text
+(`RenderedText`). No record of either log holds that text, so one that does is untested.
