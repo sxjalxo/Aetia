@@ -195,8 +195,8 @@ The figures below are from the first build of all 24 files.
   ordinary activity.
 - The absence is weak evidence. An address nothing contacted leaves no record, and
   neither would a misspelt one.
-- A process shows the first program it started. The nginx process that ran `limits`
-  first is shown as `limits`, with the change to nginx as an edge.
+- A process keeps the name of the first program it started, and its line names the last
+  one after it. The nginx process that ran `limits` first reads as `limits`, then nginx.
 
 To repeat it:
 

@@ -1015,7 +1015,7 @@ fn a_group_node_is_described_by_its_gid_and_an_absent_gid_is_unknown_not_zero() 
             .map(NodeId)
             .find(|id| g.node(*id).entity() == EntityId(entity))
             .expect("node present");
-        describe_node(&g, id)
+        describe_node(&g, id, None)
     };
     assert_eq!(label(1), "Group 1000");
     assert_eq!(label(2), "Group 0", "root's group is a value, not absence");

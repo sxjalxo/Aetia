@@ -1555,6 +1555,14 @@ ends in ` on <host>` or ` on unknown host`. With fewer hosts none of this is pri
 since it would say the same on every line. DOT puts the host on a second line of each
 label that has one.
 
+A process that started several programs is named by the first and the last, as in
+`limits -C daemon /usr/local/sbin/nginx, then /usr/local/sbin/nginx`, with
+`, then 1 more` between them when there are three. Starts of one path in a row count
+once. They are read from the graph's `Exec` edges, whether or not the answer
+crossed them. An answer that looks back names none started after its time, and
+`impact`, `descendants` and `path` name them all. Two starts at one instant are in
+the order of their records. DOT labels read the same.
+
 The `verified:` line is printed by every answer. Under `--verify` it reads
 `verified: every section checksum matches`. DOT carries the same sentence as a
 comment, JSON and GraphML a boolean.
@@ -1603,7 +1611,7 @@ which is how they are shown here:
       "severed": []
     }
   ],
-  "schema_version": 7
+  "schema_version": 8
 }
 ```
 
@@ -1631,6 +1639,12 @@ recorded no manifest, which is a different statement from the key being absent.
 
 **`query.host` is the `--host` given**, or `null`, and `nodes[].host` is each node's
 own, or `null` where the log does not say.
+
+**`nodes[].programs` is every program a process started**, oldest first, each a
+`path` and a `ts`. `path` is `null` where the log names no file. The list is empty
+for a node that is no process, and never `null`. It is bounded by the time asked
+about as the text is, and starts of one path in a row are each listed. `cmdline` and
+`exe_path` hold the first program read and say nothing of the others.
 
 **It is not the same fact as `results[].result.complete`.** That describes the
 walk: whether this answer stopped somewhere it should not. `provenance` describes
@@ -1742,17 +1756,18 @@ adapter’s reticence as the input’s completeness, and on real data the gap is
 wide: over 20,000 CADETS records, 9,423 of 9,549 unsupported events named
 nothing, so 35 severed nodes spoke for 126 drops. The
 other JSON documents version independently: the query document above, now at
-`schema_version` 7 (2 when it gained its own `provenance` block, 3 when
+`schema_version` 8 (2 when it gained its own `provenance` block, 3 when
 `edges[].source_offset` became the array `edges[].source_offsets`, which is the
 list of every record behind the edge, 4 when `provenance` gained `deduped`, 5
 when `provenance` gained `drops_naming_nothing` and `nodes[]` gained `gid` —
 two changes that each move this version, taken together so it moves once, 6
-when `provenance` gained `verified`, 7 when `query` and `nodes[]` gained `host`),
+when `provenance` gained `verified`, 7 when `query` and `nodes[]` gained `host`,
+8 when `nodes[]` gained `programs`),
 `aetia bench --out`, now at **3** (2 → 3 when the benchmark could measure
-telemetry already on disk), and `aetia eval --out`, now at **3** (1 → 2
+telemetry already on disk), and `aetia eval --out`, now at **4** (1 → 2
 when a scenario gained the two coverage statuses and the aggregate the two
 counts that go with them, §9; 2 → 3 when the evaluation document recorded the
-bound every closure ran under). Adding the manifest here touched none of them, adding
+bound every closure ran under; 3 → 4 when a label could name its host). Adding the manifest here touched none of them, adding
 `deduped` to the snapshot moved the first two for their own reasons and left
 bench alone, and
 the four versions must never be moved together — they are separate contracts

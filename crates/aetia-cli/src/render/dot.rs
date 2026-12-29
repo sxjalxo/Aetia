@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use aetia_graph::Graph;
-use aetia_model::NodeId;
+use aetia_model::{NodeId, Timestamp};
 use aetia_query::{PathAnswer, Subgraph};
 
+use crate::query_cmd::QueryKind;
 use crate::render::json::reason_name;
 use crate::render::text::describe_node;
 use crate::render::{
@@ -16,8 +17,8 @@ fn escape(s: &str) -> String {
 }
 
 /// A node's label: what it is, and on a second line the host it is on, if known.
-fn node_label(g: &Graph, id: NodeId) -> String {
-    let what = escape(&describe_node(g, id));
+fn node_label(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
+    let what = escape(&describe_node(g, id, until));
     match g.node(id).host() {
         Some(host) => format!("{what}\\non {}", escape(host)),
         None => what,
@@ -32,7 +33,7 @@ fn verification_comment(g: &Graph) -> String {
 
 /// Graphviz output for eyeballing a result. No stability guarantee: this is a
 /// picture, not an interface.
-pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
+pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph, kind: QueryKind) -> String {
     let mut out = String::from("digraph aetia {\n  rankdir=TB;\n  node [shape=box];\n");
     out.push_str(&verification_comment(g));
     // Name every cause: an answer can be truncated, severed, or both.
@@ -90,7 +91,7 @@ pub fn render_dot_subgraph(g: &Graph, sg: &Subgraph) -> String {
         out.push_str(&format!(
             "  n{} [label=\"{}\"{}];\n",
             n.0,
-            node_label(g, *n),
+            node_label(g, *n, kind.until(sg.at)),
             role
         ));
     }
@@ -174,7 +175,7 @@ pub fn render_dot_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         out.push_str(&format!(
             "  n{} [label=\"{}\"{}];\n",
             n.0,
-            node_label(g, *n),
+            node_label(g, *n, None),
             role
         ));
     }

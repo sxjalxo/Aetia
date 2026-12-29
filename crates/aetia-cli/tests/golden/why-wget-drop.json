@@ -76,6 +76,7 @@
           "path": null,
           "pid": null,
           "ppid": null,
+          "programs": [],
           "remote_addr": "81.49.200.166",
           "remote_port": 80,
           "uid": null,
@@ -96,6 +97,7 @@
           "path": null,
           "pid": 4721,
           "ppid": null,
+          "programs": [],
           "remote_addr": null,
           "remote_port": null,
           "uid": null,
@@ -116,6 +118,7 @@
           "path": null,
           "pid": 4988,
           "ppid": null,
+          "programs": [],
           "remote_addr": null,
           "remote_port": null,
           "uid": null,
@@ -136,6 +139,7 @@
           "path": null,
           "pid": 4991,
           "ppid": null,
+          "programs": [],
           "remote_addr": null,
           "remote_port": null,
           "uid": null,
@@ -156,6 +160,7 @@
           "path": "/tmp/vUgefal",
           "pid": null,
           "ppid": null,
+          "programs": [],
           "remote_addr": null,
           "remote_port": null,
           "uid": null,
@@ -182,5 +187,5 @@
       "truncated_at": []
     }
   ],
-  "schema_version": 7
+  "schema_version": 8
 }

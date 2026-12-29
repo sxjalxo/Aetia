@@ -693,12 +693,16 @@ Stated here rather than discovered later.
   only.
 - **An anchor cannot say when.** A label file selects by path, address, pid or UUID,
   on one host or on all, and every match is scored whatever its time.
-- **A process shows the first program it started, whatever the time asked about.**
-  A CDM process that ran `sh -c atrun` and then became `atrun` is shown as the
-  first, in an answer about either. Each later value is counted as an attribute
-  conflict, and each program is its own `Exec` edge with its own time. One that
-  started nothing shows the bare name its events give, such as `nginx`, and one
-  that never acted shows `(unknown)`.
+- **A process keeps the name of the first program it started.** A CDM process that
+  ran `sh -c atrun` and then became `atrun` reads `sh -c atrun, then
+  /usr/libexec/atrun`: text and DOT put the last program it had started by the
+  time asked about after the first, and JSON lists all of them in `programs`. Only
+  the first keeps its command line. The later ones are known by path alone, which
+  for an auditd script is the script and not its interpreter. `cmdline` and
+  `exe_path` stay those of the first, in GraphML too, which has no list, and each
+  later value is counted as an attribute conflict. A process that started nothing
+  shows the bare name its events give, such as `nginx`, and one that never acted
+  shows `(unknown)`.
 - **CDM group membership is unread, not unrepresentable.** `Principal` in
   `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
   CADETS adapter reads none of it, so a `Group` node is only ever created by

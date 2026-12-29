@@ -38,6 +38,12 @@ impl QueryKind {
     fn is_forward(&self) -> bool {
         matches!(self, QueryKind::Descendants | QueryKind::Impact)
     }
+
+    /// The last instant an answer asked about `at` may tell of. One that looks
+    /// back ends there. One that looks forward has no end.
+    pub(crate) fn until(&self, at: Timestamp) -> Option<Timestamp> {
+        (!self.is_forward()).then_some(at)
+    }
 }
 
 impl From<BudgetArgs> for Budgets {
@@ -144,7 +150,7 @@ fn closure_answer(
                 rendered.push_str(&render_text_subgraph(g, &sg, kind, selector, matched))
             }
             Format::Json => json_results.push(subgraph_json(g, &sg, kind, selector, host)),
-            Format::Dot => rendered.push_str(&render_dot_subgraph(g, &sg)),
+            Format::Dot => rendered.push_str(&render_dot_subgraph(g, &sg, kind)),
             Format::Graphml => {
                 let index = graphml_graphs.len();
                 graphml_graphs.push(graphml_subgraph(

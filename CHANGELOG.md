@@ -58,6 +58,15 @@ snapshots must be rebuilt rather than converted.
   with `selector` and `host` where they held strings. `host` is `null` where the label file
   names none. A library caller finds the same in `Anchor`, `Entity`, `AnchorRecord` and
   `Counts`, and `LoadError` and `SelectorError` have new variants.
+- **A process that ran several programs is no longer shown as the first alone.** One that
+  started `sh -c atrun` and became `atrun` reads `sh -c atrun, then /usr/libexec/atrun`, in
+  text and in DOT. With more than two, the line gives the first, a count and the last. An
+  answer that looks back from a time names no program started after it. On E3 this is 1,779
+  processes. Snapshots do not change and need no rebuild.
+- **The query JSON version goes from 7 to 8.** Each node has `programs`, a list of the `path`
+  and `ts` of every program the process started. It is empty for any other kind of node.
+  `cmdline` and `exe_path` are still the first program's. GraphML does not change. In the
+  library, `describe_node` takes the time to stop at, and `render_dot_subgraph` the query kind.
 
 No other schema version moved. Only a snapshot of an auditd log with `node=` lines needs
 rebuilding.
