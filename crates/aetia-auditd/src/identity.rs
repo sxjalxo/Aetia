@@ -40,6 +40,10 @@ pub fn on_machine(name: &str, id: EntityId) -> EntityId {
     EntityId(hash128("host", &[name.as_bytes(), &id.0.to_be_bytes()]))
 }
 
+fn first_on_inode(dev: &str, inode: u64) -> EntityId {
+    EntityId(hash128("file", &[dev.as_bytes(), &inode.to_be_bytes()]))
+}
+
 /// Process identity is `(pid, generation)`. Generations are a mitigation for
 /// pid reuse, not a cure: a reused pid whose creation was never observed stays
 /// collapsed, and `exe` cannot detect it because a process legitimately changes
@@ -52,6 +56,9 @@ pub struct Identities {
     pub(crate) handles: Handles,
     generation: HashMap<u32, u32>,
     seen: HashSet<u32>,
+    /// The inodes seen, by the identity of the first file each had, with how
+    /// many files were made on it since.
+    inodes: HashMap<EntityId, u32>,
     /// Weakly keyed ids already ISSUED, so a second reference to one adds
     /// nothing. Counting fallback-branch executions instead would count a file
     /// once per event that named it, which measures identity reuse rather
@@ -97,9 +104,29 @@ impl Identities {
         self.seen.insert(child);
     }
 
+    /// A file was made on this inode. Linux gives the inode of a deleted file
+    /// to a new one, so what had it before is another file.
+    pub fn note_created(&mut self, dev: Option<&str>, inode: Option<u64>) {
+        if let (Some(d), Some(i)) = (dev, inode) {
+            if let Some(made) = self.inodes.get_mut(&first_on_inode(d, i)) {
+                *made += 1;
+            }
+        }
+    }
+
+    /// The file that has this inode now.
     pub fn file(&mut self, dev: Option<&str>, inode: Option<u64>, name: &str) -> EntityId {
         match (dev, inode) {
-            (Some(d), Some(i)) => EntityId(hash128("file", &[d.as_bytes(), &i.to_be_bytes()])),
+            (Some(d), Some(i)) => {
+                let first = first_on_inode(d, i);
+                match *self.inodes.entry(first).or_insert(0) {
+                    0 => first,
+                    made => EntityId(hash128(
+                        "file",
+                        &[d.as_bytes(), &i.to_be_bytes(), &made.to_be_bytes()],
+                    )),
+                }
+            }
             _ => {
                 // 0.5% of real PATH records lack these: 172 of 36,167, and all
                 // 172 are nametype=UNKNOWN. `target_path` accepts only NORMAL
@@ -231,6 +258,24 @@ mod tests {
         assert_eq!(a, same, "one inode is one file whatever it is called");
         assert_ne!(a, other, "a different inode is a different file");
         assert_eq!(ids.weakly_keyed_entities(), 0);
+    }
+
+    #[test]
+    fn an_inode_is_another_file_once_one_is_made_on_it() {
+        let mut ids = Identities::new();
+        let key = (Some("08:01"), Some(7));
+        ids.note_created(key.0, key.1);
+        let a = ids.file(key.0, key.1, "/tmp/a");
+        assert_eq!(a, first_on_inode("08:01", 7), "nothing had it before");
+        ids.note_created(key.0, key.1);
+        let b = ids.file(key.0, key.1, "/tmp/a");
+        assert_ne!(a, b, "even under the same name");
+        assert_eq!(ids.file(key.0, key.1, "/tmp/b"), b);
+        ids.note_created(key.0, key.1);
+        let c = ids.file(key.0, key.1, "/tmp/a");
+        assert!(c != a && c != b);
+        let other = ids.file(Some("08:02"), Some(7), "/tmp/a");
+        assert_eq!(other, first_on_inode("08:02", 7));
     }
 
     /// The invariant: DISTINCT issued identities, not fallback-branch

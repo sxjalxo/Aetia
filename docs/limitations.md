@@ -571,6 +571,14 @@ Stated here rather than discovered later.
   does not say so,** by `dup` or by being passed to another program, or where a process id
   was used again unseen. No case was found in the three logs, by comparing with the full
   names other events gave the same files.
+- **Two auditd files can still share a node if the log does not show the second being
+  made.** Linux gives the inode of a deleted file to a new one. Aetia starts a new node at
+  an open that made a file, and cannot where the rules did not record that open, where its
+  lines come in pieces, or where the file was made by another call, such as `mknod`. An answer
+  can then link programs that never used the same file.
+- **The auditd adapter does not show that a file was deleted or renamed.** `unlink`,
+  `rename` and their variants are counted as unsupported. An absent `Delete` edge is no
+  evidence that a file survived, and a renamed file is found only by its first name.
 - **An auditd file is found only by the first name the log gave it.** That can be
   `/proc/self/fd/21`, or a second place where the same directory is mounted, such as
   `/run/systemd/mount-rootfs/sys` for `/sys`.

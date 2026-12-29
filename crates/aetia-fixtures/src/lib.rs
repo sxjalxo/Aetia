@@ -13,8 +13,8 @@ use aetia_model::{
 pub mod auditd;
 pub use auditd::{
     auditd_clean_enriched_trace, auditd_clean_trace, auditd_damaged_trace,
-    auditd_false_dependency_trace, auditd_on_machines, auditd_open_directories_trace,
-    auditd_pid_reuse_trace, auditd_shared_socket_trace,
+    auditd_false_dependency_trace, auditd_inode_reuse_trace, auditd_on_machines,
+    auditd_open_directories_trace, auditd_pid_reuse_trace, auditd_shared_socket_trace,
 };
 pub mod synthetic;
 pub mod sysmon;

@@ -776,6 +776,18 @@ fn map_open(
             lost(ids, pid, side),
         );
     };
+    // Create only when the PATH record says the file was created. O_CREAT on
+    // an existing file is nametype=NORMAL and creates nothing: of 411 measured
+    // O_CREAT opens only 295 had a CREATE record, so gating on the flag alone
+    // would invent 116 false Create edges. 295 is also the graph's own Create
+    // edge count on that capture, which is the check. (Measured on
+    // serial-MERGED groups the ratio reads 308 and 103, a basis this adapter
+    // does not use -- see C.1. And the 321 CREATE PATH records seen across ALL
+    // syscalls answer a different question and are not this ratio either.)
+    let created = flags & O_CREAT != 0 && field(record, "nametype") == Some("CREATE");
+    if created {
+        ids.note_created(field(record, "dev"), u64_field(record, "inode"));
+    }
     let Some(name) = name else {
         return unsupported(
             format!("open syscall {nr} PATH has no name"),
@@ -787,15 +799,6 @@ fn map_open(
     let file = file_ref(ids, record, &name);
     let proc = process_ref(ids, pid);
     let mut out = Vec::new();
-    // Create only when the PATH record says the file was created. O_CREAT on
-    // an existing file is nametype=NORMAL and creates nothing: of 411 measured
-    // O_CREAT opens only 295 had a CREATE record, so gating on the flag alone
-    // would invent 116 false Create edges. 295 is also the graph's own Create
-    // edge count on that capture, which is the check. (Measured on
-    // serial-MERGED groups the ratio reads 308 and 103, a basis this adapter
-    // does not use -- see C.1. And the 321 CREATE PATH records seen across ALL
-    // syscalls answer a different question and are not this ratio either.)
-    let created = flags & O_CREAT != 0 && field(record, "nametype") == Some("CREATE");
     if created {
         out.push(ev(EdgeKind::Create, proc.clone(), file.clone()));
     }
@@ -978,6 +981,26 @@ mod tests {
         };
         assert_eq!(e.len(), 2);
         assert_eq!(ids.weakly_keyed_entities(), 1);
+    }
+
+    /// The file is new whether or not it can be shown.
+    #[test]
+    fn a_file_made_without_a_name_still_ends_the_one_that_had_its_inode() {
+        let mut ids = Identities::new();
+        let mut open = |a2, name, nametype| {
+            let g = group(&[
+                &format!("type=SYSCALL msg=audit(5.0:1): syscall=257 success=yes a2={a2} pid=10 ppid=1"),
+                &format!("type=PATH msg=audit(5.0:1): item=0 name={name} inode=9 dev=08:01 nametype={nametype}"),
+            ]);
+            match map_group(&g, &mut ids) {
+                Mapped::Events(e) => Some(e[0].src.id),
+                _ => None,
+            }
+        };
+        let before = open("0", "\"/tmp/a\"", "NORMAL").expect("read");
+        assert_eq!(open("c1", "(null)", "CREATE"), None);
+        let after = open("0", "\"/tmp/b\"", "NORMAL").expect("read");
+        assert_ne!(before, after);
     }
 
     /// 2,655 real opens had O_DIRECTORY. A directory is not a File node here,
