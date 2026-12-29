@@ -207,7 +207,9 @@ frontier, severed frontier), one `<edge>` per stored edge with its
 `source_offsets`, and the answer's `complete` flag and truncation reason. A
 graph, node or edge whose own data XML 1.0 could not hold carries
 `unrepresentable_keys`, giving `key=count` per altered attribute; those counts
-sum to the document-wide `unrepresentable_chars`. Two
+sum to the document-wide `unrepresentable_chars`. A file that had several names has them
+in `names`, and a process the programs it started in `programs`, each as the JSON text of
+the list that `--format json` gives. Two
 things to know before drawing it: the edge set is the traversal tree plus the
 edges it crossed, **not** the induced subgraph on the nodes, and a character XML
 cannot hold is replaced and counted in `d_unrepresentable_chars`. Node ids are

@@ -27,8 +27,11 @@ snapshots must be rebuilt rather than converted.
   found by both names, where nine were before.
 - **A second name of a file is no longer an attribute conflict.** Nearly every conflict counted
   in real logs was one. `aetia inspect` has a `file names:` line instead.
-- **Two documents changed.** The query JSON is version 9: every node has `names`. The
-  inspect JSON is version 10: it has `file_names`.
+- **GraphML has every name of a file and every program of a process.** It had the first of
+  each. The new node keys `names` and `programs` hold the lists of the query JSON, as JSON
+  text. The other keys did not change.
+- **Three documents changed.** The query JSON is version 9: every node has `names`. The
+  inspect JSON is version 10: it has `file_names`. The GraphML export is version 6.
 - **An auditd file is found by its full path.** A program often names a file relative to
   its working directory, or to a directory it has open, and the graph kept that name. So
   `path:/home/op/w/count` found nothing and `path:count` did. The name is now completed where

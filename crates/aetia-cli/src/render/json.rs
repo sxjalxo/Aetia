@@ -40,17 +40,33 @@ pub(crate) fn severance_direction(v: &aetia_graph::NodeView<'_>) -> &'static str
     }
 }
 
+/// Every program a process started. Empty for any other kind.
+pub(crate) fn programs_json(
+    g: &Graph,
+    id: aetia_model::NodeId,
+    until: Option<Timestamp>,
+) -> Vec<serde_json::Value> {
+    program_starts(g, id, until)
+        .iter()
+        .map(|p| serde_json::json!({ "path": p.path, "ts": format_rfc3339(p.ts) }))
+        .collect()
+}
+
+/// Every name of a file that had several.
+pub(crate) fn names_json(
+    g: &Graph,
+    id: aetia_model::NodeId,
+    until: Option<Timestamp>,
+) -> Vec<serde_json::Value> {
+    file_names(g, id, until)
+        .iter()
+        .map(|n| serde_json::json!({ "path": n.path, "ts": format_rfc3339(n.ts) }))
+        .collect()
+}
+
 /// `until` bounds `programs` and `names` alone, as `QueryKind::until` says.
 fn node_json(g: &Graph, id: aetia_model::NodeId, until: Option<Timestamp>) -> serde_json::Value {
     let n = g.node(id);
-    let programs: Vec<_> = program_starts(g, id, until)
-        .iter()
-        .map(|p| serde_json::json!({ "path": p.path, "ts": format_rfc3339(p.ts) }))
-        .collect();
-    let names: Vec<_> = file_names(g, id, until)
-        .iter()
-        .map(|n| serde_json::json!({ "path": n.path, "ts": format_rfc3339(n.ts) }))
-        .collect();
     serde_json::json!({
         "id": id.0,
         "entity": format!("{:032x}", n.entity().0),
@@ -64,7 +80,7 @@ fn node_json(g: &Graph, id: aetia_model::NodeId, until: Option<Timestamp>) -> se
         "path": n.path(),
         // Every name of a file that had several, where `path` is the first one
         // read. An empty list, never null, for a file of one name.
-        "names": names,
+        "names": names_json(g, id, until),
         // `Group`'s only attribute, and the one typed attribute the text and
         // dot renderers showed while this document did not: the same query
         // read differently by format. Added with the severance bound below,
@@ -74,7 +90,7 @@ fn node_json(g: &Graph, id: aetia_model::NodeId, until: Option<Timestamp>) -> se
         "exe_path": n.exe_path(),
         // Every program the process started, where the two above are only the
         // first one read. An empty list, never null, for any other kind.
-        "programs": programs,
+        "programs": programs_json(g, id, until),
         "username": n.username(),
         "local_addr": n.local_addr(),
         "local_port": n.local_port(),
