@@ -1,8 +1,10 @@
-# The Sysmon corpus run
+# The Sysmon runs
 
 The adapter is documented in `design.md` Appendix D. This is the record of the
-one run it has had against real Sysmon data: what was run, what came out, and
-what that does and does not establish.
+two runs it has had against real Sysmon data: what was run, what came out, and
+what that does and does not establish. The first is one file of a public corpus.
+The second, [three machines that forward to one](#three-machines-that-forward-to-one),
+is at the end.
 
 ## The input
 
@@ -126,8 +128,44 @@ are not one.
 
 Beyond that, the following were not exercised by this run:
 
-- **The `Accept` path.** No inbound connection record was available. See
-  Appendix D, limit 2.
+- **The `Accept` path.** The file has no inbound connection record. The second run has.
 - **The `SystemTime` fallback.** Every record had a usable `UtcTime`.
 - **Events 1, 3 and 11 at volume.** Fifty records is a parse check, not a load.
 - **Anything about performance.** No timing was taken and none is claimed.
+
+## Three machines that forward to one
+
+Three virtual machines with Windows Server 2022 were set up for this, each running Sysmon.
+Windows Event Forwarding collected the events of all three in the `ForwardedEvents` log of
+one. They ran programs, wrote files, copied them to each other and opened connections, and
+one was restarted partway. No attack was made. The log is not committed.
+
+    nodes: 2469   edges: 3878
+    edge kinds: Exec 616   Spawn 616   Create 1196   Connect 389   Accept 453   RunsAs 616
+    records read: 3911   unreadable: 0
+    events seen: 5143   mapped: 3886   dropped: 0   malformed: 0   unsupported: 1257
+    hosts: 3 (app01: 789 nodes, db01: 874 nodes, wec01: 806 nodes)
+
+It found two faults, both in 0.9.0 and earlier:
+
+- **Nothing in a forwarded log was read.** Every value in one is text, and the event number
+  had to be a number, so the build called all 3,911 records malformed, gave an empty graph
+  and exited 0.
+- **The sender of what came in by UDP was wrong.** Sysmon gives the peer of an inbound TCP
+  connection as the source, and of an inbound UDP one as the destination. Both were read
+  from the source, which for UDP is the receiver or a group address: 144 of the 453 inbound
+  records.
+
+With both corrected, each machine's log was compared with the collected one:
+
+- **All 3,893 records in the machines' own logs are in it** and are the same.
+- **54 answers, 18 for each machine, are those of its own log.** They were `why` and `impact` of
+  files, programs and addresses that all three have, up to the end of its own log.
+- **The sender of every inbound record is right.** The 453 were counted by machine and sender
+  without the adapter, and the 23 counts agree.
+
+The recording was made a second time, and all 3,920 records of that log were read as well.
+
+It establishes no more than the first run did about recall, and nothing about other versions
+of Windows. Two of the three machines were set to send each event with its text
+(`RenderedText`). No record of either log holds that text, so one that does is untested.

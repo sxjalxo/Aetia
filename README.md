@@ -15,7 +15,7 @@ Aetia is **not** an attack detector. It is the layer underneath one — a
 dependable, reusable way to construct and query security provenance, so that
 tools built on top can argue about detection instead of about plumbing.
 
-**Status: 0.9.0 is the latest release.** The model, the graph, the query engine, three
+**Status: 0.9.1 is the latest release.** The model, the graph, the query engine, three
 adapters — a DARPA Transparent Computing CDM18 and CDM20 reader, a Linux auditd
 reader and a Windows Sysmon reader over `.evtx` files — and the CLI all exist and
 are tested. CDM20 has been run over 24 of the 122 files of E5 CADETS, which hold both
@@ -46,7 +46,7 @@ files, 3.17 GB, read as one logical trace.
 | Build time | 1m41s default, 1m42s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,850 mapped events/sec, 30.0 MB/s, 1,333.5 MiB peak RSS (pre-collapse) |
 | `why` over 21,327 nodes | 278 ms end to end as text on a default build with no depth budget, median of ten, 1.5x faster than with no collapse |
-| Tests | 1,293, debug and release, gated in CI |
+| Tests | 1,297, debug and release, gated in CI |
 
 The build and ingest timings were taken on 2026-12-27, after 0.6.0, and the `why`
 on 2026-12-28, on the machine named in
@@ -131,7 +131,7 @@ lists them, an answer says which one each node is on, and `--host` picks one to 
 | [Using Aetia](docs/usage.md) | The commands, what each one does, and the crate layout |
 | [The real-dataset run](docs/e3-run.md) | The E3 CADETS figures and the edge-deduplication measurement |
 | [The E5 run](docs/e5-run.md) | Real CDM20 through the reader: the assumptions it disproved, and both CADETS attacks evaluated |
-| [The Sysmon run](docs/sysmon-run.md) | One real Sysmon file through the adapter: parsing and mapping checked, with no recall or precision figure and why |
+| [The Sysmon runs](docs/sysmon-run.md) | One real Sysmon file, and one that three machines forwarded to, through the adapter: parsing and mapping checked, with no recall or precision figure and why |
 | [Limitations](docs/limitations.md) | What has not been built, and what the published figures cannot be read as |
 | [docs/design.md](docs/design.md) | The specification |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | The five gates, the house rules, and how to open a pull request |

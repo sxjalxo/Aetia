@@ -10,14 +10,14 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aetia-auditd"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-model",
 ]
 
 [[package]]
 name = "aetia-bench"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-cadets",
  "aetia-fixtures",
@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-cadets"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-fixtures",
  "aetia-model",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-cli"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-auditd",
  "aetia-bench",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-eval"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-bench",
  "aetia-fixtures",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-fixtures"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-auditd",
  "aetia-cadets",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-graph"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-model",
  "bytemuck",
@@ -102,14 +102,14 @@ dependencies = [
 
 [[package]]
 name = "aetia-json"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "aetia-model"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "bytemuck",
  "thiserror",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-query"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-auditd",
  "aetia-fixtures",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "aetia-sysmon"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aetia-fixtures",
  "aetia-model",

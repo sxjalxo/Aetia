@@ -60,11 +60,22 @@ const CHUNK_HEADER: usize = 512;
 /// Write `records` as one log, numbered from 1, starting a new chunk whenever
 /// the next record does not fit. Panics if one alone does not.
 pub fn write_evtx(path: &Path, records: &[Record]) -> std::io::Result<()> {
-    let mut chunks = vec![Chunk::new(1)];
+    write(path, records, false)
+}
+
+/// As `write_evtx`, with the event and record numbers as text. That is how they
+/// lie in the log of a machine that others forward to, so its fields should be
+/// `Text` too.
+pub fn write_forwarded_evtx(path: &Path, records: &[Record]) -> std::io::Result<()> {
+    write(path, records, true)
+}
+
+fn write(path: &Path, records: &[Record], forwarded: bool) -> std::io::Result<()> {
+    let mut chunks = vec![Chunk::new(1, forwarded)];
     for (i, r) in records.iter().enumerate() {
         let id = i as u64 + 1;
         if !chunks.last_mut().expect("one").push(id, r) {
-            let mut fresh = Chunk::new(id);
+            let mut fresh = Chunk::new(id, forwarded);
             assert!(fresh.push(id, r), "record {id} does not fit in a chunk");
             chunks.push(fresh);
         }
@@ -99,6 +110,7 @@ type Shape = (bool, Vec<(String, u8, usize)>);
 
 struct Chunk {
     buf: Vec<u8>,
+    forwarded: bool,
     first: u64,
     last: u64,
     last_at: usize,
@@ -108,9 +120,10 @@ struct Chunk {
 }
 
 impl Chunk {
-    fn new(first: u64) -> Chunk {
+    fn new(first: u64, forwarded: bool) -> Chunk {
         Chunk {
             buf: vec![0; CHUNK_HEADER],
+            forwarded,
             first,
             last: first,
             last_at: 0,
@@ -158,6 +171,10 @@ impl Chunk {
             (0x0a, id.to_le_bytes().to_vec()),
             (0x11, filetime.to_le_bytes().to_vec()),
         ];
+        if self.forwarded {
+            values[0] = (0x01, utf16(&r.event_id.to_string()));
+            values[1] = (0x01, utf16(&id.to_string()));
+        }
         values.extend(r.computer.map(|c| Field::Text(c).stored()));
         values.extend(r.data.iter().map(|(_, f)| f.stored()));
         self.u32(values.len() as u32);
@@ -197,8 +214,13 @@ impl Chunk {
         self.buf.extend([0x0f, 1, 1, 0]);
         self.open("Event", None);
         self.open("System", None);
-        self.element("EventID", 0, 0x06);
-        self.element("EventRecordID", 1, 0x0a);
+        let (event, number) = if self.forwarded {
+            (0x01, 0x01)
+        } else {
+            (0x06, 0x0a)
+        };
+        self.element("EventID", 0, event);
+        self.element("EventRecordID", 1, number);
         if shape.0 {
             self.element("Computer", 3, 0x01);
         }

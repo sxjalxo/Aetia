@@ -36,14 +36,20 @@ fn malformed(reason: impl Into<String>) -> Mapped {
     }
 }
 
-pub(crate) fn event_id(r: &Value) -> Option<u64> {
-    r.pointer("/Event/System/EventID")?.as_u64()
+/// A number of the record's header. It is text in the log of a machine that
+/// others forward to, as every value there is.
+fn header_number(r: &Value, name: &str) -> Option<u64> {
+    number(r.pointer("/Event/System")?, name)?.ok()
 }
 
+pub(crate) fn event_id(r: &Value) -> Option<u64> {
+    header_number(r, "EventID")
+}
+
+/// The number the machine that recorded it gave the record, so in a forwarded
+/// log two machines can use one number.
 pub(crate) fn record_id(r: &Value) -> u64 {
-    r.pointer("/Event/System/EventRecordID")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
+    header_number(r, "EventRecordID").unwrap_or(0)
 }
 
 /// `YYYY-MM-DD HH:MM:SS[.f]` (Sysmon's `UtcTime`) or the `T`/`Z` form of
@@ -267,9 +273,10 @@ fn map_connect(
     let outbound = initiated(data).ok_or_else(|| {
         malformed("event 3 has no recognisable Initiated, so its direction is unknown")
     })?;
-    // For an inbound connection the Destination fields are the local side;
-    // the peer is the Source.
-    let (addr_field, port_field) = if outbound {
+    // The peer of what comes in is the Source for TCP, and the Destination for
+    // UDP, where Sysmon writes the receiver's own end as the Source.
+    let udp = text(data, "Protocol").is_some_and(|p| p.eq_ignore_ascii_case("udp"));
+    let (addr_field, port_field) = if outbound || udp {
         ("DestinationIp", "DestinationPort")
     } else {
         ("SourceIp", "SourcePort")
@@ -493,6 +500,31 @@ mod tests {
         )
     }
 
+    /// Windows Event Forwarding sends a record as text, so in the collector's
+    /// log no value has a type.
+    #[test]
+    fn a_forwarded_record_has_its_numbers_as_text() {
+        for (id, edges) in [("1", 3), ("3", 1)] {
+            let mut r = if id == "1" {
+                create(GUID, 1000)
+            } else {
+                inbound(serde_json::json!("false"))
+            };
+            r["Event"]["System"]["EventID"] = serde_json::json!(id);
+            r["Event"]["System"]["EventRecordID"] = serde_json::json!("84");
+            r["Event"]["EventData"]["ProcessId"] = serde_json::json!("1000");
+            let evs = mapped_events(&r, &mut Identities::new());
+            assert_eq!(evs.len(), edges);
+            assert!(evs.iter().all(|e| e.source_offset == 84));
+        }
+        for id in ["", "x", "-1", "3.0"] {
+            let mut r = inbound(serde_json::json!("false"));
+            r["Event"]["System"]["EventID"] = serde_json::json!(id);
+            let got = map_record(&r, &mut Identities::new());
+            assert!(matches!(got, Mapped::Malformed { .. }), "{id:?}: {got:?}");
+        }
+    }
+
     #[test]
     fn an_inbound_connection_is_an_accept_from_the_peer_to_the_process() {
         for flag in [serde_json::json!(false), serde_json::json!("false")] {
@@ -510,6 +542,47 @@ mod tests {
             let evs = mapped_events(&inbound(flag), &mut ids);
             assert_eq!(evs[0].kind, EdgeKind::Connect);
             assert_eq!(evs[0].dst.attrs.remote_addr.as_deref(), Some("10.0.0.9"));
+        }
+    }
+
+    /// In every such record of three real machines the Source is the receiver's
+    /// own end: its address, or the group or broadcast address it was sent to.
+    #[test]
+    fn an_inbound_datagram_is_an_accept_from_its_destination_fields() {
+        for protocol in ["udp", "UDP"] {
+            let mut r = inbound(serde_json::json!("false"));
+            let d = &mut r["Event"]["EventData"];
+            d["Protocol"] = serde_json::json!(protocol);
+            d["SourceIp"] = serde_json::json!("224.0.0.252");
+            d["SourcePort"] = serde_json::json!(5355);
+            let evs = mapped_events(&r, &mut Identities::new());
+            assert_eq!(evs[0].kind, EdgeKind::Accept);
+            assert_eq!(evs[0].src.attrs.remote_addr.as_deref(), Some("10.0.0.9"));
+            assert_eq!(evs[0].src.attrs.remote_port, Some(445));
+        }
+    }
+
+    #[test]
+    fn only_an_inbound_datagram_is_read_that_way() {
+        for (protocol, flag, peer) in [
+            ("tcp", "false", "192.0.2.7"),
+            ("tcp", "true", "10.0.0.9"),
+            ("udp", "true", "10.0.0.9"),
+            ("-", "false", "192.0.2.7"),
+        ] {
+            let mut r = inbound(serde_json::json!(flag));
+            r["Event"]["EventData"]["Protocol"] = serde_json::json!(protocol);
+            let evs = mapped_events(&r, &mut Identities::new());
+            let end = if flag == "true" {
+                &evs[0].dst
+            } else {
+                &evs[0].src
+            };
+            assert_eq!(
+                end.attrs.remote_addr.as_deref(),
+                Some(peer),
+                "{protocol} {flag}"
+            );
         }
     }
 
