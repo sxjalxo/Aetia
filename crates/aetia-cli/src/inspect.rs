@@ -4,6 +4,7 @@ use aetia_graph::{Counts, Graph, FORMAT_VERSION};
 use aetia_model::{AttrConflictSample, AttrField, HostRecord, IngestReport};
 
 use crate::cli::{CliError, InspectFormat};
+use crate::render::visible;
 use crate::selector::listed;
 
 /// Report a snapshot's shape and the record of how it was built.
@@ -113,7 +114,7 @@ fn host_line(nodes: u64, hosts: &[HostRecord]) -> String {
     }
     let each: Vec<String> = hosts
         .iter()
-        .map(|h| format!("{}: {} nodes", h.name, h.nodes))
+        .map(|h| format!("{}: {} nodes", visible(&h.name), h.nodes))
         .collect();
     let none = match without_host(nodes, hosts) {
         0 => String::new(),

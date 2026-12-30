@@ -240,7 +240,16 @@ fn path_name(rest: &str, key: &str) -> Option<String> {
         let bytes: Vec<u8> = (0..v.len() / 2)
             .filter_map(|i| u8::from_str_radix(&v[i * 2..i * 2 + 2], 16).ok())
             .collect();
-        return Some(String::from_utf8_lossy(&bytes).into_owned());
+        return Some(match std::str::from_utf8(&bytes) {
+            Ok(s) => s.to_string(),
+            // Not text at all. U+FFFD here would merge names the kernel keeps
+            // apart -- `/tmp/\xfe` and `/tmp/\xff` read as one path, and a
+            // lookup for either answers with both -- which is why a socket
+            // name is escaped rather than decoded lossily. The same holds for
+            // a file, so the same rendering is used. Nothing is dropped or
+            // assumed: the bytes are all still there, one unescape away.
+            Err(_) => display_bytes(&bytes),
+        });
     }
     Some(v.to_string())
 }
@@ -1385,6 +1394,24 @@ mod tests {
             Some("abstract:/tmp/x"),
             "an abstract socket must be labelled as one"
         );
+    }
+
+    /// A name auditd wrote as hex need not be text. Lossy decoding gave every
+    /// such name the same U+FFFD, so two files the kernel keeps apart read as
+    /// one path and a lookup for either answered with both.
+    #[test]
+    fn a_file_name_that_is_not_utf8_keeps_distinct_names_distinct() {
+        let of = |hex: &str| {
+            let e = events(&[
+                "type=SYSCALL msg=audit(5.0:1): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=7f01 a2=241 items=1 ppid=1 pid=10 comm=\"app\"",
+                &format!("type=PATH msg=audit(5.0:1): item=0 name={hex} inode=9001 dev=08:01 nametype=CREATE"),
+            ]);
+            e[0].dst.attrs.path.clone().expect("a path")
+        };
+        let (a, b) = (of("2F746D702FFE"), of("2F746D702FFF"));
+        assert_eq!(a, "/tmp/\\xfe");
+        assert_eq!(b, "/tmp/\\xff");
+        assert_ne!(a, b, "two names the kernel keeps apart must stay apart");
     }
 
     /// An abstract name is arbitrary bytes. Identity is taken over them, and

@@ -1248,6 +1248,28 @@ Stated here rather than discovered later.
   document. GraphML's 158.5 MiB sits just under the 161 MB snapshot for that
   reason. The ~365 MiB by which JSON exceeds it is allocation, and that
   difference is the figure to read, not either peak on its own.
+- **`text` and `dot` make a control character visible rather than printing it.**
+  A file name holding a newline is legal on Linux, and a name is whatever the
+  telemetry said. Printed as it stands it writes its own lines into an answer: a
+  node that is not in the graph, a root that is not one, or a `verified: yes`
+  under an answer that verified nothing; an escape sequence does worse to a
+  terminal. So the two formats that quote nothing escape every control
+  character in a path, command line, machine name or drop reason, as `\xNN`
+  below U+0080 and `\u{NN}` above it. `json` escapes its own strings and
+  `graphml` replaces what XML cannot hold, so neither needed it.
+
+  Nothing else is touched, and a literal backslash is left as it is: a file
+  really named `/tmp/a\x0a` renders exactly as one named with a newline. Taking
+  that apart would mean escaping every backslash of every Windows path, which
+  costs more than the ambiguity does. The value itself is unchanged in the
+  snapshot and in `json`.
+- **An auditd name that is not text is escaped byte by byte, not decoded.** A
+  name auditd wrote as hex need not be UTF-8. A lossy decode gave every such
+  name the same U+FFFD, so two files the kernel keeps apart read as one path and
+  a lookup for either answered with both. Each byte that is not printable is now
+  rendered as `\xNN`, the rendering a socket name has always had. A name that
+  IS text is stored exactly as it stands, control characters included; those are
+  escaped when printed, by the item above.
 - **A GraphML export can alter a value. It now says which, and no longer only
   how many.** XML 1.0 forbids the C0 control characters other than tab, newline
   and carriage return, and U+FFFE and U+FFFF, and no escaping makes them legal.
