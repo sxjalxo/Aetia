@@ -39,6 +39,11 @@ snapshots must be rebuilt rather than converted.
 
   A name that was escaped cannot be pasted back as a `path:` selector. Use `--format json`,
   which carries the value itself, or the `uuid:` of the entity.
+- **A flip in a snapshot's structure now has to refuse or answer the same.** Every byte of the
+  two adjacency arrays, the two CSR offset arrays and the starts of the edge offset index is
+  flipped, and each of five query shapes must either answer exactly what the sound snapshot
+  answers or refuse as corrupt. "No match" does not count as refusing. On the commit before
+  the in-adjacency fix, 16 of the 100 structural bytes of one fixture fail it.
 - **An auditd name that is not UTF-8 keeps its bytes.** It was decoded lossily, so
   `/tmp/\xfe` and `/tmp/\xff` both became `/tmp/<U+FFFD>`: one path for two files, and a
   lookup for either answered with both. Such a name is now escaped byte by byte, as a socket

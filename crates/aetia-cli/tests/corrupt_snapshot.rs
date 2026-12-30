@@ -150,6 +150,80 @@ fn section_bodies(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
+/// The sections that say WHERE to look rather than what was seen: the two
+/// adjacency arrays, the two CSR offset arrays, and the starts of the edge
+/// offset index. Every value in them is cross-checked against another --- an
+/// entry must name an edge that names its owner, a range must not decrease and
+/// must stay in bounds --- so unlike a path, a pid or a timestamp, a flipped
+/// one cannot pass for a value a sound snapshot could hold.
+const STRUCTURE: [u16; 5] = [25, 30, 31, 32, 33];
+
+/// The bodies of `ids`, by the file's own table.
+fn bodies_of(bytes: &[u8], ids: &[u16]) -> Vec<std::ops::Range<usize>> {
+    let u16_at = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    (0..u32_at(32))
+        .map(|i| 40 + 40 * i)
+        .filter(|&e| ids.contains(&u16_at(e)))
+        .map(|e| u64_at(e + 8)..u64_at(e + 8) + u64_at(e + 16))
+        .collect()
+}
+
+/// Every query shape's answer, each either the text of it or the exit code it
+/// refused with. Comparable across snapshots, which is the point.
+fn answers(p: &Path, last: u32) -> Vec<Result<String, ExitCode>> {
+    let one = |r: Result<String, CliError>| r.map_err(|e| e.exit_code());
+    let (a, b) = ("node:0".to_string(), format!("node:{last}"));
+    vec![
+        one(closure(p, QueryKind::Why, &b, Format::Json)),
+        one(closure(p, QueryKind::Why, &a, Format::Json)),
+        one(closure(p, QueryKind::Impact, &a, Format::Json)),
+        one(closure(p, QueryKind::Ancestors, &b, Format::Json)),
+        one(run_path_query(p, &a, &b, None, "0", Format::Json, false, false).map(|r| r.0)),
+    ]
+}
+
+/// A flip in the structure must leave an answer that is the sound one, or no
+/// answer at all. What it may NOT leave is a shorter answer calling itself
+/// complete, or a lookup reporting that nothing matched: both read as a fact
+/// about the world rather than about the file.
+///
+/// The in-adjacency failed this. An entry it could not follow was read as one
+/// past the observation time, so the slice was cut there and every entry behind
+/// it went too: `why` then answered with its target alone, `roots: 1`,
+/// `complete: true`, exit 0. The forward direction passed the same test, which
+/// is what made the asymmetry visible.
+#[test]
+fn a_flip_in_the_structure_refuses_or_answers_the_same() {
+    for fixture in [FIXTURE, RENAMED] {
+        let sound = std::fs::read(snapshot(fixture)).expect("fixture");
+        let last = aetia_graph::Graph::open(&snapshot(fixture))
+            .expect("open")
+            .counts()
+            .nodes as u32
+            - 1;
+        let honest = answers(&snapshot(fixture), last);
+        let bodies = bodies_of(&sound, &STRUCTURE);
+        assert!(!bodies.is_empty(), "{fixture}: no structural section found");
+        let short = flips_where(&sound, "structure", |off, p| {
+            bodies.iter().any(|b| b.contains(&off))
+                && answers(p, last).iter().zip(&honest).any(|(got, want)| {
+                    // Refused as corrupt is the other legitimate outcome. "No
+                    // match" is not: a lookup that walks the wrong way and
+                    // reports nothing is the fault, not the report of one.
+                    !matches!(got, Err(ExitCode::Error)) && got != want
+                })
+        });
+        assert!(
+            short.is_empty(),
+            "{fixture}: a flip at {} of {} structural bytes changed an answer without refusing: {short:?}",
+            short.len(),
+            bodies.iter().map(|b| b.len()).sum::<usize>(),
+        );
+    }
+}
+
 /// What `--verify` is for: a flip that leaves a legal value, which a query
 /// otherwise answers from. Every byte of every section is refused, by a closure
 /// and by a path; alignment padding holds nothing and is not covered.
