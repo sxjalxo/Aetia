@@ -41,18 +41,26 @@ pub enum SelectorError {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ResolveError {
-    #[error("no entity matches {0}")]
+    #[error("no entity matches {}", crate::render::visible(.0))]
     NoMatch(String),
     #[error("node id {id} is out of range; this graph has {nodes} nodes")]
     NodeOutOfRange { id: u32, nodes: u64 },
     #[error(
         "--node {id} is not among the nodes this selector matches{}",
-        .host.as_ref().map_or_else(String::new, |h| format!(" on host {h}"))
+        .host.as_ref().map_or_else(String::new, |h| format!(" on host {}", crate::render::visible(h)))
     )]
     NodeNotInSelection { id: u32, host: Option<String> },
-    #[error("no host named {host:?} in this snapshot; it has: {known}")]
+    #[error(
+        "no host named {host:?} in this snapshot; it has: {}",
+        crate::render::visible(known)
+    )]
     NoSuchHost { host: String, known: String },
-    #[error("no entity matches {selector} on host {host}; it matches on: {others}")]
+    #[error(
+        "no entity matches {} on host {}; it matches on: {}",
+        crate::render::visible(selector),
+        crate::render::visible(host),
+        crate::render::visible(others)
+    )]
     NotOnHost {
         selector: String,
         host: String,
