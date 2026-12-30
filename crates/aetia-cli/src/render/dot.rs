@@ -8,12 +8,15 @@ use crate::query_cmd::QueryKind;
 use crate::render::json::reason_name;
 use crate::render::text::describe_node;
 use crate::render::{
-    collapse, completeness_statement, verification_statement, Labelled, PathQuery,
+    collapse, completeness_statement, verification_statement, visible, Labelled, PathQuery,
 };
 use crate::time::format_rfc3339;
 
+/// A label's text: control characters made visible first, since a quoted DOT
+/// label holds a raw newline happily and a terminal obeys an escape sequence,
+/// then the two characters DOT itself reads.
 fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    visible(s).replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// A node's label: what it is, and on a second line the host it is on, if known.

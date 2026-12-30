@@ -734,10 +734,24 @@ Sections (each 64-byte aligned):
   An edge whose kind does not permit its endpoints' stored kinds is NOT such a
   value: an entity id reused under a second kind keeps the first, so a sound
   graph can hold one.
-- Two of those checks look at more than one value. The starts in the edge-offset
+- An adjacency entry is met INSIDE the time bound, never outside it. Each
+  direction binary-searches a node's entries by the timestamp of the edge each
+  names, so an entry whose edge cannot be read has no key to sort by. Counting
+  it as past the bound cut the slice there and took every entry behind it along,
+  silently: a backward query then called its target a root, with its whole
+  ancestry gone and `complete: true` on the answer. Rot moves no entry, since
+  the order is the one a sound file's timestamps gave, so an entry that would
+  have been admitted still lies inside the admitted prefix, where the test above
+  meets it and notes it.
+- Three of those checks look at more than one value. The starts in the edge-offset
   index must never decrease, because two runs that are each in range can still
-  overlap, and nothing in either shows it. That is one linear pass, made on the
-  first read of an edge's evidence and not by `open`. And once anything has been
+  overlap, and nothing in either shows it. The keys of the path, pid and entity
+  indexes must be in order, because a binary search over keys that are not does
+  not fail: it walks the wrong way and reports that nothing in the graph carries
+  that path, pid or entity, which is the worst answer this substrate can give.
+  The file names have been checked this way from the start, and these three now
+  are too. Each is one linear pass, made on the first lookup or the first read
+  of an edge's evidence and not by `open`. And once anything has been
   noted, adjacency yields nothing more: the answer is already refused, and
   walking on is what would let a crafted file cost nodes times edges.
 - Loading is `mmap` plus header validation plus zero-copy slice casts via

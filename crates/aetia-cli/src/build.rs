@@ -11,6 +11,7 @@ use aetia_model::{EdgeKind, Event, InputRecord, NodeKind, Source, SourceError};
 use aetia_sysmon::{SysmonSource, ADAPTER_VERSION as SYSMON_VERSION};
 
 use crate::cli::{CliError, SourceKind};
+use crate::render::visible;
 use crate::time::format_rfc3339;
 
 /// `Kind n` for each kind that occurs, or `none`.
@@ -378,7 +379,7 @@ fn render_graph_report(graph: &Graph, drops_without_attribution: u64) -> String 
 fn render_unsupported_reasons(reasons: &BTreeMap<String, u64>) -> String {
     let mut s = String::new();
     for (reason, n) in reasons {
-        let _ = writeln!(s, "  unsupported events: {n} x {reason}");
+        let _ = writeln!(s, "  unsupported events: {n} x {}", visible(reason));
     }
     s
 }

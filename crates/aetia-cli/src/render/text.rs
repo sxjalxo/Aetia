@@ -7,7 +7,7 @@ use aetia_query::{PathAnswer, Subgraph, TruncationReason};
 use crate::query_cmd::QueryKind;
 use crate::render::{
     collapse, completeness_statement, file_names, on_host, on_other_host, program_starts,
-    verification_statement, CollapsedEdge, Labelled, PathQuery,
+    verification_statement, visible, CollapsedEdge, Labelled, PathQuery,
 };
 use crate::time::{format_rfc3339, format_time_of_day};
 
@@ -66,6 +66,13 @@ fn other_names(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
 /// That reads every edge into it, so a caller that draws a node many times asks
 /// once and keeps the answer.
 pub fn describe_node(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
+    visible(&described(g, id, until))
+}
+
+/// The description itself. Separate so that `describe_node` escapes it once,
+/// at the one place both text and `dot` take it from, rather than at each
+/// attribute it reads.
+fn described(g: &Graph, id: NodeId, until: Option<Timestamp>) -> String {
     let n = g.node(id);
     match n.kind() {
         NodeKind::Process => format!(
@@ -130,7 +137,7 @@ fn label(g: &Graph, target: NodeId, labelled: &Labelled, id: NodeId) -> String {
     let mut out = format!(" [{}]", roles.join(" + "));
     if labelled.severed.contains(&id) {
         if let Some(reason) = g.node(id).severance_reason() {
-            out.push_str(&format!("   severance: {reason}"));
+            out.push_str(&format!("   severance: {}", visible(reason)));
         }
     }
     out

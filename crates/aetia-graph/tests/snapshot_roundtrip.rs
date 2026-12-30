@@ -351,6 +351,11 @@ const ENTRY_LEN: usize = 40;
 const SECTION_OUT_EDGES: u16 = 31;
 /// `SectionId::OutOffsets`, likewise.
 const SECTION_OUT_OFFSETS: u16 = 30;
+/// `SectionId::InEdges`, likewise.
+const SECTION_IN_EDGES: u16 = 33;
+/// `SectionId::EntityIndexKey`, likewise. The path and pid key sections are
+/// declared further down, beside the tests that first needed them.
+const SECTION_ENTITY_INDEX_KEY: u16 = 54;
 /// `SectionId::NodeKind`, `NodeEntity` and `EdgeKind`, likewise.
 const SECTION_NODE_KIND: u16 = 1;
 const SECTION_NODE_ENTITY: u16 = 4;
@@ -574,6 +579,133 @@ fn bit_rot_inside_the_out_edge_body_does_not_panic_a_query() {
             id: SECTION_OUT_EDGES
         })
     );
+}
+
+/// (b) again, for the OTHER direction, which read an unfollowable entry as one
+/// past the time bound and cut the slice there. The entries after it went with
+/// it, and nothing was noted, so a backward query answered that the target was
+/// a root: its whole ancestry gone, `complete: true`, exit 0. The in-adjacency
+/// of `sample()` holds the two writes, so dropping the first takes the second
+/// as well.
+#[test]
+fn bit_rot_inside_the_in_edge_body_is_noted_and_not_read_as_the_end_of_time() {
+    let path = tmp("rotted-in-edges.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+
+    let e = entry_of(&bytes, SECTION_IN_EDGES);
+    let off = u64_at(&bytes, e + 8) as usize;
+    bytes[off] = 0x7f; // edge index 127 in a 3-edge graph
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("declared sizes are untouched, so open succeeds");
+    for n in 0..g.counts().nodes as u32 {
+        for e in g.incoming(NodeId(n), Timestamp(i64::MAX)) {
+            assert!(
+                (e.id().0 as u64) < g.counts().edges,
+                "an out-of-range edge index was followed"
+            );
+        }
+    }
+    assert_eq!(
+        g.check_reads(),
+        Err(SnapshotError::Inconsistent {
+            id: SECTION_IN_EDGES
+        }),
+        "an entry that cannot be followed must be reported, not treated as out of time"
+    );
+}
+
+/// A key index is binary-searched, so keys out of order do not fail: the search
+/// walks the wrong way and reports that the graph holds no such entity. That is
+/// the one answer a provenance tool must never give wrongly, and it was given
+/// with exit 0 and nothing said. Each of the three indexes is checked the way
+/// `name_rows` has always checked the file names.
+fn reverse_rows(bytes: &mut [u8], id: u16, elem: usize) {
+    let e = entry_of(bytes, id);
+    let off = u64_at(bytes, e + 8) as usize;
+    let len = u64_at(bytes, e + 16) as usize;
+    let rows: Vec<Vec<u8>> = (0..len / elem)
+        .map(|i| bytes[off + i * elem..off + (i + 1) * elem].to_vec())
+        .collect();
+    for (i, row) in rows.iter().rev().enumerate() {
+        bytes[off + i * elem..off + (i + 1) * elem].copy_from_slice(row);
+    }
+}
+
+#[test]
+fn an_entity_index_out_of_order_is_noted_rather_than_answering_that_nothing_matches() {
+    let path = tmp("unordered-entity-index.aetia");
+    sample().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    reverse_rows(&mut bytes, SECTION_ENTITY_INDEX_KEY, 16);
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("declared sizes are untouched, so open succeeds");
+    assert_eq!(g.node_by_entity(EntityId(1)), None, "the search misses");
+    assert_eq!(
+        g.check_reads(),
+        Err(SnapshotError::Inconsistent {
+            id: SECTION_ENTITY_INDEX_KEY
+        }),
+        "a miss on an index that is out of order must be reported as one"
+    );
+}
+
+#[test]
+fn a_pid_index_out_of_order_is_noted_rather_than_answering_that_nothing_matches() {
+    let path = tmp("unordered-pid-index.aetia");
+    two_processes().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    reverse_rows(&mut bytes, SECTION_PID_INDEX_KEY, 4);
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("declared sizes are untouched, so open succeeds");
+    assert!(g.nodes_by_pid(4991).is_empty(), "the search misses");
+    assert_eq!(
+        g.check_reads(),
+        Err(SnapshotError::Inconsistent {
+            id: SECTION_PID_INDEX_KEY
+        })
+    );
+}
+
+#[test]
+fn a_path_index_out_of_order_is_noted_rather_than_answering_that_nothing_matches() {
+    let path = tmp("unordered-path-index.aetia");
+    two_processes().write_snapshot(&path).expect("write");
+    let mut bytes = std::fs::read(&path).unwrap();
+    reverse_rows(&mut bytes, SECTION_PATH_INDEX_KEY, 4);
+    std::fs::write(&path, &bytes).unwrap();
+
+    let g = Graph::open(&path).expect("declared sizes are untouched, so open succeeds");
+    assert!(g.nodes_by_path("/tmp/a").is_empty(), "the search misses");
+    assert_eq!(
+        g.check_reads(),
+        Err(SnapshotError::Inconsistent {
+            id: SECTION_PATH_INDEX_KEY
+        })
+    );
+}
+
+/// Two processes and two files, so each index has something to be out of order
+/// about: one key cannot be.
+fn two_processes() -> Graph {
+    let mut b = GraphBuilder::new("test", "0.1.0");
+    for (i, (pid, path)) in [(4991u32, "/tmp/a"), (12u32, "/tmp/b")].iter().enumerate() {
+        let mut p = EntityRef::new(EntityId(i as u128 + 1), NodeKind::Process);
+        p.attrs.pid = Some(*pid);
+        let mut f = EntityRef::new(EntityId(i as u128 + 10), NodeKind::File);
+        f.attrs.path = Some((*path).into());
+        b.push(Event {
+            ts: Timestamp(10 + i as i64),
+            kind: EdgeKind::Write,
+            src: p,
+            dst: f,
+            source_offset: i as u64 + 1,
+        });
+    }
+    b.freeze(Fidelity::unqualified())
 }
 
 /// (c) The same standard as (b), for the edge offset CSR. `open` compares only

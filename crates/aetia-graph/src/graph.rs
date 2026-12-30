@@ -130,6 +130,9 @@ pub struct Graph {
     pub(crate) offset_starts_ascend: OnceLock<bool>,
     /// Whether the rows of file names are in order, settled on the first use.
     pub(crate) names_in_order: OnceLock<bool>,
+    /// Whether each key index is in the order its binary search needs, settled
+    /// on that index's first lookup. In the order of `KeyIndex`.
+    pub(crate) keys_in_order: [OnceLock<bool>; 3],
 }
 
 impl Graph {
@@ -611,8 +614,17 @@ impl Graph {
         // reachable by ordinary bit-rot, since section bodies are not hashed
         // on the open path. An entry that cannot be followed is dropped, and
         // noted so that `check_reads` can refuse the answer it is missing from.
+        //
+        // `is_none_or`, so an entry that cannot be followed counts as INSIDE
+        // the bound and is examined rather than cut away with everything
+        // behind it. Rot moves no entry: adjacency is ordered by the
+        // timestamps a sound file wrote, so one that would have been admitted
+        // still sits in the admitted prefix, where `admits` meets it and notes
+        // it. Read as past the bound instead, it took the rest of the slice
+        // with it and said nothing, and a backward query then called its
+        // target a root -- the whole ancestry gone, `complete: true`.
         let end =
-            slice.partition_point(|&e| ts.get(e as usize).is_some_and(|&t| t <= at_or_before.0));
+            slice.partition_point(|&e| ts.get(e as usize).is_none_or(|&t| t <= at_or_before.0));
         let admits = self.edge_admission(id, Side::In);
         slice[..end]
             .iter()
@@ -689,12 +701,37 @@ impl Graph {
         hits
     }
 
+    /// Whether a key index is in the order its lookup's binary search needs.
+    ///
+    /// A search over keys out of order does not fail: it walks the wrong way
+    /// and reports that no node carries the path, pid or entity it was given.
+    /// For a provenance substrate that is the worst answer of all, and it was
+    /// given with nothing said, so each index is checked the way `name_rows`
+    /// has always checked the rows of file names.
+    ///
+    /// Linear in the index, once per process, and only for a process that looks
+    /// something up: `open` and `inspect` do not pay it. The path index pays
+    /// for a string lookup per key besides, which is what `nodes_at_path`
+    /// already pays on every Windows path.
+    fn keys_in_order(&self, which: KeyIndex, sorted: impl FnOnce() -> bool) -> bool {
+        if *self.keys_in_order[which as usize].get_or_init(sorted) {
+            return true;
+        }
+        self.note_inconsistent(which.section());
+        false
+    }
+
     /// Every node that carried this filesystem path, spelled so, at any time.
     /// A path may map to several nodes: node identity is the source's object
     /// id, and a re-created path gets a new one.
     pub fn nodes_by_path(&self, path: &str) -> &[NodeId] {
         let keys = self.path_index_key_col();
         let text = |sid: u32| self.string(StringId(sid)).unwrap_or_default();
+        if !self.keys_in_order(KeyIndex::Path, || {
+            keys.is_sorted_by(|&a, &b| text(a) <= text(b))
+        }) {
+            return &[];
+        }
         let start = keys.partition_point(|&sid| text(sid) < path);
         let end = keys.partition_point(|&sid| text(sid) <= path);
         self.index_hits(
@@ -705,6 +742,9 @@ impl Graph {
 
     pub fn nodes_by_pid(&self, pid: u32) -> &[NodeId] {
         let keys = self.pid_index_key_col();
+        if !self.keys_in_order(KeyIndex::Pid, || keys.is_sorted()) {
+            return &[];
+        }
         let start = keys.partition_point(|&p| p < pid);
         let end = keys.partition_point(|&p| p <= pid);
         self.index_hits(
@@ -715,6 +755,9 @@ impl Graph {
 
     pub fn node_by_entity(&self, id: EntityId) -> Option<NodeId> {
         let keys = self.entity_index_key_col();
+        if !self.keys_in_order(KeyIndex::Entity, || keys.is_sorted()) {
+            return None;
+        }
         let i = keys.partition_point(|&e| e < id.0);
         if keys.get(i) != Some(&id.0) {
             return None;
@@ -722,6 +765,27 @@ impl Graph {
         let node = *self.entity_index_node_col().get(i)?;
         self.admits_stored_node(node, SectionId::EntityIndexNode)
             .then_some(NodeId(node))
+    }
+}
+
+/// The three indexes a lookup binary-searches, and the slot each keeps its
+/// settled order in.
+#[derive(Clone, Copy)]
+enum KeyIndex {
+    Path = 0,
+    Pid = 1,
+    Entity = 2,
+}
+
+impl KeyIndex {
+    /// The section a lookup reports, which is the one holding the keys: the
+    /// node array beside it may be sound.
+    fn section(self) -> SectionId {
+        match self {
+            KeyIndex::Path => SectionId::PathIndexKey,
+            KeyIndex::Pid => SectionId::PidIndexKey,
+            KeyIndex::Entity => SectionId::EntityIndexKey,
+        }
     }
 }
 

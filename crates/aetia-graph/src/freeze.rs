@@ -244,6 +244,7 @@ impl GraphBuilder {
             verified: Default::default(),
             offset_starts_ascend: Default::default(),
             names_in_order: Default::default(),
+            keys_in_order: Default::default(),
         }
     }
 }

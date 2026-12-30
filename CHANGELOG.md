@@ -15,6 +15,28 @@ snapshots must be rebuilt rather than converted.
 
 - **Every snapshot must be built again.** The snapshot format moved 11 to 12, and an older
   file is refused.
+- **A backward query no longer answers that a target is a root when its ancestry was
+  unreadable.** One adjacency entry naming an edge the file cannot hold was read as one past
+  the observation time, which cut off every entry behind it. `why` and `ancestors` then
+  answered with the target alone, `complete: true`, `roots: 1` and exit 0 -- "nothing
+  influenced this" -- where the sound answer had six nodes and seven edges. It now refuses
+  with exit 1, as the forward direction already did. One flipped byte reaches it; a crafted
+  snapshot reaches it on purpose.
+- **A lookup over an index that is out of order refuses instead of answering that nothing
+  matches.** The path, pid and entity indexes are binary-searched, and a search over keys out
+  of order walks the wrong way and finds nothing. `path:`, `pid:` and `uuid:` reported no such
+  entity, with exit 0 and nothing said. Each index's order is now checked on its first
+  lookup, as the file names always have been.
+- **`--format text` and `--format dot` escape control characters in a value.** A file name
+  holding a newline forged whole lines of an answer: a node that is not in the graph, a root
+  that is not one, a `verified: yes` under an answer that verified nothing. An escape
+  sequence repainted the terminal. Paths, command lines, machine names and drop reasons now
+  render a control character as `\xNN`, in query answers, `inspect` and the build report.
+  `json` and `graphml` already handled theirs.
+- **An auditd name that is not UTF-8 keeps its bytes.** It was decoded lossily, so
+  `/tmp/\xfe` and `/tmp/\xff` both became `/tmp/<U+FFFD>`: one path for two files, and a
+  lookup for either answered with both. Such a name is now escaped byte by byte, as a socket
+  name has always been.
 - **A file is found by every name it had.** The graph kept the first name of a file and counted
   the others as conflicts, so `path:` did not find a file under the name it was renamed to.
   Now all are kept, for every source, also those of hard links. The text shows the first

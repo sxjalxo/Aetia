@@ -97,6 +97,45 @@ pub(crate) fn file_names(g: &Graph, id: NodeId, until: Option<Timestamp>) -> Vec
     names
 }
 
+/// Input-derived text, safe to print on a line of its own.
+///
+/// A path, a command line, a machine name or a drop reason is whatever the
+/// telemetry said, and telemetry comes from a host that may be the attacker's.
+/// A file whose name holds a newline is legal on Linux, and printed as it
+/// stands it forges as many lines of an answer as it likes: a node that is not
+/// in the graph, a root that is not a root, or `verified: yes` under an answer
+/// that verified nothing. An escape sequence does worse to a terminal, where it
+/// can colour, overwrite or erase what is around it.
+///
+/// So every control character becomes `\xNN`, the rendering `display_bytes`
+/// already gives a socket name in the auditd adapter, or `\u{NN}` above
+/// U+007F, where no single byte is what was there: U+0085 is a line break to
+/// some readers and belongs here with the rest. Nothing else is touched:
+/// the text is still the value, one unescape away, where U+FFFD would lose it.
+/// A literal backslash is left alone, so `\x0a` as a name is indistinguishable
+/// from a newline that was escaped -- the same ambiguity that rendering has
+/// always had, and the cost of not rewriting every Windows path.
+///
+/// `--format json` escapes its own strings and `graphml` replaces what XML
+/// cannot hold, so this is for the two formats that quote nothing: `text` and
+/// `dot`.
+pub fn visible(s: &str) -> String {
+    if !s.chars().any(|c| c.is_control()) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            c if c.is_control() && (c as u32) < 0x80 => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c if c.is_control() => out.push_str(&format!("\\u{{{:02x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// ` on <host>`, or nothing for a snapshot of fewer than two hosts, where it
 /// would say the same on every line.
 pub fn on_host(g: &Graph, id: NodeId) -> String {
@@ -105,7 +144,7 @@ pub fn on_host(g: &Graph, id: NodeId) -> String {
     if g.report().hosts.len() < 2 {
         return String::new();
     }
-    format!(" on {}", host.unwrap_or("unknown host"))
+    format!(" on {}", visible(host.unwrap_or("unknown host")))
 }
 
 /// The same, but nothing for a node known to be on the host of `answer`, the node
@@ -608,5 +647,43 @@ mod tests {
             out.contains("INCOMPLETE: truncated (max-depth), severed"),
             "{out}"
         );
+    }
+}
+
+#[cfg(test)]
+mod visible_tests {
+    use super::visible;
+
+    #[test]
+    fn a_newline_cannot_forge_a_line() {
+        assert_eq!(
+            visible("/tmp/a\n  [0] Process 4242 (sshd)  [target]"),
+            r"/tmp/a\x0a  [0] Process 4242 (sshd)  [target]"
+        );
+    }
+
+    #[test]
+    fn an_escape_sequence_cannot_reach_a_terminal() {
+        assert_eq!(visible("\u{1b}[2Jwiped"), r"\x1b[2Jwiped");
+    }
+
+    #[test]
+    fn a_control_character_above_ascii_is_named_by_its_scalar() {
+        assert_eq!(visible("a\u{85}b"), r"a\u{85}b");
+    }
+
+    #[test]
+    fn carriage_return_and_delete_and_tab_are_all_escaped() {
+        assert_eq!(visible("a\r\u{7f}\tb"), r"a\x0d\x7f\x09b");
+    }
+
+    /// The common case allocates nothing it does not have to and changes
+    /// nothing: a Windows path keeps its backslashes, and so does a name that
+    /// spells an escape itself.
+    #[test]
+    fn text_without_control_characters_is_untouched() {
+        for s in [r"C:\Windows\System32\cmd.exe", r"/tmp/a\x0a", "héllo ✓"] {
+            assert_eq!(visible(s), s);
+        }
     }
 }
