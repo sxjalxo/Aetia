@@ -38,7 +38,7 @@ impl PathQuery<'_> {
     /// answer of no route holds for that host only.
     fn narrowed(&self) -> String {
         self.host
-            .map_or_else(String::new, |h| format!(" on host {h}"))
+            .map_or_else(String::new, |h| format!(" on host {}", visible(h)))
     }
 
     fn counts(&self) -> String {
@@ -107,6 +107,12 @@ pub(crate) fn file_names(g: &Graph, id: NodeId, until: Option<Timestamp>) -> Vec
 /// that verified nothing. An escape sequence does worse to a terminal, where it
 /// can colour, overwrite or erase what is around it.
 ///
+/// A character need not be a control to deceive. `U+202E` reverses what
+/// follows it, so `/tmp/\u{202e}gnp.ne_txt_evil` is READ as `/tmp/live_txt_en.png`
+/// -- the Trojan Source attack, against an analyst rather than a compiler --
+/// and a zero-width space makes two names that differ look identical. Those
+/// are escaped too, by the list in `SPOOFING`.
+///
 /// So every control character becomes `\xNN`, the rendering `display_bytes`
 /// already gives a socket name in the auditd adapter, or `\u{NN}` above
 /// U+007F, where no single byte is what was there: U+0085 is a line break to
@@ -120,7 +126,7 @@ pub(crate) fn file_names(g: &Graph, id: NodeId, until: Option<Timestamp>) -> Vec
 /// cannot hold, so this is for the two formats that quote nothing: `text` and
 /// `dot`.
 pub fn visible(s: &str) -> String {
-    if !s.chars().any(|c| c.is_control()) {
+    if !s.chars().any(hides_or_reorders) {
         return s.to_string();
     }
     let mut out = String::with_capacity(s.len());
@@ -129,11 +135,27 @@ pub fn visible(s: &str) -> String {
             c if c.is_control() && (c as u32) < 0x80 => {
                 out.push_str(&format!("\\x{:02x}", c as u32));
             }
-            c if c.is_control() => out.push_str(&format!("\\u{{{:02x}}}", c as u32)),
+            c if hides_or_reorders(c) => out.push_str(&format!("\\u{{{:02x}}}", c as u32)),
             c => out.push(c),
         }
     }
     out
+}
+
+/// Whether printing `c` as it stands would hide or reorder what is around it.
+///
+/// The controls, and then the characters whose only effect is on how other
+/// characters are shown: the bidirectional marks, overrides and isolates, the
+/// zero-width and invisible ones, the two separators a viewer may break a line
+/// at, the interlinear annotations, and the tag block, whose scalars are
+/// invisible everywhere. Not the variation selectors, which an ordinary emoji
+/// carries, and not anything merely non-ASCII: a name in any script is a name.
+fn hides_or_reorders(c: char) -> bool {
+    c.is_control()
+        || matches!(c as u32,
+            0x00ad | 0x061c | 0x180e
+            | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064 | 0x2066..=0x2069
+            | 0x2028 | 0x2029 | 0xfeff | 0xfff9..=0xfffb | 0xe0000..=0xe007f)
 }
 
 /// ` on <host>`, or nothing for a snapshot of fewer than two hosts, where it
@@ -677,12 +699,46 @@ mod visible_tests {
         assert_eq!(visible("a\r\u{7f}\tb"), r"a\x0d\x7f\x09b");
     }
 
+    /// `U+202E` reverses what follows it when a terminal draws the line, so
+    /// the name below is READ as `/tmp/live_txt_en.png`. Escaped, it is read as
+    /// what it is.
+    #[test]
+    fn a_name_cannot_reorder_itself_on_the_screen() {
+        assert_eq!(
+            visible("/tmp/\u{202e}gnp.ne_txt_evil"),
+            r"/tmp/\u{202e}gnp.ne_txt_evil"
+        );
+    }
+
+    /// Two names that differ only by something invisible are two names, and
+    /// must not read as one.
+    #[test]
+    fn an_invisible_character_is_shown() {
+        for (s, want) in [
+            ("a\u{200b}b", r"a\u{200b}b"),
+            ("a\u{feff}b", r"a\u{feff}b"),
+            ("a\u{ad}b", r"a\u{ad}b"),
+            ("a\u{2069}b", r"a\u{2069}b"),
+            ("a\u{e0041}b", r"a\u{e0041}b"),
+            ("a\u{2028}b", r"a\u{2028}b"),
+        ] {
+            assert_eq!(visible(s), want, "{:?}", s.escape_unicode().to_string());
+        }
+    }
+
     /// The common case allocates nothing it does not have to and changes
     /// nothing: a Windows path keeps its backslashes, and so does a name that
     /// spells an escape itself.
     #[test]
     fn text_without_control_characters_is_untouched() {
-        for s in [r"C:\Windows\System32\cmd.exe", r"/tmp/a\x0a", "héllo ✓"] {
+        for s in [
+            r"C:\Windows\System32\cmd.exe",
+            r"/tmp/a\x0a",
+            "héllo ✓",
+            // Any script is a name, and an emoji carries a variation selector
+            // of its own: neither hides nor reorders anything.
+            "/tmp/БÜRO/文件/\u{1f600}\u{fe0f}.txt",
+        ] {
             assert_eq!(visible(s), s);
         }
     }

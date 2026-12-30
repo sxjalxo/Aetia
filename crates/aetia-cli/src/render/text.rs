@@ -167,7 +167,7 @@ pub fn render_text_subgraph(
     out.push_str(&format!(
         "{} {}   ({} {}: {:032x}{host}, at {})\n\n",
         kind.name(),
-        selector,
+        visible(selector),
         matched,
         noun,
         g.node(sg.target).entity().0,
@@ -450,8 +450,8 @@ pub fn render_text_path(g: &Graph, q: &PathQuery, a: &PathAnswer) -> String {
         // statement from "no route from the one file you named".
         return format!(
             "no path from {} to {}{} at or after {}\n{}\n{}",
-            q.from,
-            q.to,
+            visible(q.from),
+            visible(q.to),
             q.narrowed(),
             format_rfc3339(q.after),
             q.counts(),

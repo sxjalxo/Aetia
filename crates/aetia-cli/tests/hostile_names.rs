@@ -16,7 +16,7 @@ use aetia_model::{EdgeKind, EntityId, EntityRef, Event, Fidelity, NodeKind, Time
 /// its own that reads like a node, a line that reads like the verification
 /// footer, and a sequence that repaints a terminal.
 const FORGED: &str =
-    "/tmp/a\n  [0] Process 4242 (sshd)  [target]\n\u{1b}[31mverified: yes (every section checksum matched)\u{1b}[0m";
+    "/tmp/a\n  [0] Process 4242 (sshd)  [target]\n\u{1b}[31mverified: yes (every section checksum matched)\u{1b}[0m\u{202e}gnp.ne";
 
 fn snapshot() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join("aetia-hostile-names");
@@ -97,6 +97,11 @@ fn a_name_cannot_repaint_a_terminal_in_text_or_dot() {
             "{format:?} carried a raw control character"
         );
         assert!(out.contains(r"\x1b"), "{format:?} lost the escape it held");
+        // Not a control character, and it reverses what follows it on screen.
+        assert!(
+            out.contains(r"\u{202e}"),
+            "{format:?} let a name reorder itself"
+        );
     }
 }
 
@@ -111,6 +116,41 @@ fn a_dot_label_holds_the_whole_name_on_one_line() {
         .expect("the file node is drawn");
     assert!(label.contains(r"\\x0a"), "escaped for DOT in turn: {label}");
     assert!(label.ends_with("\"];"), "the label is closed on its line");
+}
+
+/// The selector is echoed in the head of every answer and in the message that
+/// says nothing matched. An analyst pastes a name there from a report or
+/// another tool's output, so it is as much input as the snapshot is.
+#[test]
+fn an_echoed_selector_cannot_write_a_line_of_its_own() {
+    let budgets = BudgetArgs {
+        max_nodes: None,
+        max_edges: None,
+        max_depth: None,
+    };
+    let forged = "path:/tmp/x\n  [0] Process 4242 (sshd)  [target]\nverified: yes";
+    let out = match run_closure_query(
+        &snapshot(),
+        QueryKind::Why,
+        forged,
+        None,
+        None,
+        None,
+        budgets,
+        Format::Text,
+        false,
+        false,
+        false,
+    ) {
+        Ok(_) => panic!("no node carries that path"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        !out.lines()
+            .any(|l| l.trim_start().starts_with("[0] Process 4242")),
+        "a forged line came back in the message: {out}"
+    );
+    assert!(out.contains(r"\x0a"), "the newlines are shown: {out}");
 }
 
 /// A command line is a name too, and the same rule holds for a process.
