@@ -30,8 +30,15 @@ fn text(g: &Graph, (files, later): (u64, u64), verified: bool) -> String {
     out.push_str(&format!("nodes: {}\n", c.nodes));
     out.push_str(&format!("edges: {}\n", c.edges));
     out.push_str(&host_line(c.nodes, &r.hosts));
-    out.push_str(&format!("source: {}\n", r.source_name));
-    out.push_str(&format!("adapter version: {}\n", r.adapter_version));
+    // Both come out of the snapshot's own string blob, so a crafted file
+    // chooses them: an adapter version holding a line break printed a line of
+    // its own under `adapter version:`, where a reader looks for what the file
+    // says about itself.
+    out.push_str(&format!("source: {}\n", visible(&r.source_name)));
+    out.push_str(&format!(
+        "adapter version: {}\n",
+        visible(&r.adapter_version)
+    ));
     out.push_str(&format!("events seen: {}\n", r.events_seen));
     out.push_str(&format!("  mapped: {}\n", r.events_mapped));
     out.push_str(&format!("  dropped: {}\n", r.events_dropped));
@@ -94,7 +101,7 @@ fn text(g: &Graph, (files, later): (u64, u64), verified: bool) -> String {
             out.push_str(&format!(
                 "  {}: {} ({} records)\n",
                 i + 1,
-                input.name,
+                visible(&input.name),
                 input.records
             ));
         }

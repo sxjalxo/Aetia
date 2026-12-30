@@ -118,6 +118,53 @@ fn a_dot_label_holds_the_whole_name_on_one_line() {
     assert!(label.ends_with("\"];"), "the label is closed on its line");
 }
 
+/// What a snapshot says about ITSELF is in the snapshot too. The source name
+/// and the adapter version come out of its string blob, so a crafted file
+/// chooses them, and `inspect` is where a reader goes to find out what the file
+/// is. An adapter version holding a line break printed a line of its own there.
+#[test]
+fn what_a_snapshot_says_about_itself_cannot_write_a_line_either() {
+    let dir = std::env::temp_dir().join("aetia-hostile-names");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join(format!("forged-head-{}.aetia", std::process::id()));
+    let mut b = GraphBuilder::new(
+        "auditd\nnodes: 999999",
+        "0.3\nverified: yes (every section checksum matched)",
+    );
+    let mut p = EntityRef::new(EntityId(1), NodeKind::Process);
+    p.attrs.pid = Some(300);
+    let mut f = EntityRef::new(EntityId(2), NodeKind::File);
+    f.attrs.path = Some("/tmp/x".into());
+    b.push(Event {
+        ts: Timestamp(10),
+        kind: EdgeKind::Write,
+        src: p,
+        dst: f,
+        source_offset: 1,
+    });
+    b.freeze(Fidelity::unqualified())
+        .write_snapshot(&path)
+        .expect("write");
+
+    let out = aetia_cli::inspect(&path, false, aetia_cli::InspectFormat::Text).expect("inspect");
+    let left: Vec<&str> = out
+        .lines()
+        .filter(|l| !l.starts_with(' ') && !l.is_empty())
+        .collect();
+    assert!(
+        left.iter().all(|l| l.contains(':')),
+        "a line with no key of its own reached the left margin: {left:?}"
+    );
+    assert!(
+        !left.iter().any(|l| l.starts_with("nodes: 999999")),
+        "a forged count line reached the left margin:\n{out}"
+    );
+    assert!(
+        out.contains(r"auditd\x0anodes: 999999"),
+        "the source name is shown whole, escaped:\n{out}"
+    );
+}
+
 /// The selector is echoed in the head of every answer and in the message that
 /// says nothing matched. An analyst pastes a name there from a report or
 /// another tool's output, so it is as much input as the snapshot is.

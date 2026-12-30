@@ -52,8 +52,19 @@ fn deliver(rendered: &str, code: ExitCode) -> ExitCode {
 
 /// Says what went wrong on stderr. If that is closed there is nobody to tell, and
 /// the exit code still says it.
+///
+/// Through `visible`, because a message names what it was given: a file name, a
+/// machine, the first damaged record's reason. Any of those is telemetry or a
+/// crafted snapshot's own text, and one line of it may not become two. The
+/// errors that carry such a value escape it themselves, for a library caller
+/// reading their `Display`; this is the one place every message passes,
+/// whatever built it, and escaping what is already escaped changes nothing.
 fn complain(what: &str) {
-    let _ = writeln!(std::io::stderr(), "aetia: {what}");
+    let _ = writeln!(
+        std::io::stderr(),
+        "aetia: {}",
+        aetia_cli::render::visible(what)
+    );
 }
 
 fn main() -> std::process::ExitCode {

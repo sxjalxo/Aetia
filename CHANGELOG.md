@@ -39,6 +39,12 @@ snapshots must be rebuilt rather than converted.
 
   A name that was escaped cannot be pasted back as a `path:` selector. Use `--format json`,
   which carries the value itself, or the `uuid:` of the entity.
+- **What a snapshot says about itself is escaped too, and so is every message on stderr.**
+  The source name and the adapter version come out of the snapshot's own string blob, so a
+  crafted file chooses them: an adapter version holding a line break wrote a line of its own
+  under `inspect`'s `adapter version:`, and the same two are printed in an `eval` document.
+  Every error message now passes through the same escaping as well, since a message names
+  what it was given -- a file name, a machine, the reason the first damaged record gave.
 - **A flip in a snapshot's structure now has to refuse or answer the same.** Every byte of the
   two adjacency arrays, the two CSR offset arrays and the starts of the edge offset index is
   flipped, and each of five query shapes must either answer exactly what the sound snapshot

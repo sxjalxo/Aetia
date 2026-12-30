@@ -325,8 +325,10 @@ fn text(e: &Evaluation) -> String {
         i.snapshot_fingerprint,
         i.snapshot_nodes,
         i.snapshot_edges,
-        i.snapshot_source_name,
-        i.snapshot_adapter_version,
+        // Out of the snapshot's string blob, so a crafted file chooses them,
+        // and a recall figure is what gets published.
+        crate::render::visible(&i.snapshot_source_name),
+        crate::render::visible(&i.snapshot_adapter_version),
         if i.snapshot_deduped { "yes" } else { "no" }
     );
     let _ = writeln!(out, "labels: {} ({})", i.labels_path, i.labels_fingerprint);
