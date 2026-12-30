@@ -11,7 +11,15 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
-## Unreleased
+## 0.9.2 — 2026-12-31
+
+**Upgrade if you answer questions from telemetry you did not write.** A backward query could
+report that a file had no ancestry at all, `complete: true` and exit 0, when one adjacency
+entry in the snapshot could not be read; a lookup could report that nothing in the graph
+carries a path it does hold; and a name out of a log could write its own lines into an answer,
+a `verified: yes` among them, or be read as a different name entirely. Each of those is the
+one thing this project exists to rule out: an answer that is wrong and says nothing about it.
+Every snapshot must be built again.
 
 - **Every snapshot must be built again.** The snapshot format moved 11 to 12, and an older
   file is refused.
@@ -108,8 +116,9 @@ snapshots must be rebuilt rather than converted.
   file twice. When the second read failed, as on a full memory or a file that changed, the
   rest of that file was missing from the graph, and the report said `read: complete` with
   exit code 0. It now exits with 1, names the file and keeps the old snapshot.
-- The adapter versions are `auditd-0.3` and `sysmon-0.4`. The snapshot format, the query JSON,
-  the inspect JSON and the GraphML export are the schema versions that moved.
+- The adapter versions are `auditd-0.3` and `sysmon-0.4`. Of the seven document versions, four
+  moved: the snapshot format to 12, the query JSON to 9, the inspect JSON to 10 and the GraphML
+  export to 6. The bench results (3), the evaluation report (4) and the label file (3) did not.
 
 ## 0.9.1 — 2026-12-29
 
