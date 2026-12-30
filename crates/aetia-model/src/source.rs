@@ -82,6 +82,10 @@ pub trait Source {
     /// void read is a failure of construction, not an item in a stream.
     /// Yielding it invites a consumer to count it as damage and carry on,
     /// which is the one outcome that variant exists to prevent.
+    ///
+    /// `SourceError::Io` says the read itself failed. What the rest of the
+    /// input holds is unknown, so it ends the events, and a consumer must
+    /// refuse the read and not count it as damage.
     fn events(&mut self) -> Self::Events<'_>;
 
     /// The entities with a side this source's log never records, each with the

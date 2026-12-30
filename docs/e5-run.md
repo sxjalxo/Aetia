@@ -162,6 +162,14 @@ and that is now a label for each, which makes 18 labels in all. The labels as th
 give the earlier figures on the same snapshot. The hosts' names come from the first file,
 so a build without it leaves both scenarios unevaluated.
 
+**Files then kept every name, and renames became edges,** in snapshot format 12, built from
+all 24 files on 2026-12-30 at `d5225e7`. 335,724 files had several names, 407,389 besides
+their first. The 292,032 renames are the only new edges, which makes 22,785,278, and 10,027
+nodes have no other edge, which makes 3,313,562. The recall is the same, 4 of 4 and 9 of 9,
+with the same 4 labels not in the trace and 1 of 1 confirmed absent. The first attack's
+answer still has 8 nodes, and the second's has 194,269 where it had 193,007. The snapshot is
+1,922,277,712 bytes, 1.9% more. The build took 37 minutes with other work on the machine.
+
 The figures below are from the first build of all 24 files.
 
 - **The first attack is answered in 7 nodes and is complete.** `why

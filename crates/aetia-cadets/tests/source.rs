@@ -1190,3 +1190,53 @@ fn what_is_sent_on_one_of_a_pair_of_sockets_is_received_on_the_other() {
     );
     assert_eq!(severed, []);
 }
+
+/// Pass two must read what pass one read. The files are read twice, and a read
+/// that falls short the second time gives a graph with entities and without
+/// their events, which nothing else in the result would show.
+fn second_read(test: &str, change: impl Fn(&std::path::Path)) -> (Vec<EntityId>, String) {
+    let d = tmp(test);
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let mut s = CadetsSource::open(&paths, None).expect("open");
+    assert_eq!(s.input_record_counts(), &[8, 1]);
+    change(&paths[0]);
+    let mut items: Vec<_> = s.events().collect();
+    let last = items.pop().expect("an item");
+    let Err(SourceError::Io(reason)) = last else {
+        panic!("the read must end in an io error and not go on: {last:?}");
+    };
+    let name = paths[0].file_name().unwrap().to_string_lossy().into_owned();
+    assert!(reason.contains(&name), "it names the file: {reason}");
+    let read = items.into_iter().map(|e| e.expect("mapped").dst.id);
+    (read.collect(), reason)
+}
+
+#[test]
+fn a_file_cut_short_between_the_passes_is_an_io_error() {
+    let (_, reason) = second_read("cut_between_passes", |p| {
+        let mut bytes = std::fs::read(p).expect("read");
+        bytes.truncate(bytes.len() - 20);
+        std::fs::write(p, bytes).expect("cut");
+    });
+    assert!(reason.contains("got 8 records"), "{reason}");
+    assert!(!reason.contains("reading stops here"), "{reason}");
+}
+
+#[test]
+fn a_file_removed_between_the_passes_is_an_io_error() {
+    let (read, reason) = second_read("removed_between_passes", |p| {
+        std::fs::remove_file(p).expect("remove");
+    });
+    assert!(read.is_empty());
+    assert!(reason.contains("and 0 the second"), "{reason}");
+}
+
+/// The same with no decode error to go by: the file is sound, and shorter.
+#[test]
+fn a_file_with_fewer_records_the_second_time_is_an_io_error() {
+    let (read, reason) = second_read("fewer_between_passes", |p| {
+        write_ocf(p, &[process(1, 4991)], &schema()).expect("write");
+    });
+    assert!(read.is_empty());
+    assert!(reason.contains("and 1 the second"), "{reason}");
+}

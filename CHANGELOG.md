@@ -65,8 +65,12 @@ snapshots must be rebuilt rather than converted.
 - **An event of another program is no longer taken for a Sysmon one.** Programs number
   their events independently, so another's event 1, 3 or 11 was counted as a damaged Sysmon
   record, and `--strict` refused a sound log that several programs write to.
-- The adapter versions are `auditd-0.3` and `sysmon-0.4`. The snapshot format, the query JSON
-  and the inspect JSON are the schema versions that moved.
+- **A DARPA build that cannot read its input the second time is refused.** The build reads each
+  file twice. When the second read failed, as on a full memory or a file that changed, the
+  rest of that file was missing from the graph, and the report said `read: complete` with
+  exit code 0. It now exits with 1, names the file and keeps the old snapshot.
+- The adapter versions are `auditd-0.3` and `sysmon-0.4`. The snapshot format, the query JSON,
+  the inspect JSON and the GraphML export are the schema versions that moved.
 
 ## 0.9.1 — 2026-12-29
 

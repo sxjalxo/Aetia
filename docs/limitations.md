@@ -295,6 +295,10 @@ Stated here rather than discovered later.
   each cut. The auditd adapter has no such first pass, which is why it can
   follow and read a stream.
 
+  **The files of a trace must not change during a build,** since each is read twice. A
+  file that gives fewer records the second time is refused. One changed in between with
+  as many records as before is not noticed.
+
   What the wider axis still lacks: following is a polling file tail (100 ms,
   not configurable). Pushed records are received for auditd only, over a pipe
   only, with no socket and no daemon. A stream has no idle timeout, so a
