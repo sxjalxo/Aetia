@@ -1385,7 +1385,10 @@ as it always did. Under CADETS, several are read as one logical trace: pass one
 indexes entities across every input before pass two maps any event,
 `source_offset` ordinals run continuously across them (§4), and a decode error
 in any input stops the whole read and marks it truncated, because it is one
-stream and records after a break are not a trustworthy continuation. The shell
+stream and records after a break are not a trustworthy continuation. Pass two reads from
+each input as many records as pass one did, and if it gets fewer, the build is refused
+and an existing snapshot stays: the entities would be those of the whole trace and some
+of the events missing. The shell
 expands globs, not `build`, and shells sort `…bin.10` before `…bin.2`, so a
 CADETS build checks the order itself: each input's first event timestamp is
 compared with the last of the previous input that had any event timestamps (the

@@ -88,15 +88,13 @@ impl Source for CadetsSource {
     ///
     /// A decode error ends the stream with a final `Err` and nothing after it
     /// is read. That `Err` looks like a per-event `Malformed`;
-    /// `index_counts().truncated` is how a caller tells them apart. The
-    /// signal is sound because pass two reads each file for exactly the records
-    /// pass one counted in it, so a decode error that fuses this pass fused
-    /// pass one at the same record. That rests on the files being unchanged
-    /// between the passes.
+    /// `index_counts().truncated` is how a caller tells them apart.
+    ///
+    /// Pass two reads each file for exactly the records pass one counted in
+    /// it. If it gets fewer, the file changed or could not be read, and the
+    /// final `Err` is an `Io`: the entities are those of the whole file, and
+    /// some of its events are missing.
     fn events(&mut self) -> Self::Events<'_> {
-        // A failure to open a file for pass two is surfaced as an item rather
-        // than swallowed: the file was readable moments ago, so if it is not
-        // now the caller needs to hear why.
         EventIter {
             index: &self.index,
             version: self.version,
@@ -105,7 +103,7 @@ impl Source for CadetsSource {
             next_file: 0,
             base: 0,
             stream: None,
-            opened: None,
+            left: 0,
             sent: HashSet::new(),
         }
     }
@@ -137,8 +135,7 @@ const LONG_TEXT: usize = 4096;
 
 pub struct EventIter<'a> {
     index: &'a KindIndex,
-    /// Every input's release, which pass one held them all to. Carried here
-    /// because `Take` does not hand back the stream it wraps.
+    /// Every input's release, which pass one held them all to.
     version: CdmVersion,
     paths: &'a [PathBuf],
     schema: Option<&'a Path>,
@@ -146,8 +143,9 @@ pub struct EventIter<'a> {
     /// Records in the files already finished, so ordinals run on across a
     /// file boundary.
     base: u64,
-    stream: Option<std::iter::Take<RecordStream>>,
-    opened: Option<SourceError>,
+    stream: Option<RecordStream>,
+    /// Records pass one read from this file that are still to come.
+    left: u64,
     /// Entities with long text that an event has already carried.
     sent: HashSet<EntityId>,
 }
@@ -175,40 +173,60 @@ impl EventIter<'_> {
                     &format!("records after ordinal {} were not read", self.base + offset),
                 ),
             },
+            // A raw stream can end pass one on a read error, which its counts
+            // say, as they do of a decode error.
+            SourceError::Io(reason) => SourceError::Malformed {
+                offset: self.base + self.records(self.next_file - 1) - 1,
+                reason,
+            },
             other => other,
         }
+    }
+
+    /// Ends the read, because the open file gave `read` records and pass one
+    /// had more from it.
+    fn short(&mut self, read: u64, why: &str) -> SourceError {
+        let file = self.next_file - 1;
+        self.next_file = self.paths.len();
+        self.stream = None;
+        SourceError::Io(format!(
+            "{}: the build reads this input twice, and got {} records the first time and {read} the second: {why}",
+            self.paths[file].display(),
+            self.records(file),
+        ))
+    }
+
+    /// The records pass one read from an input.
+    fn records(&self, file: usize) -> u64 {
+        self.index.input_records.get(file).copied().unwrap_or(0)
+    }
+
+    /// Whether the record just read is the last that pass one counted.
+    fn at_the_end(&self) -> bool {
+        self.left == 0 && (self.next_file..self.paths.len()).all(|f| self.records(f) == 0)
     }
 
     /// Opens the next input that pass one read any records from. Each file is
     /// taken for exactly the records pass one counted in it, which is what
     /// keeps a `limit` over the whole trace, not per file. Returns false when
     /// the inputs are exhausted.
-    fn advance(&mut self) -> bool {
+    fn advance(&mut self) -> Result<bool, SourceError> {
         while let Some(path) = self.paths.get(self.next_file) {
-            let count = self
-                .index
-                .input_records
-                .get(self.next_file)
-                .copied()
-                .unwrap_or(0);
+            let count = self.records(self.next_file);
             self.next_file += 1;
             if count == 0 {
                 continue;
             }
             match RecordStream::open(path, self.schema) {
                 Ok(stream) => {
-                    self.stream = Some(stream.take(usize::try_from(count).unwrap_or(usize::MAX)));
-                    return true;
+                    self.stream = Some(stream);
+                    self.left = count;
+                    return Ok(true);
                 }
-                Err(e) => {
-                    // One stream: an input that will not open ends the read.
-                    self.next_file = self.paths.len();
-                    self.opened = Some(e);
-                    return true;
-                }
+                Err(e) => return Err(self.short(0, &e.to_string())),
             }
         }
-        false
+        Ok(false)
     }
 }
 
@@ -217,29 +235,40 @@ impl Iterator for EventIter<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some(e) = self.opened.take() {
-                return Some(Err(e));
-            }
             let Some(stream) = self.stream.as_mut() else {
-                if self.advance() {
-                    continue;
+                match self.advance() {
+                    Ok(true) => continue,
+                    Ok(false) => return None,
+                    Err(e) => return Some(Err(e)),
                 }
-                return None;
             };
-            let Some(item) = stream.next() else {
+            let count = self.index.input_records[self.next_file - 1];
+            if self.left == 0 {
                 // This file is done; the next one numbers on from here.
-                self.base += self
-                    .index
-                    .input_records
-                    .get(self.next_file - 1)
-                    .copied()
-                    .unwrap_or(0);
+                self.base += count;
                 self.stream = None;
                 continue;
-            };
-            let (ordinal, value) = match item {
-                Ok(pair) => pair,
-                Err(e) => return Some(Err(self.rebase(e))),
+            }
+            self.left -= 1;
+            let read = count - self.left - 1;
+            let (ordinal, value) = match stream.next() {
+                Some(Ok(pair)) => pair,
+                // The error that ended pass one, at the last record it counted.
+                Some(Err(e)) if self.index.counts().truncated && self.at_the_end() => {
+                    return Some(Err(self.rebase(e)))
+                }
+                Some(Err(e)) => {
+                    let why = match &e {
+                        SourceError::Malformed { reason, .. } => reason
+                            .split("; reading stops here")
+                            .next()
+                            .unwrap_or(reason),
+                        SourceError::Io(reason) => reason,
+                        _ => "it cannot be read",
+                    };
+                    return Some(Err(self.short(read, why)));
+                }
+                None => return Some(Err(self.short(read, "it ends there now"))),
             };
             let ordinal = self.base + ordinal;
             if let Some(reason) = branch_disagreement(&value, self.version) {

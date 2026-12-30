@@ -1107,6 +1107,8 @@ fn ingest(
                 *reasons.entry(kind).or_default() += 1;
                 builder.record_unsupported();
             }
+            // Not damage: what the rest of the input holds is unknown.
+            Err(e @ SourceError::Io(_)) => return Err(e.into()),
             Err(e) => {
                 if strict {
                     return Err(CliError::Ingest(format!("malformed record: {e}")));
@@ -1509,6 +1511,32 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
         .expect("lenient counts it and continues");
         assert_eq!(graph.report().events_malformed, 1);
         assert!(out.exists());
+    }
+
+    /// Damage is counted and the rest is still a graph. A failed read is not
+    /// damage: what is missing is unknown, so there is no graph to write.
+    #[test]
+    fn a_read_that_fails_refuses_the_build_and_keeps_the_old_snapshot() {
+        let out = tmp("fails_midway").join("kept.aetia");
+        std::fs::write(&out, "the old one").expect("write");
+        for strict in [false, true] {
+            let err = ingest_and_write(
+                &mut OneMalformed {
+                    items: vec![Err(SourceError::Io("a.bin: gone".into()))],
+                },
+                &out,
+                "t-0",
+                strict,
+                None,
+                false,
+                |_| Ok(false),
+                false,
+                Vec::new(),
+            )
+            .expect_err("a failed read must refuse the build");
+            assert_eq!(err.to_string(), "io error: a.bin: gone");
+            assert_eq!(std::fs::read(&out).expect("read"), b"the old one");
+        }
     }
 
     /// A source that reads cleanly but reports one record interpreted under a

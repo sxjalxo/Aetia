@@ -99,7 +99,9 @@ pub fn ingest(inputs: &[PathBuf], snapshot_out: &Path) -> Result<Ingested, Sourc
                 builder.note_drop(&touched, &kind);
                 builder.record_unsupported();
             }
-            // build.rs's lenient path counts every other error as malformed.
+            // As in build.rs, which refuses a failed read and counts every
+            // other error as malformed.
+            Err(e @ SourceError::Io(_)) => return Err(e),
             Err(_) => builder.record_malformed(),
         }
     }
