@@ -1248,21 +1248,34 @@ Stated here rather than discovered later.
   document. GraphML's 158.5 MiB sits just under the 161 MB snapshot for that
   reason. The ~365 MiB by which JSON exceeds it is allocation, and that
   difference is the figure to read, not either peak on its own.
-- **`text` and `dot` make a control character visible rather than printing it.**
-  A file name holding a newline is legal on Linux, and a name is whatever the
-  telemetry said. Printed as it stands it writes its own lines into an answer: a
-  node that is not in the graph, a root that is not one, or a `verified: yes`
-  under an answer that verified nothing; an escape sequence does worse to a
-  terminal. So the two formats that quote nothing escape every control
-  character in a path, command line, machine name or drop reason, as `\xNN`
-  below U+0080 and `\u{NN}` above it. `json` escapes its own strings and
-  `graphml` replaces what XML cannot hold, so neither needed it.
+- **`text` and `dot` make a character that hides or reorders visible rather than
+  printing it.** A file name holding a newline is legal on Linux, and a name is
+  whatever the telemetry said. Printed as it stands it writes its own lines into
+  an answer: a node that is not in the graph, a root that is not one, or a
+  `verified: yes` under an answer that verified nothing; an escape sequence does
+  worse to a terminal. Nor need a character be a control to deceive: `U+202E`
+  reverses what follows it, so `/tmp/<U+202E>gnp.ne_txt_evil` is read as
+  `/tmp/live_txt_en.png` -- the Trojan Source attack, against an analyst rather
+  than a compiler -- and a zero-width space makes two names that differ look
+  identical. So the two formats that quote nothing escape every control
+  character, every bidirectional mark, override and isolate, the zero-width and
+  invisible characters, the two separators a viewer may break a line at, the
+  interlinear annotations and the tag block, as `\xNN` below U+0080 and
+  `\u{NN}` above it, in a path, command line, machine name, drop reason or the
+  echoed selector. `json` escapes its own strings and `graphml` replaces what
+  XML cannot hold, so neither needed the first of those; neither escapes the
+  rest, since both are read by a program that is not deceived by them.
 
-  Nothing else is touched, and a literal backslash is left as it is: a file
-  really named `/tmp/a\x0a` renders exactly as one named with a newline. Taking
-  that apart would mean escaping every backslash of every Windows path, which
-  costs more than the ambiguity does. The value itself is unchanged in the
-  snapshot and in `json`.
+  Nothing else is touched. A name in any script is a name, and the variation
+  selector an emoji carries is left alone. A literal backslash is left as it is
+  too: a file really named `/tmp/a\x0a` renders exactly as one named with a
+  newline. Taking that apart would mean escaping every backslash of every
+  Windows path, which costs more than the ambiguity does. The value itself is
+  unchanged in the snapshot and in `json`.
+
+  **An escaped name cannot be pasted back as a `path:` selector**, since the
+  selector is the value and not its rendering. `--format json` carries the value
+  itself, and the `uuid:` of an entity names it without a path at all.
 - **An auditd name that is not text is escaped byte by byte, not decoded.** A
   name auditd wrote as hex need not be UTF-8. A lossy decode gave every such
   name the same U+FFFD, so two files the kernel keeps apart read as one path and

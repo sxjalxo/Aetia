@@ -27,12 +27,18 @@ snapshots must be rebuilt rather than converted.
   of order walks the wrong way and finds nothing. `path:`, `pid:` and `uuid:` reported no such
   entity, with exit 0 and nothing said. Each index's order is now checked on its first
   lookup, as the file names always have been.
-- **`--format text` and `--format dot` escape control characters in a value.** A file name
-  holding a newline forged whole lines of an answer: a node that is not in the graph, a root
-  that is not one, a `verified: yes` under an answer that verified nothing. An escape
-  sequence repainted the terminal. Paths, command lines, machine names and drop reasons now
-  render a control character as `\xNN`, in query answers, `inspect` and the build report.
-  `json` and `graphml` already handled theirs.
+- **`--format text` and `--format dot` escape what a value could deceive a reader with.** A
+  file name holding a newline forged whole lines of an answer: a node that is not in the
+  graph, a root that is not one, a `verified: yes` under an answer that verified nothing. An
+  escape sequence repainted the terminal. A `U+202E` reversed what followed it, so
+  `/tmp/<U+202E>gnp.ne_txt_evil` was READ as `/tmp/live_txt_en.png`, and a zero-width space
+  made two different names look like one. Paths, command lines, machine names, drop reasons
+  and the echoed selector now render such a character as `\xNN` or `\u{NN}`, in query
+  answers, `inspect`, the build report and the message that says nothing matched. `json` and
+  `graphml` already escaped or replaced what their own syntax cannot hold.
+
+  A name that was escaped cannot be pasted back as a `path:` selector. Use `--format json`,
+  which carries the value itself, or the `uuid:` of the entity.
 - **An auditd name that is not UTF-8 keeps its bytes.** It was decoded lossily, so
   `/tmp/\xfe` and `/tmp/\xff` both became `/tmp/<U+FFFD>`: one path for two files, and a
   lookup for either answered with both. Such a name is now escaped byte by byte, as a socket
