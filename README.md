@@ -15,7 +15,7 @@ Aetia is **not** an attack detector. It is the layer underneath one — a
 dependable, reusable way to construct and query security provenance, so that
 tools built on top can argue about detection instead of about plumbing.
 
-**Status: 0.9.1 is the latest release.** The model, the graph, the query engine, three
+**Status: 0.9.2 is the latest release.** The model, the graph, the query engine, three
 adapters — a DARPA Transparent Computing CDM18 and CDM20 reader, a Linux auditd
 reader and a Windows Sysmon reader over `.evtx` files — and the CLI all exist and
 are tested. CDM20 has been run over 24 of the 122 files of E5 CADETS, which hold both
