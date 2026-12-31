@@ -469,18 +469,30 @@ Stated here rather than discovered later.
   exists is unit tests over synthetic sockaddrs and two tests that walk a
   shared socket in a built graph, which is implementation evidence and not a
   measurement.
-- **`UnixSocket` is auditd-only, on purpose.** No CDM-sourced snapshot contains
-  one: CDM reports unix sockets, and the CADETS adapter maps them to `Pipe` so
-  that reads and writes on them have an edge to become (`design.md` Appendix
-  A). `crates/aetia-query/tests/socket_is_a_sink.rs` asserts that no edge in a
-  built graph starts at a socket or a network endpoint, which is a property of
-  what the adapters emit, and this mapping is part of why it holds. A change
-  that maps CDM sockets to `UnixSocket` and adds an edge out of one has to
-  argue that difference between adapters. The test builds its own graphs, so it
-  does not watch the adapter's mapping table; the CADETS tests do.
-- **A CDM20 unix socket renders as `Pipe`, and its subtype survives nowhere.**
-  Pathname, abstract, paired and unnamed sockets are stored exactly as pipes
-  are, so nothing in a snapshot or an answer says which a `Pipe` was.
+- **A unix socket is a sink in an auditd graph and a transit node in a CADETS
+  one.** Both adapters now give one the `UnixSocket` kind, and what each sees
+  of it differs: an audit log records the `connect`, so the socket has inbound
+  `ConnectUnix` edges and nothing out, which is what
+  `crates/aetia-query/tests/socket_is_a_sink.rs` pins on an auditd-built graph.
+  A CDM trace records reads and writes through the object, so `SocketWrite` and
+  `SocketRead` make it transit, exactly as `PipeWrite` and `PipeRead` make a
+  pipe transit.
+
+  **A PATHNAME or ABSTRACT socket may be a bus with many clients, and transit
+  through one joins every writer to every reader.** That is a false dependency
+  of the kind this project exists to avoid, and it is not new: those objects
+  were `Pipe` nodes with the same two transit edges before format 13, so the
+  bump moved the label and left reachability alone. Fixing it would mean
+  treating a shared socket differently from a socket pair, and CDM's subtype is
+  the only thing that could decide which -- the record carries no client count.
+  Until that is designed, read a CADETS answer that passes THROUGH a unix
+  socket as "these two touched the same channel", not as "this one's bytes
+  reached that one".
+- **A CDM20 IPC object says pipe or socket and nothing finer.** Pathname,
+  abstract, paired and unnamed sockets take one kind between them, so an answer
+  cannot say which a `UnixSocket` was; the four are told apart only while the
+  record is being read. The record has no path field either, so the node is
+  identified by its uuid alone.
 - **An IPC object never receives a path, in either release -- and on E3 there
   is no path for it to receive.** CDM's `UnnamedPipeObject` and `IpcObject`
   records carry none, and the adapter attaches an event's

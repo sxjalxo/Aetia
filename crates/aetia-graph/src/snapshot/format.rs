@@ -1,6 +1,15 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 13 for what goes through a unix socket: the `SocketWrite` and
+/// `SocketRead` edge kinds, which take `edges_by_kind` to nineteen slots and
+/// the block from 464 to 480 bytes. CDM20 reports a socket pair as an
+/// `IpcObject` whose events are reads and writes, and with no edge for those
+/// the adapter had to call the object a `Pipe`: one in six of E5's IPC objects
+/// is a socket pair, and each rendered as a pipe with its subtype nowhere.
+/// The CADETS adapter now gives it the `UnixSocket` kind it has had since
+/// format 10. Forward-only, as every bump before it.
+///
 /// Bumped to 12 for the names of a file: a `FileName` section holds every name
 /// of each file that had several, and the path index finds a file by any. Only
 /// the first was kept before. The `Rename` edge kind says what gave a file
@@ -78,7 +87,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 12;
+pub const FORMAT_VERSION: u32 = 13;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -147,7 +156,7 @@ pub struct ReportBlock {
     pub assumed_records: u64,
     pub weakly_keyed_entities: u64,
     pub nodes_by_kind: [u64; 7],
-    pub edges_by_kind: [u64; 17],
+    pub edges_by_kind: [u64; 19],
     /// `attr_conflicts` split by attribute, indexed by `AttrField::as_index()`.
     /// An array, so it follows the other arrays rather than taking a scalar's
     /// slot before them. Appending it took the block from 328 to 432 bytes for
@@ -180,6 +189,9 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 480 = 464 plus two more u64 in edges_by_kind, for `SocketWrite`
+        // and `SocketRead`.
+        //
         // 464 = 456 plus one more u64 in edges_by_kind, for `Rename`.
         //
         // 456 = 448 plus one more u64 in conflicts_by_attr, for the host.
@@ -212,6 +224,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            13 => 480,
             12 => 464,
             11 => 456,
             10 => 448,

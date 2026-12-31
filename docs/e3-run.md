@@ -136,7 +136,11 @@ reproducing them a regression check rather than a discovery.** Its additions,
 `NodeKind::UnixSocket` and `EdgeKind::ConnectUnix`, are emitted only by the
 auditd adapter (`crates/aetia-auditd/src/map.rs`); CADETS maps a unix-domain
 socket to `Pipe` deliberately, and says why at
-`crates/aetia-cadets/src/entity.rs:238`. The 195-of-290 `connect` figure that
+`crates/aetia-cadets/src/entity.rs:238`. Format 13 changed that -- a CDM20 socket now takes
+the `UnixSocket` kind and two transit edges of its own -- and left this graph alone for the
+same reason: CDM18 has no `IpcObject`, so there is nothing in E3 to move. The rebuild at
+format 13 gives the same 511,373 nodes and 1,795,686 edges, the same `Pipe 11,344`, and no
+`UnixSocket` node at all. The 195-of-290 `connect` figure that
 justified the new node kind was measured on the auditd capture, not on this
 topic. Expect a bump whose kinds another adapter owns to leave this graph
 alone — and read a figure that *did* move as a defect rather than a

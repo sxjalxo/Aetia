@@ -270,6 +270,8 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `PipeRead` | Pipe → Process | pipe content into process |
 | `ConnectUnix` | Process → UnixSocket | outbound association over a unix socket |
 | `Rename` | Process → File | the file has another name |
+| `SocketWrite` | Process → UnixSocket | process content into a unix socket |
+| `SocketRead` | UnixSocket → Process | unix socket content into process |
 
 Pipe-mediated flow is representable: a process writing to a pipe is a
 `PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
@@ -1650,7 +1652,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "host": null, "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 12, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 13, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1738,7 +1740,7 @@ in sorted order, which is how they are shown here:
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
   "file_names": { "files": 0, "later_names": 0 },
-  "graph":     { "edge_count": 0, "format_version": 12, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 13, "node_count": 0 },
   "hosts":     [ { "name": "", "nodes": 0 } ],
   "inputs":    [ { "name": "", "records": 0 } ],
   "nodes_without_host": 0,
@@ -4953,19 +4955,29 @@ and unix sockets, told apart by a subtype.
 |---|---|
 | `IPC_OBJECT_PIPE_NAMED` | `Pipe` |
 | `IPC_OBJECT_PIPE_UNNAMED` | `Pipe` |
-| `IPC_OBJECT_SOCKET_PATHNAME` | `Pipe` |
-| `IPC_OBJECT_SOCKET_ABSTRACT` | `Pipe` |
-| `IPC_OBJECT_SOCKET_PAIR` | `Pipe` |
-| `IPC_OBJECT_SOCKET_UNNAMED` | `Pipe` |
+| `IPC_OBJECT_SOCKET_PATHNAME` | `UnixSocket` |
+| `IPC_OBJECT_SOCKET_ABSTRACT` | `UnixSocket` |
+| `IPC_OBJECT_SOCKET_PAIR` | `UnixSocket` |
+| `IPC_OBJECT_SOCKET_UNNAMED` | `UnixSocket` |
 | `IPC_OBJECT_SOCKET_NETLINK` | gap: a channel to the kernel, not between processes |
 | `IPC_OBJECT_WINDOWS_ALPC` | gap: no node kind fits |
 | `IPC_OBJECT_WINDOWS_MAILSLOT` | gap: no node kind fits |
 
-The sockets go to `Pipe` and not to `UnixSocket` because the adapter chooses an
-edge kind from the object's node kind. Reads and receives on a `Pipe` become
-`PipeRead`, and writes and sends `PipeWrite`; no edge kind carries data to or from
-a `UnixSocket`, so those events would all be gaps. What this costs is in
-`limitations.md`.
+The sockets went to `Pipe` until format 13, because the adapter chooses an edge
+kind from the object's node kind and no edge kind carried data to or from a
+`UnixSocket`: those events would all have been gaps. One in six of E5's
+`IpcObject` records is a socket pair, measured over four files and 40,000,000
+records, so one in six of its pipes was not a pipe. `SocketWrite` and
+`SocketRead` carry that transit now, and `ConnectUnix`, which the auditd
+adapter has always emitted, carries a connect to one.
+
+What this does NOT change is reachability: `PipeWrite` and `PipeRead` are
+transit edges too, so a process writing to one of these objects could always
+reach a process reading from it. A PATHNAME socket may be a bus with many
+clients, and transit through one joins every writer to every reader; that was
+true of this adapter when the object was a `Pipe` and is true now, and it is
+stated in `limitations.md` rather than fixed here. An auditd unix socket stays
+a sink: an audit log gives a connect and no transit through the socket.
 
 **A channel whose record names two ends is two nodes.** `uuid1` and `uuid2` are
 the ends, and real events name an end and never the channel. What is written to

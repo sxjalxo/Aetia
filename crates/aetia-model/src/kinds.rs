@@ -33,6 +33,8 @@ pub enum EdgeKind {
     RunsAsGroup = 15,
     ConnectUnix = 16,
     Rename = 17,
+    SocketWrite = 18,
+    SocketRead = 19,
 }
 
 impl NodeKind {
@@ -66,7 +68,7 @@ impl NodeKind {
 }
 
 impl EdgeKind {
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 19;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -88,6 +90,8 @@ impl EdgeKind {
             EdgeKind::RunsAsGroup => "RunsAsGroup",
             EdgeKind::ConnectUnix => "ConnectUnix",
             EdgeKind::Rename => "Rename",
+            EdgeKind::SocketWrite => "SocketWrite",
+            EdgeKind::SocketRead => "SocketRead",
         }
     }
 
@@ -109,6 +113,8 @@ impl EdgeKind {
         EdgeKind::RunsAsGroup,
         EdgeKind::ConnectUnix,
         EdgeKind::Rename,
+        EdgeKind::SocketWrite,
+        EdgeKind::SocketRead,
     ];
 
     pub fn from_u8(v: u8) -> Option<Self> {
@@ -137,6 +143,16 @@ impl EdgeKind {
             RunsAsGroup => (Group, Process),
             ConnectUnix => (Process, UnixSocket),
             Rename => (Process, File),
+            // What goes THROUGH a unix socket, as `PipeWrite` and `PipeRead`
+            // carry what goes through a pipe. CDM20 reports a socket pair as
+            // an `IpcObject` whose events are reads and writes, and without
+            // these the adapter had to call the object a `Pipe` to have an
+            // edge for them: one in six of E5's IPC objects is a socket pair,
+            // and each rendered as a pipe. Emitted by the CADETS adapter
+            // only, as `ConnectUnix` is by the auditd one: a unix `connect`
+            // reaches the kernel in an audit log and its transit does not.
+            SocketWrite => (Process, UnixSocket),
+            SocketRead => (UnixSocket, Process),
         }
     }
 }
@@ -170,6 +186,8 @@ mod tests {
             (RunsAsGroup, Group, Process),
             (ConnectUnix, Process, UnixSocket),
             (Rename, Process, File),
+            (SocketWrite, Process, UnixSocket),
+            (SocketRead, UnixSocket, Process),
         ];
         for (kind, src, dst) in expected {
             assert_eq!(kind.endpoints(), (src, dst), "wrong endpoints for {kind:?}");
@@ -191,7 +209,7 @@ mod tests {
             assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(EdgeKind::from_u8(0), None);
-        assert_eq!(EdgeKind::from_u8(18), None);
+        assert_eq!(EdgeKind::from_u8(20), None);
         for kind in [
             NodeKind::Process,
             NodeKind::File,

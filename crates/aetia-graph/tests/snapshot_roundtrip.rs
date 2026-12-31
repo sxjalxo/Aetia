@@ -1321,7 +1321,7 @@ fn a_snapshot_claiming_format_seven_is_refused_by_version_not_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 7,
-            expected: 12
+            expected: 13
         }
     );
 }
@@ -1342,7 +1342,29 @@ fn a_format_eight_snapshot_is_refused_rather_than_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 8,
-            expected: 12
+            expected: 13
+        }
+    );
+}
+
+/// The nearest miss, which is the one each bump is really about: format 12
+/// wrote a 464-byte report block, and reading it under format 13's 480-byte
+/// layout would run 16 bytes past it, into whatever follows. One row per bump,
+/// as the size table beside `ReportBlock` keeps one.
+#[test]
+fn a_format_twelve_snapshot_is_refused_rather_than_misread() {
+    let p = tmp("rt-old-twelve.aetia");
+    a_graph_frozen_with(Fidelity::unqualified())
+        .write_snapshot(&p)
+        .expect("write");
+    let mut bytes = std::fs::read(&p).expect("read");
+    bytes[8..12].copy_from_slice(&12u32.to_le_bytes());
+    std::fs::write(&p, &bytes).expect("rewrite");
+    assert_eq!(
+        Graph::open(&p).expect_err("refused"),
+        SnapshotError::UnsupportedVersion {
+            found: 12,
+            expected: 13
         }
     );
 }
