@@ -762,6 +762,12 @@ Stated here rather than discovered later.
   later value is counted as an attribute conflict. A process that started nothing
   shows the bare name its events give, such as `nginx`, and one that never acted
   shows `(unknown)`.
+- **A CDM identity node is the id and nothing else.** A principal change carries the uid or
+  gid it moved to and no name, so a `User` node from CADETS has a uid and no username, where
+  an auditd one often has both. The 20 users and 21 groups E3 names this way are the
+  identities its processes moved to, not the ones they were started under: a process that
+  never changed identity has no `RunsAs` edge, and the uid it ran as is not in any record
+  this adapter reads.
 - **CDM group membership is unread, not unrepresentable.** `Principal` in
   `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
   CADETS adapter reads none of it, so a `Group` node is only ever created by

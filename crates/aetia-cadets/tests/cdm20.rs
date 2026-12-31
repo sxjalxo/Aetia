@@ -490,6 +490,174 @@ fn a_cdm_socket_carries_transit_between_two_processes() {
     );
 }
 
+/// An `EVENT_CHANGE_PRINCIPAL` as E3 and E5 write one: the object is the
+/// process itself, the call is in `name`, and the new id is a string property.
+fn principal_event(call: &str, props: &[(&str, &str)]) -> Value {
+    let properties: std::collections::HashMap<String, Value> = props
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), text(v)))
+        .collect();
+    fixtures::cdm20_envelope(
+        EVENT,
+        vec![
+            ("uuid", cdm_uuid(200)),
+            ("type", text("EVENT_CHANGE_PRINCIPAL")),
+            ("subject", cdm_uuid(10)),
+            ("predicateObject", cdm_uuid(10)),
+            ("timestampNanos", Value::Long(10)),
+            ("name", text(call)),
+            ("properties", Value::Map(properties)),
+        ],
+    )
+}
+
+fn principal_outcome(
+    name: &str,
+    call: &str,
+    props: &[(&str, &str)],
+) -> Result<aetia_model::Event, SourceError> {
+    let mut src = source(name, &[process(10), principal_event(call, props)]);
+    src.events().next().expect("one event")
+}
+
+/// Every call CDM reports, and the id each is read from. **The effective id is
+/// the one taken**, which is the rule the auditd adapter states for the same
+/// syscalls: the real id does not govern privilege. E3 drops 63,531 of these
+/// and E5 389,354 without this.
+#[test]
+fn a_principal_change_runs_the_process_under_the_identity_it_moved_to() {
+    /// A call, the properties it carries, and what the adapter must make of it.
+    type Case = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        EdgeKind,
+        Option<u32>,
+        Option<u32>,
+    );
+    let cases: [Case; 6] = [
+        (
+            "aue_setuid",
+            &[("arg_uid", "0")],
+            EdgeKind::RunsAs,
+            Some(0),
+            None,
+        ),
+        (
+            "aue_seteuid",
+            &[("arg_euid", "7")],
+            EdgeKind::RunsAs,
+            Some(7),
+            None,
+        ),
+        (
+            "aue_setgid",
+            &[("arg_gid", "1001")],
+            EdgeKind::RunsAsGroup,
+            None,
+            Some(1001),
+        ),
+        (
+            "aue_setegid",
+            &[("arg_egid", "20")],
+            EdgeKind::RunsAsGroup,
+            None,
+            Some(20),
+        ),
+        // The real and saved ids are beside it and are not what privilege
+        // follows: a call that drops privilege asymmetrically would otherwise
+        // name the wrong identity.
+        (
+            "aue_setresuid",
+            &[
+                ("arg_ruid", "1000"),
+                ("arg_euid", "0"),
+                ("arg_suid", "1000"),
+            ],
+            EdgeKind::RunsAs,
+            Some(0),
+            None,
+        ),
+        (
+            "aue_setresgid",
+            &[
+                ("arg_rgid", "1000"),
+                ("arg_egid", "20"),
+                ("arg_sgid", "1000"),
+            ],
+            EdgeKind::RunsAsGroup,
+            None,
+            Some(20),
+        ),
+    ];
+    for (call, props, kind, uid, gid) in cases {
+        let mut with_return = props.to_vec();
+        with_return.push(("return_value", "0"));
+        let e = principal_outcome(&format!("principal_{call}"), call, &with_return)
+            .unwrap_or_else(|e| panic!("{call}: {e:?}"));
+        assert_eq!(e.kind, kind, "{call}");
+        assert_eq!(
+            e.dst.id,
+            EntityId(10),
+            "{call}: the process is the destination"
+        );
+        assert_eq!(e.src.attrs.uid, uid, "{call}");
+        assert_eq!(e.src.attrs.gid, gid, "{call}");
+        assert_ne!(
+            e.src.id,
+            EntityId(10),
+            "{call}: the identity is its own node"
+        );
+    }
+}
+
+/// A uid and a gid of the same number are two identities, as they are in the
+/// auditd adapter, where a hash domain keeps them apart.
+#[test]
+fn a_uid_and_a_gid_of_one_number_are_two_nodes() {
+    let user = principal_outcome(
+        "principal_uid_5",
+        "aue_setuid",
+        &[("arg_uid", "5"), ("return_value", "0")],
+    )
+    .expect("mapped");
+    let group = principal_outcome(
+        "principal_gid_5",
+        "aue_setgid",
+        &[("arg_gid", "5"), ("return_value", "0")],
+    )
+    .expect("mapped");
+    assert_ne!(user.src.id, group.src.id);
+}
+
+/// A call that failed moved no identity, as a failed syscall does not for
+/// auditd, and one that says `-1` deliberately left the id alone. Both stay
+/// where they were counted.
+#[test]
+fn a_principal_change_that_moved_nothing_is_no_edge() {
+    for (name, props) in [
+        (
+            "principal_failed",
+            &[("arg_uid", "0"), ("return_value", "-1")][..],
+        ),
+        (
+            "principal_unchanged",
+            &[("arg_euid", "4294967295"), ("return_value", "0")][..],
+        ),
+        ("principal_no_return", &[("arg_uid", "0")][..]),
+    ] {
+        let call = if props.iter().any(|(k, _)| *k == "arg_euid") {
+            "aue_seteuid"
+        } else {
+            "aue_setuid"
+        };
+        let out = principal_outcome(name, call, props);
+        let Err(SourceError::UnsupportedRecord { kind, .. }) = out else {
+            panic!("{name}: expected an unsupported record, got {out:?}");
+        };
+        assert_eq!(kind, "EVENT_CHANGE_PRINCIPAL on Process", "{name}");
+    }
+}
+
 fn source(name: &str, records: &[Value]) -> CadetsSource {
     let p = tmpdir(name).join("trace.avro");
     write_ocf(&p, records, &fixtures::cdm20_union_schema()).expect("write");

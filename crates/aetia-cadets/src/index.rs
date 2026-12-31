@@ -88,6 +88,21 @@ fn on_host(host: u128, uuid: u128) -> u128 {
     uuid.wrapping_add(host.wrapping_mul(0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c835))
 }
 
+/// Names the user an identity change put a process under, when no `Principal`
+/// record names it -- and in E3 and E5 none does: the object of an
+/// `EVENT_CHANGE_PRINCIPAL` is the process itself, and the new id is a property
+/// of the event. Distinct for distinct uids, and from any gid: the two
+/// constants are what keeps uid 5 and gid 5 apart, as the auditd adapter's
+/// `"user"` and `"group"` hash domains do.
+pub(crate) fn principal_user(uid: u32) -> u128 {
+    u128::from(uid).wrapping_add(0x3c6e_f372_fe94_f82b_a54f_f53a_5f1d_36f1)
+}
+
+/// The same for a unix group.
+pub(crate) fn principal_group(gid: u32) -> u128 {
+    u128::from(gid).wrapping_add(0x510e_527f_ade6_82d1_9b05_688c_2b3e_6c1f)
+}
+
 /// What a host is called when nothing better is known: its UUID, with dashes.
 fn uuid_text(uuid: u128) -> Arc<str> {
     let h = format!("{uuid:032x}");
@@ -327,6 +342,13 @@ impl KindIndex {
             Some(h) if self.first_host != Some(h) => on_host(h, uuid),
             _ => uuid,
         }
+    }
+
+    /// `key`, for an id this adapter derived rather than read: an identity a
+    /// principal change names has no record of its own, and must still be one
+    /// entity per host, as every uuid is.
+    pub(crate) fn scoped(&self, host: Option<u128>, uuid: u128) -> EntityId {
+        EntityId(self.key(host, uuid))
     }
 
     /// Makes the ends of a channel the objects its events flow through.

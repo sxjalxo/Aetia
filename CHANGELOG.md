@@ -37,6 +37,15 @@ snapshots must be rebuilt rather than converted.
   means for an answer, and an auditd unix socket remains a sink.
 - **Every snapshot must be built again.** The snapshot format moved 13 to 14, and an older
   file is refused.
+- **A DARPA trace's privilege transitions are edges.** An `EVENT_CHANGE_PRINCIPAL` names the
+  process on both sides, so the identity it moved to is in the event's properties: **E3
+  dropped 63,531 of them and E5 389,354**, each as `EVENT_CHANGE_PRINCIPAL on Process`, which
+  is the one class of event an analyst looks for first. They now give `RunsAs` and
+  `RunsAsGroup` edges from a `User` or `Group` node, the kinds the auditd adapter has always
+  used, so no format version moves for this. On E3 that is 32,966 and 30,216 edges over 20
+  users and 21 groups, and **severed nodes fall from 40,350 to 28,899**, since a transition
+  that was reported as lost causality is now an edge. The effective id is the one taken, as
+  on the auditd side; a failed call and an id of `-1` stay unmapped, and E3 keeps 349 such.
 - **A unix socket that CDM reports as a file is a `UnixSocket` and no longer a `File`.** Both
   releases record one as a `FileObject` of type `FILE_OBJECT_UNIX_SOCKET`. On E3 four in five
   FileObject records are that, so **352,796 of the graph's 412,063 `File` nodes were not

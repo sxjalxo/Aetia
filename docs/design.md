@@ -5600,9 +5600,31 @@ invalid access mode — and each of those ends the group before any edge is buil
 reading `a2` there would take mode `0666` for `O_RDWR` and invent a `Write`.
 
 `RunsAs` is `(User, Process)` in §4 and CDM maps `EVENT_CHANGE_PRINCIPAL` the same
-way, so the direction is consistent across adapters. Including it is deliberate:
-the `User` node kind exists and CADETS gives it almost no traffic, so this is the
-only adapter that exercises it.
+way, so the direction is consistent across adapters.
+
+**CADETS reads the same transitions now, and they are most of what it says about
+identity.** An `EVENT_CHANGE_PRINCIPAL` in E3 and E5 names the process on both
+sides -- its `predicateObject` is the subject -- so the identity it moved to is in
+the event's properties and nowhere else: the call is in `name` (`aue_setuid`,
+`aue_seteuid`, `aue_setgid`, `aue_setegid`, `aue_setreuid`, `aue_setregid`,
+`aue_setresuid`, `aue_setresgid`) and the new id is a string property beside it.
+Until that was read, E3 dropped 63,531 of them and E5 389,354, each reported as
+`EVENT_CHANGE_PRINCIPAL on Process`.
+
+**The effective id is the one taken**, which is the rule C.4 states for the same
+syscalls on the auditd side: `setuid` has one argument, and `setreuid` and
+`setresuid` keep the effective id in the second, because the real id does not
+govern privilege and reading it would name the wrong identity on exactly the
+calls that drop privilege asymmetrically. So `arg_euid` is read for
+`aue_setresuid` and `arg_egid` for `aue_setresgid`, and the real and saved ids
+beside them are left. A `return_value` other than `0` moved no identity, as a
+failed syscall does not for auditd, and an id of `-1` is one the call
+deliberately left alone: both stay unmapped and keep being counted where they
+were.
+
+The identity has no record of its own, so its node is derived from the id and
+scoped to the host as every uuid is, with the uid and gid domains kept apart --
+uid 5 and gid 5 are two identities, as they are for auditd.
 
 ### C.5 Drop classes
 
