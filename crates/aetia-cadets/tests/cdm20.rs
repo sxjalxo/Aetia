@@ -603,19 +603,46 @@ fn what_is_written_to_one_end_of_a_channel_is_read_from_the_other() {
             event(6_000, "EVENT_READ", 11, 22, None),
         ],
     );
-    use EdgeKind::{PipeRead, PipeWrite};
+    // The ends of a socket pair are sockets: the kind of the channel, which is
+    // the thing they are. Until format 13 every end was a `Pipe`, whatever the
+    // channel was, and since an event names an end and never the channel, that
+    // is what made every E5 socket pair a pipe in the graph.
+    use EdgeKind::{SocketRead, SocketWrite};
     assert_eq!(
         outcomes(&mut src),
         [
-            Ok((PipeWrite, 10, 22)),
-            Ok((PipeRead, 22, 11)),
+            Ok((SocketWrite, 10, 22)),
+            Ok((SocketRead, 22, 11)),
             // The other way is another node, so nothing 10 sent can seem to come
             // back to it, or to reach whoever shares its end.
-            Ok((PipeWrite, 11, 21)),
-            Ok((PipeRead, 21, 10)),
-            Ok((PipeWrite, 10, 22)),
-            Ok((PipeRead, 22, 11)),
+            Ok((SocketWrite, 11, 21)),
+            Ok((SocketRead, 21, 10)),
+            Ok((SocketWrite, 10, 22)),
+            Ok((SocketRead, 22, 11)),
         ]
+    );
+}
+
+/// The mirror, so the kind comes from the channel and not from the code path: a
+/// pipe's ends are pipes, with the same events on them.
+#[test]
+fn what_is_written_to_one_end_of_a_pipe_is_read_from_the_other() {
+    let mut src = source(
+        "pipe-ends",
+        &[
+            process(10),
+            process(11),
+            object(FILE_OBJECT, 21),
+            object(SRC_SINK_OBJECT, 22),
+            event(1_000, "EVENT_WRITE", 10, 21, None),
+            channel(20, "IPC_OBJECT_PIPE_UNNAMED", 21, 22),
+            event(2_000, "EVENT_READ", 11, 22, None),
+        ],
+    );
+    use EdgeKind::{PipeRead, PipeWrite};
+    assert_eq!(
+        outcomes(&mut src),
+        [Ok((PipeWrite, 10, 22)), Ok((PipeRead, 22, 11))]
     );
 }
 
@@ -979,12 +1006,12 @@ fn a_socket_whose_other_end_is_known_is_not_cut_off() {
             event(3_000, "EVENT_READ", 11, 23, None),
         ],
     );
-    use EdgeKind::{PipeRead, PipeWrite, Read};
+    use EdgeKind::{Read, SocketRead, SocketWrite};
     assert_eq!(
         outcomes(&mut src),
         [
-            Ok((PipeWrite, 10, 22)),
-            Ok((PipeRead, 22, 11)),
+            Ok((SocketWrite, 10, 22)),
+            Ok((SocketRead, 22, 11)),
             Ok((Read, 23, 11)),
         ]
     );

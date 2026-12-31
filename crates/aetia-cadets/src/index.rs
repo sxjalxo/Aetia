@@ -345,10 +345,19 @@ impl KindIndex {
             if ends[0].0 == ends[1].0 || !ends.iter().all(free) {
                 continue;
             }
-            let host = self.entities.get(&channel);
-            let host = host.and_then(|e| e.attrs.host.clone());
+            // The ends ARE the channel, so each takes its kind: a socket's
+            // ends are sockets and a pipe's are pipes. Hardcoded to `Pipe`
+            // until format 13, which is where every E5 socket pair became a
+            // pipe -- an event names an end and never the channel, so the
+            // kind the object itself took was never the kind that reached a
+            // graph. A channel with no entity of its own cannot happen
+            // (`note_channel` runs as one is inserted); `Pipe` is the reading
+            // that was there before, not a guess at a better one.
+            let of_channel = self.entities.get(&channel);
+            let kind = of_channel.map_or(NodeKind::Pipe, |e| e.kind);
+            let host = of_channel.and_then(|e| e.attrs.host.clone());
             for (key, uuid) in ends {
-                let mut end = EntityRef::new(EntityId(uuid), NodeKind::Pipe);
+                let mut end = EntityRef::new(EntityId(uuid), kind);
                 end.attrs.host = host.clone();
                 self.entities.insert(key, end);
             }
