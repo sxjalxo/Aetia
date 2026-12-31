@@ -1,6 +1,15 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 14 for a unix socket reported as a file: CDM calls one a
+/// `FileObject` of type `FILE_OBJECT_UNIX_SOCKET`, and on E3 four in five
+/// FileObject records are that -- 352,796 of the graph's 412,063 `File` nodes
+/// were unix sockets. They take the `UnixSocket` kind now, and the
+/// `SocketCreate` and `AcceptUnix` edge kinds carry what `Create` and `Accept`
+/// carry for a file and a network endpoint, which takes `edges_by_kind` to
+/// twenty-one slots and the block from 480 to 496 bytes. Forward-only, as
+/// every bump before it.
+///
 /// Bumped to 13 for what goes through a unix socket: the `SocketWrite` and
 /// `SocketRead` edge kinds, which take `edges_by_kind` to nineteen slots and
 /// the block from 464 to 480 bytes. CDM20 reports a socket pair as an
@@ -87,7 +96,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 13;
+pub const FORMAT_VERSION: u32 = 14;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -156,7 +165,7 @@ pub struct ReportBlock {
     pub assumed_records: u64,
     pub weakly_keyed_entities: u64,
     pub nodes_by_kind: [u64; 7],
-    pub edges_by_kind: [u64; 19],
+    pub edges_by_kind: [u64; 21],
     /// `attr_conflicts` split by attribute, indexed by `AttrField::as_index()`.
     /// An array, so it follows the other arrays rather than taking a scalar's
     /// slot before them. Appending it took the block from 328 to 432 bytes for
@@ -189,6 +198,9 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 496 = 480 plus two more u64 in edges_by_kind, for `SocketCreate`
+        // and `AcceptUnix`.
+        //
         // 480 = 464 plus two more u64 in edges_by_kind, for `SocketWrite`
         // and `SocketRead`.
         //
@@ -224,6 +236,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            14 => 496,
             13 => 480,
             12 => 464,
             11 => 456,

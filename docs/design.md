@@ -272,6 +272,8 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `Rename` | Process → File | the file has another name |
 | `SocketWrite` | Process → UnixSocket | process content into a unix socket |
 | `SocketRead` | UnixSocket → Process | unix socket content into process |
+| `SocketCreate` | Process → UnixSocket | existence change |
+| `AcceptUnix` | UnixSocket → Process | inbound association over a unix socket |
 
 Pipe-mediated flow is representable: a process writing to a pipe is a
 `PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
@@ -1663,7 +1665,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "host": null, "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 13, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 14, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1751,7 +1753,7 @@ in sorted order, which is how they are shown here:
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
   "file_names": { "files": 0, "later_names": 0 },
-  "graph":     { "edge_count": 0, "format_version": 13, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 14, "node_count": 0 },
   "hosts":     [ { "name": "", "nodes": 0 } ],
   "inputs":    [ { "name": "", "records": 0 } ],
   "nodes_without_host": 0,
@@ -4935,8 +4937,12 @@ damage, and `--strict` rejects them.
   path, and keeps every one of them (§4). A file no edge names takes the first path any of
   its events gives, because CDM20 puts the path on the open, which is no edge, and
   leaves it off the reads and writes. A file touched by no path-carrying event
-  stays unnamed. The path is attached to a `File` only, so a `Pipe` never has
-  one.
+  stays unnamed. The path is attached to a `File` or a `UnixSocket`, which is the
+  only name either has, and never to a `Pipe`. A socket took its name as a `File`
+  before format 14 and would have lost it when the kind moved, so both routes --
+  the edge's own path, and the first path pass one saw for an object no edge names
+  -- carry it now. On the real traces every path discarded on a non-file target was
+  the `<unknown>` sentinel, which is filtered before any of this.
 - What a process ran comes from its events too, because CADETS leaves `cmdLine`
   null on the process. An `EVENT_EXECUTE` carries the program as its path and the
   command line in `properties`, and names the process on its `Exec` edge. A
@@ -5009,7 +5015,10 @@ channel itself does not say which way the data went, so it is a gap. `fd1` and
 #### How a unix socket recorded as a file maps
 
 Both releases report one side of a unix socket connection as a `FileObject` of type
-`FILE_OBJECT_UNIX_SOCKET`, and it is a `File` node. The other side is another
+`FILE_OBJECT_UNIX_SOCKET`. It was a `File` node until format 14, which is what made
+**352,796 of E3's 412,063 `File` nodes things that are not files**: four in five of
+that trace's FileObject records are sockets. It is a `UnixSocket` now, and a
+`FileObject` of any other subtype, or of none this build knows, stays a `File`. The other side is another
 object. What is read from a socket was written to the other side, so a write has to
 lead there. Two things in the log say where that is:
 
@@ -5022,9 +5031,15 @@ lead there. Two things in the log say where that is:
   into one leads to the other, as with a CDM20 channel. The creation itself stays on
   the socket it names.
 
-`EVENT_SENDTO` and `EVENT_SENDMSG` are `Write`, and `EVENT_RECVFROM` and
-`EVENT_RECVMSG` are `Read`. For anything else, which includes every connection made
-with `connect` and `accept`, no record says which socket is the other:
+`EVENT_SENDTO`, `EVENT_SENDMSG` and `EVENT_WRITE` are `SocketWrite`, and
+`EVENT_RECVFROM`, `EVENT_RECVMSG` and `EVENT_READ` are `SocketRead`. A creation is
+`SocketCreate` and an accept is `AcceptUnix`, where a `connect` was already
+`ConnectUnix`: on E3 those two were 324,854 and 10,691 gaps, and a socket a process
+binds is named by that process, which no other edge says. There is still no edge for
+an `EVENT_EXECUTE` on a socket -- a socket cannot be executed, and E3 holds seven of
+them, which are gaps.
+
+For a connection, no record says which socket is the other:
 
 - **A socket that is read from is two nodes.** The one with the log's UUID stands
   for what can be read from it. It has no inbound edge and is marked severed

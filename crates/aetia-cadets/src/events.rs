@@ -76,7 +76,10 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
 
         ("EVENT_WRITE" | "EVENT_TRUNCATE", File) => Write,
         ("EVENT_READ", File) => Read,
-        // A file used with the socket calls is a unix socket.
+        // A file used with the socket calls is a unix socket whose own record
+        // has not been read yet, or never arrives: CADETS reports a descriptor
+        // before it places it. One whose record IS read takes the `UnixSocket`
+        // kind and the arms below.
         ("EVENT_SENDTO" | "EVENT_SENDMSG", File) => Write,
         ("EVENT_RECVFROM" | "EVENT_RECVMSG", File) => Read,
         ("EVENT_CREATE_OBJECT", File) => Create,
@@ -92,6 +95,12 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
         ("EVENT_WRITE" | "EVENT_SENDTO" | "EVENT_SENDMSG", UnixSocket) => SocketWrite,
         ("EVENT_READ" | "EVENT_RECVFROM" | "EVENT_RECVMSG", UnixSocket) => SocketRead,
         ("EVENT_CONNECT", UnixSocket) => ConnectUnix,
+        // A process binds a socket and another takes a connection on it. Both
+        // are gaps for a `Pipe`, where a fork carries what sharing one means,
+        // and neither is for a socket a process named: on E3 that was 324,854
+        // creations and 10,691 accepts reported as gaps.
+        ("EVENT_CREATE_OBJECT", UnixSocket) => SocketCreate,
+        ("EVENT_ACCEPT", UnixSocket) => AcceptUnix,
         ("EVENT_UNLINK", File) => Delete,
         ("EVENT_RENAME", File) => Rename,
 

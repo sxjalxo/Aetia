@@ -698,7 +698,10 @@ impl EventIter<'_> {
         }
         if let Some(p) = path {
             let target = if subject_is_src { &mut dst } else { &mut src };
-            if target.kind == NodeKind::File && target.attrs.path.is_none() {
+            // A unix socket's name comes from the same field and is the only
+            // name it has. It was a `File` node until format 14.
+            let named = matches!(target.kind, NodeKind::File | NodeKind::UnixSocket);
+            if named && target.attrs.path.is_none() {
                 target.attrs.path = Some(p.to_string());
             }
         }

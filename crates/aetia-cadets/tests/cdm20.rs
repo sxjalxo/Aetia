@@ -79,6 +79,10 @@ fn the_ipc_trace_decodes_to_the_records_it_claims() {
     assert_eq!(s.index_counts().malformed, 0);
 }
 
+/// The path every event of the IPC fixture carries, which a socket takes as
+/// its name and a pipe does not.
+const PATH: &str = "/var/run/app.sock";
+
 /// The fixture's six `IpcObject` subtypes that map, with the uuid each has and
 /// the kind it takes. A pipe is a `Pipe` and a socket is a `UnixSocket`.
 const PIPE_MAPPED: [(u8, &str, NodeKind); 6] = [
@@ -187,11 +191,15 @@ fn a_read_and_a_write_on_an_ipc_object_become_transit_edges() {
                 NodeKind::Pipe => (EdgeKind::PipeWrite, EdgeKind::PipeRead),
                 _ => (EdgeKind::SocketWrite, EdgeKind::SocketRead),
             };
-            // Every event carries a predicateObjectPath. The adapter attaches
-            // one to a File only, so an IPC object is left without it.
+            // Every event carries a predicateObjectPath. It lands on a file
+            // and, since format 14, on a unix socket, which is the only name
+            // either has; a pipe is still left without one. On the real
+            // traces every path discarded on a non-file was the `<unknown>`
+            // sentinel, which is filtered before this.
+            let named = (kind == NodeKind::UnixSocket).then(|| PATH.to_string());
             [
-                Ok((write, process, object, None)),
-                Ok((read, object, process, None)),
+                Ok((write, process, object, named.clone())),
+                Ok((read, object, process, named)),
             ]
         })
         .collect();
@@ -1006,13 +1014,16 @@ fn a_socket_whose_other_end_is_known_is_not_cut_off() {
             event(3_000, "EVENT_READ", 11, 23, None),
         ],
     );
-    use EdgeKind::{Read, SocketRead, SocketWrite};
+    // Socket 23 is a socket of its own with no peer, so its read is a socket
+    // read like the others: before format 14 every one of these objects was a
+    // `File` and the kinds said `Write` and `Read`.
+    use EdgeKind::{SocketRead, SocketWrite};
     assert_eq!(
         outcomes(&mut src),
         [
             Ok((SocketWrite, 10, 22)),
             Ok((SocketRead, 22, 11)),
-            Ok((Read, 23, 11)),
+            Ok((SocketRead, 23, 11)),
         ]
     );
     assert_eq!(severed(&src), [(23, Severed::Inbound)]);
@@ -1073,14 +1084,14 @@ fn a_numbered_message_leads_from_its_sender_to_the_socket_that_received_it() {
             message(3_000, "EVENT_RECVMSG", 12, 30, "7"),
         ],
     );
-    use EdgeKind::{Read, Write};
+    use EdgeKind::{SocketRead, SocketWrite};
     assert_eq!(
         outcomes(&mut src),
         [
-            Ok((Read, 30, 12)),
-            Ok((Write, 10, 30)),
-            Ok((Write, 11, 30)),
-            Ok((Read, 30, 12)),
+            Ok((SocketRead, 30, 12)),
+            Ok((SocketWrite, 10, 30)),
+            Ok((SocketWrite, 11, 30)),
+            Ok((SocketRead, 30, 12)),
         ]
     );
     assert_eq!(severed(&src), [], "every message is accounted for");
@@ -1104,8 +1115,8 @@ fn a_message_from_no_known_sender_is_kept_apart_from_those_that_have_one() {
         ],
     );
     let got = outcomes(&mut src);
-    use EdgeKind::{Read, Write};
-    let [Ok((Write, 10, 30)), Ok((Read, 30, 12)), Ok((Read, unknown, 12)), Ok((Write, 10, 20))] =
+    use EdgeKind::{SocketRead, SocketWrite};
+    let [Ok((SocketWrite, 10, 30)), Ok((SocketRead, 30, 12)), Ok((SocketRead, unknown, 12)), Ok((SocketWrite, 10, 20))] =
         got[..]
     else {
         panic!("{got:?}")
@@ -1153,14 +1164,14 @@ fn a_message_number_that_leaves_any_doubt_links_nothing() {
         let into: Vec<u128> = got
             .iter()
             .filter_map(|o| match o {
-                Ok((EdgeKind::Write, _, to)) => Some(*to),
+                Ok((EdgeKind::SocketWrite, _, to)) => Some(*to),
                 _ => None,
             })
             .collect();
         let read: Vec<u128> = got
             .iter()
             .filter_map(|o| match o {
-                Ok((EdgeKind::Read, from, _)) => Some(*from),
+                Ok((EdgeKind::SocketRead, from, _)) => Some(*from),
                 _ => None,
             })
             .collect();
@@ -1196,10 +1207,10 @@ fn a_numbered_message_on_a_network_socket_stays_on_it() {
                 message(2_000, "EVENT_RECVFROM", 12, 30, "1"),
             ],
         );
-        use EdgeKind::{Read, Send};
+        use EdgeKind::{Send, SocketRead};
         assert_eq!(
             outcomes(&mut src),
-            [Ok((Send, 10, 20)), Ok((Read, 30, 12))],
+            [Ok((Send, 10, 20)), Ok((SocketRead, 30, 12))],
             "{name}"
         );
         assert_eq!(severed(&src), [(30, Severed::Inbound)], "{name}");
@@ -1227,10 +1238,13 @@ fn a_message_whose_sender_or_receiver_is_never_defined_is_not_linked() {
         ],
     );
     let got = outcomes(&mut src);
-    use EdgeKind::{Read, Write};
+    use EdgeKind::{SocketRead, SocketWrite};
     let linked = &got[..2];
-    assert_eq!(linked, [Ok((Write, 10, 30)), Ok((Read, 30, 12))]);
-    let (Ok((Read, unknown, 12)), Ok((Write, 10, 20))) = (&got[3], &got[4]) else {
+    assert_eq!(
+        linked,
+        [Ok((SocketWrite, 10, 30)), Ok((SocketRead, 30, 12))]
+    );
+    let (Ok((SocketRead, unknown, 12)), Ok((SocketWrite, 10, 20))) = (&got[3], &got[4]) else {
         panic!("{got:?}")
     };
     assert_ne!(*unknown, 30);

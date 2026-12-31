@@ -35,6 +35,8 @@ pub enum EdgeKind {
     Rename = 17,
     SocketWrite = 18,
     SocketRead = 19,
+    SocketCreate = 20,
+    AcceptUnix = 21,
 }
 
 impl NodeKind {
@@ -68,7 +70,7 @@ impl NodeKind {
 }
 
 impl EdgeKind {
-    pub const COUNT: usize = 19;
+    pub const COUNT: usize = 21;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -92,6 +94,8 @@ impl EdgeKind {
             EdgeKind::Rename => "Rename",
             EdgeKind::SocketWrite => "SocketWrite",
             EdgeKind::SocketRead => "SocketRead",
+            EdgeKind::SocketCreate => "SocketCreate",
+            EdgeKind::AcceptUnix => "AcceptUnix",
         }
     }
 
@@ -115,6 +119,8 @@ impl EdgeKind {
         EdgeKind::Rename,
         EdgeKind::SocketWrite,
         EdgeKind::SocketRead,
+        EdgeKind::SocketCreate,
+        EdgeKind::AcceptUnix,
     ];
 
     pub fn from_u8(v: u8) -> Option<Self> {
@@ -153,6 +159,16 @@ impl EdgeKind {
             // reaches the kernel in an audit log and its transit does not.
             SocketWrite => (Process, UnixSocket),
             SocketRead => (UnixSocket, Process),
+            // A process making a unix socket, and one taking a connection on
+            // it. `Create` carries the first for a file and `Accept` the
+            // second for a network endpoint; a unix socket had neither, so on
+            // E3 -- where four in five FileObject records are unix sockets --
+            // 324,854 creations and 10,691 accepts were gaps. There is no
+            // `PipeCreate` because a fork already carries what sharing a pipe
+            // means; a unix socket is bound by a process that names it, which
+            // no other edge says.
+            SocketCreate => (Process, UnixSocket),
+            AcceptUnix => (UnixSocket, Process),
         }
     }
 }
@@ -188,6 +204,8 @@ mod tests {
             (Rename, Process, File),
             (SocketWrite, Process, UnixSocket),
             (SocketRead, UnixSocket, Process),
+            (SocketCreate, Process, UnixSocket),
+            (AcceptUnix, UnixSocket, Process),
         ];
         for (kind, src, dst) in expected {
             assert_eq!(kind.endpoints(), (src, dst), "wrong endpoints for {kind:?}");
@@ -209,7 +227,7 @@ mod tests {
             assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(EdgeKind::from_u8(0), None);
-        assert_eq!(EdgeKind::from_u8(20), None);
+        assert_eq!(EdgeKind::from_u8(22), None);
         for kind in [
             NodeKind::Process,
             NodeKind::File,

@@ -1028,6 +1028,57 @@ fn file_object(n: u8, ty: &str) -> Value {
 
 const SOCKET: &str = "FILE_OBJECT_UNIX_SOCKET";
 
+/// A unix socket keeps the name its events give it, which is the only name it
+/// has: neither release's `FileObject` carries a path field. It was a `File`
+/// node until format 14, so the two places that attach a path -- pass two, on
+/// the endpoint of an edge, and pass one, for an object no edge names -- both
+/// had to learn the second kind or every socket in E3 would have lost its name.
+#[test]
+fn a_unix_socket_keeps_the_name_its_events_give_it() {
+    let mut s = CadetsSource::open(
+        &[write(
+            "socket_named",
+            &[
+                process(1, 100),
+                file_object(2, SOCKET),
+                file_object(3, SOCKET),
+                event("EVENT_CREATE_OBJECT", 1, 2, 1000, Some("/var/run/app.sock")),
+                // The name of the second arrives on an event that is no edge
+                // (`EVENT_CLOSE` is bookkeeping), so it can only reach the
+                // node by the route pass one keeps for exactly that.
+                event("EVENT_CLOSE", 1, 3, 2000, Some("/var/run/other.sock")),
+                event("EVENT_READ", 1, 3, 3000, None),
+            ],
+        )],
+        None,
+    )
+    .expect("opens");
+
+    let named: Vec<(NodeKind, Option<String>)> = s
+        .events()
+        .filter_map(Result::ok)
+        .map(|e| {
+            let socket = if e.src.kind == NodeKind::Process {
+                &e.dst
+            } else {
+                &e.src
+            };
+            (socket.kind, socket.attrs.path.clone())
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (NodeKind::UnixSocket, Some("/var/run/app.sock".to_string())),
+            (
+                NodeKind::UnixSocket,
+                Some("/var/run/other.sock".to_string())
+            ),
+        ],
+        "one named on its own edge, one by pass one"
+    );
+}
+
 /// The edges of a trace as their ends, and what the source says is cut off.
 #[allow(clippy::type_complexity)]
 fn edges_and_severed(
@@ -1060,7 +1111,7 @@ fn edges_and_severed(
 /// same node would explain the read by the reader.
 #[test]
 fn what_is_read_from_a_unix_socket_is_not_explained_by_what_was_written_to_it() {
-    use EdgeKind::{Create, Read, Write};
+    use EdgeKind::{SocketCreate, SocketRead, SocketWrite};
     let (edges, severed) = edges_and_severed(
         "socket_both_ways.bin",
         &[
@@ -1074,7 +1125,14 @@ fn what_is_read_from_a_unix_socket_is_not_explained_by_what_was_written_to_it() 
     );
     let out = edges[0].2;
     assert_ne!(out, 2, "what goes in is not what comes out");
-    assert_eq!(edges, [(Create, 1, out), (Write, 1, out), (Read, 2, 1)]);
+    assert_eq!(
+        edges,
+        [
+            (SocketCreate, 1, out),
+            (SocketWrite, 1, out),
+            (SocketRead, 2, 1),
+        ]
+    );
     let mut want = vec![(2, Severed::Inbound), (out, Severed::Outbound)];
     want.sort_unstable_by_key(|s| s.0);
     assert_eq!(severed, want);
@@ -1083,7 +1141,7 @@ fn what_is_read_from_a_unix_socket_is_not_explained_by_what_was_written_to_it() 
 /// One used a single way is a single node, under the UUID the log gives it.
 #[test]
 fn a_unix_socket_used_one_way_is_cut_off_on_the_side_it_was_used() {
-    use EdgeKind::{Create, Read, Write};
+    use EdgeKind::{SocketCreate, SocketRead, SocketWrite};
     let (edges, severed) = edges_and_severed(
         "socket_one_way.bin",
         &[
@@ -1102,7 +1160,12 @@ fn a_unix_socket_used_one_way_is_cut_off_on_the_side_it_was_used() {
     );
     assert_eq!(
         edges,
-        [(Read, 2, 1), (Create, 1, 3), (Write, 1, 3), (Create, 1, 4)]
+        [
+            (SocketRead, 2, 1),
+            (SocketCreate, 1, 3),
+            (SocketWrite, 1, 3),
+            (SocketCreate, 1, 4),
+        ]
     );
     assert_eq!(severed, [(2, Severed::Inbound), (3, Severed::Outbound)]);
 }
@@ -1144,7 +1207,7 @@ fn a_file_that_is_not_a_unix_socket_is_never_cut_off() {
 /// the other and nothing is missing.
 #[test]
 fn what_is_sent_on_one_of_a_pair_of_sockets_is_received_on_the_other() {
-    use EdgeKind::{Create, Read, Write};
+    use EdgeKind::{SocketCreate, SocketRead, SocketWrite};
     let pair = |a, b, ts| {
         let mut fields = vec![
             ("uuid", uuid(200)),
@@ -1179,13 +1242,13 @@ fn what_is_sent_on_one_of_a_pair_of_sockets_is_received_on_the_other() {
         edges,
         [
             // Each is still created under the name the log gives it.
-            (Create, 1, 3),
-            (Create, 1, 5),
-            (Write, 1, 4),
-            (Read, 4, 2),
-            (Write, 2, 3),
-            (Read, 3, 1),
-            (Write, 1, 4),
+            (SocketCreate, 1, 3),
+            (SocketCreate, 1, 5),
+            (SocketWrite, 1, 4),
+            (SocketRead, 4, 2),
+            (SocketWrite, 2, 3),
+            (SocketRead, 3, 1),
+            (SocketWrite, 1, 4),
         ]
     );
     assert_eq!(severed, []);
