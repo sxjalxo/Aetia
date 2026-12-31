@@ -146,6 +146,11 @@ topic. Expect a bump whose kinds another adapter owns to leave this graph
 alone — and read a figure that *did* move as a defect rather than a
 consequence of the bump.
 
+That expectation holds for a bump whose kinds another adapter owns, and format 14 is not one:
+a unix socket that CDM reports as a `FileObject` is a `UnixSocket` now, four in five of this
+trace's FileObject records are that, and the figures moved more than at any bump before it.
+The paragraph below records them.
+
 Only the file grew: **161,886,704 bytes** against format 6's 159,871,472, up
 1.26%, which is the format's own overhead rather than a change in what was
 stored. The rebuild also records `adapter version: 0.4.0`, because the CADETS
@@ -255,7 +260,8 @@ other edge, severed node or drop changed. Attribute conflicts go from 582,384 to
 snapshot is `Data/tc-e3-work/e3-v12.aetia`, at `fnv1a64:c0f322350274b78d`.
 
 **Then most of the trace stopped being files,** in snapshot format 14, built on 2026-12-31 in
-109 s. Both CDM releases report a unix socket as a `FileObject` of type
+104 s, 1,257.9 MiB peak, to a snapshot of 168,262,368 bytes (301,234,528 with
+`--no-dedupe`, which gives 6,409,204 edges and the same node set to the entity). Both CDM releases report a unix socket as a `FileObject` of type
 `FILE_OBJECT_UNIX_SOCKET`, and it took the `File` kind until this format: **677,967 of the
 845,797 FileObject records in these three files are sockets**, four in five, and 352,796 of
 them carry an edge. So the graph's `File` count falls from 412,063 to **58,379** and
@@ -267,8 +273,8 @@ lower by that count. Two kinds of event that were gaps become edges: 17,583 `Con
 10,691 `AcceptUnix`, which is why the node count rises by 6,978 -- those sockets had no edge
 at all before -- and the edge count by 28,267. Severed nodes fall from 40,777 to 40,350 and
 inbound marks from 36,540 to 25,920, because a connect that was reported as lost causality is
-now an edge. `aetia eval` reports the same **7 of 7** over 21,332 nodes, with 0 false
-presences.
+now an edge. `aetia eval` reports the same **7 of 7** over 21,338 nodes, with 0 false
+presences, and `why path:/tmp/vUgefal` answers over 21,333 in 336 ms, median of ten.
 
 The one loss is **seven `EVENT_EXECUTE` events on a socket**, which are gaps now: a socket
 cannot be executed, and the kind is what says so. `Exec` falls from 70,468 to 70,461.
