@@ -290,11 +290,13 @@ properties, and 63,531 of them were reported as `EVENT_CHANGE_PRINCIPAL on Proce
 and 349 of those events remain unmapped -- the calls that failed, and the ones whose id was
 `-1`.
 
-The graph is 518,393 nodes and 1,869,691 edges. The 63,182 edges emitted store as 45,738 more
-than before, so 17,444 were identical in source, destination, kind and timestamp and were
+The graph is 518,393 nodes and 1,869,691 edges, in a snapshot of 170,007,712 bytes
+(303,486,112 and 6,472,386 edges with `--no-dedupe`, built in 117 s). The 63,182 edges emitted
+store as 45,738 more than before, so 17,444 were identical in source, destination, kind and timestamp and were
 collapsed, keeping every source offset as the collapse always does. **Severed nodes fall from
 40,350 to 28,899**, inbound marks from 25,920 to 14,469: a transition reported as lost
-causality is an edge now. `aetia eval` reports the same **7 of 7**, over 21,375 nodes.
+causality is an edge now. `aetia eval` reports the same **7 of 7**, over 21,375 nodes, and
+`why path:/tmp/vUgefal` answers over 21,370 in 414 ms, median of ten.
 
 Every one of the 6.54M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`

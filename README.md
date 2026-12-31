@@ -39,25 +39,29 @@ files, 3.17 GB, read as one logical trace.
 | | |
 |---|---|
 | Records ingested | 13,911,713 |
-| Graph | 518,351 nodes, 1,823,953 edges |
-| Snapshot | 168,262,368 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--no-dedupe` | 6,409,204 edges, 301,234,528 bytes, identical answers |
+| Graph | 518,393 nodes, 1,869,691 edges |
+| Snapshot | 170,007,712 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,472,386 edges, 303,486,112 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
-| Build time | 1m44s default, 1m44s with no collapse (wall) — one machine, one run each |
-| Ingest rate | 61,627 mapped events/sec, 30.5 MB/s, 1,257.9 MiB peak RSS (pre-collapse) |
-| `why` over 21,333 nodes | 336 ms end to end as text on a default build with no depth budget, median of ten, 1.5x faster than with no collapse |
+| Build time | 1m44s default, 1m57s with no collapse (wall) — one machine, one run each |
+| Ingest rate | 62,234 mapped events/sec, 30.5 MB/s, 1,257.9 MiB peak RSS (pre-collapse) |
+| `why` over 21,370 nodes | 414 ms end to end as text on a default build with no depth budget, median of ten |
 | Tests | 1,394, debug and release, gated in CI |
 
-Every figure above was re-measured on 2026-12-31 at snapshot format 14, on the
+Every figure above was re-measured on 2027-01-01 at snapshot format 14, on the
 machine named in
 [the real-dataset run](docs/e3-run.md#re-measured-on-2026-12-27). The graph grew
-because a unix socket that CDM reports as a file is now a `UnixSocket` with
-edges of its own: 69.6% of this trace's nodes are sockets, and 28,274 events
-that were reported as gaps are edges.
+twice over: a unix socket that CDM reports as a file is now a `UnixSocket` with
+edges of its own, so 69.6% of this trace's nodes are sockets, and a privilege
+transition is an edge rather than a gap. Together they turned 91,456 events that
+were reported as lost causality into edges -- 28,274 connects and accepts on a
+unix socket and 63,182 privilege transitions, less the seven executes of a
+socket that a socket cannot have -- and the answer above is larger because it
+now carries them.
 
 Ground-truth evaluation was first executed on 2026-12-05 at `0bba8b7`:
 labelled-entity recall of **7 of 7 in 1 of 4 scenarios**, over a result of 7,301
-nodes. The current build finds the same 7, over a result of 21,338, because it
+nodes. The current build finds the same 7, over a result of 21,375, because it
 follows messages between processes that the earlier one could not. `7 of 7` is never to be quoted without `1 of 4 scenarios` beside it — the
 other three scenarios' attack paths are absent from the published trace, which is
 a property of the dataset rather than of Aetia. The full record, with the commit
