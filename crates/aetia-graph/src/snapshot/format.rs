@@ -5,8 +5,8 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// `SocketRead` edge kinds, which take `edges_by_kind` to nineteen slots and
 /// the block from 464 to 480 bytes. CDM20 reports a socket pair as an
 /// `IpcObject` whose events are reads and writes, and with no edge for those
-/// the adapter had to call the object a `Pipe`: one in six of E5's IPC objects
-/// is a socket pair, and each rendered as a pipe with its subtype nowhere.
+/// the adapter had to call the object a `Pipe`: 16,157 of E5's 421,107 channel
+/// nodes are sockets, and each rendered as a pipe with its subtype nowhere.
 /// The CADETS adapter now gives it the `UnixSocket` kind it has had since
 /// format 10. Forward-only, as every bump before it.
 ///
