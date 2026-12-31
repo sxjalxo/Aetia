@@ -5244,6 +5244,14 @@ column today must pass `--no-dedupe`, or they will compare a deduplicated graph
 with a plain one — and the collapse moves degree percentiles (§9), so the
 mismatch below is exactly the statistic such a comparison would corrupt.
 
+The real column is the format 9 build, which is the one the degree percentiles
+were measured on. Format 14 renamed most of that graph without moving a degree:
+a unix socket CDM reports as a file is a `UnixSocket` now, so the same trace
+reads as 518,351 nodes of which 58,379 are files and 360,662 sockets, and the
+`Process : File` row below would be 1 : 0.8 with a `Process : UnixSocket` row of
+1 : 4.9 beside it. What each node IS changed; how many edges touch it did not,
+which is why the conclusions stand as they were.
+
 | | Real E3 | Synthetic, scale 13,900,000 |
 |---|---|---|
 | nodes | 503,726 | 568,497 |
@@ -5260,7 +5268,9 @@ Three conclusions, and only three.
 **The sparse body is not represented.** The synthetic median degree is 24 at
 200 nodes and 24 at 568,497, against 1 in E3. It is a persistent distributional
 mismatch, not a scale effect. Half of a real provenance graph is nodes touched
-exactly once, which follows from 404,420 of its 503,726 nodes being files.
+exactly once, which follows from 404,420 of its 503,726 nodes being files -- at
+format 14, 419,041 of 518,351 being files or unix sockets, which is the same
+objects under two names.
 
 **The aggregate tail is closer, and that is all it is.** A p99 of 388 against
 355 establishes similarity at one aggregate percentile. It does **not**
