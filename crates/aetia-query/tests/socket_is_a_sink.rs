@@ -3,13 +3,18 @@
 //!
 //! The argument is short: every edge kind's `endpoints()` names one legal
 //! `(src, dst)` pair, `Event::validate` enforces both ends, and no edge kind
-//! this adapter emits names an endpoint or a socket as `src`. So a bus socket
-//! that two hundred processes connect to has two hundred inbound edges and no
-//! outbound ones, and a walk that reaches it stops there.
+//! THE AUDITD ADAPTER emits names an endpoint or a socket as `src`. So a bus
+//! socket that two hundred processes connect to has two hundred inbound edges
+//! and no outbound ones, and a walk that reaches it stops there.
 //!
-//! That is a property of the ADAPTERS, not of the model: adding an `accept`
-//! mapping would create the out-edge and make the hub real. These tests exist
-//! so that change cannot land quietly.
+//! That is a property of the ADAPTERS, not of the model, and the two differ:
+//! an audit log records the `connect` and nothing through the socket, while a
+//! CDM trace records reads and writes through it, which since format 13 are
+//! `SocketRead` and `SocketWrite` and make the object transit -- as
+//! `PipeWrite` and `PipeRead` have always made a pipe transit. These tests
+//! build from the auditd adapter and pin what IT emits, so that adding an
+//! `accept` mapping there cannot land quietly. `docs/limitations.md` carries
+//! what transit through a shared CDM socket means for an answer.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 

@@ -257,23 +257,30 @@ pub(crate) fn entity_from_record(
         "UnnamedPipeObject" => (NodeKind::Pipe, NodeAttrs::default()),
         // CDM20 replaced UnnamedPipeObject with IpcObject, one record covering
         // pipes AND unix sockets with a subtype. Both are byte channels between
-        // processes, and the sockets map to Pipe rather than UnixSocket because
-        // the edge kind is chosen from the object's node kind: PipeRead and
-        // PipeWrite exist, and no UnixSocket edge carries transit. The cost is
-        // that a pathname socket renders as Pipe and the subtype survives
-        // nowhere. The record has no path field, and a path on an Event is
-        // attached to a File only, so these nodes stay unnamed. An IpcObject
-        // that names its two ends is replaced by them in `KindIndex`.
+        // processes, and each gets the kind its subtype names: the sockets
+        // went to Pipe until format 13, because the edge kind is chosen from
+        // the object's node kind and no UnixSocket edge carried transit. One
+        // in six of E5's IPC objects is a socket pair, so one in six of its
+        // pipes was not a pipe. `SocketWrite` and `SocketRead` now carry what
+        // goes through one, and `ConnectUnix`, which the auditd adapter has
+        // always emitted, carries a connect to one.
+        //
+        // The record has no path field, and a path on an Event is attached to
+        // a File only, so these nodes stay unnamed whichever kind they take;
+        // the subtype beyond pipe-or-socket still survives nowhere. An
+        // IpcObject that names its two ends is replaced by them in `KindIndex`,
+        // which reads the record type and not the kind, so that holds for both.
         //
         // Netlink is a channel to the KERNEL rather than between processes, and
         // the two Windows mechanisms have no kind here, so those are refused.
         "IpcObject" => match as_enum(field(value, "type")?)? {
-            "IPC_OBJECT_PIPE_NAMED"
-            | "IPC_OBJECT_PIPE_UNNAMED"
-            | "IPC_OBJECT_SOCKET_PATHNAME"
+            "IPC_OBJECT_PIPE_NAMED" | "IPC_OBJECT_PIPE_UNNAMED" => {
+                (NodeKind::Pipe, NodeAttrs::default())
+            }
+            "IPC_OBJECT_SOCKET_PATHNAME"
             | "IPC_OBJECT_SOCKET_ABSTRACT"
             | "IPC_OBJECT_SOCKET_PAIR"
-            | "IPC_OBJECT_SOCKET_UNNAMED" => (NodeKind::Pipe, NodeAttrs::default()),
+            | "IPC_OBJECT_SOCKET_UNNAMED" => (NodeKind::UnixSocket, NodeAttrs::default()),
             _ => return None,
         },
         "NetFlowObject" => {
@@ -468,21 +475,25 @@ mod tests {
     }
 
     /// The subtypes are written out on both sides, so one that moves between
-    /// them has to move here too. Why the pipe side holds sockets is argued on
-    /// the mapping arm.
+    /// them has to move here too. A pipe is a `Pipe` and a socket is a
+    /// `UnixSocket`: before format 13 both were pipes, which is what made one
+    /// in six of E5's pipes a thing that is not a pipe.
     #[test]
     fn every_ipc_subtype_lands_where_the_spec_says() {
-        for (n, subtype) in (1u8..).zip([
-            "IPC_OBJECT_PIPE_NAMED",
-            "IPC_OBJECT_PIPE_UNNAMED",
-            "IPC_OBJECT_SOCKET_PATHNAME",
-            "IPC_OBJECT_SOCKET_ABSTRACT",
-            "IPC_OBJECT_SOCKET_PAIR",
-            "IPC_OBJECT_SOCKET_UNNAMED",
-        ]) {
+        for (n, subtype, kind) in (1u8..)
+            .zip([
+                ("IPC_OBJECT_PIPE_NAMED", NodeKind::Pipe),
+                ("IPC_OBJECT_PIPE_UNNAMED", NodeKind::Pipe),
+                ("IPC_OBJECT_SOCKET_PATHNAME", NodeKind::UnixSocket),
+                ("IPC_OBJECT_SOCKET_ABSTRACT", NodeKind::UnixSocket),
+                ("IPC_OBJECT_SOCKET_PAIR", NodeKind::UnixSocket),
+                ("IPC_OBJECT_SOCKET_UNNAMED", NodeKind::UnixSocket),
+            ])
+            .map(|(n, (subtype, kind))| (n, subtype, kind))
+        {
             let e = entity_of("IpcObject", &ipc_record(n, subtype))
                 .unwrap_or_else(|| panic!("{subtype} maps"));
-            assert_eq!(e.kind, NodeKind::Pipe, "{subtype}");
+            assert_eq!(e.kind, kind, "{subtype}");
             assert_eq!(e.id, EntityId(u128::from(n)), "{subtype}");
             assert_eq!(e.attrs, NodeAttrs::default(), "{subtype}");
         }

@@ -13,6 +13,21 @@ snapshots must be rebuilt rather than converted.
 
 ## Unreleased
 
+- **Every snapshot must be built again.** The snapshot format moved 12 to 13, and an older
+  file is refused.
+- **A unix socket in a DARPA trace is a `UnixSocket` and no longer a `Pipe`.** CDM20 reports
+  pipes and unix sockets as one record with a subtype, and the sockets took the `Pipe` kind
+  because no edge carried what goes through a `UnixSocket`. Measured over four E5 files and
+  40,000,000 records, **one in six of its IPC objects is a socket pair**, so one in six of its
+  pipes was not a pipe. Two edge kinds now carry that transit, `SocketWrite` (Process →
+  UnixSocket) and `SocketRead` (UnixSocket → Process), and a CDM connect to one is the
+  `ConnectUnix` the auditd adapter has always emitted. An E3 graph is unchanged: CDM18 has no
+  such record, and the rebuild gives the same 511,373 nodes and 1,795,686 edges.
+- **Reachability did not change with it.** `PipeWrite` and `PipeRead` are transit edges too,
+  so a process writing to one of these objects could always reach one reading from it. A
+  pathname socket may be a bus with many clients, and transit through one joins every writer
+  to every reader -- true before the bump and true after. `docs/limitations.md` says what that
+  means for an answer, and an auditd unix socket remains a sink.
 - **The build report says how many machines a read is holding.** The `retained:` line had the
   closed serials and the drop reasons, which a followed log grows without end, and not the
   machines -- which cost the most of the three. Each is about 930 bytes, and nothing in a log

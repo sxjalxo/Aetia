@@ -79,14 +79,15 @@ fn the_ipc_trace_decodes_to_the_records_it_claims() {
     assert_eq!(s.index_counts().malformed, 0);
 }
 
-/// The fixture's six `IpcObject` subtypes that map, with the uuid each has.
-const PIPE_MAPPED: [(u8, &str); 6] = [
-    (1, "IPC_OBJECT_PIPE_NAMED"),
-    (2, "IPC_OBJECT_PIPE_UNNAMED"),
-    (3, "IPC_OBJECT_SOCKET_ABSTRACT"),
-    (4, "IPC_OBJECT_SOCKET_PAIR"),
-    (5, "IPC_OBJECT_SOCKET_PATHNAME"),
-    (6, "IPC_OBJECT_SOCKET_UNNAMED"),
+/// The fixture's six `IpcObject` subtypes that map, with the uuid each has and
+/// the kind it takes. A pipe is a `Pipe` and a socket is a `UnixSocket`.
+const PIPE_MAPPED: [(u8, &str, NodeKind); 6] = [
+    (1, "IPC_OBJECT_PIPE_NAMED", NodeKind::Pipe),
+    (2, "IPC_OBJECT_PIPE_UNNAMED", NodeKind::Pipe),
+    (3, "IPC_OBJECT_SOCKET_ABSTRACT", NodeKind::UnixSocket),
+    (4, "IPC_OBJECT_SOCKET_PAIR", NodeKind::UnixSocket),
+    (5, "IPC_OBJECT_SOCKET_PATHNAME", NodeKind::UnixSocket),
+    (6, "IPC_OBJECT_SOCKET_UNNAMED", NodeKind::UnixSocket),
 ];
 
 /// A field under an envelope's `datum`, unwrapped from its nullable union.
@@ -121,14 +122,14 @@ fn ipc_traffic_trace(dir: &Path) -> PathBuf {
     let template = records.pop().expect("the event is last");
 
     // Premise: each uuid really is the subtype this file says it is.
-    for (n, subtype) in PIPE_MAPPED {
+    for (n, subtype, _) in PIPE_MAPPED {
         let r = &mut records[usize::from(n) - 1];
         assert_eq!(*datum_field(r, "uuid"), cdm_uuid(n));
         assert_eq!(*datum_field(r, "type"), Value::String(subtype.to_string()));
     }
 
     let mut ts = 1_000;
-    for (n, _) in PIPE_MAPPED {
+    for (n, _, _) in PIPE_MAPPED {
         for event_type in ["EVENT_WRITE", "EVENT_READ"] {
             let mut e = template.clone();
             *datum_field(&mut e, "type") = Value::String(event_type.to_string());
@@ -153,10 +154,10 @@ type Edge = (
 );
 
 #[test]
-fn a_read_and_a_write_on_an_ipc_object_become_pipe_edges() {
-    // The reason sockets map to Pipe. An object whose kind has no edge for the
-    // event yields no edge at all, so this compares the whole list: a missing
-    // one shows up as the gap that took its place.
+fn a_read_and_a_write_on_an_ipc_object_become_transit_edges() {
+    // An object whose kind has no edge for the event yields no edge at all, so
+    // this compares the whole list: a missing one shows up as the gap that took
+    // its place. Which pair of kinds each object gets is the subtype's doing.
     let dir = tmpdir("cdm20-ipc-traffic");
     let p = ipc_traffic_trace(&dir);
     let mut src = CadetsSource::open(&[p], None).expect("opens");
@@ -180,13 +181,17 @@ fn a_read_and_a_write_on_an_ipc_object_become_pipe_edges() {
     let process = (EntityId(10), NodeKind::Process);
     let want: Vec<Result<Edge, String>> = PIPE_MAPPED
         .iter()
-        .flat_map(|&(n, _)| {
-            let pipe = (EntityId(u128::from(n)), NodeKind::Pipe);
+        .flat_map(|&(n, _, kind)| {
+            let object = (EntityId(u128::from(n)), kind);
+            let (write, read) = match kind {
+                NodeKind::Pipe => (EdgeKind::PipeWrite, EdgeKind::PipeRead),
+                _ => (EdgeKind::SocketWrite, EdgeKind::SocketRead),
+            };
             // Every event carries a predicateObjectPath. The adapter attaches
             // one to a File only, so an IPC object is left without it.
             [
-                Ok((EdgeKind::PipeWrite, process, pipe, None)),
-                Ok((EdgeKind::PipeRead, pipe, process, None)),
+                Ok((write, process, object, None)),
+                Ok((read, object, process, None)),
             ]
         })
         .collect();
@@ -194,30 +199,33 @@ fn a_read_and_a_write_on_an_ipc_object_become_pipe_edges() {
 }
 
 #[test]
-fn a_cdm20_read_produces_no_unix_socket_node() {
-    // UnixSocket is auditd's kind, where identity is derived from a name. No
-    // edge this adapter emits ends on one, so a CDM object of that kind would
-    // never become a graph node: it would show up only as a gap naming it.
-    // Both places are checked.
-    let dir = tmpdir("cdm20-no-unix-socket");
+fn a_cdm20_socket_is_a_unix_socket_node_and_a_pipe_is_not() {
+    // The mirror of what this test asserted until format 13, when the only
+    // edges ending on a `UnixSocket` were auditd's and a CDM socket had to be
+    // a `Pipe` to have any. Now the four socket subtypes of the fixture end on
+    // one and its two pipe subtypes do not.
+    let dir = tmpdir("cdm20-unix-socket");
     let p = ipc_traffic_trace(&dir);
     let mut src = CadetsSource::open(&[p], None).expect("opens");
 
+    let mut sockets = 0;
+    let mut pipes = 0;
     let mut seen = 0;
     for item in src.events() {
         seen += 1;
         match item {
             Ok(e) => {
-                assert_ne!(e.src.kind, NodeKind::UnixSocket);
-                assert_ne!(e.dst.kind, NodeKind::UnixSocket);
-            }
-            Err(SourceError::UnsupportedRecord { kind, .. }) => {
-                assert!(!kind.contains("UnixSocket"), "{kind}");
+                for end in [&e.src, &e.dst] {
+                    sockets += u32::from(end.kind == NodeKind::UnixSocket);
+                    pipes += u32::from(end.kind == NodeKind::Pipe);
+                }
             }
             Err(e) => panic!("{e}"),
         }
     }
     assert_eq!(seen, 12, "premise: every event was looked at");
+    assert_eq!(sockets, 8, "four socket subtypes, a write and a read each");
+    assert_eq!(pipes, 4, "two pipe subtypes, a write and a read each");
 }
 
 /// The limit of the created-pipe exclusion, end to end and on a real
@@ -242,7 +250,7 @@ fn a_created_named_pipe_on_cdm20_severs_both_ends() {
 
     // Premise: uuid 1 really is the named pipe, read off the fixture rather
     // than assumed.
-    let (named, subtype) = PIPE_MAPPED[0];
+    let (named, subtype, _) = PIPE_MAPPED[0];
     assert_eq!(subtype, "IPC_OBJECT_PIPE_NAMED");
     let first = &mut records[usize::from(named) - 1];
     assert_eq!(*datum_field(first, "uuid"), cdm_uuid(named));
@@ -441,6 +449,37 @@ fn event(ts: i64, ty: &str, subject: u8, object: u8, path: Option<&str>) -> Valu
         fields.push(("predicateObjectPath", text(p)));
     }
     fixtures::cdm20_envelope(EVENT, fields)
+}
+
+/// What the kind move did NOT change: a CDM unix socket carries transit, so
+/// what one process writes to it another can read, and the two are linked
+/// through it. That held when the socket was a `Pipe` -- `PipeWrite` and
+/// `PipeRead` are transit edges too -- so format 13 renamed the kind and left
+/// reachability where it was.
+///
+/// It is also the hazard `aetia-query/tests/socket_is_a_sink.rs` names: a
+/// PATHNAME socket may be a bus with many clients, and transit through one
+/// joins every writer to every reader. True of this adapter before and after,
+/// and stated in `docs/limitations.md` rather than fixed here; auditd's unix
+/// sockets remain sinks, because an audit log gives a connect and no transit.
+#[test]
+fn a_cdm_socket_carries_transit_between_two_processes() {
+    let records = vec![
+        process(10),
+        process(11),
+        channel(4, "IPC_OBJECT_SOCKET_PATHNAME", 0, 0),
+        event(1_000, "EVENT_WRITE", 10, 4, None),
+        event(2_000, "EVENT_READ", 11, 4, None),
+    ];
+    let mut src = source("cdm20-socket-transit", &records);
+    assert_eq!(
+        outcomes(&mut src),
+        vec![
+            Ok((EdgeKind::SocketWrite, 10, 4)),
+            Ok((EdgeKind::SocketRead, 4, 11)),
+        ],
+        "the socket is between the two, with an edge each way"
+    );
 }
 
 fn source(name: &str, records: &[Value]) -> CadetsSource {

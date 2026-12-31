@@ -60,9 +60,10 @@ pub(crate) fn message_number(event_type: &str, event: &Value) -> Option<u64> {
 /// and admitting them would inflate every graph with edges that carry no
 /// causal claim.
 ///
-/// Pipe writes and reads map to `PipeWrite` and `PipeRead`. Pipe *creation*
-/// does not: there is no `PipeCreate`, because the fork edge already carries
-/// the causal link between processes sharing a pipe. A pipe-create event is
+/// Pipe writes and reads map to `PipeWrite` and `PipeRead`, and a unix
+/// socket's to `SocketWrite` and `SocketRead`. *Creation* of either does not
+/// map: there is no `PipeCreate`, because the fork edge already carries the
+/// causal link between processes sharing a pipe. A create event on one is
 /// therefore an accounted gap, reported like any other unmapped combination.
 pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKind> {
     use EdgeKind::*;
@@ -79,9 +80,18 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
         ("EVENT_SENDTO" | "EVENT_SENDMSG", File) => Write,
         ("EVENT_RECVFROM" | "EVENT_RECVMSG", File) => Read,
         ("EVENT_CREATE_OBJECT", File) => Create,
-        // A socket pair is a `Pipe` too, and is used with the socket calls.
+        // A pipe is used with the socket calls too: CDM gives a named pipe
+        // and a socket pair the same event types, and which object it was is
+        // the subtype's business, not the call's.
         ("EVENT_WRITE" | "EVENT_SENDTO" | "EVENT_SENDMSG", Pipe) => PipeWrite,
         ("EVENT_READ" | "EVENT_RECVFROM" | "EVENT_RECVMSG", Pipe) => PipeRead,
+        // The same transit through a unix socket, which has had its own kind
+        // since format 10 and its own transit edges since 13. `ConnectUnix` is
+        // the auditd adapter's edge for a unix connect, and a CDM trace that
+        // holds one means the same thing by it.
+        ("EVENT_WRITE" | "EVENT_SENDTO" | "EVENT_SENDMSG", UnixSocket) => SocketWrite,
+        ("EVENT_READ" | "EVENT_RECVFROM" | "EVENT_RECVMSG", UnixSocket) => SocketRead,
+        ("EVENT_CONNECT", UnixSocket) => ConnectUnix,
         ("EVENT_UNLINK", File) => Delete,
         ("EVENT_RENAME", File) => Rename,
 
@@ -192,6 +202,11 @@ pub(crate) mod tests {
             ("EVENT_CHANGE_PRINCIPAL", NodeKind::User),
             ("EVENT_WRITE", NodeKind::Pipe),
             ("EVENT_READ", NodeKind::Pipe),
+            ("EVENT_WRITE", NodeKind::UnixSocket),
+            ("EVENT_READ", NodeKind::UnixSocket),
+            ("EVENT_SENDMSG", NodeKind::UnixSocket),
+            ("EVENT_RECVMSG", NodeKind::UnixSocket),
+            ("EVENT_CONNECT", NodeKind::UnixSocket),
         ] {
             let edge = edge_for(ev, kind).unwrap_or_else(|| panic!("{ev} on {kind:?} unmapped"));
             let (src, dst) = edge.endpoints();
@@ -244,6 +259,11 @@ pub(crate) mod tests {
         ("EVENT_CHANGE_PRINCIPAL", NodeKind::User, EdgeKind::RunsAs),
         ("EVENT_WRITE", NodeKind::Pipe, EdgeKind::PipeWrite),
         ("EVENT_READ", NodeKind::Pipe, EdgeKind::PipeRead),
+        ("EVENT_WRITE", NodeKind::UnixSocket, EdgeKind::SocketWrite),
+        ("EVENT_READ", NodeKind::UnixSocket, EdgeKind::SocketRead),
+        ("EVENT_SENDTO", NodeKind::UnixSocket, EdgeKind::SocketWrite),
+        ("EVENT_RECVFROM", NodeKind::UnixSocket, EdgeKind::SocketRead),
+        ("EVENT_CONNECT", NodeKind::UnixSocket, EdgeKind::ConnectUnix),
         ("EVENT_SENDTO", NodeKind::Pipe, EdgeKind::PipeWrite),
         ("EVENT_SENDMSG", NodeKind::Pipe, EdgeKind::PipeWrite),
         ("EVENT_RECVFROM", NodeKind::Pipe, EdgeKind::PipeRead),
