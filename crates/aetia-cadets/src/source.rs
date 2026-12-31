@@ -2,9 +2,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use aetia_model::{
-    Attribution, EdgeKind, EntityId, EntityRef, Event, Fidelity, FidelityError, NodeKind, Severed,
-    Source, SourceError, Timestamp,
+    Attribution, EdgeKind, EntityId, EntityRef, Event, Fidelity, FidelityError, NodeAttrs,
+    NodeKind, Severed, Source, SourceError, Timestamp,
 };
+use apache_avro::types::Value;
 
 use crate::events::{edge_for, message_number, new_name, property, takes_data};
 use crate::index::{host_of, IndexCounts, KindIndex};
@@ -151,6 +152,66 @@ pub struct EventIter<'a> {
 }
 
 impl EventIter<'_> {
+    /// Reads what identity a principal change moved a process to, if it is one
+    /// this adapter can place.
+    ///
+    /// CDM reports the call in `name` and the new id as a string property,
+    /// which is the whole of what the record says: its `predicateObject` is the
+    /// process itself, so the identity has no object of its own and no
+    /// `Principal` record names it.
+    ///
+    /// **The effective id is the one taken**, which is the rule the auditd
+    /// adapter states for the same calls: `setuid` has one argument and
+    /// `setreuid`/`setresuid` keep the effective id in the second, because the
+    /// real id does not govern privilege and reading it would name the wrong
+    /// identity on exactly the calls that drop privilege asymmetrically. So
+    /// `aue_setresuid` is read from `arg_euid` and `aue_setresgid` from
+    /// `arg_egid`, and the real and saved ids beside them are left.
+    ///
+    /// A call that failed is no transition, as a failed syscall is for auditd,
+    /// and an id of `-1` is one the call deliberately left alone. Both stay
+    /// unmapped, so they keep being counted where they always were.
+    fn identity_change(
+        ty: &str,
+        record: &Value,
+        object_kind: NodeKind,
+    ) -> Option<(u128, NodeKind, NodeAttrs)> {
+        if ty != "EVENT_CHANGE_PRINCIPAL" || object_kind != NodeKind::Process {
+            return None;
+        }
+        let counted = "a present non-string property is already counted in pass one";
+        let prop = |name: &str| property(record, name, Acct::Exempt(counted));
+        // Succeeded, and said so: a record with no return value says nothing
+        // about whether the identity moved.
+        if prop("return_value") != Some("0") {
+            return None;
+        }
+        let (field, group) = match field(record, "name").and_then(as_str)? {
+            "aue_setuid" => ("arg_uid", false),
+            "aue_seteuid" => ("arg_euid", false),
+            "aue_setreuid" | "aue_setresuid" => ("arg_euid", false),
+            "aue_setgid" => ("arg_gid", true),
+            "aue_setegid" => ("arg_egid", true),
+            "aue_setregid" | "aue_setresgid" => ("arg_egid", true),
+            _ => return None,
+        };
+        let id: u32 = prop(field)?.parse().ok()?;
+        if id == u32::MAX {
+            return None;
+        }
+        let mut attrs = NodeAttrs::default();
+        Some(match group {
+            true => {
+                attrs.gid = Some(id);
+                (crate::index::principal_group(id), NodeKind::Group, attrs)
+            }
+            false => {
+                attrs.uid = Some(id);
+                (crate::index::principal_user(id), NodeKind::User, attrs)
+            }
+        })
+    }
+
     /// The entity as an event carries it: see `LONG_TEXT`. Only for an event
     /// that will be yielded, since the graph has to be given the text once.
     fn mention(&mut self, e: &EntityRef) -> EntityRef {
@@ -591,6 +652,25 @@ impl EventIter<'_> {
         let object = object.ok_or_else(|| {
             unsupported(format!("{ty} whose object was never defined"), attributed())
         })?;
+
+        // A privilege transition names the process on both sides, so the
+        // identity it moved to is in the event's properties and nowhere else.
+        // Until this read it, E3 dropped 63,531 of them and E5 389,354, each
+        // as `EVENT_CHANGE_PRINCIPAL on Process`: the one class of event an
+        // analyst looks for first, and the only adapter that models it was
+        // auditd.
+        let identity;
+        let object = match Self::identity_change(ty, record, object.kind) {
+            Some((uuid, kind, attrs)) => {
+                identity = EntityRef {
+                    id: index.scoped(host, uuid),
+                    kind,
+                    attrs,
+                };
+                &identity
+            }
+            None => object,
+        };
 
         // Both ends of this one are known, and the event names neither.
         let split = index.is_split(host, object_id);

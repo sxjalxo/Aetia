@@ -110,6 +110,10 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
         ("EVENT_RECVFROM" | "EVENT_RECVMSG" | "EVENT_READ", NetworkEndpoint) => Recv,
 
         ("EVENT_CHANGE_PRINCIPAL", User) => RunsAs,
+        // The gid half of the same call. Which of the two a record means is in
+        // its `name` and its properties, and `identity_change` reads them: by
+        // the time an object has either kind, the question is settled.
+        ("EVENT_CHANGE_PRINCIPAL", Group) => RunsAsGroup,
 
         _ => return None,
     })
@@ -209,6 +213,7 @@ pub(crate) mod tests {
             ("EVENT_RECVFROM", NodeKind::NetworkEndpoint),
             ("EVENT_MMAP", NodeKind::File),
             ("EVENT_CHANGE_PRINCIPAL", NodeKind::User),
+            ("EVENT_CHANGE_PRINCIPAL", NodeKind::Group),
             ("EVENT_WRITE", NodeKind::Pipe),
             ("EVENT_READ", NodeKind::Pipe),
             ("EVENT_WRITE", NodeKind::UnixSocket),
@@ -266,6 +271,11 @@ pub(crate) mod tests {
         ("EVENT_RECVMSG", NodeKind::NetworkEndpoint, EdgeKind::Recv),
         ("EVENT_READ", NodeKind::NetworkEndpoint, EdgeKind::Recv),
         ("EVENT_CHANGE_PRINCIPAL", NodeKind::User, EdgeKind::RunsAs),
+        (
+            "EVENT_CHANGE_PRINCIPAL",
+            NodeKind::Group,
+            EdgeKind::RunsAsGroup,
+        ),
         ("EVENT_WRITE", NodeKind::Pipe, EdgeKind::PipeWrite),
         ("EVENT_READ", NodeKind::Pipe, EdgeKind::PipeRead),
         ("EVENT_WRITE", NodeKind::UnixSocket, EdgeKind::SocketWrite),
