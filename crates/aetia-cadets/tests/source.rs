@@ -1194,6 +1194,47 @@ fn what_is_sent_on_one_of_a_pair_of_sockets_is_received_on_the_other() {
 /// Pass two must read what pass one read. The files are read twice, and a read
 /// that falls short the second time gives a graph with entities and without
 /// their events, which nothing else in the result would show.
+/// Every input is opened before any is read.
+///
+/// Pass one opens them in order, so a trace whose last file is not a container
+/// was read to the end of the one before it first. On the 24-file E5 trace a
+/// file that could not be opened cost 924 seconds of reading before the
+/// refusal; the Sysmon adapter has always opened every path up front.
+#[test]
+fn an_input_that_cannot_be_opened_is_refused_before_any_is_read() {
+    let d = tmp("open_check");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let bad = d.join("not-a-container.bin");
+    std::fs::write(&bad, b"not an avro container at all").expect("write");
+    let all = [paths[0].clone(), paths[1].clone(), bad.clone()];
+
+    let Err(err) = CadetsSource::open(&all, None) else {
+        panic!("a file that is not a container must be refused");
+    };
+    let name = bad.file_name().unwrap().to_string_lossy().into_owned();
+    let said = err.to_string();
+    assert!(said.contains(&name), "it names the file: {said}");
+}
+
+/// A limit that would have stopped before reaching it does not hide it: the
+/// list is what the build was given, and a file in it that cannot be opened is
+/// a defect in the arguments rather than in the part that was read.
+#[test]
+fn a_limit_that_stops_early_still_refuses_an_input_that_cannot_be_opened() {
+    let d = tmp("open_check_limit");
+    let paths = aetia_fixtures::split_trace(&d).expect("fixture");
+    let bad = d.join("not-a-container.bin");
+    std::fs::write(&bad, b"not an avro container at all").expect("write");
+    let all = [paths[0].clone(), bad.clone()];
+
+    let Err(err) = CadetsSource::open_limited(&all, None, Some(1)) else {
+        panic!("a file that is not a container must be refused, limit or not");
+    };
+    let name = bad.file_name().unwrap().to_string_lossy().into_owned();
+    let said = err.to_string();
+    assert!(said.contains(&name), "it names the file: {said}");
+}
+
 fn second_read(test: &str, change: impl Fn(&std::path::Path)) -> (Vec<EntityId>, String) {
     let d = tmp(test);
     let paths = aetia_fixtures::split_trace(&d).expect("fixture");
