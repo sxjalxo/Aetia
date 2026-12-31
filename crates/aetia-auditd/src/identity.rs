@@ -85,6 +85,34 @@ impl Identities {
         Self::default()
     }
 
+    /// A table for a machine whose group is being mapped now, as `handles.event`
+    /// would have left it: a group that stores a handle must see the NEXT
+    /// group's serial as consecutive, or the handle is forgotten one event
+    /// after it was opened.
+    pub(crate) fn after_event(serial: u64) -> Self {
+        Self {
+            handles: Handles::after_event(serial),
+            ..Self::default()
+        }
+    }
+
+    /// Whether this table would be the same if it had never existed.
+    ///
+    /// `handles.latest` is deliberately not part of it: on a table holding no
+    /// handle it decides nothing, and `after_event` puts it back for the group
+    /// that first needs one. Everything else here is either an identity issued
+    /// or a count of one.
+    pub(crate) fn holds_nothing(&self) -> bool {
+        self.handles.holds_nothing()
+            && self.generation.is_empty()
+            && self.seen.is_empty()
+            && self.inodes.is_empty()
+            && self.weak.is_empty()
+            && self.generations == 0
+            && self.assumed.value == 0
+            && !self.assumed.overflowed
+    }
+
     pub fn process(&mut self, pid: u32) -> EntityId {
         self.seen.insert(pid);
         let generation = self.generation.get(&pid).copied().unwrap_or(0);

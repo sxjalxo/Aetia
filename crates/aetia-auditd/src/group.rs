@@ -168,6 +168,14 @@ impl Grouper {
         self.unparseable
     }
 
+    /// How many machines the log has named. One is kept for each, with its
+    /// name, its open group and its closed serials, for the life of the read:
+    /// nothing in a log decides how many it may name, so this is a size an
+    /// operator watching a follow is entitled to see.
+    pub fn machines(&self) -> usize {
+        self.machines.len()
+    }
+
     /// Counts reopen events, not distinct serials: a serial split into N
     /// fragments contributes N-1. In the measured capture 212 distinct serials
     /// produced 343 events.

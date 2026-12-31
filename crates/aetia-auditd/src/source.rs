@@ -33,11 +33,14 @@ pub struct AuditdCounts {
     pub gap_groups: u64,
     pub unsupported_groups: u64,
     pub reopened_serials: u64,
-    /// Serials held by the grouper's closed set, the unbroken ranges it keeps
-    /// them as, and distinct drop reasons held by the reason map. The ranges
-    /// and the reasons are what take memory for the life of the read, and
-    /// neither is pruned. Sizes, not events: `reopened_serials` above counts
+    /// Machines the log has named, and the three structures their number
+    /// multiplies. A machine costs its name, a slot in two vectors and, once
+    /// it has an entity, an identity table; the serials are kept as ranges and
+    /// the reasons by name. All four grow for the life of a read and none is
+    /// pruned, so all four are printed: a follow or a stream has no length to
+    /// bound them by. Sizes, not events: `reopened_serials` above counts
     /// reopen events and tracks none of them.
+    pub machines: u64,
     pub closed_serials: u64,
     pub closed_ranges: u64,
     pub drop_reasons: u64,
@@ -122,8 +125,13 @@ pub struct AuditdCounts {
 #[derive(Default)]
 struct State {
     grouper: Grouper,
-    /// For each machine, by the number the grouper gave it.
-    ids: Vec<Identities>,
+    /// For each machine, by the number the grouper gave it, and only once that
+    /// machine has something to key. Boxed and absent until then: a log may
+    /// name as many machines as it likes and map nothing on any of them, and
+    /// the table is 288 bytes next to the 8 an absent one costs. In the slot
+    /// rather than the box the saving is nil, which is what the first attempt
+    /// at this measured.
+    ids: Vec<Option<Box<Identities>>>,
     lines: u64,
     /// Lines that belong to a completed group, so the line-level conservation
     /// `lines == unparseable + grouped` is checkable.
@@ -151,7 +159,7 @@ impl State {
     /// number to trust.
     fn assumed(&self) -> Counted {
         let mut all = Counted::default();
-        for one in self.ids.iter().map(Identities::assumed_accounting) {
+        for one in self.ids.iter().flatten().map(|i| i.assumed_accounting()) {
             all.add(one.value);
             all.overflowed |= one.overflowed;
         }
@@ -352,9 +360,15 @@ impl AuditdSource {
             closed_serials: s.grouper.closed_serials(),
             closed_ranges: s.grouper.closed_ranges(),
             drop_reasons: s.reasons.len() as u64,
-            weakly_keyed_entities: s.ids.iter().map(Identities::weakly_keyed_entities).sum(),
+            machines: s.grouper.machines() as u64,
+            weakly_keyed_entities: s
+                .ids
+                .iter()
+                .flatten()
+                .map(|i| i.weakly_keyed_entities())
+                .sum(),
             assumed_records: s.assumed().value,
-            pid_generations: s.ids.iter().map(Identities::pid_generations).sum(),
+            pid_generations: s.ids.iter().flatten().map(|i| i.pid_generations()).sum(),
             first_ts: s.first_ts,
             last_ts: s.last_ts,
             drained: s.drained,
@@ -456,10 +470,25 @@ impl AuditdEvents<'_> {
         // variant carrying attributions. A gap has none by type, so its
         // `touched` is empty and it marks nothing severed.
         if st.ids.len() <= g.machine {
-            st.ids.resize_with(g.machine + 1, Identities::new);
+            st.ids.resize_with(g.machine + 1, || None);
         }
         let host = st.grouper.machine(g.machine);
-        let (mut events, drop) = match map_group(&g, &mut st.ids[g.machine]) {
+        // A machine with no table gets one on the stack and keeps it only if
+        // the group put something in it. A log may name as many machines as it
+        // likes and map nothing on any of them, and a table it never uses is
+        // 288 bytes it holds to the end of the read.
+        let mapped = match &mut st.ids[g.machine] {
+            Some(ids) => map_group(&g, ids),
+            none => {
+                let mut fresh = Identities::after_event(g.serial);
+                let mapped = map_group(&g, &mut fresh);
+                if !fresh.holds_nothing() {
+                    *none = Some(Box::new(fresh));
+                }
+                mapped
+            }
+        };
+        let (mut events, drop) = match mapped {
             Mapped::Events(events) => {
                 st.mapped += 1;
                 (events, None)
@@ -641,8 +670,8 @@ impl Source for AuditdSource {
         // the printed counts do not: `checked_from` refuses a flagged one and
         // the build writes nothing. The weakly keyed count adds up the `len` of
         // sets held in memory at once and cannot overflow a `u64`.
-        let weak: u64 = (self.state.ids.iter())
-            .map(Identities::weakly_keyed_entities)
+        let weak: u64 = (self.state.ids.iter().flatten())
+            .map(|i| i.weakly_keyed_entities())
             .sum();
         Fidelity::checked_from(0, self.state.assumed(), weak)
     }
@@ -804,6 +833,37 @@ type=SYSCALL msg=audit(13.0:4): syscall=44 success=yes pid=10 ppid=1
         let c = s.counts();
         assert_eq!(c.first_ts.map(|t| t.0), Some(10_100_000_000));
         assert_eq!(c.last_ts.map(|t| t.0), Some(13_000_000_000));
+    }
+
+    /// A machine the log names but that never gets an entity keeps no identity
+    /// table. Each costs 288 bytes of struct, and a log naming two million
+    /// machines, which maps nothing at all, held two million of them: 110 MiB
+    /// of input peaked at 2.3 GiB. Nothing in the input decides how many
+    /// machines it may name, so nothing bounds this but the cost of each.
+    #[test]
+    fn a_machine_that_gets_no_entity_keeps_no_identity_table() {
+        let lines: Vec<String> = (0..64)
+            .map(|i| format!("node=m{i} type=USER_ACCT msg=audit(1.000:{}): x=1", i + 1))
+            .collect();
+        let p = write("many-machines.log", &(lines.join("\n") + "\n"));
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        assert_eq!(s.counts().machines, 64, "each is a machine of its own");
+        assert_eq!(
+            s.state.ids.iter().filter(|i| i.is_some()).count(),
+            0,
+            "not one of them mapped anything, so not one needs a table"
+        );
+    }
+
+    /// The mirror: a machine that does get one keeps it.
+    #[test]
+    fn a_machine_that_gets_an_entity_keeps_its_table() {
+        let p = write("one-machine-ids.log", TRACE);
+        let mut s = AuditdSource::open(&p).expect("open");
+        for _ in s.events() {}
+        assert_eq!(s.counts().machines, 1);
+        assert_eq!(s.state.ids.iter().filter(|i| i.is_some()).count(), 1);
     }
 
     #[test]

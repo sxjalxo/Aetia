@@ -588,7 +588,8 @@ fn render_auditd_counts(a: AuditdCounts) -> String {
     // group the end of input closes, and a repeated serial adds nothing.
     let _ = writeln!(
         s,
-        "retained: closed serials: {} in {} {}   drop reasons: {}",
+        "retained: machines: {}   closed serials: {} in {} {}   drop reasons: {}",
+        a.machines,
         a.closed_serials,
         a.closed_ranges,
         if a.closed_ranges == 1 {
@@ -1630,6 +1631,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
             reopened_serials: 0,
             // Two groups closed, and the gap group contributed the one
             // reason, so the retained line has something to show.
+            machines: 3,
             closed_serials: 2,
             closed_ranges: 1,
             drop_reasons: 1,
@@ -1831,7 +1833,7 @@ type=PATH msg=audit(11.0:2): item=0 name=\"/tmp/out\" inode=9 dev=08:01 nametype
     fn the_retained_sizes_are_reported() {
         let s = render_auditd_counts(auditd_counts());
         assert!(
-            s.contains("retained: closed serials: 2 in 1 range   drop reasons: 1\n"),
+            s.contains("retained: machines: 3   closed serials: 2 in 1 range   drop reasons: 1\n"),
             "{s}"
         );
         let s = render_auditd_counts(AuditdCounts {
