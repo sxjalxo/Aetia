@@ -4965,9 +4965,14 @@ and unix sockets, told apart by a subtype.
 
 The sockets went to `Pipe` until format 13, because the adapter chooses an edge
 kind from the object's node kind and no edge kind carried data to or from a
-`UnixSocket`: those events would all have been gaps. One in six of E5's
-`IpcObject` records is a socket pair, measured over four files and 40,000,000
-records, so one in six of its pipes was not a pipe. `SocketWrite` and
+`UnixSocket`: those events would all have been gaps. On E5, **16,157 of the
+421,107 channel nodes are sockets** -- 3.8%, built from all 24 files. A scan of
+four files and 40,000,000 records put one socket pair against every five
+unnamed pipes, which reads as one in six and was the figure this section first
+carried; the graph says 3.8%, because one of those four files was half sockets
+and the other three a tenth, and because a channel reaches the graph as its
+ends rather than as itself. The RECORD share and the NODE share are different
+measurements and the node one is what an answer shows. `SocketWrite` and
 `SocketRead` carry that transit now, and `ConnectUnix`, which the auditd
 adapter has always emitted, carries a connect to one.
 

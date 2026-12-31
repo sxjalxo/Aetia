@@ -147,8 +147,8 @@ impl EdgeKind {
             // carry what goes through a pipe. CDM20 reports a socket pair as
             // an `IpcObject` whose events are reads and writes, and without
             // these the adapter had to call the object a `Pipe` to have an
-            // edge for them: one in six of E5's IPC objects is a socket pair,
-            // and each rendered as a pipe. Emitted by the CADETS adapter
+            // edge for them: 16,157 of E5's 421,107 channel nodes are
+            // sockets, and each rendered as a pipe. Emitted by the CADETS adapter
             // only, as `ConnectUnix` is by the auditd one: a unix `connect`
             // reaches the kernel in an audit log and its transit does not.
             SocketWrite => (Process, UnixSocket),

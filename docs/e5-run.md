@@ -170,6 +170,27 @@ with the same 4 labels not in the trace and 1 of 1 confirmed absent. The first a
 answer still has 8 nodes, and the second's has 194,269 where it had 193,007. The snapshot is
 1,922,277,712 bytes, 1.9% more. The build took 37 minutes with other work on the machine.
 
+**A socket is no longer a pipe,** in snapshot format 13, built from all 24 files on
+2026-12-31 at `6c075e9`. 16,157 of the 421,107 channel nodes are `UnixSocket` and 404,950 stay
+`Pipe`; the two add to the 421,107 pipes of format 12 exactly. Their transit splits the same
+way: 32,914 `SocketWrite` of the 1,665,276 writes and 34,977 `SocketRead` of the 2,962,977
+reads. So **3.8% of this trace's channels, and 1.5% of its transit, were called pipes and are
+not**. Nothing else moved -- 3,313,562 nodes, 22,785,278 edges, the same severance figures, the
+same recall of 13 of 13 with 4 labels the trace does not hold and 1 of 1 confirmed absent --
+and the snapshot grew by 2,752 bytes, which is the wider report block. The build took 38
+minutes.
+
+A scan of four files and 40,000,000 records had put one socket pair against every five unnamed
+pipes, read as one in six, and that figure reached a commit message and a changelog entry
+before this build corrected it. One of the four files was half sockets and the other three a
+tenth, and a channel reaches the graph as its two ends rather than as itself: a share of
+records is not a share of nodes. The node figure is the one an answer shows.
+
+The first build of all 24 files at format 13 produced no `UnixSocket` at all, which is what
+found the second half of the change: a CDM20 event names an END of a channel, never the
+channel, and the ends were made `Pipe` whatever their channel was. The kind on the object
+never reached the graph. `docs/design.md` carries the rule the ends follow now.
+
 The figures below are from the first build of all 24 files.
 
 - **The first attack is answered in 7 nodes and is complete.** `why
