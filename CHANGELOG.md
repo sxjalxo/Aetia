@@ -35,6 +35,28 @@ snapshots must be rebuilt rather than converted.
   pathname socket may be a bus with many clients, and transit through one joins every writer
   to every reader -- true before the bump and true after. `docs/limitations.md` says what that
   means for an answer, and an auditd unix socket remains a sink.
+- **Every snapshot must be built again.** The snapshot format moved 13 to 14, and an older
+  file is refused.
+- **A unix socket that CDM reports as a file is a `UnixSocket` and no longer a `File`.** Both
+  releases record one as a `FileObject` of type `FILE_OBJECT_UNIX_SOCKET`. On E3 four in five
+  FileObject records are that, so **352,796 of the graph's 412,063 `File` nodes were not
+  files**; rebuilt, E3 has 58,379 files and 360,662 unix sockets. E5 gains 80,598 sockets the
+  same way. Any `path:` selector or evaluation label still finds one: a socket keeps the name
+  its events give it, which is the only name it has.
+- **A unix socket's creation and its accepts are edges.** `SocketCreate` (Process →
+  UnixSocket) and `AcceptUnix` (UnixSocket → Process) carry what `Create` and `Accept` carry
+  for a file and a network endpoint, and a `connect` was already `ConnectUnix`. On E3 those
+  were gaps: **324,854 creations, 10,691 accepts and 17,583 connects now have edges**, and
+  28,274 events that reported lost causality no longer do, so E3's severed nodes fall from
+  40,777 to 40,350. E5 gains 77,848 connects and 16,500 accepts.
+- **The counts move only where the kinds moved.** On E3 the writes, reads and creations split
+  to the unit -- 60,774 `SocketWrite`, 55,714 `SocketRead`, 324,854 `SocketCreate` -- and the
+  recall stays 7 of 7; E5's stays 13 of 13. The one loss is seven `EVENT_EXECUTE` events on a
+  socket, which are gaps now, because a socket cannot be executed.
+- **Read a CADETS answer that passes THROUGH a unix socket with care.** Transit through a
+  shared socket joins every writer to every reader, as it always did when these were `File`
+  and `Pipe` nodes; what changed is that most of E3's graph is now visibly sockets.
+  `docs/limitations.md` says how to read it.
 - **A DARPA build refuses an input it cannot open before it reads any of them, and says
   which.** Pass one opens the inputs in order, so a 24-file trace with one file that is not
   an Avro container was read for **924 seconds** before the refusal, and the message named no

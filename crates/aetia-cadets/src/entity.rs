@@ -253,7 +253,17 @@ pub(crate) fn entity_from_record(
         }
         // CDM18's FileObject has no path field at all. A file's name reaches
         // the graph only via an Event's predicateObjectPath.
-        "FileObject" => (NodeKind::File, NodeAttrs::default()),
+        //
+        // A unix socket is a FileObject of its own subtype, and took the
+        // `File` kind until format 14: on E3 four in five FileObject records
+        // are sockets, so 352,796 of the graph's 412,063 `File` nodes were
+        // not files. A subtype this build has no name for is a file, as every
+        // record of this type was before: the type is a hint about a file and
+        // the only one that changes the kind is this one.
+        "FileObject" => match field(value, "type").and_then(as_enum) {
+            Some("FILE_OBJECT_UNIX_SOCKET") => (NodeKind::UnixSocket, NodeAttrs::default()),
+            _ => (NodeKind::File, NodeAttrs::default()),
+        },
         "UnnamedPipeObject" => (NodeKind::Pipe, NodeAttrs::default()),
         // CDM20 replaced UnnamedPipeObject with IpcObject, one record covering
         // pipes AND unix sockets with a subtype. Both are byte channels between

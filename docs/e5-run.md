@@ -186,6 +186,16 @@ before this build corrected it. One of the four files was half sockets and the o
 tenth, and a channel reaches the graph as its two ends rather than as itself: a share of
 records is not a share of nodes. The node figure is the one an answer shows.
 
+**And the sockets CDM reports as files followed,** in snapshot format 14, built from all 24
+files on 2026-12-31 in 32 minutes. `FILE_OBJECT_UNIX_SOCKET` takes the `UnixSocket` kind
+here too: `File` falls from 1,510,100 to 1,503,935 and `UnixSocket` rises from 16,157 to
+**96,755**, so 6,165 nodes were relabelled and 74,433 sockets reach the graph for the first
+time, through connects and accepts that were gaps. 458,513 writes and 738,513 reads move to
+`SocketWrite` and `SocketRead` to the unit, and 77,848 `ConnectUnix` and 16,500 `AcceptUnix`
+edges are new, which takes the graph to 3,387,996 nodes and 22,879,623 edges. E5 has no
+`EVENT_CREATE_OBJECT` on a socket, so `SocketCreate` is zero here where it is 324,854 on E3.
+The recall is the same **13 of 13**, with 0 false presences, over 194,282 nodes.
+
 The first build of all 24 files at format 13 produced no `UnixSocket` at all, which is what
 found the second half of the change: a CDM20 event names an END of a channel, never the
 channel, and the ends were made `Pipe` whatever their channel was. The kind on the object

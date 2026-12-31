@@ -478,26 +478,32 @@ Stated here rather than discovered later.
   `SocketRead` make it transit, exactly as `PipeWrite` and `PipeRead` make a
   pipe transit.
 
-  **A PATHNAME or ABSTRACT socket may be a bus with many clients, and transit
-  through one joins every writer to every reader.** That is a false dependency
-  of the kind this project exists to avoid, and it is not new: those objects
-  were `Pipe` nodes with the same two transit edges before format 13, so the
-  bump moved the label and left reachability alone. Fixing it would mean
-  treating a shared socket differently from a socket pair, and CDM's subtype is
-  the only thing that could decide which -- the record carries no client count.
-  Until that is designed, read a CADETS answer that passes THROUGH a unix
-  socket as "these two touched the same channel", not as "this one's bytes
-  reached that one".
+  **A socket with many clients joins every writer to every reader, and on E3
+  most nodes are sockets.** Transit through a shared channel is a false
+  dependency of the kind this project exists to avoid, and it is not new: these
+  objects carried the same transit edges as `Pipe` and `File` nodes before,
+  so formats 13 and 14 moved labels and left reachability where it was. What IS
+  new is how much of a graph it covers: 360,662 of E3's 518,351 nodes are unix
+  sockets, where the trace reports four in five of its FileObject records as
+  one. Telling a bus from a socket pair would need something that says how many
+  clients a socket has, and no CDM record says. Until that is designed, read a
+  CADETS answer that passes THROUGH a unix socket as "these two touched the
+  same channel", not as "this one's bytes reached that one"; `why` and
+  `ancestors` of a socket, and the edges on it, are exact either way.
 - **A CDM20 IPC object says pipe or socket and nothing finer.** Pathname,
   abstract, paired and unnamed sockets take one kind between them, so an answer
   cannot say which a `UnixSocket` was; the four are told apart only while the
   record is being read. The record has no path field either, so the node is
   identified by its uuid alone.
-- **An IPC object never receives a path, in either release -- and on E3 there
-  is no path for it to receive.** CDM's `UnnamedPipeObject` and `IpcObject`
-  records carry none, and the adapter attaches an event's
-  `predicateObjectPath` to a `File` only, so the node is identified by its uuid
-  alone.
+- **An IPC object never receives a path from its own record, in either release.**
+  CDM's `UnnamedPipeObject` and `IpcObject` records carry none. A `Pipe` is
+  therefore identified by its uuid alone. A unix socket takes the path its
+  events carry, as a file does, since format 14 -- the only name it has, and the
+  one `path:` finds it by; without that the kind change would have taken the
+  name off every socket in E3. A socket pair has no filesystem name to take,
+  and on the measured traces no real path is attached to one: every path
+  discarded on a non-file target over the first 3,000,000 E3 records was the
+  `<unknown>` sentinel, 9,464 of them, which is filtered before the attachment.
 
   The clause this entry used to carry -- that a socket whose event names a path
   loses it -- was never measured, and measuring it found the opposite. Over the

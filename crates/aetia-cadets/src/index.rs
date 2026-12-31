@@ -342,7 +342,7 @@ impl KindIndex {
             // channel itself, is a pipe by now.
             let free = |(key, _): &(u128, u128)| {
                 let known = self.entities.get(key);
-                known.is_none_or(|e| e.kind == NodeKind::File)
+                known.is_none_or(|e| KindIndex::socket_like(e.kind))
             };
             if ends[0].0 == ends[1].0 || !ends.iter().all(free) {
                 continue;
@@ -387,10 +387,12 @@ impl KindIndex {
             let is = |key, kind| self.entities.get(&key).is_some_and(|e| e.kind == kind);
             // The sender's own socket is often in no record.
             let undefined = !self.entities.contains_key(&sent.socket);
-            let known = (undefined || is(sent.socket, NodeKind::File))
+            let socket_like =
+                |key| (self.entities.get(&key)).is_some_and(|e| KindIndex::socket_like(e.kind));
+            let known = (undefined || socket_like(sent.socket))
                 && is(sent.process, NodeKind::Process)
                 && is(received.process, NodeKind::Process)
-                && is(received.socket, NodeKind::File);
+                && socket_like(received.socket);
             if message.reused || received.ts < sent.ts || !known {
                 continue;
             }
@@ -423,7 +425,7 @@ impl KindIndex {
             // The end of a channel is a pipe by now, and its other end is known.
             sockets.contains(key)
                 && !index.peers.contains_key(key)
-                && (index.entities.get(key)).is_some_and(|e| e.kind == NodeKind::File)
+                && (index.entities.get(key)).is_some_and(|e| KindIndex::socket_like(e.kind))
         };
         for (a, b) in std::mem::take(&mut self.socket_pairs) {
             let used = traffic.contains_key(&a) || traffic.contains_key(&b);
@@ -455,11 +457,22 @@ impl KindIndex {
         }
     }
 
+    /// Whether a kind is one the unix-socket linking may act on.
+    ///
+    /// It means "not a process, a pipe or a network endpoint". Before format
+    /// 14 a CDM unix socket WAS a `File` and these guards said so; a socket
+    /// whose own record has not been read is still reported as a file, which
+    /// CADETS does for a descriptor it has not placed, so both kinds pass.
+    fn socket_like(kind: NodeKind) -> bool {
+        matches!(kind, NodeKind::UnixSocket | NodeKind::File)
+    }
+
     /// Adds an end of the socket at `key` that no record names, and returns its key.
     fn add_end(&mut self, key: u128, name: fn(u128) -> u128) -> u128 {
         let socket = self.entities.get(&key);
         let id = socket.map_or(key, |e| e.id.0);
-        let mut end = EntityRef::new(EntityId(name(id)), NodeKind::File);
+        // It stands for the other end of a unix socket, so it is one.
+        let mut end = EntityRef::new(EntityId(name(id)), NodeKind::UnixSocket);
         end.attrs.host = socket.and_then(|e| e.attrs.host.clone());
         self.entities.insert(name(key), end);
         name(key)
@@ -468,10 +481,14 @@ impl KindIndex {
     /// Gives each file no edge will name the first path an event gave it. In a
     /// CDM20 trace that is the event opening it, which is no edge, and the reads
     /// and writes that are edges carry none.
+    ///
+    /// A unix socket is named the same way and from the same field. Its node
+    /// was a `File` until format 14, so leaving this at `File` would have
+    /// taken the name off every socket that has one.
     fn name_files(&mut self) {
         for (key, path) in std::mem::take(&mut self.paths) {
             if let Some(e) = self.entities.get_mut(&key) {
-                if e.kind == NodeKind::File {
+                if KindIndex::socket_like(e.kind) {
                     e.attrs.path = path;
                 }
             }
@@ -847,7 +864,7 @@ impl KindIndex {
         let Some(ty) = field(event, "type").and_then(as_enum) else {
             return;
         };
-        if (self.entities.get(&socket)).is_some_and(|e| e.kind != NodeKind::File) {
+        if (self.entities.get(&socket)).is_some_and(|e| !KindIndex::socket_like(e.kind)) {
             return;
         }
         if field(event, "name").and_then(as_str) == Some("aue_socketpair") {
