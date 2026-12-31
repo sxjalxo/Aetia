@@ -35,6 +35,13 @@ snapshots must be rebuilt rather than converted.
   pathname socket may be a bus with many clients, and transit through one joins every writer
   to every reader -- true before the bump and true after. `docs/limitations.md` says what that
   means for an answer, and an auditd unix socket remains a sink.
+- **A DARPA build refuses an input it cannot open before it reads any of them, and says
+  which.** Pass one opens the inputs in order, so a 24-file trace with one file that is not
+  an Avro container was read for **924 seconds** before the refusal, and the message named no
+  file at all -- on a two-dozen-file build, which one had to be found by hand. Every input is
+  now opened first, which costs 40 ms for 24 inputs and decodes no record, and the error
+  carries the path. A file past a `--limit` is opened as well; the record counts are
+  unchanged, since nothing is read.
 - **The build report says how many machines a read is holding.** The `retained:` line had the
   closed serials and the drop reasons, which a followed log grows without end, and not the
   machines -- which cost the most of the three. Each is about 930 bytes, and nothing in a log

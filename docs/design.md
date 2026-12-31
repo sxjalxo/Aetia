@@ -1404,7 +1404,18 @@ in any input stops the whole read and marks it truncated, because it is one
 stream and records after a break are not a trustworthy continuation. Pass two reads from
 each input as many records as pass one did, and if it gets fewer, the build is refused
 and an existing snapshot stays: the entities would be those of the whole trace and some
-of the events missing. The shell
+of the events missing.
+
+**Every input is opened before any is read, and the error names the one that would
+not open.** Pass one opens them in order, so a file that is not a container was met
+only once everything before it had been read: on the 24-file E5 trace that cost 924
+seconds, and the message named no file, so which of the 24 it was had to be found by
+hand. Opening all of them costs the container header and the schema in it, measured at
+40 ms for 24 inputs against a build of 38 minutes, and decodes no record. A file past a
+`--limit` is opened too, where the read would never have reached it: the list is what
+the build was given, and a file in it that cannot be read is a defect in the arguments
+rather than in the part that was read. Record counts are untouched, since nothing is
+read. The shell
 expands globs, not `build`, and shells sort `…bin.10` before `…bin.2`, so a
 CADETS build checks the order itself: each input's first event timestamp is
 compared with the last of the previous input that had any event timestamps (the

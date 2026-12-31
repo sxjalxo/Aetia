@@ -279,6 +279,7 @@ impl KindIndex {
         schema: Option<&Path>,
         limit: Option<u64>,
     ) -> Result<KindIndex, SourceError> {
+        KindIndex::check_openable(paths, schema)?;
         let mut index = KindIndex::default();
         // The last input that had a span, and where that span ended.
         let mut prev: Option<(usize, i64)> = None;
@@ -287,8 +288,9 @@ impl KindIndex {
             // The limit bounds the whole logical trace, so each file gets what
             // is left of it. The first file reached with nothing left is still
             // opened and recorded with zero records. After that, or after a
-            // decode error, the loop breaks: later files are never opened and
-            // are recorded with zero without being read.
+            // decode error, the loop breaks: later files are not READ and are
+            // recorded with zero. Every one of them was opened before this
+            // loop, by `check_openable`, which is the whole point of it.
             if let Some((first, last)) = index.build_one(path, schema, limit)? {
                 if let Some((p, p_last)) = prev {
                     if first < p_last && index.counts.out_of_order.is_none() {
@@ -617,6 +619,44 @@ impl KindIndex {
                 expected.version_string()
             ),
         }))
+    }
+
+    /// `e` with the input it is about in front of it, since a build may be
+    /// given two dozen files and the reader's own errors name none of them.
+    fn named(path: &Path, e: SourceError) -> SourceError {
+        let at = path.display();
+        match e {
+            SourceError::Io(reason) => SourceError::Io(format!("{at}: {reason}")),
+            SourceError::Malformed { offset, reason } => SourceError::Malformed {
+                offset,
+                reason: format!("{at}: {reason}"),
+            },
+            other => other,
+        }
+    }
+
+    /// Opens every input before any of it is read, and names the one that
+    /// will not open.
+    ///
+    /// Pass one reads the inputs in order, so a trace whose last file is not a
+    /// container was read to the end of the one before it first: on the
+    /// 24-file E5 trace a file that could not be opened cost 924 seconds
+    /// before the refusal, and the message named no file, so which of the 24
+    /// it was had to be found by hand. The Sysmon adapter has always opened
+    /// every path at `new`.
+    ///
+    /// What each open costs is the container header and the schema in it,
+    /// which is why this is affordable: no record is decoded. A file past a
+    /// `--limit` is opened here too, where the read would never have reached
+    /// it. That is deliberate -- the list is what the build was given, and a
+    /// file in it that cannot be read is a defect in the arguments, not in the
+    /// part that was read -- and it leaves the record counts as they were,
+    /// since nothing is read.
+    fn check_openable(paths: &[PathBuf], schema: Option<&Path>) -> Result<(), SourceError> {
+        for path in paths {
+            RecordStream::open(path, schema).map_err(|e| KindIndex::named(path, e))?;
+        }
+        Ok(())
     }
 
     fn build_one(
