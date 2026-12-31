@@ -5814,8 +5814,11 @@ None of these is a defect. All of them would mislead a reader if left unsaid.
    one entry for each serial, on the belief that a bound had to cost the exact count.
    That took 51 MiB for a million events under `--follow` or over a stream, where the
    input is not resident and can run indefinitely. A log with a gap after every serial
-   still costs an entry for each. The report's `retained:` line prints the serials, the
-   ranges and the size of the reason map. `reopened serials` is a different
+   still costs an entry for each. A machine costs more than either, about 930 bytes,
+   and nothing in a log bounds how many it names; its identity table is made only
+   once it has something to key, which a log naming two million machines and mapping
+   nothing measured at 477 MiB less. The report's `retained:` line prints the
+   machines, the serials, the ranges and the size of the reason map. `reopened serials` is a different
    measurement and no proxy for any of them: serials that never repeat give zero
    reopens, and interleaved serials give more reopens than there are serials.
 7. **`AuditdCounts` describes however much of the iterator was consumed**, with

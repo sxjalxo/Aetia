@@ -11,6 +11,20 @@ is the part a consumer has to act on. The snapshot format is checked with a
 strict `!=` and has no migration path, by design, so a format bump means old
 snapshots must be rebuilt rather than converted.
 
+## Unreleased
+
+- **The build report says how many machines a read is holding.** The `retained:` line had the
+  closed serials and the drop reasons, which a followed log grows without end, and not the
+  machines -- which cost the most of the three. Each is about 930 bytes, and nothing in a log
+  bounds how many it may name: a 110 MiB log naming two million of them, which mapped not one
+  record, peaked at 2.3 GiB and reported `machines` nowhere.
+- **A machine that has nothing to key keeps no identity table.** It was made for every machine
+  a mapped group named, used or not, at 288 bytes each. Measured: 477 MiB less on that
+  two-million-machine log, 237 MiB less on a log of a million machines whose groups close, and
+  no change at all, in memory or in time, on a log of one machine. The three remaining costs
+  are stated in `docs/limitations.md` and in `SECURITY.md`, which no longer names only the
+  serials.
+
 ## 0.9.2 — 2026-12-31
 
 **Upgrade if you answer questions from telemetry you did not write.** A backward query could

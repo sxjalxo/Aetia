@@ -34,6 +34,20 @@ pub(crate) struct Handles {
 }
 
 impl Handles {
+    /// As `event` would leave a fresh table for `serial`: see
+    /// `Identities::after_event`.
+    pub(crate) fn after_event(serial: u64) -> Self {
+        Self {
+            latest: Some(serial),
+            ..Self::default()
+        }
+    }
+
+    /// Whether it holds a handle. `latest` alone decides nothing.
+    pub(crate) fn holds_nothing(&self) -> bool {
+        self.open.is_empty() && self.count == 0
+    }
+
     /// Every event passes here, mapped or not, in the order of the log.
     /// `whole` is false for one that does not say what it did.
     pub(crate) fn event(&mut self, serial: u64, whole: bool) {

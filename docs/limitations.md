@@ -846,7 +846,18 @@ Stated here rather than discovered later.
   more. Two real captures of 31,893 and 36,777 serials form one range each. A log
   filtered so that most serials are missing still costs a range for nearly every one.
 
-  The build report prints `retained: closed serials: N in R ranges   drop reasons: M`,
+  The machines a log names cost the most of the three, and are the ones the report
+  did not say. Each keeps its name, a slot in two vectors, its open group and, once
+  it has something to key, an identity table of 288 bytes. Measured against its own
+  control, a machine costs about 930 bytes: a 110 MiB log naming two million of
+  them, which mapped not one record, peaked at 1.9 GiB. The identity table is now
+  made only for a machine that has an entity, which took 477 MiB off that figure
+  and 237 MiB off a log of a million machines whose groups close; a log of one
+  machine is unchanged, in memory and in time. Nothing bounds how many machines a
+  log may name, and the remaining ~930 bytes each is the standing cost.
+
+  The build report prints
+  `retained: machines: K   closed serials: N in R ranges   drop reasons: M`,
   beside the `path-only files` line that is the size of the identity table's set.
   `reopened serials` is no proxy for N, and the two move independently in both
   directions. It counts reopen EVENTS, one per time a serial returns

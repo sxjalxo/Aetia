@@ -56,12 +56,17 @@ Out of scope:
   file it as a normal issue.
 - Anything in `bench/`, `eval/` or the fixtures, which take trusted local input.
 
-Not decided either way: `aetia build --source auditd --follow` keeps a set of
-closed serials that grows with every distinct serial, so a log carrying enough
-of them can exhaust memory. The set is unbounded by choice and still is; what
-the build report now prints is its size, on the `retained:` line, so the
-growth is visible while a read is running rather than only inferable after
-it. The unframed-buffer bound now caps the related
+Not decided either way: `aetia build --source auditd --follow` keeps three
+things that grow with what the log names, so a log carrying enough of them can
+exhaust memory. They are unbounded by choice and still are; what the build
+report prints is the size of each, on the `retained:` line, so the growth is
+visible while a read is running rather than only inferable after it. Measured
+on 1,000,000-line logs, each against its own control: a machine named by
+`node=` costs about 930 bytes, a distinct drop reason about 293, and a serial
+range about 38. The machines are the expensive ones and were the ones the
+report did not mention: a 110 MiB log naming two million of them, which mapped
+not one record, peaked at 1.9 GiB. Their identity tables are now made only for
+a machine that has something to key, which took about a fifth off that. The unframed-buffer bound now caps the related
 no-newline case, but it bounds memory rather than time: a slow writer emitting
 unterminated bytes can hold a follow open for a long while before the bound
 fires. `docs/limitations.md` describes both. They are neither excluded above
