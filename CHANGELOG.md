@@ -37,6 +37,13 @@ snapshots must be rebuilt rather than converted.
   means for an answer, and an auditd unix socket remains a sink.
 - **Every snapshot must be built again.** The snapshot format moved 13 to 14, and an older
   file is refused.
+- **Two things a CDM20 trace says were read from the wrong field.** CDM18 writes an event's
+  call in `name`; CDM20 replaced it with `names`, an array. The adapter read only the first,
+  so on every CDM20 trace the `aue_socketpair` call that links the two ends of a socket pair
+  matched nothing -- inert since it was written -- and the privilege transitions below stayed
+  gaps: E5 kept all **389,354** of them while E3 gained its edges from the same code. Both
+  fields are read now. A CDM20 snapshot built before this has every socket pair unlinked and
+  no identity edges; rebuild it.
 - **A DARPA trace's privilege transitions are edges.** An `EVENT_CHANGE_PRINCIPAL` names the
   process on both sides, so the identity it moved to is in the event's properties: **E3
   dropped 63,531 of them and E5 389,354**, each as `EVENT_CHANGE_PRINCIPAL on Process`, which
