@@ -278,6 +278,29 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `SocketCreate` | Process → UnixSocket | existence change |
 | `AcceptUnix` | UnixSocket → Process | inbound association over a unix socket |
 | `Link` | Process → File | the file has another name |
+| `Signal` | Process → Process | the target was signalled |
+| `ChangeAttributes` | Process → File | what may be done to the file later |
+
+`Signal` and `ChangeAttributes` are acts rather than transfers: a signal changes
+what the target does next, and a change of mode, owner or times changes what may
+be done to the file later. Each is one process acting on one entity, so each has
+a direction, and a question about either is a question about the target's
+history. E3 holds `aue_kill` alone for the first and six calls for the second --
+`aue_chmod`, `aue_fchmod`, `aue_chown`, `aue_fchown`, `aue_utimes`,
+`aue_futimes` -- which is why the kind is named for what they share.
+
+With those two read, what CDM still reports and no adapter maps carries no flow:
+opens, closes, seeks, `EVENT_FCNTL`, `EVENT_EXIT`, and `EVENT_MODIFY_PROCESS`,
+which is `aue_umask` in every one of E3's 363,632 and E5's 13,492,391 -- a
+process changing its own default, with its own uuid as the object. Two more are
+gaps by the trace's own making and not by choice. `EVENT_LOGIN` is `aue_setlogin`
+in all 3,142 of E3 and 18,832 of E5, and names no object to point at.
+`EVENT_FLOWS_TO` is the one type CDM defines as a flow between two objects -- the
+schema marks it `Object1 -> Object2` and makes even the subject optional -- and
+CADETS writes the same uuid in both, which says an object flowed to itself: all
+253 in E3 and every one of the 246,646 in the first E5 file, with no call name
+anywhere. A self-loop is not a path, so reading them would add edges and no
+answer.
 
 Pipe-mediated flow is representable: a process writing to a pipe is a
 `PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
@@ -1669,7 +1692,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "host": null, "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 15, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 16, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1757,7 +1780,7 @@ in sorted order, which is how they are shown here:
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
   "file_names": { "files": 0, "later_names": 0 },
-  "graph":     { "edge_count": 0, "format_version": 15, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 16, "node_count": 0 },
   "hosts":     [ { "name": "", "nodes": 0 } ],
   "inputs":    [ { "name": "", "records": 0 } ],
   "nodes_without_host": 0,

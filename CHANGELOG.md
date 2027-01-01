@@ -35,8 +35,19 @@ snapshots must be rebuilt rather than converted.
   pathname socket may be a bus with many clients, and transit through one joins every writer
   to every reader -- true before the bump and true after. `docs/limitations.md` says what that
   means for an answer, and an auditd unix socket remains a sink.
-- **Every snapshot must be built again.** The snapshot format moved 13 to 15 over this
+- **Every snapshot must be built again.** The snapshot format moved 13 to 16 over this
   release, and an older file is refused.
+- **A signal and a change of a file's attributes are edges.** The last two CDM event types
+  that carry an act were reported as gaps: **1,544** signals in E3 and **4,483** in E5,
+  **12,090** attribute changes and **71,712**. They give the `Signal` (Process → Process)
+  and `ChangeAttributes` (Process → File) kinds. E3's signals are `aue_kill` throughout, and
+  its attribute changes are six calls across mode, owner and times, so the kind is named for
+  what they share. What CDM still reports unmapped now carries no flow: opens, closes,
+  seeks, `EVENT_FCNTL`, `EVENT_EXIT`, and `EVENT_MODIFY_PROCESS`, which is `aue_umask` in
+  all 363,632 of E3's and 13,492,391 of E5's -- a process changing its own default, with
+  itself as the object. `EVENT_LOGIN` is `aue_setlogin` throughout and names no object.
+  `EVENT_FLOWS_TO`, the one type CDM defines as a flow between two objects, names the same
+  object twice in every record measured, which is a self-loop and not a path.
 - **A hard link is an edge, and the name it made is the file's.** §3 has promised since the
   start that a file keeps every name it was seen under "through a hard link", and nothing read
   one: E3 holds **2,986** `EVENT_LINK` records and E5 **3,046**, reported as gaps. They give a

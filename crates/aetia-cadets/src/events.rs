@@ -128,6 +128,8 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
         ("EVENT_UNLINK", File) => Delete,
         ("EVENT_RENAME", File) => Rename,
         ("EVENT_LINK", File) => Link,
+        ("EVENT_SIGNAL", Process) => Signal,
+        ("EVENT_MODIFY_FILE_ATTRIBUTES", File) => ChangeAttributes,
 
         ("EVENT_CONNECT", NetworkEndpoint) => Connect,
         ("EVENT_ACCEPT", NetworkEndpoint) => Accept,

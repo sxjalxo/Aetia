@@ -133,6 +133,56 @@ fn a_rename_is_an_edge_that_carries_both_names() {
     }
 }
 
+/// A signal is one process acting on another, and a change of a file's mode,
+/// owner or times is a process acting on a file: the last two CDM event types
+/// that carry an act and were reported as gaps. E3 holds 1,544 signals and
+/// 12,090 attribute changes, E5 4,483 and 71,712.
+#[test]
+fn a_signal_and_an_attribute_change_are_acts_on_their_target() {
+    let act = |n: u8, ty: &str, call: &str, object: u8| {
+        datum(
+            "Event",
+            vec![
+                ("uuid", uuid(n)),
+                ("type", Value::String(ty.into())),
+                ("subject", uuid(1)),
+                ("predicateObject", uuid(object)),
+                ("timestampNanos", Value::Long(10)),
+                ("name", Value::String(call.into())),
+            ],
+        )
+    };
+    let path = write(
+        "acts",
+        &[
+            process(1, 100),
+            process(2, 200),
+            file_object(3, "FILE_OBJECT_FILE"),
+            act(200, "EVENT_SIGNAL", "aue_kill", 2),
+            act(201, "EVENT_MODIFY_FILE_ATTRIBUTES", "aue_chmod", 3),
+            act(202, "EVENT_MODIFY_FILE_ATTRIBUTES", "aue_chown", 3),
+        ],
+    );
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+    let got: Vec<_> = src
+        .events()
+        .map(|e| {
+            let e = e.expect("mapped");
+            (e.kind, e.src.id, e.dst.id)
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (EdgeKind::Signal, EntityId(1), EntityId(2)),
+            (EdgeKind::ChangeAttributes, EntityId(1), EntityId(3)),
+            // Mode, owner and times are the same act on the same file: one
+            // kind covers the six calls that make them.
+            (EdgeKind::ChangeAttributes, EntityId(1), EntityId(3)),
+        ]
+    );
+}
+
 /// A hard link gives the file another name and leaves the first: §3 has
 /// promised that a file keeps every name it was seen under "through a hard
 /// link" from the start, and nothing read one. E3 holds 2,986 and E5 3,046.
