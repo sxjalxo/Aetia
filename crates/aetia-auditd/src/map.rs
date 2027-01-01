@@ -40,24 +40,40 @@ const SYS_OPEN: u64 = 2;
 const SYS_DUP: u64 = 32;
 const SYS_DUP2: u64 = 33;
 const SYS_CONNECT: u64 = 42;
+const SYS_KILL: u64 = 62;
 const SYS_CLONE: u64 = 56;
 const SYS_FORK: u64 = 57;
 const SYS_VFORK: u64 = 58;
 const SYS_EXECVE: u64 = 59;
 const SYS_FCNTL: u64 = 72;
 const SYS_RENAME: u64 = 82;
+const SYS_LINK: u64 = 86;
 const SYS_RMDIR: u64 = 84;
 const SYS_CREAT: u64 = 85;
 const SYS_UNLINK: u64 = 87;
+const SYS_CHMOD: u64 = 90;
+const SYS_FCHMOD: u64 = 91;
+const SYS_CHOWN: u64 = 92;
+const SYS_FCHOWN: u64 = 93;
+const SYS_LCHOWN: u64 = 94;
 const SYS_SETUID: u64 = 105;
 const SYS_SETGID: u64 = 106;
 const SYS_SETREUID: u64 = 113;
 const SYS_SETREGID: u64 = 114;
 const SYS_SETRESUID: u64 = 117;
 const SYS_SETRESGID: u64 = 119;
+const SYS_UTIME: u64 = 132;
+const SYS_TKILL: u64 = 200;
+const SYS_TGKILL: u64 = 234;
+const SYS_UTIMES: u64 = 235;
 const SYS_OPENAT: u64 = 257;
+const SYS_FCHOWNAT: u64 = 260;
+const SYS_FUTIMESAT: u64 = 261;
 const SYS_UNLINKAT: u64 = 263;
 const SYS_RENAMEAT: u64 = 264;
+const SYS_LINKAT: u64 = 265;
+const SYS_FCHMODAT: u64 = 268;
+const SYS_UTIMENSAT: u64 = 280;
 const SYS_DUP3: u64 = 292;
 const SYS_RENAMEAT2: u64 = 316;
 const SYS_EXECVEAT: u64 = 322;
@@ -471,6 +487,126 @@ fn joined(parts: Vec<Mapped>) -> Mapped {
 }
 
 /// `from` holds the open directory the name of a deleted file starts from.
+/// A hard link: the file goes on under the name it had and under the one this
+/// made, which is the same shape a rename gives its file and the same kind the
+/// CADETS adapter gives a CDM `EVENT_LINK`. The new name is keyed by the
+/// inode, so it joins the file that was there rather than making another.
+fn map_link(
+    g: &Group,
+    sys: &str,
+    nr: u64,
+    new_dir: Option<&str>,
+    pid: u32,
+    ids: &mut Identities,
+    ev: &dyn Fn(EdgeKind, EntityRef, EntityRef) -> Event,
+) -> Mapped {
+    let Some(made) = of_type(g, "CREATE").next() else {
+        return unsupported(
+            format!("syscall {nr} has no CREATE PATH record"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    };
+    let Some(name) = full_name(g, sys, made, new_dir, pid, &ids.handles) else {
+        return unsupported(
+            format!("syscall {nr} PATH has no name"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    };
+    let old_dir = match nr {
+        SYS_LINK => None,
+        _ => Some("a0"),
+    };
+    let former = of_type(g, "NORMAL")
+        .find(|r| same_inode(r, made))
+        .and_then(|r| full_name(g, sys, r, old_dir, pid, &ids.handles));
+    let mut file = file_ref(ids, made, &name);
+    file.attrs.former_path = former.map(Into::into);
+    let proc = process_ref(ids, pid);
+    Mapped::Events(vec![ev(EdgeKind::Link, proc, file)])
+}
+
+/// A change of a file's mode, owner or times: what may be done to it later.
+/// One kind covers the three, as it does for CDM, because they are one act on
+/// one file and the log tells them apart by the call alone.
+fn map_attrs(
+    g: &Group,
+    sys: &str,
+    nr: u64,
+    from: Option<&str>,
+    pid: u32,
+    ids: &mut Identities,
+    ev: &dyn Fn(EdgeKind, EntityRef, EntityRef) -> Event,
+) -> Mapped {
+    // `fchmod`, `fchown` and `futimesat` name a descriptor, and the kernel
+    // writes a PATH record for one only where it can resolve the name. Where
+    // it does not, the act is an outbound side the log never gives.
+    let Some(record) = of_type(g, "NORMAL").next() else {
+        return unsupported(
+            format!("syscall {nr} has no NORMAL PATH record"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    };
+    if is_directory(record) {
+        return gap("attribute change of a directory");
+    }
+    // Its node is known by the name programs connect to, not by an inode.
+    if has_type(record, S_IFSOCK) {
+        return unsupported(
+            "attribute change of a socket",
+            lost(ids, pid, Severed::Outbound),
+        );
+    }
+    let Some(name) = full_name(g, sys, record, from, pid, &ids.handles) else {
+        return unsupported(
+            format!("syscall {nr} PATH has no name"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    };
+    let file = file_ref(ids, record, &name);
+    let proc = process_ref(ids, pid);
+    Mapped::Events(vec![ev(EdgeKind::ChangeAttributes, proc, file)])
+}
+
+/// One process signalling another, from `a0`. A signal a process sends itself
+/// is an act on nothing else and would be a loop on its node, which no answer
+/// follows; a thread is not a node this model has.
+fn map_signal(
+    sys: &str,
+    nr: u64,
+    pid: u32,
+    ids: &mut Identities,
+    ev: &dyn Fn(EdgeKind, EntityRef, EntityRef) -> Event,
+) -> Mapped {
+    if nr == SYS_TKILL {
+        return unsupported(
+            "tkill names a thread, not a process",
+            lost(ids, pid, Severed::Outbound),
+        );
+    }
+    let Some(target) = hex_field(sys, "a0") else {
+        return unsupported(
+            format!("syscall {nr} has no target"),
+            lost(ids, pid, Severed::Outbound),
+        );
+    };
+    // An `int` in a 64-bit register: 0 is the caller's group and a negative
+    // number another group or every process, none of them one entity.
+    let target = target as u32 as i32;
+    if target <= 0 {
+        return unsupported(
+            "signal to a process group, not one process",
+            lost(ids, pid, Severed::Outbound),
+        );
+    }
+    let target = target as u32;
+    if target == pid {
+        return gap("signal to itself");
+    }
+    let to = process_ref(ids, target);
+    let from = process_ref(ids, pid);
+    Mapped::Events(vec![ev(EdgeKind::Signal, from, to)])
+}
+
 fn map_delete(
     g: &Group,
     sys: &str,
@@ -847,6 +983,17 @@ pub fn map_group(g: &Group, ids: &mut Identities) -> Mapped {
         SYS_UNLINKAT => map_delete(g, sys, nr, Some("a0"), pid, ids, &ev),
         SYS_RMDIR => gap("deletion of a directory"),
         SYS_RENAME | SYS_RENAMEAT | SYS_RENAMEAT2 => map_rename(g, sys, nr, pid, ids, &ev),
+        SYS_LINK => map_link(g, sys, nr, None, pid, ids, &ev),
+        // `linkat(olddirfd, oldpath, newdirfd, newpath, flags)`: the name it
+        // makes is resolved against a2 and the one it copies against a0.
+        SYS_LINKAT => map_link(g, sys, nr, Some("a2"), pid, ids, &ev),
+        SYS_CHMOD | SYS_FCHMOD | SYS_CHOWN | SYS_FCHOWN | SYS_LCHOWN | SYS_UTIME | SYS_UTIMES => {
+            map_attrs(g, sys, nr, None, pid, ids, &ev)
+        }
+        SYS_FCHMODAT | SYS_FCHOWNAT | SYS_FUTIMESAT | SYS_UTIMENSAT => {
+            map_attrs(g, sys, nr, Some("a0"), pid, ids, &ev)
+        }
+        SYS_KILL | SYS_TKILL | SYS_TGKILL => map_signal(sys, nr, pid, ids, &ev),
         SYS_CONNECT => {
             let Some(saddr) = g.first("SOCKADDR").and_then(|s| field(s, "saddr")) else {
                 return unsupported(
@@ -1914,6 +2061,101 @@ mod tests {
             assert_eq!(e[0].kind, EdgeKind::Delete);
             assert_eq!(e[0].src.attrs.pid, Some(10));
             assert_eq!(e[0].dst.attrs.path.as_deref(), Some("/w/old"));
+        }
+    }
+
+    /// The same three acts the CADETS adapter reads: a standard Linux audit
+    /// ruleset watches the mode and owner calls as `perm_mod`, and every one
+    /// of them was an unmapped syscall until this.
+    #[test]
+    fn a_change_of_mode_owner_or_times_is_an_edge_to_the_file() {
+        let named = "name=\"f\" inode=8 dev=08:01 mode=0100644 nametype=NORMAL";
+        for (nr, args) in [
+            (90, "a0=7f a1=1a4"),              // chmod
+            (92, "a0=7f a1=0 a2=0"),           // chown
+            (94, "a0=7f a1=0 a2=0"),           // lchown
+            (132, "a0=7f a1=0"),               // utime
+            (235, "a0=7f a1=0"),               // utimes
+            (268, "a0=ffffff9c a1=7f a2=1a4"), // fchmodat, against the cwd
+            (260, "a0=ffffff9c a1=7f a2=0"),   // fchownat
+            (280, "a0=ffffff9c a1=7f a2=0"),   // utimensat
+        ] {
+            let (e, reason, _) = call(nr, args, &[named]);
+            assert_eq!(e.len(), 1, "syscall {nr}: {reason}");
+            assert_eq!(e[0].kind, EdgeKind::ChangeAttributes, "syscall {nr}");
+            assert_eq!(e[0].src.attrs.pid, Some(10), "syscall {nr}");
+            assert_eq!(e[0].dst.attrs.path.as_deref(), Some("/w/f"), "syscall {nr}");
+        }
+
+        // A descriptor the kernel wrote no name for: an act the log places on
+        // nothing, which is the calling process's outbound side.
+        let (e, reason, touched) = call(91, "a0=3 a1=1a4", &[]);
+        assert!(e.is_empty());
+        assert_eq!(reason, "syscall 91 has no NORMAL PATH record");
+        assert_eq!(touched, 1);
+    }
+
+    /// A hard link in auditd, the same act CDM reports as `EVENT_LINK`: the
+    /// file goes on under both names, and the new one is keyed by the inode so
+    /// it joins the file that was there.
+    #[test]
+    fn a_hard_link_is_an_edge_that_gives_the_file_another_name() {
+        let had = "name=\"f\" inode=8 dev=08:01 mode=0100644 nametype=NORMAL";
+        let made = "name=\"g\" inode=8 dev=08:01 mode=0100644 nametype=CREATE";
+        for (nr, args) in [
+            (86, "a0=7f a1=8f"),
+            (265, "a0=ffffff9c a1=7f a2=ffffff9c a3=8f a4=0"),
+        ] {
+            let (e, reason, _) = call(nr, args, &[had, made]);
+            assert_eq!(e.len(), 1, "syscall {nr}: {reason}");
+            assert_eq!(e[0].kind, EdgeKind::Link, "syscall {nr}");
+            assert_eq!(
+                (
+                    e[0].dst.attrs.former_path.as_deref(),
+                    e[0].dst.attrs.path.as_deref()
+                ),
+                (Some("/w/f"), Some("/w/g")),
+                "syscall {nr}: both names travel"
+            );
+        }
+    }
+
+    /// A signal is one process acting on another. What it cannot be is a loop
+    /// on one node or an act on a group, and `raise` makes the first of those
+    /// through `tgkill`.
+    #[test]
+    fn a_signal_is_an_edge_to_the_process_it_named() {
+        for nr in [62, 234] {
+            let (e, reason, _) = call(nr, "a0=b a1=f", &[]);
+            assert_eq!(e.len(), 1, "syscall {nr}: {reason}");
+            assert_eq!(e[0].kind, EdgeKind::Signal, "syscall {nr}");
+            assert_eq!(e[0].src.attrs.pid, Some(10), "syscall {nr}");
+            assert_eq!(e[0].dst.attrs.pid, Some(11), "syscall {nr}");
+        }
+
+        let cases = [
+            // 0xa is the caller's own pid: `raise` reaches here through
+            // `tgkill` and is a loop on one node, which no answer follows.
+            ("a0=a a1=f", 62, "signal to itself", 0),
+            (
+                "a0=0 a1=f",
+                62,
+                "signal to a process group, not one process",
+                1,
+            ),
+            (
+                "a0=ffffffff a1=f",
+                62,
+                "signal to a process group, not one process",
+                1,
+            ),
+            ("a0=b a1=f", 200, "tkill names a thread, not a process", 1),
+        ];
+        for (args, nr, want, touched) in cases {
+            let (e, reason, lost) = call(nr, args, &[]);
+            assert!(e.is_empty(), "syscall {nr} {args}");
+            assert_eq!(reason, want, "syscall {nr} {args}");
+            assert_eq!(lost, touched, "syscall {nr} {args}");
         }
     }
 

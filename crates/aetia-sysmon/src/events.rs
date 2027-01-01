@@ -218,7 +218,7 @@ pub fn map_record(r: &Value, ids: &mut Identities) -> Mapped {
     let Some(id) = event_id(r) else {
         return malformed("record has no numeric EventID");
     };
-    if !matches!(id, 1 | 3 | 11) {
+    if !matches!(id, 1 | 2 | 3 | 11) {
         return Mapped::Unsupported { event_id: id };
     }
     let Some(data) = r.pointer("/Event/EventData").filter(|d| d.is_object()) else {
@@ -228,7 +228,13 @@ pub fn map_record(r: &Value, ids: &mut Identities) -> Mapped {
     let result = match id {
         1 => map_create(r, data, offset, ids),
         3 => map_connect(r, data, offset, ids),
-        _ => map_file_create(r, data, offset, ids),
+        // A change of a file's creation time is the act CDM reports as
+        // `EVENT_MODIFY_FILE_ATTRIBUTES` and auditd as `utimes`. Sysmon
+        // reports only the times, writes the record for the reason it is
+        // worth having -- a program hiding when a file arrived -- and gives
+        // the same two fields event 11 gives.
+        2 => map_file_act(r, data, offset, ids, 2, EdgeKind::ChangeAttributes),
+        _ => map_file_act(r, data, offset, ids, 11, EdgeKind::Create),
     };
     result.unwrap_or_else(|m| m)
 }
@@ -341,16 +347,18 @@ fn map_connect(
     }]))
 }
 
-fn map_file_create(
+fn map_file_act(
     r: &Value,
     data: &Value,
     offset: u64,
     ids: &mut Identities,
+    id: u64,
+    kind: EdgeKind,
 ) -> Result<Mapped, Mapped> {
-    let guid = required(data, "ProcessGuid", 11)?;
-    let target = required(data, "TargetFilename", 11)?;
+    let guid = required(data, "ProcessGuid", id)?;
+    let target = required(data, "TargetFilename", id)?;
     let ts = event_time(r, data, ids)
-        .ok_or_else(|| malformed("event 11 has no usable UtcTime or SystemTime"))?;
+        .ok_or_else(|| malformed(format!("event {id} has no usable UtcTime or SystemTime")))?;
     let host = computer(r, ids);
     let pid = counted_number::<u32>(data, "ProcessId", ids);
 
@@ -361,7 +369,7 @@ fn map_file_create(
     file.attrs.host = host.clone();
     Ok(Mapped::Events(vec![Event {
         ts,
-        kind: EdgeKind::Create,
+        kind,
         src: proc,
         dst: file,
         source_offset: offset,
@@ -775,6 +783,67 @@ mod tests {
                 "TargetFilename": target
             }),
         )
+    }
+
+    /// Event 2 is the one act of the three this adapter can read: Windows has
+    /// no signal, and Sysmon reports no change of a file's mode or owner. It
+    /// is written when a program sets a file's creation time back, which is
+    /// what the graph is then able to say about that file.
+    #[test]
+    fn a_change_of_a_file_creation_time_runs_from_the_process_to_the_file() {
+        let mut ids = Identities::new();
+        let r = record(
+            2,
+            serde_json::json!({
+                "UtcTime": "2026-01-01 00:00:02.250",
+                "ProcessGuid": GUID,
+                "ProcessId": 1000,
+                "Image": "C:\\Windows\\System32\\cmd.exe",
+                "TargetFilename": "C:\\Users\\alice\\a.txt",
+                "CreationUtcTime": "2019-01-01 00:00:00.000",
+                "PreviousCreationUtcTime": "2026-01-01 00:00:01.000"
+            }),
+        );
+        let evs = mapped_events(&r, &mut ids);
+        assert_eq!(evs.len(), 1);
+        let e = &evs[0];
+        assert_eq!(e.kind, EdgeKind::ChangeAttributes);
+        e.validate().expect("process to file");
+        assert_eq!(e.src.id, Identities::process(GUID));
+        assert_eq!(e.dst.id, Identities::file(None, "C:\\Users\\alice\\a.txt"));
+        // The same file as an event 11 of that name, so a graph holding both
+        // says the process that made it also hid when it arrived.
+        let c = &mapped_events(
+            &file_create(serde_json::json!("C:\\Users\\alice\\a.txt")),
+            &mut ids,
+        )[0];
+        assert_eq!(c.dst.id, e.dst.id);
+        assert_eq!(c.kind, EdgeKind::Create);
+    }
+
+    /// A field event 2 needs and the record does not give is named by its own
+    /// id, not by event 11's.
+    #[test]
+    fn a_malformed_event_two_is_named_by_its_own_id() {
+        let mut r = record(
+            2,
+            serde_json::json!({
+                "UtcTime": "2026-01-01 00:00:02.250",
+                "ProcessId": 1000,
+                "TargetFilename": "C:\\a.txt"
+            }),
+        );
+        r["Event"]["EventData"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ProcessGuid");
+        match map_record(&r, &mut Identities::new()) {
+            Mapped::Malformed { reason } => {
+                assert!(reason.contains("event 2"), "{reason}");
+                assert!(reason.contains("ProcessGuid"), "{reason}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

@@ -20,6 +20,18 @@ repository, which is Apache-2.0. The command, with the path left relative:
 This is one file out of the 60 that were inventoried. Nothing here generalises to the
 rest of it, and nothing was run over the whole thing.
 
+**A second file was read for event 2,** on 2027-01-01, when `sysmon-0.5` began mapping it:
+`Defense Evasion/sysmon_2_11_evasion_timestomp_MACE.evtx`, the one file of the inventory
+named for that event. It holds two records, and before the change it built one edge and
+reported `1 x event 2` unsupported. It now builds both:
+
+    nodes: 3   edges: 2
+    edge kinds: Create 1   ChangeAttributes 1
+    events seen: 2   mapped: 2   dropped: 0   malformed: 0   unsupported: 0
+
+Which is the whole of what that event is for: the file was made, and then the same creation
+time was set back to hide when it arrived. No other file was opened.
+
 ## The figures
 
 The build was made at `80e1ccf`.
@@ -130,7 +142,7 @@ Beyond that, the following were not exercised by this run:
 
 - **The `Accept` path.** The file has no inbound connection record. The second run has.
 - **The `SystemTime` fallback.** Every record had a usable `UtcTime`.
-- **Events 1, 3 and 11 at volume.** Fifty records is a parse check, not a load.
+- **Events 1, 2, 3 and 11 at volume.** Fifty records is a parse check, not a load.
 - **Anything about performance.** No timing was taken and none is claimed.
 
 ## Three machines that forward to one

@@ -14,7 +14,7 @@
 //! defect could fool.
 //!
 //! **The shape had to change, because Sysmon has no file read.** It maps event
-//! ids 1, 3 and 11 only, so there is no `Read` edge to place after the write
+//! ids 1, 2, 3 and 11 only, so there is no `Read` edge to place after the write
 //! the way the CADETS and auditd versions do. What it does have is `Accept`,
 //! which runs endpoint -> process, and that is the same structure: an edge
 //! INTO the writing process, arriving after the write, whose source must not

@@ -62,7 +62,7 @@ fn an_auditd_trace_builds_a_snapshot_and_reports_conservation() {
     // under "provenance of construction", with nothing to catch it.
     assert_eq!(g.report().source_name, "auditd");
     assert_eq!(g.report().adapter_version, aetia_auditd::ADAPTER_VERSION);
-    assert_eq!(g.report().adapter_version, "auditd-0.3");
+    assert_eq!(g.report().adapter_version, "auditd-0.4");
     assert!(!g.report().truncated, "auditd has no truncation concept");
 }
 

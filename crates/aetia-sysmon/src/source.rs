@@ -7,7 +7,7 @@ use crate::entity::Identities;
 use crate::events::{map_record, other_program, printable, record_id, Mapped};
 use crate::reader::{self, OpenError, RecordError};
 
-pub const ADAPTER_VERSION: &str = "sysmon-0.4";
+pub const ADAPTER_VERSION: &str = "sysmon-0.5";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SysmonError {

@@ -3643,7 +3643,7 @@ told only "filtered by observation time" would predict a failure that does not
 exist.
 
 Sysmon's version is `sysmon_false_dependency.rs`, and the shape had to change
-to get there. That adapter maps event ids 1, 3 and 11 only, so it has no file
+to get there. That adapter maps event ids 1, 2, 3 and 11 only, so it has no file
 read to place after the write. It has `Accept`, which runs endpoint → process,
 and that is the same structure: an edge INTO the writing process, arriving
 after the write, whose source must not become an ancestor of what was written.
@@ -5571,10 +5571,28 @@ architecture is refused rather than read against this table; a record with no
 | `unlink`, `unlinkat` | success, a `DELETE` `PATH` record of anything but a directory or a socket | `Delete` | process → file |
 | `rename`, `renameat`, `renameat2` | success, a `CREATE` `PATH` record of anything but a directory or a socket | `Rename` | process → file |
 | `rename`, `renameat`, `renameat2` | success, and it replaced a file | `Delete` | process → the replaced file |
+| `link`, `linkat` | success, a `CREATE` `PATH` record | `Link` | process → file, under both names |
+| `chmod`, `fchmod`, `chown`, `fchown`, `lchown`, `utime`, `utimes`, `fchmodat`, `fchownat`, `futimesat`, `utimensat` | success, a `NORMAL` `PATH` record of anything but a directory or a socket | `ChangeAttributes` | process → file |
+| `kill`, `tgkill` | success, and `a0` is one process that is not the caller | `Signal` | process → process |
 | `connect` | INET family, and success or `EINPROGRESS` | `Connect` | process → endpoint |
 | `setuid`, `setreuid`, `setresuid` | success, and the effective uid is not `-1` | `RunsAs` | user → process |
 | `setgid`, `setregid`, `setresgid` | success, and the effective gid is not `-1` | `RunsAsGroup` | group → process |
 | any record type beginning `USER_` — the capture carries `USER_START` (17), `USER_ACCT` (17), `USER_END` (17), `USER_CMD` (15), `USER_AUTH` (1) | no `SYSCALL` record in the group, `auid` set, and the inner `msg` not a refusal | `RunsAs` | user → process |
+
+**The three acts are read the same way CDM's are,** and the kinds are the model's own, so
+a graph does not say which log it came from. Three calls of those families are named and
+not read, each for a reason the report gives: `fchmod`, `fchown` and `futimesat` name a
+descriptor, and the kernel writes a `PATH` record for one only where it can resolve the
+name, so one without is an outbound side the log never gives; `tkill` names a thread, which
+is not a node this model has; and a signal to `0` or a negative pid is sent to a process
+group, which is not one entity. A signal a process sends itself -- `raise`, which glibc
+issues as `tgkill` -- is a gap, since a loop on one node is not a path any answer follows,
+which is the reading that leaves CDM's `EVENT_FLOWS_TO` unread.
+
+The two captures these were written against hold none of these calls: their rules watch
+`openat`, `execve`, `connect` and the clone family, and nothing else. Their build reports
+are identical before and after, which is what a change that reads more of a log should do
+to a log that has none of it.
 
 **A rename has a `DELETE` record for the old name of what it moved as well,** and that file
 goes on under the new one, which has a `CREATE` record. So the file that is gone is the one
@@ -6130,6 +6148,14 @@ An event ID the adapter does not map is counted `unsupported` and named in the
 report by ID; none is silently skipped. **Every ID below is deliberate, and each
 has its own reason.**
 
+Event 2 (file creation time changed) was in neither list until `sysmon-0.5`: not
+mapped, and not declared here either, which this appendix's own promise did not
+allow. It is now read as `ChangeAttributes`, the kind CDM's
+`EVENT_MODIFY_FILE_ATTRIBUTES` and auditd's `utimes` give. Windows has no
+signal, and Sysmon reports no change of a file's mode or owner, so the times are
+the one act of the three it can report -- and the reason it reports them is that
+a program setting a file's creation time back is hiding when the file arrived.
+
 - **Events 23 and 26 (file delete) are cut from this branch, and
   `EdgeKind::Delete` is never emitted by this adapter.** This is a scope
   reduction. The field names of those events are unconfirmed: the only source
@@ -6173,7 +6199,7 @@ accepted and not applied would let a caller believe the build was bounded.
 
 The summary is the drop-accounting report, read the same way as the other two
 (§5). Its `unsupported:` line names each unsupported event ID with its count.
-The snapshot's source is `sysmon`, its adapter version `sysmon-0.4`, and the
+The snapshot's source is `sysmon`, its adapter version `sysmon-0.5`, and the
 fidelity line is declared, so a zero on it is a measurement and not a gap in
 what was reported. The `severed nodes` and `unattributable drops` figures are
 different: no drop is attributed to an entity (the `touched` list is always empty,

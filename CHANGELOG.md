@@ -37,6 +37,17 @@ snapshots must be rebuilt rather than converted.
   means for an answer, and an auditd unix socket remains a sink.
 - **Every snapshot must be built again.** The snapshot format moved 13 to 16 over this
   release, and an older file is refused.
+- **The other two adapters read the same acts, where their logs report them** (`auditd-0.4`,
+  `sysmon-0.5`). auditd gains `kill` and `tgkill` as `Signal`, the eleven mode, owner and
+  time calls as `ChangeAttributes`, and `link` and `linkat` as `Link` with both names, so a
+  graph does not say which log it came from. Three are named and not read, each with its
+  reason in the report: `fchmod`, `fchown` and `futimesat` name a descriptor the kernel may
+  write no path for, `tkill` names a thread, and a signal to `0` or a negative pid goes to a
+  process group. A signal a process sends itself is a gap, as a loop on one node is not a
+  path. Sysmon gains event 2 as `ChangeAttributes`: Windows has no signal and Sysmon reports
+  no change of mode or owner, so a file's creation time is the one act of the three it can
+  report, and that event exists because setting it back hides when a file arrived. Event 2
+  was, until now, neither mapped nor in the appendix of the deliberately unsupported.
 - **A signal and a change of a file's attributes are edges.** The last two CDM event types
   that carry an act were reported as gaps: **1,544** signals in E3 and **4,483** in E5,
   **12,090** attribute changes and **71,712**. They give the `Signal` (Process → Process)

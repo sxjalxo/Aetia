@@ -309,7 +309,7 @@ logs. A log that other machines forward their events to is read as any other:
     aetia build --source sysmon path/to/Sysmon.evtx -o sysmon.aetia
 
 `--follow`, `--schema` and `--limit` are refused for `--source sysmon` rather
-than ignored. Only event IDs 1, 3 and 11 are mapped; every other ID is counted
+than ignored. Only event IDs 1, 2, 3 and 11 are mapped; every other ID is counted
 as unsupported and named in the build summary, and `docs/limitations.md` says
 why for each. Events that other programs wrote to the same log are counted the same way. A
 file with no Sysmon event in it is refused, and so is a log of which damage leaves nothing;
@@ -366,7 +366,7 @@ rather than misread, and must be rebuilt. A second name of a file is counted in
 | `aetia-query` | Traversal: `why`, `impact`, `ancestors`, `descendants`, `path`, with budgets |
 | `aetia-cadets` | The DARPA TC CDM18 and CDM20 adapter, in two passes over the input |
 | `aetia-auditd` | The Linux auditd adapter: `ENRICHED` and `RAW` logs of one machine or several, grouped by audit serial, with every entity id synthesised |
-| `aetia-sysmon` | The Windows Sysmon adapter over native `.evtx` files (event IDs 1, 3 and 11); the only crate that depends on the `evtx` parser |
+| `aetia-sysmon` | The Windows Sysmon adapter over native `.evtx` files (event IDs 1, 2, 3 and 11); the only crate that depends on the `evtx` parser |
 | `aetia-json` | Key-sorted JSON rendering for query and inspect output and the bench baseline, so key order does not depend on `serde_json` feature unification |
 | `aetia-fixtures` | Scenario, CDM, auditd and `.evtx` fixtures, including a seeded synthetic generator |
 | `aetia-cli` | The `aetia` binary |
