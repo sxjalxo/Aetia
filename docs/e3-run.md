@@ -310,6 +310,19 @@ ways; E3's links are mostly log rotation, and a rotated file is opened by each n
 edge said before is WHICH process made the second name, which is the whole of what this adds
 and the reason the name alone was not enough. `aetia eval` reports the same **7 of 7**.
 
+**And the last two acts became edges,** in snapshot format 16, built on 2027-01-01 in 105 s.
+The 1,544 `EVENT_SIGNAL` records with a target give `Signal` edges and the 12,090
+`EVENT_MODIFY_FILE_ATTRIBUTES` give `ChangeAttributes`, taking the graph to 518,402 nodes
+and 1,884,564 edges: six processes and two files that no other event reached, and 11,887
+more edges than before, where the 13,634 records hold 1,747 pairs that agree in source,
+target, kind and time and collapse into one. The 75 signals that name no target stay
+unmapped. `aetia eval` reports the same **7 of 7**.
+
+What is left unread in E3 after them carries no flow -- 1.99M closes, 1.46M `EVENT_FCNTL`,
+1.27M seeks, 1.23M opens, 72,114 exits, 363,632 `aue_umask` -- except for two the trace
+makes gaps itself: 3,142 `aue_setlogin` records that name no object, and 253
+`EVENT_FLOWS_TO` that name the same object twice.
+
 Every one of the 6.54M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
 1.27M, `EVENT_OPEN` 1.23M and so on. **No `whose subject was never defined` or

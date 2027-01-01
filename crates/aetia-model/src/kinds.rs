@@ -38,6 +38,8 @@ pub enum EdgeKind {
     SocketCreate = 20,
     AcceptUnix = 21,
     Link = 22,
+    Signal = 23,
+    ChangeAttributes = 24,
 }
 
 impl NodeKind {
@@ -71,7 +73,7 @@ impl NodeKind {
 }
 
 impl EdgeKind {
-    pub const COUNT: usize = 22;
+    pub const COUNT: usize = 24;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -98,6 +100,8 @@ impl EdgeKind {
             EdgeKind::SocketCreate => "SocketCreate",
             EdgeKind::AcceptUnix => "AcceptUnix",
             EdgeKind::Link => "Link",
+            EdgeKind::Signal => "Signal",
+            EdgeKind::ChangeAttributes => "ChangeAttributes",
         }
     }
 
@@ -124,6 +128,8 @@ impl EdgeKind {
         EdgeKind::SocketCreate,
         EdgeKind::AcceptUnix,
         EdgeKind::Link,
+        EdgeKind::Signal,
+        EdgeKind::ChangeAttributes,
     ];
 
     pub fn from_u8(v: u8) -> Option<Self> {
@@ -178,6 +184,16 @@ impl EdgeKind {
             // promise that a file keeps every name it was seen under names a
             // hard link, and nothing read one until this.
             Link => (Process, File),
+            // One process signalled another: `aue_kill` is every signal in E3
+            // and E5. What the target does next follows in part from the
+            // signal, which is why it points at the target.
+            Signal => (Process, Process),
+            // A process changed what may be done to the file later, by its
+            // mode, its owner or its times. E3 holds six calls across the
+            // three: `aue_chmod`, `aue_fchmod`, `aue_chown`, `aue_fchown`,
+            // `aue_utimes` and `aue_futimes`, so the kind is named for what
+            // they have in common and not for one of them.
+            ChangeAttributes => (Process, File),
         }
     }
 }
@@ -216,6 +232,8 @@ mod tests {
             (SocketCreate, Process, UnixSocket),
             (AcceptUnix, UnixSocket, Process),
             (Link, Process, File),
+            (Signal, Process, Process),
+            (ChangeAttributes, Process, File),
         ];
         for (kind, src, dst) in expected {
             assert_eq!(kind.endpoints(), (src, dst), "wrong endpoints for {kind:?}");
@@ -237,7 +255,7 @@ mod tests {
             assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(EdgeKind::from_u8(0), None);
-        assert_eq!(EdgeKind::from_u8(23), None);
+        assert_eq!(EdgeKind::from_u8(25), None);
         for kind in [
             NodeKind::Process,
             NodeKind::File,

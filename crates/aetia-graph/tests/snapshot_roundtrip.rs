@@ -1321,7 +1321,7 @@ fn a_snapshot_claiming_format_seven_is_refused_by_version_not_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 7,
-            expected: 15
+            expected: 16
         }
     );
 }
@@ -1342,30 +1342,30 @@ fn a_format_eight_snapshot_is_refused_rather_than_misread() {
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
             found: 8,
-            expected: 15
+            expected: 16
         }
     );
 }
 
-/// The nearest miss, which is the one each bump is really about: format 14
-/// wrote a 496-byte report block, and reading it under format 15's 504-byte
-/// layout would run 8 bytes past it, into whatever follows. One row per bump,
+/// The nearest miss, which is the one each bump is really about: format 15
+/// wrote a 504-byte report block, and reading it under format 16's 520-byte
+/// layout would run 16 bytes past it, into whatever follows. One row per bump,
 /// as the size table beside `ReportBlock` keeps one. Each bump renames this
 /// test to its own neighbour; the reading is the same.
 #[test]
-fn a_format_fourteen_snapshot_is_refused_rather_than_misread() {
-    let p = tmp("rt-old-fourteen.aetia");
+fn a_format_fifteen_snapshot_is_refused_rather_than_misread() {
+    let p = tmp("rt-old-fifteen.aetia");
     a_graph_frozen_with(Fidelity::unqualified())
         .write_snapshot(&p)
         .expect("write");
     let mut bytes = std::fs::read(&p).expect("read");
-    bytes[8..12].copy_from_slice(&14u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&15u32.to_le_bytes());
     std::fs::write(&p, &bytes).expect("rewrite");
     assert_eq!(
         Graph::open(&p).expect_err("refused"),
         SnapshotError::UnsupportedVersion {
-            found: 14,
-            expected: 15
+            found: 15,
+            expected: 16
         }
     );
 }

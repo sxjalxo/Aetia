@@ -1,6 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
+/// Bumped to 16 for the last two acts CDM reports that nothing read: the
+/// `Signal` and `ChangeAttributes` kinds, which take `edges_by_kind` to
+/// twenty-four slots and the block from 504 to 520 bytes. What is left
+/// unmapped after them carries no flow at all. Forward-only, as every bump
+/// before it.
+///
 /// Bumped to 15 for a hard link: the `Link` edge kind, which takes
 /// `edges_by_kind` to twenty-two slots and the block from 496 to 504 bytes. A
 /// link gives a file another name and leaves the first in place, which §3 has
@@ -102,7 +108,7 @@ pub const MAGIC: [u8; 8] = *b"AETIA\0\0\0";
 /// by a test beside the struct below. Widening the block without moving this
 /// constant now fails in this crate rather than as a benchmark-baseline diff
 /// in CI later.
-pub const FORMAT_VERSION: u32 = 15;
+pub const FORMAT_VERSION: u32 = 16;
 pub const FLAG_LITTLE_ENDIAN: u32 = 1;
 pub const SECTION_ALIGN: usize = 64;
 pub const HEADER_LEN: usize = 40;
@@ -171,7 +177,7 @@ pub struct ReportBlock {
     pub assumed_records: u64,
     pub weakly_keyed_entities: u64,
     pub nodes_by_kind: [u64; 7],
-    pub edges_by_kind: [u64; 22],
+    pub edges_by_kind: [u64; 24],
     /// `attr_conflicts` split by attribute, indexed by `AttrField::as_index()`.
     /// An array, so it follows the other arrays rather than taking a scalar's
     /// slot before them. Appending it took the block from 328 to 432 bytes for
@@ -204,6 +210,9 @@ mod report_block_size {
 
     #[test]
     fn the_report_block_size_is_pinned_to_the_format_version() {
+        // 520 = 504 plus two more u64 in edges_by_kind, for `Signal` and
+        // `ChangeAttributes`.
+        //
         // 504 = 496 plus one more u64 in edges_by_kind, for `Link`.
         //
         // 496 = 480 plus two more u64 in edges_by_kind, for `SocketCreate`
@@ -244,6 +253,7 @@ mod report_block_size {
         // fails the `match`, and resizing the block without bumping fails the
         // `assert_eq!`. Add a row per bump; do not edit the old one.
         let expected = match FORMAT_VERSION {
+            16 => 520,
             15 => 504,
             14 => 496,
             13 => 480,
