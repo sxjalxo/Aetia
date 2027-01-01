@@ -17,7 +17,7 @@ use aetia_model::{
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 
-pub const ADAPTER_VERSION: &str = "auditd-0.3";
+pub const ADAPTER_VERSION: &str = "auditd-0.4";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuditdCounts {
@@ -1057,7 +1057,7 @@ type=PATH msg=audit(10.000:2): item=0 name=\"/bin/sh\" inode=3 dev=08:01 nametyp
     /// The exact string lands in every graph snapshot's provenance header.
     #[test]
     fn the_adapter_version_is_the_exact_string() {
-        assert_eq!(ADAPTER_VERSION, "auditd-0.3");
+        assert_eq!(ADAPTER_VERSION, "auditd-0.4");
     }
 
     /// `ts_secs` is parsed straight out of the line header, so the nanosecond
