@@ -196,6 +196,25 @@ edges are new, which takes the graph to 3,387,996 nodes and 22,879,623 edges. E5
 `EVENT_CREATE_OBJECT` on a socket, so `SocketCreate` is zero here where it is 324,854 on E3.
 The recall is the same **13 of 13**, with 0 false presences, over 194,282 nodes.
 
+**And its privilege transitions became edges, once the field they are in was read,** in a build
+of all 24 files on 2027-01-01 in 33 minutes. CDM20 keeps an event's call in `names`, an array,
+where CDM18 keeps it in `name`, and the adapter read only the second: the build before this one
+mapped not one of E5's principal changes while E3 gained 63,182 edges from the same code.
+
+`EVENT_CHANGE_PRINCIPAL on Process` falls from **389,354 to 35,264** -- the calls that failed and
+the ids left alone -- and the 354,090 mapped give **182,610 `RunsAs` and 171,480 `RunsAsGroup`**
+edges over **27 `User` and 27 `Group` nodes**. The graph is 3,389,046 nodes and 23,033,580 edges:
+1,050 more nodes, which is the 54 identities and 996 processes that no other edge reached, and
+153,957 more edges, since 200,133 of the 354,090 were identical in source, destination, kind and
+timestamp and were collapsed, keeping every source offset. **Severed nodes fall from 815,359 to
+768,834**, inbound by 46,933 and outbound by 54,311. The recall is the same **13 of 13**, with 0
+false presences.
+
+The same rename had kept `aue_socketpair` from matching anything, so no socket pair in a CDM20
+trace had ever been linked. That is fixed in the same build, and its effect is inside the
+severance fall above rather than beside it: both changes move the same figures, and telling them
+apart would take a build with one of them alone.
+
 The first build of all 24 files at format 13 produced no `UnixSocket` at all, which is what
 found the second half of the change: a CDM20 event names an END of a channel, never the
 channel, and the ends were made `Pipe` whatever their channel was. The kind on the object
