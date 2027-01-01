@@ -762,6 +762,11 @@ Stated here rather than discovered later.
   later value is counted as an attribute conflict. A process that started nothing
   shows the bare name its events give, such as `nginx`, and one that never acted
   shows `(unknown)`.
+- **A CDM20 socket pair was never linked until the `names` rename was read.** `aue_socketpair`
+  is what says two sockets are one call's, and CDM20 keeps the call in `names` where CDM18
+  keeps it in `name`. Any CDM20 snapshot built before that fix has the two ends of every
+  socket pair apart, each marked severed, where a CDM18 one has them linked. Rebuild such a
+  snapshot to get the pairing.
 - **A CDM identity node is the id and nothing else.** A principal change carries the uid or
   gid it moved to and no name, so a `User` node from CADETS has a uid and no username, where
   an auditd one often has both. The 20 users and 21 groups E3 names this way are the

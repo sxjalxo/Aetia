@@ -4821,9 +4821,19 @@ from `string` to `array<string>`, two fields inserted mid-record
 `FILE_OBJECT_NAMED_PIPE`, and new symbols in five enums. **Only `hostId` needed
 a line of mapping code**, and that was not foreseen. Fields are read by name
 and unions are unwrapped recursively, so neither position nor nullability
-matters. The adapter reads neither `Event.names` nor `FILE_OBJECT_NAMED_PIPE`.
+matters. The adapter did not read `Event.names` or `FILE_OBJECT_NAMED_PIPE`.
 It did not read `hostId` either, and the first real file showed that it must
-(below). A new enum symbol on something unmapped is never consulted, and
+(below).
+
+**`Event.names` was the second of those, and the cost of not reading it was
+hidden.** CDM18 writes one `name` and CDM20 replaced it with an array, and two
+things read that field: the `aue_socketpair` call that says two sockets are one
+call's, and the identity a principal change moved to. Both were inert on every
+CDM20 trace -- no socket pair in one has ever been linked, and E5's 389,354
+principal changes stayed gaps while E3's 63,531 became edges from the same
+code. A field a release renames is not only unread: it is silently unread by
+whatever depended on it, and only a rebuild of the real trace showed which.
+Both fields are read now. A new enum symbol on something unmapped is never consulted, and
 a new event type is an ordinary counted gap. That is the cost in code, not in
 what a reader gets: three of the new event types, `EVENT_SPLICE`,
 `EVENT_VMSPLICE` and `EVENT_TEE`, move data, and leaving them unmapped loses it.

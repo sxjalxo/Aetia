@@ -13,6 +13,23 @@ pub(crate) fn property<'v>(event: &'v Value, name: &str, acct: Acct<'_>) -> Opti
         .filter(|s| !s.is_empty())
 }
 
+/// The audit event names a record carries, from whichever field its release
+/// keeps them in.
+///
+/// CDM18 writes one `name`; CDM20 replaced it with `names`, an array, and §12's
+/// inventory of the CDM20 additions recorded that as unread. Two things read
+/// it, and both were silently inert on every CDM20 trace until this: the socket
+/// pair a call made, and the identity a principal change moved to. E5 has
+/// 389,354 of the second.
+pub(crate) fn call_names(event: &Value) -> impl Iterator<Item = &str> {
+    let one = field(event, "name").and_then(as_str);
+    let many = match field(event, "names") {
+        Some(Value::Array(items)) => items.as_slice(),
+        _ => &[][..],
+    };
+    one.into_iter().chain(many.iter().filter_map(as_str))
+}
+
 /// The name a rename gave its file. A record says it of `predicateObject2`,
 /// which is the same file again.
 pub(crate) fn new_name<'v>(event: &'v Value, acct: Acct<'_>) -> Option<&'v str> {

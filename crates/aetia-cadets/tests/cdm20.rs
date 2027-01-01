@@ -610,6 +610,84 @@ fn a_principal_change_runs_the_process_under_the_identity_it_moved_to() {
     }
 }
 
+/// **CDM20 does not write `name`: it writes `names`, an array.** E5's 389,354
+/// principal changes were read through `name` alone and every one fell through,
+/// which a rebuild of all 24 files caught and the unit tests did not, because
+/// the fixture wrote the field CDM18 uses. Both fields are read now, and this
+/// drives the one a CDM20 trace really carries.
+#[test]
+fn a_principal_change_is_read_from_the_names_array_cdm20_writes() {
+    let event = fixtures::cdm20_envelope(
+        EVENT,
+        vec![
+            ("uuid", cdm_uuid(200)),
+            ("type", text("EVENT_CHANGE_PRINCIPAL")),
+            ("subject", cdm_uuid(10)),
+            ("predicateObject", cdm_uuid(10)),
+            ("timestampNanos", Value::Long(10)),
+            ("names", Value::Array(vec![text("aue_setgid")])),
+            (
+                "properties",
+                Value::Map(std::collections::HashMap::from([
+                    ("arg_gid".to_string(), text("0")),
+                    ("return_value".to_string(), text("0")),
+                ])),
+            ),
+        ],
+    );
+    let mut src = source("principal_names", &[process(10), event]);
+    let e = src.events().next().expect("one event").expect("mapped");
+    assert_eq!(e.kind, EdgeKind::RunsAsGroup);
+    assert_eq!(e.src.attrs.gid, Some(0));
+    assert_eq!(e.dst.id, EntityId(10));
+}
+
+/// The same rename took the socket pairing with it: `aue_socketpair` is what
+/// says two sockets are one call's, and on a CDM20 trace nothing matched it.
+#[test]
+fn a_socket_pair_is_read_from_the_names_array_too() {
+    let pair = |a: u8, b: u8| {
+        fixtures::cdm20_envelope(
+            EVENT,
+            vec![
+                ("uuid", cdm_uuid(201)),
+                ("type", text("EVENT_OTHER")),
+                ("subject", cdm_uuid(10)),
+                ("predicateObject", cdm_uuid(a)),
+                ("predicateObject2", cdm_uuid(b)),
+                ("timestampNanos", Value::Long(5)),
+                ("names", Value::Array(vec![text("aue_socketpair")])),
+            ],
+        )
+    };
+    let mut src = source(
+        "socketpair_names",
+        &[
+            process(10),
+            process(11),
+            unix_socket(21),
+            unix_socket(22),
+            pair(21, 22),
+            event(1_000, "EVENT_WRITE", 10, 21, None),
+            event(2_000, "EVENT_READ", 11, 22, None),
+        ],
+    );
+    // What is written to one end is read from the other, which is what the
+    // pairing is for: the write lands on the socket its reader names.
+    let got = outcomes(&mut src);
+    assert_eq!(
+        got,
+        [
+            // The call that makes two sockets is no edge of its own, and says
+            // so where it is counted.
+            Err(("EVENT_OTHER on UnixSocket".to_string(), vec![])),
+            Ok((EdgeKind::SocketWrite, 10, 22)),
+            Ok((EdgeKind::SocketRead, 22, 11)),
+        ],
+        "the pair was not linked: {got:?}"
+    );
+}
+
 /// A uid and a gid of the same number are two identities, as they are in the
 /// auditd adapter, where a hash domain keeps them apart.
 #[test]
