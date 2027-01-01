@@ -66,9 +66,15 @@ result is the same, 7 of 7 in 1 of 4 scenarios.
   if the kernel numbered it, and those here all went to `syslogd`. A connection made
   with `connect` and `accept` is not, and an answer that stops at one says it is
   incomplete.
-- **`EVENT_FLOWS_TO`,** 246,646 of them, each naming the same object twice.
-- **The rest of the unsupported events** are mostly opens, closes, seeks and
-  process changes, which describe access and not influence.
+- **`EVENT_FLOWS_TO`,** 5.45M of them over the 24 files: 2,313,835 on a file, 353,883 on a
+  pipe, 472 on a unix socket, and 2,779,082 more whose subject or object no record defines.
+  CDM defines this type as a flow between two objects and marks it `Object1 -> Object2`,
+  making even the subject optional, but CADETS writes the same uuid in both fields -- every
+  one of the 246,646 in the first file, and all 253 of E3's -- which says an object flowed
+  to itself. A self-loop is not a path.
+- **`EVENT_LOGIN`,** 18,832, every one `aue_setlogin` with no object to point at.
+- **The rest of the unsupported events** are opens, closes, seeks, `EVENT_FCNTL`,
+  `EVENT_EXIT` and 13,492,391 `aue_umask`, which describe access and not influence.
 
 ## The attacks
 
@@ -214,6 +220,16 @@ The same rename had kept `aue_socketpair` from matching anything, so no socket p
 trace had ever been linked. That is fixed in the same build, and its effect is inside the
 severance fall above rather than beside it: both changes move the same figures, and telling them
 apart would take a build with one of them alone.
+
+**And its signals and attribute changes became edges,** in snapshot format 16, built from
+all 24 files on 2027-01-01 in 33.5 minutes. The 4,483 `EVENT_SIGNAL` records with a target
+give `Signal` edges and the 71,712 `EVENT_MODIFY_FILE_ATTRIBUTES` give `ChangeAttributes`:
+3,389,055 nodes and 23,110,484 edges, so nine entities and 73,869 edges more than before,
+where 2,326 of the 76,195 records agree with another in source, target, kind and time. E5
+leans the other way from E3 on which call does this -- `aue_chown` 4,158 against `aue_chmod`
+38 in the first file, where E3 has 4,727 chmods -- and the one kind covers both. The 2,773
+signals and 7,409 changes whose subject or object no record defines stay unmapped. The
+recall is the same **13 of 13**, with 0 false presences.
 
 **And its hard links became edges,** in snapshot format 15, built from all 24 files on
 2027-01-01 in 31 minutes. The 3,035 `EVENT_LINK` records whose object is known give 3,035 `Link`
