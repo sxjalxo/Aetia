@@ -265,7 +265,7 @@ snapshot is `Data/tc-e3-work/e3-v12.aetia`, at `fnv1a64:c0f322350274b78d`.
 `FILE_OBJECT_UNIX_SOCKET`, and it took the `File` kind until this format: **677,967 of the
 845,797 FileObject records in these three files are sockets**, four in five, and 352,796 of
 them carry an edge. So the graph's `File` count falls from 412,063 to **58,379** and
-**360,662 nodes are `UnixSocket`**, which is 69.6% of all 518,351 nodes.
+**360,662 nodes are `UnixSocket`**, which is 69.6% of all 518,402 nodes.
 
 The splits are exact. 60,774 writes, 55,714 reads and 324,854 creations move to
 `SocketWrite`, `SocketRead` and `SocketCreate`, each leaving `Write`, `Read` and `Create`
@@ -317,6 +317,10 @@ and 1,884,564 edges: six processes and two files that no other event reached, an
 more edges than before, where the 13,634 records hold 1,747 pairs that agree in source,
 target, kind and time and collapse into one. The 75 signals that name no target stay
 unmapped. `aetia eval` reports the same **7 of 7**.
+
+**554 more files have a second name** for the same reason, 10,409 names of 5,345 files becoming
+10,963 of 5,899: an attribute change names the file it acts on, and for those it is the only
+record that named it that way.
 
 What is left unread in E3 after them carries no flow -- 1.99M closes, 1.46M `EVENT_FCNTL`,
 1.27M seeks, 1.23M opens, 72,114 exits, 363,632 `aue_umask` -- except for two the trace
@@ -692,6 +696,27 @@ still jump across that step, from 392 at cap 6 to 14,487 at cap 8, about
 jump remains, and is roughly 200x smaller in absolute terms. Nothing in this
 change addresses the underlying hub. It is recorded so the next reader does
 not rediscover it.
+
+### Re-measured on 2027-01-02
+
+The same machine and inputs, at snapshot format 16, with every act CDM reports now read.
+These are the figures the README quotes. The sections above and below keep the figures they
+were taken at, and the formats they used.
+
+| | no collapse | default (collapsed) |
+|---|---|---|
+| build, total wall, one run | 107 s | 105 s |
+| snapshot (format 16) | 304,158,432 B | 170,629,856 B |
+| edges | 6,489,006 | 1,884,564 |
+| `why path:/tmp/vUgefal`, text, median of 10 | -- | 425 ms |
+
+The bench harness, which measures the build with no collapse, reports 62,638 mapped
+events/sec, 29.2 MB/s and a peak RSS of 1,439.8 MiB. The query's own work is 119.1 ms of
+that 425: the rest is starting the process, opening the snapshot and writing the answer.
+
+The answer is 21,371 nodes over 275,075 edges, 350 roots, 4,230 of its nodes severed and
+`complete: false` -- which is what an answer that reaches a side the log never gave has said
+since 0.8.0. `aetia eval` reports **7 of 7**.
 
 ### Re-measured on 2026-12-27
 

@@ -409,6 +409,26 @@ Stated here rather than discovered later.
   the same counter and any later one. Neither assumption fires on the real
   corpora measured here: E3 and the Sysmon corpus both report zero.
 
+- **The three acts auditd gained in `auditd-0.4` have never run on real
+  telemetry either, for the same reason and with the same evidence.** `kill`
+  and `tgkill` map to `Signal`, the eleven mode, owner and time calls to
+  `ChangeAttributes`, and `link` and `linkat` to `Link`. A standard Linux
+  ruleset watches the mode and owner calls as `perm_mod`, but the two captures
+  this project holds hold none of them: their rules watch `openat`, `execve`,
+  `connect` and the clone family, and nothing else. What exists is unit tests
+  over synthetic groups, which is implementation evidence, plus one
+  measurement that is not of the mapping but of its blast radius -- both
+  captures' build reports are identical before and after the change, so a log
+  without these calls is read exactly as it was. Four cases within those
+  families are named and not read, each with its reason in the report:
+  `fchmod`, `fchown` and `futimesat` name a descriptor and the kernel writes a
+  `PATH` record for one only where it can resolve the name; `tkill` names a
+  thread, which is not a node this model has; a signal to `0` or a negative pid
+  goes to a process group, which is not one entity; and a signal a process
+  sends itself is a gap, since a loop on one node is not a path any answer
+  follows. On Sysmon the one act of the three it reports is event 2, a file's
+  creation time changed, measured on the single inventory file named for it.
+
 - **A group-identity change is represented, and the mapping has never run on
   real telemetry.** `setgid`, `setregid` and `setresgid` map to a
   `RunsAsGroup` edge from a `Group` node to the process, the gid half of what
@@ -483,7 +503,7 @@ Stated here rather than discovered later.
   dependency of the kind this project exists to avoid, and it is not new: these
   objects carried the same transit edges as `Pipe` and `File` nodes before,
   so formats 13 and 14 moved labels and left reachability where it was. What IS
-  new is how much of a graph it covers: 360,662 of E3's 518,351 nodes are unix
+  new is how much of a graph it covers: 360,662 of E3's 518,402 nodes are unix
   sockets, where the trace reports four in five of its FileObject records as
   one. Telling a bus from a socket pair would need something that says how many
   clients a socket has, and no CDM record says. Until that is designed, read a

@@ -39,25 +39,28 @@ files, 3.17 GB, read as one logical trace.
 | | |
 |---|---|
 | Records ingested | 13,911,713 |
-| Graph | 518,393 nodes, 1,869,691 edges |
-| Snapshot | 170,007,712 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--no-dedupe` | 6,472,386 edges, 303,486,112 bytes, identical answers |
+| Graph | 518,402 nodes, 1,884,564 edges |
+| Snapshot | 170,629,856 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,489,006 edges, 304,158,432 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
-| Build time | 1m44s default, 1m57s with no collapse (wall) — one machine, one run each |
-| Ingest rate | 62,234 mapped events/sec, 30.5 MB/s, 1,257.9 MiB peak RSS (pre-collapse) |
-| `why` over 21,370 nodes | 414 ms end to end as text on a default build with no depth budget, median of ten |
+| Build time | 1m45s default, 1m47s with no collapse (wall) — one machine, one run each |
+| Ingest rate | 62,638 mapped events/sec, 29.2 MB/s, 1,439.8 MiB peak RSS (pre-collapse) |
+| `why` over 21,371 nodes | 425 ms end to end as text on a default build with no depth budget, median of ten |
 | Tests | 1,403, debug and release, gated in CI |
 
-Every figure above was re-measured on 2027-01-01 at snapshot format 14, on the
+Every figure above was re-measured on 2027-01-02 at snapshot format 16, on the
 machine named in
-[the real-dataset run](docs/e3-run.md#re-measured-on-2026-12-27). The graph grew
-twice over: a unix socket that CDM reports as a file is now a `UnixSocket` with
+[the real-dataset run](docs/e3-run.md#re-measured-on-2027-01-02). The graph has grown
+four times over. A unix socket that CDM reports as a file is now a `UnixSocket` with
 edges of its own, so 69.6% of this trace's nodes are sockets, and a privilege
-transition is an edge rather than a gap. Together they turned 91,456 events that
+transition is an edge rather than a gap: together those turned 91,456 events that
 were reported as lost causality into edges -- 28,274 connects and accepts on a
 unix socket and 63,182 privilege transitions, less the seven executes of a
-socket that a socket cannot have -- and the answer above is larger because it
-now carries them.
+socket that a socket cannot have. Three acts followed, 16,620 events that were
+counted as gaps in every build before them: 2,986 hard links, 1,544 signals and
+12,090 changes of a file's mode, owner or times. The answer above is larger
+because it now carries all of them, and what CDM reports and this reader still
+does not map carries no flow at all.
 
 Ground-truth evaluation was first executed on 2026-12-05 at `0bba8b7`:
 labelled-entity recall of **7 of 7 in 1 of 4 scenarios**, over a result of 7,301
