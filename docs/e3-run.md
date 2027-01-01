@@ -298,6 +298,18 @@ collapsed, keeping every source offset as the collapse always does. **Severed no
 causality is an edge now. `aetia eval` reports the same **7 of 7**, over 21,375 nodes, and
 `why path:/tmp/vUgefal` answers over 21,370 in 414 ms, median of ten.
 
+**And a hard link became an edge,** in snapshot format 15, built on 2027-01-01 in 110 s. The
+2,986 `EVENT_LINK` records were gaps, where §3 has promised since the start that a file keeps
+every name it was seen under "through a hard link". Each is now a `Link` edge from the process
+to the file, which takes the graph to 518,394 nodes and 1,872,677 edges: one more file, and
+2,986 more edges, exactly the records that were dropped.
+
+**The names were already there and the act was not.** File names go from 10,407 of 5,343 files
+to 10,409 of 5,345 -- two -- because the other events on those files already name them both
+ways; E3's links are mostly log rotation, and a rotated file is opened by each name. What no
+edge said before is WHICH process made the second name, which is the whole of what this adds
+and the reason the name alone was not enough. `aetia eval` reports the same **7 of 7**.
+
 Every one of the 6.54M unsupported events is an accounted gap, not damage —
 `EVENT_CLOSE` 1.97M, `EVENT_FCNTL` without a predicate 1.46M, `EVENT_LSEEK`
 1.27M, `EVENT_OPEN` 1.23M and so on. **No `whose subject was never defined` or

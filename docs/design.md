@@ -241,7 +241,10 @@ how many matched. Collapsing them into a single node would be convenient and
 false.
 
 **A file keeps every name it was seen under,** with the time each was first seen: after a
-rename, through a hard link, or where a directory is mounted twice. `path:` and a label
+rename, through a hard link, or where a directory is mounted twice. A hard link is read
+from CDM as of format 15 and gives a `Link` edge besides, because the name alone does not
+say which process made it: on E3 the 2,986 links added two names and 2,986 edges, since the
+names were nearly all known from other events and the act was not known at all. `path:` and a label
 file's `path` find it by any of them, whatever the time asked about. The node's `path` is
 the first name. A later one is not an attribute conflict, as a second value of any other
 attribute is. Two spellings of a Windows path that differ only in case are one name.
@@ -274,6 +277,7 @@ outgoing edges. This invariant is tested and non-negotiable.
 | `SocketRead` | UnixSocket → Process | unix socket content into process |
 | `SocketCreate` | Process → UnixSocket | existence change |
 | `AcceptUnix` | UnixSocket → Process | inbound association over a unix socket |
+| `Link` | Process → File | the file has another name |
 
 Pipe-mediated flow is representable: a process writing to a pipe is a
 `PipeWrite`, a process reading from one is a `PipeRead`. There is deliberately
@@ -1665,7 +1669,7 @@ which is how they are shown here:
   "results": [
     {
       "query":  { "kind": "why", "selector": "...", "host": null, "target": 0, "entity": "...", "at": "..." },
-      "graph":  { "source": "...", "format_version": 14, "node_count": 0, "edge_count": 0 },
+      "graph":  { "source": "...", "format_version": 15, "node_count": 0, "edge_count": 0 },
       "result": { "complete": true, "truncation_reason": null },
       "nodes":  [],
       "edges":  [],
@@ -1753,7 +1757,7 @@ in sorted order, which is how they are shown here:
   "fidelity":  { "assumed_records": 0, "values_dropped": 0,
                  "weakly_keyed_entities": 0 },
   "file_names": { "files": 0, "later_names": 0 },
-  "graph":     { "edge_count": 0, "format_version": 14, "node_count": 0 },
+  "graph":     { "edge_count": 0, "format_version": 15, "node_count": 0 },
   "hosts":     [ { "name": "", "nodes": 0 } ],
   "inputs":    [ { "name": "", "records": 0 } ],
   "nodes_without_host": 0,

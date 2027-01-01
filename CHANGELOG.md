@@ -35,8 +35,15 @@ snapshots must be rebuilt rather than converted.
   pathname socket may be a bus with many clients, and transit through one joins every writer
   to every reader -- true before the bump and true after. `docs/limitations.md` says what that
   means for an answer, and an auditd unix socket remains a sink.
-- **Every snapshot must be built again.** The snapshot format moved 13 to 14, and an older
-  file is refused.
+- **Every snapshot must be built again.** The snapshot format moved 13 to 15 over this
+  release, and an older file is refused.
+- **A hard link is an edge, and the name it made is the file's.** §3 has promised since the
+  start that a file keeps every name it was seen under "through a hard link", and nothing read
+  one: E3 holds **2,986** `EVENT_LINK` records and E5 **3,046**, reported as gaps. They give a
+  `Link` edge (Process → File) and the new name joins the file's names, so `path:` finds it by
+  either. On E3 the names were nearly all known already, from the other events that name those
+  files -- two were new -- and the 2,986 edges are the whole of what this adds: the act of
+  making a second name for a file is what no other edge said.
 - **Two things a CDM20 trace says were read from the wrong field.** CDM18 writes an event's
   call in `name`; CDM20 replaced it with `names`, an array. The adapter read only the first,
   so on every CDM20 trace the `aue_socketpair` call that links the two ends of a socket pair

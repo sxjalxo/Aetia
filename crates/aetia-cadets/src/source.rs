@@ -769,7 +769,10 @@ impl EventIter<'_> {
             }
         }
         let mut path = path;
-        if kind == EdgeKind::Rename {
+        // A link gives the file another name and keeps the first, so both are
+        // current: the graph takes the pair the same way it takes a rename's,
+        // which is what `former_path` is for.
+        if kind == EdgeKind::Rename || kind == EdgeKind::Link {
             let counted = "a present non-string new name is already counted in pass one, against AttrLoss::event_path";
             if let Some(new) = new_name(record, Acct::Exempt(counted)) {
                 dst.attrs.former_path = path.map(Into::into);

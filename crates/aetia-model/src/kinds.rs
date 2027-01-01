@@ -37,6 +37,7 @@ pub enum EdgeKind {
     SocketRead = 19,
     SocketCreate = 20,
     AcceptUnix = 21,
+    Link = 22,
 }
 
 impl NodeKind {
@@ -70,7 +71,7 @@ impl NodeKind {
 }
 
 impl EdgeKind {
-    pub const COUNT: usize = 21;
+    pub const COUNT: usize = 22;
 
     /// Stable wire spelling, independent of the Rust variant name.
     pub fn name(&self) -> &'static str {
@@ -96,6 +97,7 @@ impl EdgeKind {
             EdgeKind::SocketRead => "SocketRead",
             EdgeKind::SocketCreate => "SocketCreate",
             EdgeKind::AcceptUnix => "AcceptUnix",
+            EdgeKind::Link => "Link",
         }
     }
 
@@ -121,6 +123,7 @@ impl EdgeKind {
         EdgeKind::SocketRead,
         EdgeKind::SocketCreate,
         EdgeKind::AcceptUnix,
+        EdgeKind::Link,
     ];
 
     pub fn from_u8(v: u8) -> Option<Self> {
@@ -169,6 +172,12 @@ impl EdgeKind {
             // no other edge says.
             SocketCreate => (Process, UnixSocket),
             AcceptUnix => (UnixSocket, Process),
+            // A process gave the file another name. `Rename` says the same of
+            // a rename, and is the wrong word here: a link leaves the first
+            // name in place, so both are current and the file has two. §3's
+            // promise that a file keeps every name it was seen under names a
+            // hard link, and nothing read one until this.
+            Link => (Process, File),
         }
     }
 }
@@ -206,6 +215,7 @@ mod tests {
             (SocketRead, UnixSocket, Process),
             (SocketCreate, Process, UnixSocket),
             (AcceptUnix, UnixSocket, Process),
+            (Link, Process, File),
         ];
         for (kind, src, dst) in expected {
             assert_eq!(kind.endpoints(), (src, dst), "wrong endpoints for {kind:?}");
@@ -227,7 +237,7 @@ mod tests {
             assert_eq!(EdgeKind::from_u8(kind as u8), Some(kind));
         }
         assert_eq!(EdgeKind::from_u8(0), None);
-        assert_eq!(EdgeKind::from_u8(22), None);
+        assert_eq!(EdgeKind::from_u8(23), None);
         for kind in [
             NodeKind::Process,
             NodeKind::File,
