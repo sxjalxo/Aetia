@@ -13,8 +13,10 @@ pub struct NodeAttrs {
     pub exe_path: Option<String>,
     pub start_ts: Option<Timestamp>,
     pub path: Option<String>,
-    /// The name a rename took from the file, where `path` is the one it gave.
-    /// No attribute of a node: the graph keeps it as one of the file's names.
+    /// The other name an event gave the file, where `path` is the one it is
+    /// known by afterwards: what a rename took from it, or the name a hard
+    /// link left in place beside the new one. No attribute of a node: the
+    /// graph keeps it as one of the file's names.
     pub former_path: Option<Box<str>>,
     pub local_addr: Option<String>,
     pub local_port: Option<u16>,

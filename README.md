@@ -46,7 +46,7 @@ files, 3.17 GB, read as one logical trace.
 | Build time | 1m44s default, 1m57s with no collapse (wall) — one machine, one run each |
 | Ingest rate | 62,234 mapped events/sec, 30.5 MB/s, 1,257.9 MiB peak RSS (pre-collapse) |
 | `why` over 21,370 nodes | 414 ms end to end as text on a default build with no depth budget, median of ten |
-| Tests | 1,396, debug and release, gated in CI |
+| Tests | 1,397, debug and release, gated in CI |
 
 Every figure above was re-measured on 2027-01-01 at snapshot format 14, on the
 machine named in

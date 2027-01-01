@@ -215,6 +215,18 @@ trace had ever been linked. That is fixed in the same build, and its effect is i
 severance fall above rather than beside it: both changes move the same figures, and telling them
 apart would take a build with one of them alone.
 
+**And its hard links became edges,** in snapshot format 15, built from all 24 files on
+2027-01-01 in 31 minutes. The 3,035 `EVENT_LINK` records whose object is known give 3,035 `Link`
+edges -- the graph goes to 23,036,615 edges and no new node -- and the 11 whose object no record
+defines stay unmapped, as they were. The recall is the same **13 of 13**.
+
+**Here the links brought names with them, where on E3 they brought almost none.** File names go
+from 407,389 of 335,724 files to **407,839 of 336,161**: 450 names over 437 files that nothing
+else named that way. E3's 2,986 links are log rotation, and a rotated file is opened by each of
+its names anyway, so only two names there were new; E5's name files no other event does. The
+edge is worth having either way -- it is what says which process made the name -- but the two
+traces disagree about whether the name is.
+
 The first build of all 24 files at format 13 produced no `UnixSocket` at all, which is what
 found the second half of the change: a CDM20 event names an END of a channel, never the
 channel, and the ends were made `Pipe` whatever their channel was. The kind on the object

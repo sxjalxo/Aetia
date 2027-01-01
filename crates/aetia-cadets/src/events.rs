@@ -30,12 +30,19 @@ pub(crate) fn call_names(event: &Value) -> impl Iterator<Item = &str> {
     one.into_iter().chain(many.iter().filter_map(as_str))
 }
 
-/// The name a rename gave its file. A record says it of `predicateObject2`,
-/// which is the same file again.
+/// The other name an event gave its file.
+///
+/// A rename says it of `predicateObject2`, which is the same file again. A
+/// hard link gives both paths and, in E3 and E5, no second object at all: a
+/// link names the same inode by definition, so there is nothing for it to
+/// point at. Absent counts as the same file for that reason; a second object
+/// naming ANOTHER file means the path is that file's and not this one's, and
+/// the name is dropped as it always was.
 pub(crate) fn new_name<'v>(event: &'v Value, acct: Acct<'_>) -> Option<&'v str> {
     let name = attr(event, "predicateObject2Path").read(acct, as_str);
     let file = |name| field(event, name).and_then(as_uuid);
-    let same = file("predicateObject2") == file("predicateObject");
+    let second = file("predicateObject2");
+    let same = second.is_none() || second == file("predicateObject");
     name.filter(|n| same && *n != UNKNOWN_PATH)
 }
 
@@ -120,6 +127,7 @@ pub(crate) fn edge_for(event_type: &str, object_kind: NodeKind) -> Option<EdgeKi
         ("EVENT_ACCEPT", UnixSocket) => AcceptUnix,
         ("EVENT_UNLINK", File) => Delete,
         ("EVENT_RENAME", File) => Rename,
+        ("EVENT_LINK", File) => Link,
 
         ("EVENT_CONNECT", NetworkEndpoint) => Connect,
         ("EVENT_ACCEPT", NetworkEndpoint) => Accept,

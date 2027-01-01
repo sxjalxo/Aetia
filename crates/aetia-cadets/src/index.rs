@@ -783,9 +783,10 @@ impl KindIndex {
                 let path = path.filter(|p| *p != UNKNOWN_PATH);
                 let object = field(record, "predicateObject").and_then(as_uuid);
                 let ty = field(record, "type").and_then(as_enum);
-                // Read for the count alone: pass two makes an edge of a rename,
-                // which carries the name.
-                if ty == Some("EVENT_RENAME") {
+                // Read for the count alone: pass two makes an edge of a rename
+                // or a link, which carries the name. Both are read here, or
+                // pass two's exemption would rest on a count never taken.
+                if matches!(ty, Some("EVENT_RENAME" | "EVENT_LINK")) {
                     new_name(
                         record,
                         Acct::Count(

@@ -133,6 +133,66 @@ fn a_rename_is_an_edge_that_carries_both_names() {
     }
 }
 
+/// A hard link gives the file another name and leaves the first: §3 has
+/// promised that a file keeps every name it was seen under "through a hard
+/// link" from the start, and nothing read one. E3 holds 2,986 and E5 3,046.
+/// The `Link` edge says which process made the name, where the name alone
+/// would not.
+#[test]
+fn a_hard_link_is_an_edge_that_gives_the_file_another_name() {
+    let link = |second: Option<u8>| {
+        let mut fields = vec![
+            ("uuid", uuid(200)),
+            ("type", Value::String("EVENT_LINK".into())),
+            ("subject", uuid(1)),
+            ("predicateObject", uuid(2)),
+            ("timestampNanos", Value::Long(10)),
+            (
+                "predicateObjectPath",
+                Value::String("/var/log/maillog".into()),
+            ),
+            (
+                "predicateObject2Path",
+                Value::String("/var/log/maillog.0".into()),
+            ),
+        ];
+        // A link names the same inode, so E3 and E5 give no second object at
+        // all. One naming ANOTHER file means the path is that file's.
+        fields.extend(second.map(|n| ("predicateObject2", uuid(n))));
+        datum("Event", fields)
+    };
+    let one = |name: &str, record: Value| {
+        let path = write(
+            name,
+            &[process(1, 100), file_object(2, "FILE_OBJECT_FILE"), record],
+        );
+        let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+        src.events().next().expect("one event").expect("mapped")
+    };
+
+    for (name, second) in [("link_no_second", None), ("link_same_file", Some(2))] {
+        let e = one(name, link(second));
+        assert_eq!(e.kind, EdgeKind::Link, "{name}");
+        assert_eq!(e.src.id, EntityId(1), "{name}: the process made the name");
+        assert_eq!(e.dst.id, EntityId(2), "{name}: the file took it");
+        assert_eq!(
+            (
+                e.dst.attrs.former_path.as_deref(),
+                e.dst.attrs.path.as_deref()
+            ),
+            (Some("/var/log/maillog"), Some("/var/log/maillog.0")),
+            "{name}: both names travel, the new one as the file's own"
+        );
+    }
+
+    // The rename rule is unchanged: a second object naming another file takes
+    // the path with it.
+    let e = one("link_other_file", link(Some(3)));
+    assert_eq!(e.kind, EdgeKind::Link);
+    assert_eq!(e.dst.attrs.former_path, None);
+    assert_eq!(e.dst.attrs.path.as_deref(), Some("/var/log/maillog"));
+}
+
 #[test]
 fn a_new_name_that_is_not_text_is_counted_as_lost() {
     let records = [
