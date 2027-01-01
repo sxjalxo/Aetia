@@ -7,7 +7,9 @@ use aetia_model::{Attribution, EntityId, EntityRef, NodeKind, Severed, SourceErr
 use apache_avro::types::Value;
 
 use crate::entity::{entity_from_record, UNKNOWN_PATH};
-use crate::events::{edge_for, is_message, message_number, new_name, property, takes_data};
+use crate::events::{
+    call_names, edge_for, is_message, message_number, new_name, property, takes_data,
+};
 use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{
     as_enum, as_i64, as_str, as_uuid, attr, branch_disagreement, field, variant, Acct,
@@ -889,7 +891,7 @@ impl KindIndex {
         if (self.entities.get(&socket)).is_some_and(|e| !KindIndex::socket_like(e.kind)) {
             return;
         }
-        if field(event, "name").and_then(as_str) == Some("aue_socketpair") {
+        if call_names(event).any(|n| n == "aue_socketpair") {
             if let Some(other) = field(event, "predicateObject2").and_then(as_uuid) {
                 self.socket_pairs.push((socket, self.key(host, other)));
             }

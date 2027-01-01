@@ -7,7 +7,7 @@ use aetia_model::{
 };
 use apache_avro::types::Value;
 
-use crate::events::{edge_for, message_number, new_name, property, takes_data};
+use crate::events::{call_names, edge_for, message_number, new_name, property, takes_data};
 use crate::index::{host_of, IndexCounts, KindIndex};
 use crate::reader::{CdmVersion, RecordStream};
 use crate::value::{
@@ -186,15 +186,15 @@ impl EventIter<'_> {
         if prop("return_value") != Some("0") {
             return None;
         }
-        let (field, group) = match field(record, "name").and_then(as_str)? {
-            "aue_setuid" => ("arg_uid", false),
-            "aue_seteuid" => ("arg_euid", false),
-            "aue_setreuid" | "aue_setresuid" => ("arg_euid", false),
-            "aue_setgid" => ("arg_gid", true),
-            "aue_setegid" => ("arg_egid", true),
-            "aue_setregid" | "aue_setresgid" => ("arg_egid", true),
-            _ => return None,
-        };
+        let (field, group) = call_names(record).find_map(|call| match call {
+            "aue_setuid" => Some(("arg_uid", false)),
+            "aue_seteuid" => Some(("arg_euid", false)),
+            "aue_setreuid" | "aue_setresuid" => Some(("arg_euid", false)),
+            "aue_setgid" => Some(("arg_gid", true)),
+            "aue_setegid" => Some(("arg_egid", true)),
+            "aue_setregid" | "aue_setresgid" => Some(("arg_egid", true)),
+            _ => None,
+        })?;
         let id: u32 = prop(field)?.parse().ok()?;
         if id == u32::MAX {
             return None;

@@ -1171,6 +1171,7 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
                      {{"name":"uuid2","type":["null",{{"type":"fixed","name":"End2_{b}","size":16}}],"default":null}},
                      {{"name":"properties","type":["null",{{"type":"map","values":"string"}}],"default":null}},
                      {{"name":"name","type":["null","string"],"default":null}},
+                     {{"name":"names","type":["null",{{"type":"array","items":"string"}}],"default":null}},
                      {{"name":"cmdLine","type":["null","string"],"default":null}},
                      {{"name":"hostName","type":["null","string"],"default":null}}
                    ]}}"#
@@ -1196,7 +1197,7 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
 }
 
 /// The fields every branch of `cdm20_union_schema` declares, in its order.
-const CDM20_FIELDS: [&str; 15] = [
+const CDM20_FIELDS: [&str; 16] = [
     "uuid",
     "type",
     "predicateObjectPath",
@@ -1210,6 +1211,7 @@ const CDM20_FIELDS: [&str; 15] = [
     "uuid2",
     "properties",
     "name",
+    "names",
     "cmdLine",
     "hostName",
 ];
