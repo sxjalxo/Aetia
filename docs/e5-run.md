@@ -221,6 +221,21 @@ trace had ever been linked. That is fixed in the same build, and its effect is i
 severance fall above rather than beside it: both changes move the same figures, and telling them
 apart would take a build with one of them alone.
 
+**And every process it could name gained the user it was started under,** built from all 24
+files on 2027-01-02 in 34.4 minutes. `RunsAs` goes from 182,610 to **888,921** over the same
+**27** users -- 706,311 more, one per subject whose principal and start time the trace gives
+-- taking E5 to 3,389,064 nodes and 23,809,295 edges. The recall is the same **13 of 13**
+with 0 false presences.
+
+**Where E3 lost 338 subjects, E5 loses 678,684,** and the reason is that this is 24 files of
+122. 440,594 subjects name a principal no record in those 24 defines, 238,084 carry a start
+time of zero or less -- 40% of the subjects in the first file alone -- and 6 have a principal
+with no readable uid. Each is an ownership edge the trace asserted and this read could not
+make, so each severs its process on the inbound side: **severed nodes go from 768,834 to
+1,079,522**, 310,688 more processes whose history an answer will now call incomplete. That
+number is the measurement of what a partial trace costs, not a regression: those processes
+always had an unknown owner, and until this read the graph had no way to say so.
+
 **And its signals and attribute changes became edges,** in snapshot format 16, built from
 all 24 files on 2027-01-01 in 33.5 minutes. The 4,483 `EVENT_SIGNAL` records with a target
 give `Signal` edges and the 71,712 `EVENT_MODIFY_FILE_ATTRIBUTES` give `ChangeAttributes`:
