@@ -787,22 +787,27 @@ Stated here rather than discovered later.
   keeps it in `name`. Any CDM20 snapshot built before that fix has the two ends of every
   socket pair apart, each marked severed, where a CDM18 one has them linked. Rebuild such a
   snapshot to get the pairing.
-- **A CDM identity node is the id and nothing else.** A principal change carries the uid or
-  gid it moved to and no name, so a `User` node from CADETS has a uid and no username, where
-  an auditd one often has both. The 20 users and 21 groups E3 names this way are the
-  identities its processes moved to, not the ones they were started under: a process that
-  never changed identity has no `RunsAs` edge, and the uid it ran as is not in any record
-  this adapter reads.
-- **CDM group membership is unread, not unrepresentable.** `Principal` in
-  `docs/CDM18.avdl` carries `groupIds`, the groups a user belongs to, and the
-  CADETS adapter reads none of it, so a `Group` node is only ever created by
-  an auditd gid transition. Membership is a timeless fact and every edge in
-  this model carries a timestamp, so it has no natural edge here: a
-  `Group`-to-`User` edge would have to invent a time, or be stamped with the
-  moment the principal record was read, which says nothing about when the
-  membership began. It is left unread rather than modelled badly. Reading it
-  would be its own design pass, and probably an attribute or a section and not
-  an edge.
+- **A CDM identity node has a name where its principal record gives one, and a
+  `Group` node still does not.** A principal CHANGE carries the uid it moved to and no
+  name, so the users E3 named that way had uids and nothing else. A `Principal` record
+  carries the name -- `root` for uid 0, `darpa` for 1001 -- and every subject names the
+  principal it runs under, so a `User` node has both wherever the trace gives one, as an
+  auditd one does. Two things this does not fix. A principal whose `username` is null,
+  as uid 65534 is in E5, has a uid and no name, and nothing else in the trace names it.
+  A `Group` node is still only ever made by an auditd gid transition or a CDM privilege
+  change, and has no name in either: CDM has no group record to take one from.
+- **CDM group membership is unread, and in these two traces there is nothing to
+  read.** `Principal` in `docs/CDM18.avdl` carries `groupIds`, the groups a user
+  belongs to, and the CADETS adapter reads none of it. Measured since: the list is
+  EMPTY in every principal record of E3 and of E5, so on these traces the unread
+  field costs nothing. The argument against reading it stands for a trace that fills
+  it. Membership is a timeless fact and every edge in this model carries a timestamp,
+  so it has no natural edge here: a `Group`-to-`User` edge would have to invent a time,
+  or be stamped with the moment the principal record was read, which says nothing about
+  when the membership began. It is left unread rather than modelled badly. Reading it
+  would be its own design pass, and probably an attribute or a section and not an edge.
+  What a subject's `localPrincipal` gives instead is not membership but the identity a
+  process RAN as, which has a time: the process's own start.
 - **`--limit` cuts an auditd read at a line, not at an event boundary, and
   the group it lands in is kept.** The cap counts framed lines, on the read,
   followed and streamed paths alike, because one audit event spans several
