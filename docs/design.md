@@ -5687,9 +5687,37 @@ failed syscall does not for auditd, and an id of `-1` is one the call
 deliberately left alone: both stay unmapped and keep being counted where they
 were.
 
-The identity has no record of its own, so its node is derived from the id and
-scoped to the host as every uuid is, with the uid and gid domains kept apart --
-uid 5 and gid 5 are two identities, as they are for auditd.
+The identity a CHANGE names has no record of its own, so its node is derived from
+the id and scoped to the host as every uuid is, with the uid and gid domains kept
+apart -- uid 5 and gid 5 are two identities, as they are for auditd.
+
+**A subject names the identity it was started under, and that is the other half.**
+Every `Subject` in E3 and E5 carries a `localPrincipal`, the uuid of a `Principal`
+record, and a principal carries the uid and often the name. A transition alone
+answers for a process that changed identity and says nothing about one that never
+did, which is most of them: E3 had 32,966 `RunsAs` edges for 74,142 processes, so
+the question asked of a process first went unanswered for 56% of them. Each
+subject is now an edge from the user it runs as, at the subject's own start time,
+which is a real time and not an invented one -- the reason membership from
+`groupIds` is still not read.
+
+**The edge is made to the identity the uid IS,** through the same derivation a
+change uses, and not to the principal record's own uuid. A principal record is an
+entity like any other and would otherwise be a second node for the same user, so a
+process that started as one user and became another would reach three nodes where
+there are two. Taking the uid joins them, and E3's user count is unchanged at 20
+with 73,849 more edges. The name travels with it, which is the only place a CADETS
+identity gets one: a change carries no name at all.
+
+Three things the subject's record can fail to give, each counted where it is
+dropped rather than guessed: a principal no record defines, a principal with no
+readable uid (**6** in E3), and a start time of zero or less (**332** in E3,
+**5,404** of the 13,655 subjects in E5's first file). A time at or before the epoch
+is not a time, and an edge carrying one would precede every real edge, which is the
+same reading `EVENT_*` records get. A subject that names no principal at all
+asserts nothing -- CDM makes the field optional for a subject whose owner was not
+known when it was reported -- so it is the entity record pass one already read and
+no dropped edge.
 
 ### C.5 Drop classes
 

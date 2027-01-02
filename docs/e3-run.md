@@ -318,6 +318,12 @@ more edges than before, where the 13,634 records hold 1,747 pairs that agree in 
 target, kind and time and collapse into one. The 75 signals that name no target stay
 unmapped. `aetia eval` reports the same **7 of 7**.
 
+**Every process now says who ran it,** which the earlier builds answered only for one that
+changed identity: `RunsAs` goes from 32,966 to **106,815**, one edge per subject record with
+a usable principal and start time, over the same **20** users. 332 subjects name a start time
+of zero or less and 6 a principal with no uid; both are counted and dropped. The users have
+names now -- `root`, `darpa` -- which a privilege change never carries.
+
 **554 more files have a second name** for the same reason, 10,409 names of 5,345 files becoming
 10,963 of 5,899: an attribute change names the file it acts on, and for those it is the only
 record that named it that way.
@@ -699,24 +705,27 @@ not rediscover it.
 
 ### Re-measured on 2027-01-02
 
-The same machine and inputs, at snapshot format 16, with every act CDM reports now read.
-These are the figures the README quotes. The sections above and below keep the figures they
-were taken at, and the formats they used.
+The same machine and inputs, at snapshot format 16, with every act CDM reports now read and
+every process carrying the user it was started under. These are the figures the README
+quotes. The sections above and below keep the figures they were taken at, and the formats
+they used.
 
 | | no collapse | default (collapsed) |
 |---|---|---|
-| build, total wall, one run | 107 s | 105 s |
-| snapshot (format 16) | 304,158,432 B | 170,629,856 B |
-| edges | 6,489,006 | 1,884,564 |
-| `why path:/tmp/vUgefal`, text, median of 10 | -- | 425 ms |
+| build, total wall, one run | 106 s | 105 s |
+| snapshot (format 16) | 306,893,472 B | 173,360,800 B |
+| edges | 6,562,855 | 1,958,273 |
+| `why path:/tmp/vUgefal`, text, median of 10 | -- | 435 ms |
 
-The bench harness, which measures the build with no collapse, reports 62,638 mapped
-events/sec, 29.2 MB/s and a peak RSS of 1,439.8 MiB. The query's own work is 119.1 ms of
-that 425: the rest is starting the process, opening the snapshot and writing the answer.
+The bench harness, which measures the build with no collapse, reports 62,339 mapped
+events/sec, 28.7 MB/s and a peak RSS of 1,447.5 MiB.
 
-The answer is 21,371 nodes over 275,075 edges, 350 roots, 4,230 of its nodes severed and
+The answer is 21,371 nodes over 284,112 edges, 346 roots, 4,234 of its nodes severed and
 `complete: false` -- which is what an answer that reaches a side the log never gave has said
-since 0.8.0. `aetia eval` reports **7 of 7**.
+since 0.8.0. It is the same 21,371 nodes as before the ownership edges, and 8 more of its
+edges, because a user is a root: an ancestor query reaches the identity a process ran as and
+stops there, where a descendant query from that user would reach everything it ran.
+`aetia eval` reports **7 of 7**.
 
 ### Re-measured on 2026-12-27
 

@@ -37,6 +37,18 @@ snapshots must be rebuilt rather than converted.
   means for an answer, and an auditd unix socket remains a sink.
 - **Every snapshot must be built again.** The snapshot format moved 13 to 16 over this
   release, and an older file is refused.
+- **A CDM process runs as the user its own record names.** Every `Subject` in E3 and E5
+  names a `localPrincipal`, the principal it runs under, and nothing read it: a process that
+  never changed identity had no `RunsAs` edge at all, so the question asked of a process
+  first -- who was it running as -- had an answer only for one that changed identity
+  mid-life. E3 goes from 32,966 `RunsAs` edges to **106,815**, one per subject, over the same
+  **20** users: the edge is made to the identity that uid IS, the node a privilege change
+  makes, so a process that started as one user and became another has two edges to two nodes
+  and not to three. The principal record also carries the name, so a CADETS `User` node now
+  has one wherever the trace gives it -- `root` for uid 0, `darpa` for 1001 -- where before
+  it had a uid and nothing else. Counted and not read: **332** subjects in E3 whose start
+  time is zero or less, since a time at or before the epoch is not one, and **6** whose
+  principal has no uid. No schema version moves.
 - **The other two adapters read the same acts, where their logs report them** (`auditd-0.4`,
   `sysmon-0.5`). auditd gains `kill` and `tgkill` as `Signal`, the eleven mode, owner and
   time calls as `ChangeAttributes`, and `link` and `linkat` as `Link` with both names, so a

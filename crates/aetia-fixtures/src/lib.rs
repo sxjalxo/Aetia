@@ -1173,7 +1173,10 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
                      {{"name":"name","type":["null","string"],"default":null}},
                      {{"name":"names","type":["null",{{"type":"array","items":"string"}}],"default":null}},
                      {{"name":"cmdLine","type":["null","string"],"default":null}},
-                     {{"name":"hostName","type":["null","string"],"default":null}}
+                     {{"name":"hostName","type":["null","string"],"default":null}},
+                     {{"name":"localPrincipal","type":["null",{{"type":"fixed","name":"Principal_{b}","size":16}}],"default":null}},
+                     {{"name":"userId","type":["null","string"],"default":null}},
+                     {{"name":"startTimestampNanos","type":["null","long"],"default":null}}
                    ]}}"#
             )
         })
@@ -1197,7 +1200,7 @@ pub fn cdm20_union_schema() -> apache_avro::Schema {
 }
 
 /// The fields every branch of `cdm20_union_schema` declares, in its order.
-const CDM20_FIELDS: [&str; 16] = [
+const CDM20_FIELDS: [&str; 19] = [
     "uuid",
     "type",
     "predicateObjectPath",
@@ -1214,6 +1217,10 @@ const CDM20_FIELDS: [&str; 16] = [
     "names",
     "cmdLine",
     "hostName",
+    // A subject names the principal it runs under, and a principal its ids.
+    "localPrincipal",
+    "userId",
+    "startTimestampNanos",
 ];
 
 /// A record on union branch `index`, carrying `fields` and null in every other

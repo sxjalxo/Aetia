@@ -133,6 +133,97 @@ fn a_rename_is_an_edge_that_carries_both_names() {
     }
 }
 
+/// Every subject in E3 and E5 names the principal it runs under, and nothing
+/// read it: a process that never changed identity had no `RunsAs` edge, so the
+/// question asked of a process first -- who was it running as -- had no answer.
+/// The edge goes to the identity the uid IS, which is the node a privilege
+/// change makes, so one process that started as a user and became another has
+/// two edges and not three nodes.
+#[test]
+fn a_subject_runs_as_the_principal_it_names() {
+    let principal = |n: u8, uid: &str, name: Option<&str>| {
+        let mut fields = vec![
+            ("uuid", uuid(n)),
+            ("type", Value::String("PRINCIPAL_LOCAL".into())),
+            ("userId", Value::String(uid.into())),
+        ];
+        fields.extend(name.map(|u| ("username", Value::String(u.into()))));
+        datum("Principal", fields)
+    };
+    let under = |n: u8, pid: i64, owner: u8| {
+        datum(
+            "Subject",
+            vec![
+                ("uuid", uuid(n)),
+                ("type", Value::String("SUBJECT_PROCESS".into())),
+                ("cid", Value::Long(pid)),
+                ("startTimestampNanos", Value::Long(7)),
+                ("localPrincipal", uuid(owner)),
+            ],
+        )
+    };
+    let path = write(
+        "subject_principal",
+        &[
+            principal(50, "0", Some("root")),
+            principal(51, "1001", None),
+            under(1, 100, 50),
+            under(2, 200, 51),
+        ],
+    );
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+    let events: Vec<_> = src.events().map(|e| e.expect("mapped")).collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+
+    let started = &events[0];
+    assert_eq!(started.kind, EdgeKind::RunsAs);
+    assert_eq!(started.src.kind, NodeKind::User);
+    assert_eq!(started.src.attrs.uid, Some(0));
+    // The name is the principal's, which a privilege change never carries.
+    assert_eq!(started.src.attrs.username.as_deref(), Some("root"));
+    assert_eq!(started.dst.id, EntityId(1), "the process it owns");
+    assert_eq!(started.ts.0, 7, "the subject's own start");
+
+    let other = &events[1];
+    assert_eq!(other.src.attrs.uid, Some(1001));
+    assert_eq!(other.src.attrs.username, None, "that principal has no name");
+    assert_ne!(other.src.id, started.src.id, "two identities, two nodes");
+}
+
+/// A subject that names no principal asserted nothing, and CDM makes the field
+/// optional for exactly that. One that names a principal no record defines
+/// asserted something this adapter could not follow, and is counted.
+#[test]
+fn a_subject_naming_an_unknown_principal_is_counted_and_one_naming_none_is_not() {
+    let path = write(
+        "subject_principal_unknown",
+        &[
+            process(1, 100),
+            datum(
+                "Subject",
+                vec![
+                    ("uuid", uuid(2)),
+                    ("type", Value::String("SUBJECT_PROCESS".into())),
+                    ("cid", Value::Long(200)),
+                    ("startTimestampNanos", Value::Long(7)),
+                    ("localPrincipal", uuid(60)),
+                ],
+            ),
+        ],
+    );
+    let mut src = CadetsSource::open(std::slice::from_ref(&path), None).expect("open");
+    let items: Vec<_> = src.events().collect();
+    assert_eq!(items.len(), 1, "only the subject that named one: {items:?}");
+    match &items[0] {
+        Err(SourceError::UnsupportedRecord { kind, touched }) => {
+            assert_eq!(kind, "a subject whose principal was never defined");
+            assert_eq!(touched.len(), 1, "the process is the end that lost it");
+            assert_eq!(touched[0].severed, Severed::Inbound);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A signal is one process acting on another, and a change of a file's mode,
 /// owner or times is a process acting on a file: the last two CDM event types
 /// that carry an act and were reported as gaps. E3 holds 1,544 signals and
