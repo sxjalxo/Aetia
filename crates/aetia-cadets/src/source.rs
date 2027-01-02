@@ -344,7 +344,19 @@ impl Iterator for EventIter<'_> {
                     reason: "datum is not a recognisable union branch".to_string(),
                 }));
             };
-            // Entity records were consumed by pass one.
+            // A subject names the principal it runs under, which is an edge
+            // and not a fact pass one can keep on a node: the user is an
+            // entity of its own. One that names none asserted nothing -- CDM
+            // makes the field optional, for a subject whose owner was not
+            // known when it was reported -- so it is the entity record pass
+            // one read and no dropped edge.
+            if name == "Subject" {
+                if field(record, "localPrincipal").and_then(as_uuid).is_none() {
+                    continue;
+                }
+                return Some(self.runs_as(ordinal, host_of(&value, self.version), record));
+            }
+            // The other entity records were consumed by pass one.
             if name != "Event" {
                 continue;
             }
@@ -578,6 +590,97 @@ impl EventIter<'_> {
     /// A unix socket recorded as a file is one end of a channel too. What is sent
     /// on it goes to the socket that received the message, or to the other of its
     /// pair, and to an end `KindIndex` made up when no record says where.
+    /// The user a process runs as, from the subject's own record.
+    ///
+    /// Every `Subject` in E3 and E5 names a `localPrincipal`, and nothing read
+    /// it: a process that never changed identity had no `RunsAs` edge at all,
+    /// so the one question asked of a process first -- who was it running as
+    /// -- had no answer unless it had changed identity mid-life. The principal
+    /// is a record of its own, carrying the uid and often the name; the edge
+    /// is made to the identity that uid IS, the node a privilege change makes,
+    /// so a process that started as one user and became another has both edges
+    /// to the two nodes and not to three.
+    fn runs_as(
+        &mut self,
+        ordinal: u64,
+        host: Option<u128>,
+        record: &apache_avro::types::Value,
+    ) -> Result<Event, SourceError> {
+        let unsupported =
+            |what: String, touched: Vec<Attribution>| SourceError::UnsupportedRecord {
+                kind: what,
+                touched,
+            };
+        let process = field(record, "uuid")
+            .and_then(as_uuid)
+            .map(EntityId)
+            .ok_or_else(|| SourceError::Malformed {
+                offset: ordinal,
+                reason: "subject has no readable uuid".to_string(),
+            })?;
+        let index = self.index;
+        let process = index
+            .entity(host, process)
+            .ok_or_else(|| unsupported("a subject that is not an entity".into(), Vec::new()))?;
+        // The process is the end that loses the edge, whichever way it fails.
+        let lost = || {
+            vec![Attribution {
+                entity: process.id,
+                severed: Severed::Inbound,
+            }]
+        };
+        // Checked by the caller, which skips a subject that names none.
+        let Some(principal) = field(record, "localPrincipal")
+            .and_then(as_uuid)
+            .map(EntityId)
+        else {
+            return Err(unsupported("a subject naming no principal".into(), lost()));
+        };
+        let Some(known) = index.entity(host, principal) else {
+            return Err(unsupported(
+                "a subject whose principal was never defined".into(),
+                lost(),
+            ));
+        };
+        let Some(uid) = known.attrs.uid else {
+            return Err(unsupported(
+                "a subject whose principal has no uid".into(),
+                lost(),
+            ));
+        };
+        let ts = Timestamp(
+            field(record, "startTimestampNanos")
+                .and_then(as_i64)
+                .ok_or_else(|| unsupported("a subject with no start time".into(), lost()))?,
+        );
+        // The same reading as an event's: a time at or before the epoch is not
+        // one, and an edge carrying it would precede every real edge.
+        if ts.0 <= 0 {
+            return Err(unsupported(
+                "a subject whose start time is zero or less".into(),
+                lost(),
+            ));
+        }
+        let user = EntityRef {
+            id: index.scoped(host, crate::index::principal_user(uid)),
+            kind: NodeKind::User,
+            attrs: NodeAttrs {
+                uid: Some(uid),
+                username: known.attrs.username.clone(),
+                host: known.attrs.host.clone(),
+                ..NodeAttrs::default()
+            },
+        };
+        let dst = self.mention(process);
+        Ok(Event {
+            ts,
+            kind: EdgeKind::RunsAs,
+            src: user,
+            dst,
+            source_offset: ordinal,
+        })
+    }
+
     fn map_event(
         &mut self,
         ordinal: u64,

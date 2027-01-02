@@ -490,6 +490,49 @@ fn a_cdm_socket_carries_transit_between_two_processes() {
     );
 }
 
+/// A subject names the principal it runs under, and a privilege change names
+/// the identity it moved to. Both are the same user when the uid is the same,
+/// so a process that started as one and became another has two edges to two
+/// nodes, never three.
+#[test]
+fn a_subject_and_a_privilege_change_reach_one_identity() {
+    const PRINCIPAL: u32 = 1;
+    let principal = fixtures::cdm20_envelope(
+        PRINCIPAL,
+        vec![
+            ("uuid", cdm_uuid(50)),
+            ("userId", text("0")),
+            ("startTimestampNanos", Value::Long(1)),
+        ],
+    );
+    let owned = fixtures::cdm20_envelope(
+        SUBJECT,
+        vec![
+            ("uuid", cdm_uuid(10)),
+            ("type", text("SUBJECT_PROCESS")),
+            ("cid", Value::Long(10)),
+            ("startTimestampNanos", Value::Long(5)),
+            ("localPrincipal", cdm_uuid(50)),
+        ],
+    );
+    let mut src = source(
+        "subject_and_change",
+        &[
+            principal,
+            owned,
+            principal_event("aue_setuid", &[("arg_uid", "0"), ("return_value", "0")]),
+        ],
+    );
+    let events: Vec<_> = src.events().map(|e| e.expect("mapped")).collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(events.iter().all(|e| e.kind == EdgeKind::RunsAs));
+    assert_eq!(
+        events[0].src.id, events[1].src.id,
+        "one identity, whichever record named it"
+    );
+    assert_eq!(events[0].dst.id, events[1].dst.id, "the same process");
+}
+
 /// An `EVENT_CHANGE_PRINCIPAL` as E3 and E5 write one: the object is the
 /// process itself, the call is in `name`, and the new id is a string property.
 fn principal_event(call: &str, props: &[(&str, &str)]) -> Value {

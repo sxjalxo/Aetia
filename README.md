@@ -39,14 +39,14 @@ files, 3.17 GB, read as one logical trace.
 | | |
 |---|---|
 | Records ingested | 13,911,713 |
-| Graph | 518,402 nodes, 1,884,564 edges |
-| Snapshot | 170,629,856 bytes, mmap-backed, every section checksum verified |
-| Same trace, `--no-dedupe` | 6,489,006 edges, 304,158,432 bytes, identical answers |
+| Graph | 518,402 nodes, 1,958,273 edges |
+| Snapshot | 173,360,800 bytes, mmap-backed, every section checksum verified |
+| Same trace, `--no-dedupe` | 6,562,855 edges, 306,893,472 bytes, identical answers |
 | Malformed records | 0, on both passes — `--strict` would have passed |
-| Build time | 1m45s default, 1m47s with no collapse (wall) — one machine, one run each |
-| Ingest rate | 62,638 mapped events/sec, 29.2 MB/s, 1,439.8 MiB peak RSS (pre-collapse) |
-| `why` over 21,371 nodes | 425 ms end to end as text on a default build with no depth budget, median of ten |
-| Tests | 1,403, debug and release, gated in CI |
+| Build time | 1m45s default, 1m46s with no collapse (wall) — one machine, one run each |
+| Ingest rate | 62,339 mapped events/sec, 28.7 MB/s, 1,447.5 MiB peak RSS (pre-collapse) |
+| `why` over 21,371 nodes | 435 ms end to end as text on a default build with no depth budget, median of ten |
+| Tests | 1,406, debug and release, gated in CI |
 
 Every figure above was re-measured on 2027-01-02 at snapshot format 16, on the
 machine named in
@@ -58,9 +58,12 @@ were reported as lost causality into edges -- 28,274 connects and accepts on a
 unix socket and 63,182 privilege transitions, less the seven executes of a
 socket that a socket cannot have. Three acts followed, 16,620 events that were
 counted as gaps in every build before them: 2,986 hard links, 1,544 signals and
-12,090 changes of a file's mode, owner or times. The answer above is larger
-because it now carries all of them, and what CDM reports and this reader still
-does not map carries no flow at all.
+12,090 changes of a file's mode, owner or times. Then every process gained the
+user it was started under, from its own subject record: 73,849 more `RunsAs`
+edges over the same 20 users, where only the 32,966 processes that CHANGED
+identity had one before. The answer above is larger because it now carries all of
+them, and what CDM reports and this reader still does not map carries no flow at
+all.
 
 Ground-truth evaluation was first executed on 2026-12-05 at `0bba8b7`:
 labelled-entity recall of **7 of 7 in 1 of 4 scenarios**, over a result of 7,301
